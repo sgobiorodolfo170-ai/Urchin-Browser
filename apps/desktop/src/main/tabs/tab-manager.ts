@@ -275,7 +275,7 @@ export class TabManager {
     }
 
     // 加载 URL：genoffice 标签的视图已在工厂内加载编辑器页面，伪地址不可导航
-    if (url !== DEFAULT_URL && viewKind === 'browser') {
+    if (!opts.deferInitialLoad && url !== DEFAULT_URL && viewKind === 'browser') {
       webContents.loadURL(url).catch((err: unknown) => {
         console.error(`[tab ${id}] initial loadURL failed:`, err);
       });
@@ -420,8 +420,7 @@ export class TabManager {
     if (tab?.viewKind !== 'browser') return false;
     const source = tab.paneId;
     const destinationKey = paneKey(tab.windowId, destination);
-    const destinationId = this.activeTabPerPane.get(destinationKey);
-    const other = destinationId === undefined ? undefined : this.tabs.get(destinationId);
+    const other = this.getActiveTabInPane(tab.windowId, destination);
     if (!other?.active || other.workspaceId !== tab.workspaceId || other.viewKind !== 'browser') {
       return false;
     }
@@ -441,6 +440,11 @@ export class TabManager {
   /** 按 id 获取 Tab。 */
   getTab(tabId: number): Tab | undefined {
     return this.tabs.get(tabId);
+  }
+
+  getActiveTabInPane(windowId: number, paneId: PaneId): Tab | undefined {
+    const id = this.activeTabPerPane.get(paneKey(windowId, paneId));
+    return id === undefined ? undefined : this.tabs.get(id);
   }
 
   /**

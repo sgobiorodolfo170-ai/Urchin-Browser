@@ -24,6 +24,7 @@
  */
 import { suppressNextClick } from '../lib/suppress-next-click';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { IpcRes } from '@urchin/ipc-contract';
 import { DEFAULT_WORKSPACE_ID } from '../workspaces/types';
 import type { TabSnapshot } from './types';
 import { computeReorderTarget, type ReorderCard } from './reorder-utils';
@@ -75,7 +76,34 @@ function reorderToPointer(st: { tabId: number; captureEl: HTMLElement }, clientY
     .catch(console.error);
 }
 
-export function useTabDrag() {
+function transferMessage(result: IpcRes<'tab.transferToPane'>): string | null {
+  switch (result.status) {
+    case 'cancelled':
+      return null;
+    case 'moved':
+      return result.skipped
+        ? `已移动标签和 ${result.copied} 条 Cookie，另有 ${result.skipped} 条留在来源。部分站点可能需重新登录`
+        : `已移动标签和 ${result.copied} 条 Cookie。其他站点数据留在来源，部分站点可能需重新登录`;
+    case 'unavailable':
+      return '当前标签或工作区无法移交';
+    case 'busy':
+      return '相关工作区正在移交标签，请稍后重试';
+    case 'changed':
+      return '页面或工作区状态已变化，请重新拖动';
+    case 'conflict':
+      return '目标工作区已有同站点的同名 Cookie，已取消移交';
+    case 'partial':
+      return result.remaining
+        ? `目标标签已打开，源标签已保留。剩余 ${result.remaining} 条 Cookie，可向同一栏重新拖动继续清理`
+        : '目标标签已打开，源标签已保留。可向同一栏重新拖动完成移交';
+    case 'rollback-incomplete':
+      return `移交失败，源标签已保留。目标工作区仍有 ${result.remaining} 条 Cookie 待处理`;
+    case 'failed':
+      return '移交失败，源标签已保留';
+  }
+}
+
+export function useTabDrag(showToast: (text: string) => void) {
   /** 标签卡片右键菜单状态。 */
   const [tabCardMenu, setTabCardMenu] = useState<TabCardMenuState | null>(null);
 
@@ -185,57 +213,72 @@ export function useTabDrag() {
     }
   }, []);
 
-  const handleTabPointerEnd = useCallback((e: React.PointerEvent) => {
-    const st = tabDragRef.current;
-    tabDragRef.current = null;
-    if (!st) return;
-    const moved = Math.hypot(e.clientX - st.startX, e.clientY - st.startY) > 6;
-    if (moved) {
-      if (e.type !== 'pointercancel') {
-        suppressNextClick(st.captureEl);
-        // 拖出挂起 + 窗外松手 = 拖出提交语义，不做侧栏排序（主进程看门狗随后提交开新窗）
-        const insideWindow =
-          e.clientX >= 0 &&
-          e.clientY >= 0 &&
-          e.clientX <= window.innerWidth &&
-          e.clientY <= window.innerHeight;
-        if (insideWindow || !detachPendingRef.current) {
-          const source = st.captureEl.closest<HTMLElement>('[data-pane]')?.dataset.pane;
-          const sidebar = document
-            .elementFromPoint?.(e.clientX, e.clientY)
-            ?.closest('aside[aria-label="右侧边栏"]');
-          const target = sidebar?.closest<HTMLElement>('[data-pane]');
-          const paneId = target?.dataset.pane;
-          if (source && (paneId === 'left' || paneId === 'right') && paneId !== source) {
-            if (target?.dataset.workspaceId === st.workspaceId) {
-              void window.urchin
-                .invoke('tab.moveToPane', { tabId: st.tabId, paneId })
-                .catch(console.error);
+  const handleTabPointerEnd = useCallback(
+    (e: React.PointerEvent) => {
+      const st = tabDragRef.current;
+      tabDragRef.current = null;
+      if (!st) return;
+      const moved = Math.hypot(e.clientX - st.startX, e.clientY - st.startY) > 6;
+      if (moved) {
+        if (e.type !== 'pointercancel') {
+          suppressNextClick(st.captureEl);
+          // 拖出挂起 + 窗外松手 = 拖出提交语义，不做侧栏排序（主进程看门狗随后提交开新窗）
+          const insideWindow =
+            e.clientX >= 0 &&
+            e.clientY >= 0 &&
+            e.clientX <= window.innerWidth &&
+            e.clientY <= window.innerHeight;
+          if (insideWindow || !detachPendingRef.current) {
+            const source = st.captureEl.closest<HTMLElement>('[data-pane]')?.dataset.pane;
+            const sidebar = document
+              .elementFromPoint?.(e.clientX, e.clientY)
+              ?.closest('aside[aria-label="右侧边栏"]');
+            const target = sidebar?.closest<HTMLElement>('[data-pane]');
+            const paneId = target?.dataset.pane;
+            if (source && (paneId === 'left' || paneId === 'right') && paneId !== source) {
+              if (target?.dataset.workspaceId === st.workspaceId) {
+                void window.urchin
+                  .invoke('tab.moveToPane', { tabId: st.tabId, paneId })
+                  .catch(console.error);
+              } else if (target?.dataset.workspaceId) {
+                void window.urchin
+                  .invoke('tab.transferToPane', {
+                    tabId: st.tabId,
+                    paneId,
+                    workspaceId: target.dataset.workspaceId,
+                  })
+                  .then((result) => {
+                    const message = transferMessage(result as IpcRes<'tab.transferToPane'>);
+                    if (message) showToast(message);
+                  })
+                  .catch(() => showToast('无法完成标签移交，请检查两个工作区的标签'));
+              }
+            } else {
+              reorderToPointer(st, e.clientY);
             }
-          } else {
-            reorderToPointer(st, e.clientY);
           }
         }
       }
-    }
-    if (st.captureEl.hasPointerCapture?.(e.pointerId))
-      st.captureEl.releasePointerCapture(e.pointerId);
-    if (!detachPendingRef.current) return;
-    detachPendingRef.current = false;
-    // 窗内松手 = 拖回成立，明确取消主进程看护（幂等；常规路径 reentered 先到，
-    // 此处兜底「松手时窗内但轮询尚未判定」的竞态）。
-    // 窗外松手（事件仍可达的平台/环境）不取消：主进程静止看门狗按松手提交。
-    if (
-      e.clientX >= 0 &&
-      e.clientY >= 0 &&
-      e.clientX <= window.innerWidth &&
-      e.clientY <= window.innerHeight
-    ) {
-      void window.urchin.invoke('tab.detachDrag.cancel', {}).catch(() => {
-        /* 取消失败无需回滚：主进程看门狗独立裁决 */
-      });
-    }
-  }, []);
+      if (st.captureEl.hasPointerCapture?.(e.pointerId))
+        st.captureEl.releasePointerCapture(e.pointerId);
+      if (!detachPendingRef.current) return;
+      detachPendingRef.current = false;
+      // 窗内松手 = 拖回成立，明确取消主进程看护（幂等；常规路径 reentered 先到，
+      // 此处兜底「松手时窗内但轮询尚未判定」的竞态）。
+      // 窗外松手（事件仍可达的平台/环境）不取消：主进程静止看门狗按松手提交。
+      if (
+        e.clientX >= 0 &&
+        e.clientY >= 0 &&
+        e.clientX <= window.innerWidth &&
+        e.clientY <= window.innerHeight
+      ) {
+        void window.urchin.invoke('tab.detachDrag.cancel', {}).catch(() => {
+          /* 取消失败无需回滚：主进程看门狗独立裁决 */
+        });
+      }
+    },
+    [showToast],
+  );
 
   /** 标签卡片右键菜单：记录点击位置与标签快照（跨工作区打开/关闭标签）。 */
   const handleTabContextMenu = useCallback((e: React.MouseEvent, tab: TabSnapshot) => {

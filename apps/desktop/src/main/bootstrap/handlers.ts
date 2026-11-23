@@ -19,6 +19,7 @@
 import {
   app,
   Notification,
+  type IpcMainInvokeEvent,
   type WebContents,
   ipcMain,
   dialog,
@@ -52,6 +53,8 @@ import { registerSettingsHandlers } from '../settings';
 import { registerDownloadHandlers } from '../downloads';
 import { registerImportHandlers } from '../import';
 import { registerWorkspaceHandlers } from '../workspaces';
+import { createTabTransfer, transferResult } from '../workspaces/tab-transfer';
+import { openTransferCookieStore } from '../workspaces/transfer-cookie-store';
 import { registerAiHandlers } from '../ai';
 import { registerAiInputHandlers } from '../ai/input-handlers';
 import { createDshLauncher, registerDshHandlers, bindTabCloseToStop } from '../deepseek-harness';
@@ -388,6 +391,64 @@ export function registerIpcHandlers(ctx: AppContext): void {
       getSplitLayout(windowId).enabled,
     genoffice: ctx.genofficeIntegration ?? undefined,
   });
+  const transferTab = createTabTransfer({
+    tabs: ctx.tabManager,
+    getWorkspaceName: (id) => ctx.workspaceRegistry.get(id)?.name,
+    openStore: (id) => openTransferCookieStore(ctx.workspaceSessions.resolve(id)),
+  });
+  registerHandler(
+    ipcMain,
+    'tab.transferToPane',
+    (req, callCtx) => {
+      const event = callCtx.event as IpcMainInvokeEvent;
+      const owner = ctx.windowManager.getWindowByWebContents(event.sender);
+      const frame = event.senderFrame;
+      if (!owner || !frame || frame !== event.sender.mainFrame) {
+        return transferResult('unavailable');
+      }
+      const window = owner.browserWindow as BrowserWindow;
+      return transferTab(req, {
+        windowId: owner.id,
+        isCurrent: () =>
+          !window.isDestroyed() &&
+          !event.sender.isDestroyed() &&
+          event.sender.mainFrame === frame &&
+          ctx.windowManager.getWindowByWebContents(event.sender) === owner &&
+          getSplitLayout(owner.id).enabled,
+        async confirm(preview) {
+          const listTabs = (labels: readonly string[]) =>
+            labels.length > 4
+              ? `${labels.slice(0, 4).join('、')}等 ${labels.length} 个`
+              : labels.join('、') || '无';
+          const scope = [
+            `来源工作区：${preview.from}`,
+            `目标工作区：${preview.to}`,
+            `站点：${preview.host}`,
+            `Cookie 域：${preview.domains.join('、') || '无'}`,
+            `来源受影响的其他标签：${listTabs(preview.sourceTabs)}`,
+            `目标受影响的标签：${listTabs(preview.targetTabs)}`,
+          ];
+          const detail = preview.retry
+            ? `将尝试清理来源工作区剩余的 ${preview.count} 条 Cookie，沿用已打开的目标标签。`
+            : `将在目标工作区重载页面，并移交 ${preview.count} 条 Cookie。${
+                preview.skipped ? ` 另有 ${preview.skipped} 条因作用域限制留在来源工作区。` : ''
+              } 其他站点数据保留在来源工作区。部分站点可能需要重新登录。`;
+          const { response } = await dialog.showMessageBox(window, {
+            type: 'warning',
+            title: '跨工作区移动标签',
+            message: preview.retry ? '继续清理来源 Cookie？' : '将标签移到另一个工作区？',
+            detail: [...scope, '', detail].join('\n'),
+            buttons: ['取消', preview.retry ? '继续清理' : '确认移动'],
+            defaultId: 0,
+            cancelId: 0,
+            signal: AbortSignal.timeout(90_000),
+          });
+          return response === 1;
+        },
+      });
+    },
+    { timeoutMs: 180_000 },
+  );
 
   // M6 history 域 handler
   registerHistoryHandlers(ipcMain, ctx.historyManager);

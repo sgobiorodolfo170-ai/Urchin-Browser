@@ -338,3 +338,175 @@ test('右栏工作区卡片预览只包含焦点栏的网页内容', async () =>
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
+
+test('跨工作区拖动先确认，再移动原生会话中不同路径和分区键的 Cookie', async () => {
+  const targetRequests: string[] = [];
+  const server = createServer((req, res) => {
+    if (req.url === '/seed') {
+      res.setHeader('Set-Cookie', [
+        'transfer_fixture=plain; Path=/; SameSite=None; Secure; HttpOnly',
+        'transfer_fixture=nested; Path=/other; SameSite=None; Secure; HttpOnly',
+        'transfer_fixture=partitioned; Path=/; SameSite=None; Secure; HttpOnly; Partitioned',
+      ]);
+    }
+    if (req.url === '/move') targetRequests.push(req.headers.cookie ?? '');
+    res.end('<!doctype html><title>Transfer fixture</title>');
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Fixture server has no TCP port');
+    const origin = `http://127.0.0.1:${address.port}`;
+    const movedUrl = `${origin}/move`;
+    const { app, window, cleanup } = await launchApp();
+    try {
+      await waitForShellReady(window);
+      await app.evaluate(({ dialog, session }, port) => {
+        const main = globalThis as unknown as {
+          transferDialogs: { confirmation: number; details: string[] };
+        };
+        main.transferDialogs = { confirmation: 0, details: [] };
+        const original = dialog.showMessageBox;
+        dialog.showMessageBox = ((owner, options) => {
+          if (options.title !== '跨工作区移动标签') return original(owner, options);
+          main.transferDialogs.details.push(options.detail ?? '');
+          return Promise.resolve({
+            response: main.transferDialogs.confirmation,
+            checkboxChecked: false,
+          });
+        }) as typeof dialog.showMessageBox;
+        return session.defaultSession.cookies.set({
+          url: `http://localhost:${port}`,
+          name: 'untouched_fixture',
+          value: 'synthetic',
+        });
+      }, address.port);
+
+      const { windowId } = (await invokeInPage(window, 'window.getCurrent')) as {
+        windowId: number;
+      };
+      const { workspace } = (await invokeInPage(window, 'workspace.create', {
+        name: '移交目标',
+        color: 'green',
+      })) as { workspace: { id: string } };
+      await window.getByLabel('切换为双栏布局').first().click();
+      const left = window.locator('[data-pane="left"]');
+      const right = window.locator('[data-pane="right"]');
+      const leftSidebar = left.getByLabel('右侧边栏');
+      const rightSidebar = right.getByLabel('右侧边栏');
+      await expect(rightSidebar).toBeVisible();
+      await rightSidebar.dispatchEvent('dblclick');
+      await rightSidebar.getByRole('button', { name: '移交目标', exact: true }).click();
+      await expect(right).toHaveAttribute('data-workspace-id', workspace.id);
+      const { tab: source } = (await invokeInPage(window, 'tab.create', {
+        windowId,
+        paneId: 'left',
+        workspaceId: 'default',
+        url: `${origin}/seed`,
+        active: true,
+      })) as { tab: { id: number } };
+      const readTabs = async () =>
+        (
+          (await invokeInPage(window, 'tab.list', { windowId })) as {
+            tabs: {
+              id: number;
+              workspaceId: string;
+              url: string;
+              active: boolean;
+              loading: boolean;
+            }[];
+          }
+        ).tabs;
+      await expect
+        .poll(async () =>
+          (await readTabs()).some(
+            (t) => t.id === source.id && t.url.endsWith('/seed') && !t.loading,
+          ),
+        )
+        .toBe(true);
+      await invokeInPage(window, 'tab.loadUrl', { tabId: source.id, url: movedUrl });
+      await expect
+        .poll(async () =>
+          (await readTabs()).some((t) => t.id === source.id && t.url === movedUrl && !t.loading),
+        )
+        .toBe(true);
+
+      const sourceCard = leftSidebar.locator(`[data-tab-id="${source.id}"]`);
+      const rightActive = (await readTabs()).find(
+        (t) => t.workspaceId === workspace.id && t.active,
+      )!;
+      const targetCard = rightSidebar.locator(`[data-tab-id="${rightActive.id}"]`);
+      const readDialogs = () =>
+        app.evaluate(
+          () =>
+            (globalThis as unknown as { transferDialogs: { details: string[] } }).transferDialogs
+              .details,
+        );
+      await sourceCard.dragTo(targetCard);
+      await expect.poll(readDialogs).toHaveLength(1);
+      expect((await readDialogs())[0]).toContain('移交 3 条 Cookie');
+      expect((await readDialogs())[0]).toContain('目标工作区：移交目标');
+      expect((await readDialogs())[0]).toContain('Cookie 域：127.0.0.1');
+      expect((await readDialogs())[0]).toContain('来源受影响的其他标签：无');
+      expect((await readTabs()).some((t) => t.id === source.id)).toBe(true);
+      expect(targetRequests).toHaveLength(1);
+
+      await app.evaluate(() => {
+        (
+          globalThis as unknown as { transferDialogs: { confirmation: number } }
+        ).transferDialogs.confirmation = 1;
+      });
+      await sourceCard.dragTo(targetCard);
+      await expect.poll(readDialogs).toHaveLength(2);
+      await expect
+        .poll(async () => {
+          const tabs = await readTabs();
+          return {
+            sourceRetained: tabs.some((t) => t.id === source.id),
+            targetActive: tabs.some(
+              (t) => t.workspaceId === workspace.id && t.url === movedUrl && t.active,
+            ),
+          };
+        })
+        .toEqual({ sourceRetained: false, targetActive: true });
+      expect(targetRequests).toHaveLength(2);
+      expect(targetRequests[1]).toContain('transfer_fixture=plain');
+      expect(targetRequests[1]).toContain('transfer_fixture=partitioned');
+
+      const scopes = await app.evaluate(async ({ session, WebContentsView }, workspaceId) => {
+        const source = await session.defaultSession.cookies.get({});
+        const target = session.fromPartition(`persist:urchin-workspace-${workspaceId}`);
+        const view = new WebContentsView({ webPreferences: { session: target } });
+        try {
+          view.webContents.debugger.attach();
+          const result = (await view.webContents.debugger.sendCommand('Network.getAllCookies')) as {
+            cookies: { name: string; path: string; partitionKey?: unknown; httpOnly: boolean }[];
+          };
+          return {
+            sourceCount: source.filter((cookie) => cookie.name === 'transfer_fixture').length,
+            sourceUntouched: source.some((cookie) => cookie.name === 'untouched_fixture'),
+            targetRows: result.cookies
+              .filter((cookie) => cookie.name === 'transfer_fixture')
+              .map((cookie) => [cookie.path, !!cookie.partitionKey, cookie.httpOnly]),
+          };
+        } finally {
+          view.webContents.close();
+        }
+      }, workspace.id);
+      expect(scopes).toEqual({
+        sourceCount: 0,
+        sourceUntouched: true,
+        targetRows: expect.arrayContaining([
+          ['/', false, true],
+          ['/other', false, true],
+          ['/', true, true],
+        ]),
+      });
+    } finally {
+      await cleanup();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

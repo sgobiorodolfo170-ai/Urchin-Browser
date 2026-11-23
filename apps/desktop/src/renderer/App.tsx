@@ -172,7 +172,7 @@ export function App() {
     handleTabPointerMove,
     handleTabPointerEnd,
     handleTabContextMenu,
-  } = useTabDrag();
+  } = useTabDrag(setActionToast);
   /** 工作区管理对话框（右键工作区选项卡触发）。 */
   const [workspaceManagerTarget, setWorkspaceManagerTarget] = useState<Workspace | null>(null);
   /** 折叠态工作区切换模式（设置 ui.workspaceSwitcherMode；'wheel'=滚轮循环；'cards'=点击打开工作区总览页）。 */

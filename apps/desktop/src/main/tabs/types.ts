@@ -251,6 +251,8 @@ export interface CreateTabOptions {
   windowId: number;
   /** 初始 URL（可选，默认主页占位 urchin://newtab） */
   url?: string;
+  /** Internal caller owns the initial navigation and checks its completion. */
+  deferInitialLoad?: boolean;
   /** 是否激活（默认 true） */
   active?: boolean;
   /** 在窗口中的位置索引（可选，追加到末尾） */

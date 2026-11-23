@@ -372,6 +372,23 @@
       "note": "地址栏翻译按钮 → 整页替换 → 恢复原文（本地 HTTP 页，不依赖外网）"
     },
     {
+      "spec": "browser-shortcuts.spec.ts",
+      "area": "浏览器快捷键",
+      "tests": 1,
+      "durationSec": 15,
+      "triggers": [
+        "apps/desktop/src/shared/browser-shortcuts.ts",
+        "apps/desktop/src/main/browser-shortcuts.ts",
+        "apps/desktop/src/main/status-bar/**",
+        "apps/desktop/src/renderer/status-bar/**",
+        "apps/desktop/src/renderer/App.tsx"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "原生网页 Ctrl+F 查找、Ctrl+T/W 标签与 Ctrl+Alt+数字工作区切换"
+    },
+    {
       "spec": "status-bar-multiwindow.spec.ts",
       "area": "多窗口悬浮组件",
       "tests": 1,

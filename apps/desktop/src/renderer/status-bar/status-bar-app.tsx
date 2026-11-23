@@ -5,6 +5,7 @@
  * 页面背景透明，仅渲染 3D 卡片，透出底层网页。
  */
 import { useEffect, useState } from 'react';
+import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { StatusBar } from './status-bar';
 import type { StatusBarState, StatusBarAction } from '@urchin/ipc-contract';
 import { createLogger } from '../lib/logger';
@@ -40,6 +41,9 @@ const DEFAULT_STATE: StatusBarState = {
 export function StatusBarRoot() {
   const [state, setState] = useState<StatusBarState>(DEFAULT_STATE);
   const [focused, setFocused] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findMatches, setFindMatches] = useState<number | null>(null);
 
   // 取缓存状态 + 订阅后续更新
   useEffect(() => {
@@ -64,6 +68,18 @@ export function StatusBarRoot() {
     };
   }, []);
 
+  useEffect(() => {
+    const off = window.urchin.on('ui.find.state', (payload) => {
+      const open = (payload as { open?: boolean }).open === true;
+      setFindOpen(open);
+      if (open) {
+        setFindQuery('');
+        setFindMatches(null);
+      }
+    });
+    return off;
+  }, []);
+
   // 主题：直接设置 <html data-theme>，使 globals/tokens 变量生效
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.theme);
@@ -75,15 +91,34 @@ export function StatusBarRoot() {
     document.documentElement.dataset.window = 'statusbar';
   }, []);
 
-  const suggestionsOpen = focused && state.suggestions.length > 0;
-  const toast = suggestionsOpen ? null : state.toast;
-  const panelHeight = state.collapsed
-    ? 0
-    : suggestionsOpen
-      ? SUGGESTIONS_PANEL_HEIGHT
-      : toast
-        ? TOAST_PANEL_HEIGHT
-        : 0;
+  const runFind = async (forward: boolean, query = findQuery): Promise<void> => {
+    const result = (await window.urchin.invoke('ui.find.query', { query, forward })) as {
+      matches: number;
+    };
+    setFindMatches(result.matches);
+  };
+
+  const closeFind = (): void => {
+    setFindOpen(false);
+    setFindQuery('');
+    setFindMatches(null);
+    void window.urchin.invoke('ui.find.close', {}).catch((e) => {
+      log.error('find close failed:', e);
+    });
+  };
+
+  const displayState = findOpen ? { ...state, suggestions: [], toast: null } : state;
+  const suggestionsOpen = focused && displayState.suggestions.length > 0;
+  const toast = suggestionsOpen ? null : displayState.toast;
+  const panelHeight = findOpen
+    ? 44
+    : state.collapsed
+      ? 0
+      : suggestionsOpen
+        ? SUGGESTIONS_PANEL_HEIGHT
+        : toast
+          ? TOAST_PANEL_HEIGHT
+          : 0;
 
   // 上报额外面板高度，主进程据此调整窗口高度（向上展开）
   useEffect(() => {
@@ -99,6 +134,70 @@ export function StatusBarRoot() {
   };
 
   return (
-    <StatusBar state={state} focused={focused} onAction={handleAction} onFocusChange={setFocused} />
+    <>
+      {findOpen && (
+        <div className="mb-1 flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-md">
+          <Search className="ml-1 h-4 w-4 shrink-0 text-text-secondary" />
+          <input
+            autoFocus
+            aria-label="页内查找"
+            value={findQuery}
+            onChange={(event) => {
+              const query = event.target.value;
+              setFindQuery(query);
+              void runFind(true, query).catch((error: unknown) => {
+                log.error('find query failed:', error);
+              });
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                void runFind(!event.shiftKey).catch((error: unknown) => {
+                  log.error('find query failed:', error);
+                });
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                closeFind();
+              }
+            }}
+            className="min-w-0 flex-1 bg-transparent px-1 text-sm text-text outline-none"
+            placeholder="页内查找"
+          />
+          <span className="shrink-0 text-xs text-text-secondary">
+            {findMatches !== null && findMatches > 0 ? `${findMatches} 项` : ''}
+          </span>
+          <button
+            type="button"
+            aria-label="上一个匹配"
+            onClick={() => void runFind(false).catch(() => undefined)}
+            className="rounded p-1 text-text-secondary hover:bg-surface-secondary hover:text-text"
+          >
+            <ChevronUp className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="下一个匹配"
+            onClick={() => void runFind(true).catch(() => undefined)}
+            className="rounded p-1 text-text-secondary hover:bg-surface-secondary hover:text-text"
+          >
+            <ChevronDown className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            aria-label="关闭页内查找"
+            onClick={closeFind}
+            className="rounded p-1 text-text-secondary hover:bg-surface-secondary hover:text-text"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+      <StatusBar
+        state={displayState}
+        focused={focused}
+        onAction={handleAction}
+        onFocusChange={setFocused}
+      />
+    </>
   );
 }

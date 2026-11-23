@@ -202,7 +202,17 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
       ctx.disposeDragInjection = null;
     }
 
-    // 4.6.1 销毁所有窗口的底部悬浮状态栏与悬浮球（不受 WindowManager 管理）。
+    // 4.6.1 移除浏览器快捷键监听。
+    if (ctx.disposeBrowserShortcuts) {
+      try {
+        ctx.disposeBrowserShortcuts();
+      } catch (e) {
+        log.error('Failed to dispose browser shortcuts on quit', { error: String(e) });
+      }
+      ctx.disposeBrowserShortcuts = null;
+    }
+
+    // 4.6.2 销毁所有窗口的底部悬浮状态栏与悬浮球（不受 WindowManager 管理）。
     if (ctx.statusBars) {
       try {
         ctx.statusBars.disposeAll();

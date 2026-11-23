@@ -1183,6 +1183,27 @@ export function registerIpcHandlers(ctx: AppContext): void {
     return { ok: true as const };
   });
 
+  registerHandler(ipcMain, 'ui.find.open', (_req, callCtx) => {
+    const windowId = ctx.statusBars?.resolveWindowId(callCtx.event.sender);
+    if (windowId !== undefined) ctx.statusBars?.openFind(windowId);
+    return { ok: true as const };
+  });
+
+  registerHandler(ipcMain, 'ui.find.query', async (req, callCtx) => {
+    const windowId = ctx.statusBars?.resolveWindowId(callCtx.event.sender);
+    const matches =
+      windowId === undefined
+        ? 0
+        : await ctx.statusBars!.findInPage(windowId, req.query, req.forward);
+    return { ok: true as const, matches };
+  });
+
+  registerHandler(ipcMain, 'ui.find.close', (_req, callCtx) => {
+    const windowId = ctx.statusBars?.resolveWindowId(callCtx.event.sender);
+    if (windowId !== undefined) ctx.statusBars?.closeFind(windowId);
+    return { ok: true as const };
+  });
+
   // Window 域 handler：查询当前渲染进程所属窗口 id（多窗口下渲染层不再硬编码 windowId=1）。
   // 经 event.sender 反查 ManagedWindow；找不到（如测试/非受管 webContents）回退 windowId=1。
   registerHandler(ipcMain, 'window.getCurrent', (_req, callCtx) => {

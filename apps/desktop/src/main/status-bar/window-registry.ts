@@ -6,6 +6,7 @@
  */
 import type { BrowserWindow } from 'electron';
 import type { StatusBarState, UiStatusBarActionReq } from '@urchin/ipc-contract';
+import type { WebContentsLike } from '../tabs/types';
 import { createLogger } from '@urchin/logger';
 import {
   DEFAULT_STATUS_BAR_STATE,
@@ -51,6 +52,7 @@ export interface StatusBarWindowRegistryOptions {
   onOverlayAction: (windowId: number, action: UiStatusBarActionReq) => void;
   getBallConfig: () => StatusBarBallConfig;
   scrollPage: (windowId: number, dx: number, dy: number) => void;
+  getActiveContents: (windowId: number) => WebContentsLike | undefined;
   createOverlay?: (options: ConstructorParameters<typeof StatusBarOverlay>[0]) => StatusBarOverlay;
   createBall?: (options: ConstructorParameters<typeof StatusBarBall>[0]) => StatusBarBall;
 }
@@ -59,6 +61,8 @@ interface StatusBarWindowEntry extends StatusBarSyncTarget {
   windowId: number;
   overlay: StatusBarOverlay;
   ball: StatusBarBall;
+  findOpen: boolean;
+  findQuery: string | null;
   disposers: (() => void)[];
 }
 
@@ -163,6 +167,66 @@ export class StatusBarWindowRegistry {
     entry?.ball.setSuppressed(suppressed);
   }
 
+  /** 打开所属窗口的页内查找框，并确保地址栏未折叠。 */
+  openFind(windowId: number): void {
+    const entry = this.entries.get(windowId);
+    if (!entry) return;
+    entry.overlay.setCollapsed(false);
+    entry.findOpen = true;
+    entry.findQuery = null;
+    entry.overlay.postMessage('ui.find.state', { open: true });
+  }
+
+  /** 在当前焦点栏网页执行查找；返回匹配数。 */
+  findInPage(windowId: number, query: string, forward: boolean): Promise<number> {
+    const contents = this.options.getActiveContents(windowId);
+    const entry = this.entries.get(windowId);
+    if (!contents?.findInPage || !entry) return Promise.resolve(0);
+    const findNext = query.length > 0 && entry.findQuery === query;
+    entry.findQuery = query;
+    return new Promise((resolve) => {
+      let settled = false;
+      let latestMatches = 0;
+      let requestId: number | undefined;
+      const finish = (): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        contents.removeListener?.('found-in-page', onFound);
+        resolve(latestMatches);
+      };
+      const onFound = (_event: unknown, rawResult: unknown): void => {
+        const result = rawResult as { requestId?: number; matches?: number; finalUpdate?: boolean };
+        if (requestId !== undefined && result.requestId !== requestId) return;
+        latestMatches = result.matches ?? 0;
+        if (result.finalUpdate !== false) finish();
+      };
+      contents.on('found-in-page', onFound);
+      const timer = setTimeout(finish, 1500);
+      try {
+        requestId = contents.findInPage!(query, { forward, findNext, matchCase: false });
+      } catch {
+        finish();
+      }
+    });
+  }
+
+  /** 关闭查找框并清理 Chromium 选区，焦点还给当前网页。 */
+  closeFind(windowId: number): void {
+    const entry = this.entries.get(windowId);
+    if (!entry?.findOpen) return;
+    entry.findOpen = false;
+    entry.findQuery = null;
+    const contents = this.options.getActiveContents(windowId);
+    try {
+      contents?.stopFindInPage?.('clearSelection');
+    } catch {
+      // 页面可能正在导航或销毁。
+    }
+    entry?.overlay.postMessage('ui.find.state', { open: false });
+    contents?.focus?.();
+  }
+
   sendConfigAll(): void {
     for (const entry of this.entries.values()) this.sendConfig(entry);
   }
@@ -212,6 +276,8 @@ export class StatusBarWindowRegistry {
     entry.overlay = overlay;
     entry.statusBarOverlay = overlay;
     entry.ball = ball;
+    entry.findOpen = false;
+    entry.findQuery = null;
     entry.disposers = [];
     this.entries.set(windowId, entry);
     replayStatusBarState(entry);

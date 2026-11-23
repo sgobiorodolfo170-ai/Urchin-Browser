@@ -58,7 +58,10 @@ class FakeManager extends EventEmitter implements StatusBarWindowManager {
   }
 }
 
-function setup(initialVisible = [true, true]) {
+function setup(
+  initialVisible = [true, true],
+  activeContents?: import('../../src/main/tabs/types').WebContentsLike,
+) {
   const manager = new FakeManager();
   const hosts = [manager.add(1, initialVisible[0]), manager.add(2, initialVisible[1])];
   const overlays: {
@@ -67,6 +70,7 @@ function setup(initialVisible = [true, true]) {
     setExpanded: ReturnType<typeof vi.fn>;
     setCollapsed: ReturnType<typeof vi.fn>;
     toggleCollapsed: ReturnType<typeof vi.fn>;
+    postMessage: ReturnType<typeof vi.fn>;
     refreshPosition: ReturnType<typeof vi.fn>;
     setHtmlFullscreen: ReturnType<typeof vi.fn>;
     destroy: ReturnType<typeof vi.fn>;
@@ -97,6 +101,7 @@ function setup(initialVisible = [true, true]) {
     onOverlayAction,
     getBallConfig: () => ({ theme: 'dark', sensitivityVertical: 1, sensitivityHorizontal: 1 }),
     scrollPage,
+    getActiveContents: () => activeContents,
     createOverlay: (opts) => {
       overlayOptions.push(opts);
       const state: { value: StatusBarState } = {
@@ -110,6 +115,7 @@ function setup(initialVisible = [true, true]) {
         setExpanded: vi.fn(),
         setCollapsed: vi.fn(),
         toggleCollapsed: vi.fn(),
+        postMessage: vi.fn(),
         refreshPosition: vi.fn(),
         setHtmlFullscreen: vi.fn(),
         destroy: vi.fn(),
@@ -218,5 +224,37 @@ describe('StatusBarWindowRegistry', () => {
     expect(balls[1]!.setVisible).toHaveBeenCalledWith(true);
     expect(balls[0]!.setVisible).toHaveBeenCalledWith(true);
     registry.disposeAll();
+  });
+
+  it('opens, queries and closes find-in-page only for the owner window', async () => {
+    const findInPage = vi.fn(() => 7);
+    const stopFindInPage = vi.fn();
+    const focus = vi.fn();
+    const contentsEmitter = new EventEmitter();
+    const contents = Object.assign(contentsEmitter, {
+      findInPage,
+      stopFindInPage,
+      focus,
+    }) as unknown as import('../../src/main/tabs/types').WebContentsLike;
+    const { registry, overlays } = setup([true, true], contents);
+
+    registry.openFind(2);
+    expect(overlays[1]!.setCollapsed).toHaveBeenCalledWith(false);
+    expect(overlays[1]!.postMessage).toHaveBeenCalledWith('ui.find.state', { open: true });
+    const pending = registry.findInPage(2, 'needle', true);
+    contentsEmitter.emit('found-in-page', {}, { requestId: 7, matches: 3, finalUpdate: true });
+    await expect(pending).resolves.toBe(3);
+    expect(findInPage).toHaveBeenCalledWith('needle', {
+      forward: true,
+      findNext: false,
+      matchCase: false,
+    });
+
+    registry.closeFind(2);
+    expect(stopFindInPage).toHaveBeenCalledWith('clearSelection');
+    expect(overlays[1]!.postMessage).toHaveBeenCalledWith('ui.find.state', { open: false });
+    expect(focus).toHaveBeenCalledOnce();
+    registry.closeFind(2);
+    expect(stopFindInPage).toHaveBeenCalledOnce();
   });
 });

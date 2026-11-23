@@ -53,6 +53,7 @@ import { useWindowDrag } from './lib/use-window-drag';
 import { createLayoutDeduper } from './lib/layout-dedupe';
 import { useSplitPanes } from './panes/use-split-panes';
 import { SPLIT_DIVIDER_WIDTH } from '../shared/pane-layout';
+import type { BrowserShortcutAction } from '../shared/browser-shortcuts';
 import { RightPaneView } from './panes/RightPaneView';
 import { PaneFocusRing } from './panes/PaneFocusRing';
 import { centerSidebarPointer } from './panes/center-sidebar-pointer';
@@ -1345,6 +1346,88 @@ export function App() {
       log.error('Failed to create tab:', e);
     }
   }, [currentWorkspaceId, split.focusedPane]);
+
+  // 主进程在原生网页/Shell 输入层拦截浏览器快捷键，再按当前窗口分发。
+  // 关闭/切换仍走 renderer handler，保留脏编辑守卫；工作区操作按焦点栏执行。
+  useEffect(() => {
+    const off = window.urchin.on('urchin:browser-shortcut', (payload) => {
+      const action = payload as BrowserShortcutAction;
+      const pane = split.focusedPane;
+      const active = activeTabId == null ? undefined : tabs.find((tab) => tab.id === activeTabId);
+      const workspaceId = active?.workspaceId ?? currentWorkspaceId;
+      const paneTabs = tabs
+        .filter(
+          (tab) =>
+            (tab.paneId ?? 'left') === pane &&
+            (tab.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId,
+        )
+        .sort((a, b) => a.indexInWindow - b.indexInWindow);
+      const selectTab = (index: number): void => {
+        const target = paneTabs[index];
+        if (target) handleSelectTab(target.id, pane);
+      };
+      const switchWorkspace = (index: number): void => {
+        const target = workspaces[index];
+        if (!target) return;
+        if (split.enabled && pane === 'right') void split.switchRightWorkspace(target.id);
+        else void handleSwitchWorkspace(target.id);
+      };
+
+      switch (action.type) {
+        case 'new-tab':
+          void handleNewTab();
+          break;
+        case 'close-tab':
+          if (activeTabId != null) handleCloseTab(activeTabId);
+          break;
+        case 'next-tab':
+        case 'previous-tab': {
+          if (paneTabs.length === 0) break;
+          const current =
+            activeTabId == null ? -1 : paneTabs.findIndex((tab) => tab.id === activeTabId);
+          const delta = action.type === 'next-tab' ? 1 : -1;
+          const next =
+            current < 0
+              ? delta > 0
+                ? 0
+                : paneTabs.length - 1
+              : (current + delta + paneTabs.length) % paneTabs.length;
+          selectTab(next);
+          break;
+        }
+        case 'select-tab':
+          selectTab(action.index);
+          break;
+        case 'next-workspace':
+        case 'previous-workspace': {
+          const currentId =
+            split.enabled && pane === 'right' ? split.rightWorkspaceId : currentWorkspaceId;
+          const current = workspaces.findIndex((workspace) => workspace.id === currentId);
+          if (split.enabled && pane === 'right') {
+            switchWorkspace(current + (action.type === 'next-workspace' ? 1 : -1));
+          } else {
+            handleCycleWorkspace(action.type === 'next-workspace' ? 1 : -1);
+          }
+          break;
+        }
+        case 'select-workspace':
+          switchWorkspace(action.index);
+          break;
+      }
+    });
+    return off;
+  }, [
+    activeTabId,
+    currentWorkspaceId,
+    handleCloseTab,
+    handleCycleWorkspace,
+    handleNewTab,
+    handleSelectTab,
+    handleSwitchWorkspace,
+    split,
+    tabs,
+    workspaces,
+  ]);
 
   // 双栏：右栏可见标签（镜像当前工作区）与活动标签；右栏布局/比例处理
   const rightVisibleTabs = split.enabled

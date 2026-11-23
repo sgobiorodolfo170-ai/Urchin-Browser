@@ -925,6 +925,28 @@ export type UiStatusBarBallClickReq = z.infer<typeof uiStatusBarBallClickReqSche
 export const uiStatusBarBallClickResSchema = z.object({ ok: z.literal(true) });
 export type UiStatusBarBallClickRes = z.infer<typeof uiStatusBarBallClickResSchema>;
 
+/** ui.find.*：焦点栏原生网页页内查找，查找框由状态栏悬浮层呈现。 */
+export const uiFindOpenReqSchema = z.object({}).default({});
+export type UiFindOpenReq = z.infer<typeof uiFindOpenReqSchema>;
+export const uiFindOpenResSchema = z.object({ ok: z.literal(true) });
+export type UiFindOpenRes = z.infer<typeof uiFindOpenResSchema>;
+
+export const uiFindQueryReqSchema = z.object({
+  query: z.string().max(2048),
+  forward: z.boolean().default(true),
+});
+export type UiFindQueryReq = z.infer<typeof uiFindQueryReqSchema>;
+export const uiFindQueryResSchema = z.object({
+  ok: z.literal(true),
+  matches: z.number().int().nonnegative(),
+});
+export type UiFindQueryRes = z.infer<typeof uiFindQueryResSchema>;
+
+export const uiFindCloseReqSchema = z.object({}).default({});
+export type UiFindCloseReq = z.infer<typeof uiFindCloseReqSchema>;
+export const uiFindCloseResSchema = z.object({ ok: z.literal(true) });
+export type UiFindCloseRes = z.infer<typeof uiFindCloseResSchema>;
+
 // ============================================================================
 // 收藏夹悬浮面板（独立子窗口，悬浮于网页之上）
 // ============================================================================
@@ -3022,6 +3044,9 @@ export const ipcSchema = {
     req: uiStatusBarBallDragEndReqSchema,
     res: uiStatusBarBallDragEndResSchema,
   },
+  'ui.find.open': { req: uiFindOpenReqSchema, res: uiFindOpenResSchema },
+  'ui.find.query': { req: uiFindQueryReqSchema, res: uiFindQueryResSchema },
+  'ui.find.close': { req: uiFindCloseReqSchema, res: uiFindCloseResSchema },
   'download.list': { req: downloadListReqSchema, res: downloadListResSchema },
   'download.cancel': { req: downloadCancelReqSchema, res: downloadCancelResSchema },
   'download.pause': { req: downloadPauseReqSchema, res: downloadPauseResSchema },

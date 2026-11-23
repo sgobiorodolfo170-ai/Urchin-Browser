@@ -294,6 +294,13 @@ export class StatusBarOverlay {
     return win.getBounds();
   }
 
+  /** 主进程主动推送自定义事件（如打开页内查找框）。 */
+  postMessage(channel: string, payload: unknown): void {
+    const win = this.win;
+    if (!win || win.isDestroyed() || win.webContents.isLoadingMainFrame()) return;
+    win.webContents.send(channel, payload);
+  }
+
   /** 布局变化后刷新位置（侧栏宽度拖拽 / 窗口尺寸变化） */
   refreshPosition(): void {
     this.reposition();

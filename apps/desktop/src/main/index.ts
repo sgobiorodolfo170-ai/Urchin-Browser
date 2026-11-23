@@ -100,6 +100,7 @@ import { installTabContextMenu, handleContextMenu } from './context-menu';
 import { installZoomControl, applyZoomByDelta } from './zoom';
 import { installDragInjection, type TransitDragData } from './transit/drag-injection';
 import { resolvePortableUserData } from './portable';
+import { installBrowserShortcuts } from './browser-shortcuts';
 import { installDevtoolsShortcuts } from './devtools';
 import type { AppContext } from './bootstrap/app-context';
 import { installLaunchHealth } from './bootstrap/launch-health';
@@ -313,6 +314,7 @@ const ctx: AppContext = {
   disposeTranslateManager: null,
   translateManagerRef: null,
   disposeDevtoolsShortcuts: null,
+  disposeBrowserShortcuts: null,
   genofficeIntegration: null,
   genofficeHomeStore: null,
   bookmarkPanel: null,
@@ -1587,7 +1589,14 @@ void app.whenReady().then(async () => {
       },
       getBallConfig: readBallConfig,
       scrollPage: (windowId, dx, dy) => scrollActivePage(dx, dy, windowId),
+      getActiveContents: (windowId) =>
+        tabManager.getActiveTabInPane(windowId, getFocusedPane(windowId))?.webContents,
     });
+    ctx.disposeBrowserShortcuts = installBrowserShortcuts(
+      tabManager,
+      windowManager,
+      ctx.statusBars,
+    );
     if (ctx.pendingStatusBarState) {
       ctx.statusBars.syncState(mainWindow.id, ctx.pendingStatusBarState);
       ctx.pendingStatusBarState = undefined;
@@ -1618,6 +1627,8 @@ void app.whenReady().then(async () => {
     });
     // 切换标签时收起结果卡（选区上下文已失效，避免残留误导）
     tabManager.on('activated', () => ctx.selectionCardOverlay?.hide());
+    // 查找框绑定焦点栏当前网页；切标签后关闭，避免对错误页面继续查找。
+    tabManager.on('activated', (snapshot) => ctx.statusBars?.closeFind(snapshot.windowId));
 
     // HTML5 全屏抑制悬浮状态栏：内嵌视频全屏时隐藏地址栏（同 view-integration 撑满）
     tabManager.on('updated', (snapshot) => {

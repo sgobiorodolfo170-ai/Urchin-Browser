@@ -79,6 +79,13 @@ export interface WebContentsLike {
   removeListener?(event: string, handler: (...args: unknown[]) => void): void;
   /** 主进程 → 渲染进程事件（可选，Electron webContents 才有；翻译进度推送用） */
   send?(channel: string, data: unknown): void;
+  /** 页内查找（可选：真实 Electron webContents 提供，测试 mock 可不实现）。 */
+  findInPage?(
+    text: string,
+    options: { forward?: boolean; findNext?: boolean; matchCase?: boolean },
+  ): number;
+  /** 结束页内查找并控制选区保留方式。 */
+  stopFindInPage?(action: 'clearSelection' | 'keepSelection' | 'activateSelection'): void;
   /** 在页面上下文执行脚本并返回结果（M14 PageContextExtractor 用） */
   executeJavaScript<T = unknown>(code: string, userGesture?: boolean): Promise<T>;
   /** 向页面注入 CSS（广告浮窗屏蔽用；可选，Electron webContents 才有） */

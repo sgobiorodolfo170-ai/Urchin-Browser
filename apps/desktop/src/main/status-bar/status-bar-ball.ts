@@ -455,6 +455,10 @@ export class StatusBarBall {
     const onMaximize = (): void => this.reposition();
     const onUnmaximize = (): void => this.reposition();
     const onClose = (): void => {
+      // 宿主 close 可能被托盘拦截；仅标记，真正 closed 后再销毁。
+      this.parentClosing = true;
+    };
+    const onClosed = (): void => {
       this.parentClosing = true;
       this.destroy();
     };
@@ -467,7 +471,7 @@ export class StatusBarBall {
     parent.on('maximize', onMaximize);
     parent.on('unmaximize', onUnmaximize);
     parent.on('close', onClose);
-    parent.on('closed', onClose);
+    parent.on('closed', onClosed);
     this.parentListenersAttached = true;
     this.parentDisposers = [
       () => parent.removeListener?.('move', onMove),
@@ -479,7 +483,7 @@ export class StatusBarBall {
       () => parent.removeListener?.('maximize', onMaximize),
       () => parent.removeListener?.('unmaximize', onUnmaximize),
       () => parent.removeListener?.('close', onClose),
-      () => parent.removeListener?.('closed', onClose),
+      () => parent.removeListener?.('closed', onClosed),
     ];
   }
 

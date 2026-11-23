@@ -1,0 +1,268 @@
+/**
+ * 每个浏览器窗口独立的底部悬浮状态栏 / 悬浮球注册表。
+ *
+ * 主渲染进程、状态栏子窗口和悬浮球子窗口都经 windowId 路由；未知 sender
+ * 不回退首窗口，避免多窗口之间串状态、滚动错页面或关闭错宿主。
+ */
+import type { BrowserWindow } from 'electron';
+import type { StatusBarState, UiStatusBarActionReq } from '@urchin/ipc-contract';
+import { createLogger } from '@urchin/logger';
+import {
+  DEFAULT_STATUS_BAR_STATE,
+  StatusBarOverlay,
+  type StatusBarHostWindow,
+} from './status-bar-overlay';
+import { StatusBarBall, type StatusBarBallHostWindow } from './status-bar-ball';
+import { replayStatusBarState, syncStatusBarState, type StatusBarSyncTarget } from './sync-state';
+
+const log = createLogger('status-bar-window-registry');
+
+type StatusBarWindowEvent = 'window-created' | 'window-closed';
+
+interface ManagedStatusBarWindow {
+  id: number;
+  browserWindow: StatusBarHostWindow & StatusBarBallHostWindow & { webContents: unknown };
+}
+
+export interface StatusBarWindowManager {
+  getAllWindows(): ManagedStatusBarWindow[];
+  getWindow(windowId: number): ManagedStatusBarWindow | undefined;
+  getWindowByWebContents(webContents: unknown): ManagedStatusBarWindow | undefined;
+  on(event: StatusBarWindowEvent, listener: (windowId: number) => void): void;
+  off(event: StatusBarWindowEvent, listener: (windowId: number) => void): void;
+}
+
+export interface StatusBarBallConfig {
+  theme: 'light' | 'dark';
+  sensitivityVertical: number;
+  sensitivityHorizontal: number;
+}
+
+export interface StatusBarWindowRegistryOptions {
+  windowManager: StatusBarWindowManager;
+  preloadPath: string;
+  getLayout: (windowId: number) => {
+    leftWidth: number;
+    rightWidth: number;
+    bottomHeight: number;
+  };
+  onLoadOverlay: (win: BrowserWindow, windowId: number) => Promise<void>;
+  onLoadBall: (win: BrowserWindow, windowId: number) => Promise<void>;
+  onOverlayAction: (windowId: number, action: UiStatusBarActionReq) => void;
+  getBallConfig: () => StatusBarBallConfig;
+  scrollPage: (windowId: number, dx: number, dy: number) => void;
+  createOverlay?: (options: ConstructorParameters<typeof StatusBarOverlay>[0]) => StatusBarOverlay;
+  createBall?: (options: ConstructorParameters<typeof StatusBarBall>[0]) => StatusBarBall;
+}
+
+interface StatusBarWindowEntry extends StatusBarSyncTarget {
+  windowId: number;
+  overlay: StatusBarOverlay;
+  ball: StatusBarBall;
+  disposers: (() => void)[];
+}
+
+interface SenderOwner {
+  windowId: number;
+  kind: 'overlay' | 'ball';
+}
+
+export class StatusBarWindowRegistry {
+  private readonly entries = new Map<number, StatusBarWindowEntry>();
+  private readonly senders = new Map<unknown, SenderOwner>();
+  private readonly onWindowCreated = (windowId: number): void => {
+    this.ensureWindow(windowId);
+  };
+  private readonly onWindowClosed = (windowId: number): void => this.removeWindow(windowId);
+
+  constructor(private readonly options: StatusBarWindowRegistryOptions) {
+    // 延迟初始化时首窗口已存在：先回填，再订阅后续窗口，避免漏掉创建事件。
+    for (const managed of this.options.windowManager.getAllWindows()) {
+      this.ensureWindow(managed.id);
+    }
+    this.options.windowManager.on('window-created', this.onWindowCreated);
+    this.options.windowManager.on('window-closed', this.onWindowClosed);
+  }
+
+  /** 主渲染进程 sender → 所属窗口；子窗口 sender 经登记表精确路由。 */
+  resolveWindowId(sender: unknown): number | undefined {
+    const child = this.senders.get(sender);
+    if (child) return child.windowId;
+    return this.options.windowManager.getWindowByWebContents(sender)?.id;
+  }
+
+  /** 主渲染进程推送状态；仅更新来源窗口。 */
+  sync(sender: unknown, state: StatusBarState): void {
+    const windowId = this.resolveWindowId(sender);
+    if (windowId === undefined) return;
+    const entry = this.ensureWindow(windowId);
+    if (!entry) return;
+    syncStatusBarState(entry, state);
+    this.sendConfig(entry);
+  }
+
+  /** 供注册表构造前到达的首帧重放。 */
+  syncState(windowId: number, state: StatusBarState): void {
+    const entry = this.ensureWindow(windowId);
+    if (!entry) return;
+    syncStatusBarState(entry, state);
+    this.sendConfig(entry);
+  }
+
+  getState(sender: unknown): StatusBarState {
+    const windowId = this.resolveWindowId(sender);
+    const entry = windowId === undefined ? undefined : this.entries.get(windowId);
+    return entry?.overlay.getState() ?? entry?.pendingStatusBarState ?? DEFAULT_STATUS_BAR_STATE;
+  }
+
+  setExpanded(sender: unknown, panelHeight: number): void {
+    const entry = this.entryForSender(sender);
+    entry?.overlay.setExpanded(panelHeight);
+  }
+
+  setCollapsed(sender: unknown, collapsed: boolean): void {
+    const entry = this.entryForSender(sender);
+    entry?.overlay.setCollapsed(collapsed);
+  }
+
+  toggleCollapsed(sender: unknown): void {
+    const entry = this.entryForSender(sender);
+    entry?.overlay.toggleCollapsed();
+  }
+
+  startDrag(sender: unknown): void {
+    this.entryForSender(sender)?.ball.startDrag();
+  }
+
+  stopDrag(sender: unknown): void {
+    this.entryForSender(sender)?.ball.stopDrag();
+  }
+
+  scroll(sender: unknown, dx: number, dy: number): void {
+    const entry = this.entryForSender(sender);
+    if (entry) this.options.scrollPage(entry.windowId, dx, dy);
+  }
+
+  action(sender: unknown, action: UiStatusBarActionReq): void {
+    const entry = this.entryForSender(sender);
+    if (entry) this.options.onOverlayAction(entry.windowId, action);
+  }
+
+  refreshPosition(windowId?: number): void {
+    if (windowId !== undefined) {
+      this.entries.get(windowId)?.overlay.refreshPosition();
+      this.entries.get(windowId)?.ball.refreshPosition();
+      return;
+    }
+    for (const entry of this.entries.values()) this.refreshPosition(entry.windowId);
+  }
+
+  setHtmlFullscreen(windowId: number, suppressed: boolean): void {
+    const entry = this.entries.get(windowId);
+    entry?.overlay.setHtmlFullscreen(suppressed);
+    entry?.ball.setSuppressed(suppressed);
+  }
+
+  sendConfigAll(): void {
+    for (const entry of this.entries.values()) this.sendConfig(entry);
+  }
+
+  disposeAll(): void {
+    this.options.windowManager.off('window-created', this.onWindowCreated);
+    this.options.windowManager.off('window-closed', this.onWindowClosed);
+    for (const windowId of [...this.entries.keys()]) this.removeWindow(windowId);
+    this.senders.clear();
+  }
+
+  private ensureWindow(windowId: number): StatusBarWindowEntry | undefined {
+    const existing = this.entries.get(windowId);
+    if (existing) return existing;
+    const host = this.options.windowManager.getWindow(windowId)?.browserWindow;
+    if (!host) return undefined;
+
+    const entry = { windowId } as StatusBarWindowEntry;
+    const createOverlay = this.options.createOverlay ?? ((opts) => new StatusBarOverlay(opts));
+    const overlay = createOverlay({
+      getParentWindow: () => this.options.windowManager.getWindow(windowId)?.browserWindow ?? null,
+      preloadPath: this.options.preloadPath,
+      getLayout: () => this.options.getLayout(windowId),
+      onLoad: async (win) => {
+        this.senders.set(win.webContents, { windowId, kind: 'overlay' });
+        await this.options.onLoadOverlay(win, windowId);
+      },
+      onAction: (action) => this.options.onOverlayAction(windowId, action),
+      getBallBounds: () => entry.ball.getBounds(),
+      onBallOverlap: (bounds) => entry.ball.ensureClearOfRect(bounds),
+      isBallDragging: () => entry.ball.isDragging,
+    });
+    const createBall = this.options.createBall ?? ((opts) => new StatusBarBall(opts));
+    const ball = createBall({
+      getParentWindow: () => this.options.windowManager.getWindow(windowId)?.browserWindow ?? null,
+      preloadPath: this.options.preloadPath,
+      onLoad: async (win) => {
+        this.senders.set(win.webContents, { windowId, kind: 'ball' });
+        await this.options.onLoadBall(win, windowId);
+      },
+      onToggleCollapse: () => entry.overlay.toggleCollapsed(),
+      onScroll: (dx, dy) => this.options.scrollPage(windowId, dx, dy),
+      onPositionChanged: () => entry.overlay.refreshPosition(),
+      getBarBounds: () => entry.overlay.getBounds(),
+      getLayout: () => this.options.getLayout(windowId),
+    });
+    entry.overlay = overlay;
+    entry.statusBarOverlay = overlay;
+    entry.ball = ball;
+    entry.disposers = [];
+    this.entries.set(windowId, entry);
+    replayStatusBarState(entry);
+    this.sendConfig(entry);
+
+    const showBall = (): void => {
+      if (this.entries.get(windowId) !== entry) return;
+      entry.ball.setVisible(true);
+      this.sendConfig(entry);
+    };
+    if (host.isVisible()) {
+      showBall();
+    } else {
+      host.on('show', showBall);
+      entry.disposers.push(() => host.removeListener?.('show', showBall));
+    }
+    return entry;
+  }
+
+  private removeWindow(windowId: number): void {
+    const entry = this.entries.get(windowId);
+    if (!entry) return;
+    this.entries.delete(windowId);
+    for (const dispose of entry.disposers) {
+      try {
+        dispose();
+      } catch {
+        // 宿主可能已销毁。
+      }
+    }
+    try {
+      entry.overlay.destroy();
+    } catch (error) {
+      log.warn('failed to destroy window status bar', { windowId, error: String(error) });
+    }
+    try {
+      entry.ball.destroy();
+    } catch (error) {
+      log.warn('failed to destroy window status ball', { windowId, error: String(error) });
+    }
+    for (const [sender, owner] of this.senders) {
+      if (owner.windowId === windowId) this.senders.delete(sender);
+    }
+  }
+
+  private entryForSender(sender: unknown): StatusBarWindowEntry | undefined {
+    const windowId = this.resolveWindowId(sender);
+    return windowId === undefined ? undefined : this.entries.get(windowId);
+  }
+
+  private sendConfig(entry: StatusBarWindowEntry): void {
+    entry.ball.sendConfig(this.options.getBallConfig());
+  }
+}

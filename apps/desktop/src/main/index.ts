@@ -15,7 +15,6 @@
 // 并解构 markAsUncloneable（Node 22.3+ 才有），Electron 32/Node 20 缺失会导致启动崩溃。
 import './polyfills/worker-threads-polyfill';
 import { finishProcessExit } from './lifecycle/exit-process';
-import { replayStatusBarState } from './status-bar/sync-state';
 import { app, nativeTheme, screen, session, dialog } from 'electron';
 import { join, basename } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -74,9 +73,12 @@ import { getGenOfficeSchemePrivileges } from './genoffice/loader';
 import { currentThemeBackground } from './theme';
 import { BookmarkPanel } from './panel/bookmark-panel';
 import { FolderMenuWindow } from './bookmarks/folder-menu-window';
-import { StatusBarOverlay, type StatusBarHostWindow } from './status-bar/status-bar-overlay';
-import { StatusBarBall, type StatusBarBallHostWindow } from './status-bar/status-bar-ball';
 import { SelectionCardOverlay } from './translate/selection-card-overlay';
+import {
+  StatusBarWindowRegistry,
+  type StatusBarBallConfig,
+  type StatusBarWindowManager,
+} from './status-bar/window-registry';
 import type { SelectionRect } from './translate/selection-rect';
 import { TrayManager } from './tray';
 import { displayNameForLocale } from '../shared/brand';
@@ -316,8 +318,7 @@ const ctx: AppContext = {
   bookmarkPanel: null,
   folderMenuWindow: null,
   bookmarkPickerContext: null,
-  statusBarOverlay: null,
-  statusBarBall: null,
+  statusBars: null,
   selectionCardOverlay: null,
   trayManager: null,
   aiHandlersDispose: null,
@@ -668,11 +669,9 @@ function handleTransitDragData(
 }
 
 /**
- * 下发悬浮球配置（主题 + 上下/左右灵敏度）给球窗口。
- * 灵敏度从 ctx.settingsManager 读取，设置变更或状态同步时调用。
+ * 读取悬浮球配置（主题 + 上下/左右灵敏度）。
  */
-export function sendBallConfig(): void {
-  if (!ctx.statusBarBall) return;
+function readBallConfig(): StatusBarBallConfig {
   const v = ctx.settingsManager.get('ui.statusBall.sensitivityVertical');
   const h = ctx.settingsManager.get('ui.statusBall.sensitivityHorizontal');
   const theme = (ctx.settingsManager.get('theme') as 'light' | 'dark' | undefined) ?? 'light';
@@ -680,17 +679,23 @@ export function sendBallConfig(): void {
     typeof v === 'number' && Number.isFinite(v) ? Math.max(0.1, Math.min(5, v)) : 1;
   const sensitivityHorizontal =
     typeof h === 'number' && Number.isFinite(h) ? Math.max(0.1, Math.min(5, h)) : 1;
-  ctx.statusBarBall.sendConfig({ theme, sensitivityVertical, sensitivityHorizontal });
+  return { theme, sensitivityVertical, sensitivityHorizontal };
+}
+
+/** 下发悬浮球配置到每个浏览器窗口。 */
+export function sendBallConfig(): void {
+  ctx.statusBars?.sendConfigAll();
 }
 
 /**
  * 滚动活跃网页（悬浮球拖动调用）。
  * dx/dy 为像素位移，正值向右/向下。在页面上下文执行 window.scrollBy。
  */
-export function scrollActivePage(dx: number, dy: number): void {
+export function scrollActivePage(dx: number, dy: number, windowId?: number): void {
   if (dx === 0 && dy === 0) return;
   try {
-    const entry = windowManager.getAllWindows()[0];
+    const entry =
+      windowId === undefined ? windowManager.getAllWindows()[0] : windowManager.getWindow(windowId);
     if (!entry) return;
     const tab = tabManager.getActiveTabInPane(entry.id, getFocusedPane(entry.id));
     // P2-7：executeJavaScript 已在 WebContentsLike（必选成员），无需逃逸回 Electron 类型
@@ -1529,109 +1534,66 @@ void app.whenReady().then(async () => {
       },
     });
 
-    // 初始化底部悬浮状态栏（透明子窗口，悬浮于网页之上；网页内容铺到窗口底部）。
-    // 状态由主渲染进程经 ui.statusbar.sync 推送；悬浮层动作经 ui.statusbar.action 转发。
-    ctx.statusBarOverlay = new StatusBarOverlay({
-      getParentWindow: () =>
-        (windowManager.getWindow(mainWindow.id)?.browserWindow ??
-          null) as unknown as StatusBarHostWindow | null,
+    // 每个浏览器窗口独立的底部悬浮状态栏 / 悬浮球。
+    // 主渲染进程、子窗口 IPC 和布局/全屏事件都按 windowId 路由。
+    ctx.statusBars = new StatusBarWindowRegistry({
+      windowManager: windowManager as unknown as StatusBarWindowManager,
       preloadPath: join(__dirname, '..', 'preload', 'index.js'),
-      getLayout: () => {
-        const state = getLayoutState('left', mainWindow.id);
+      getLayout: (windowId) => {
+        const state = getLayoutState('left', windowId);
         return {
           leftWidth: state.leftWidth,
           rightWidth: state.rightWidth,
           bottomHeight: state.bottomHeight,
         };
       },
-      onLoad: async (win) => {
-        nativeDevtools.registerOwnerInput(mainWindow.id, win.webContents);
+      onLoadOverlay: async (win, windowId) => {
+        nativeDevtools.registerOwnerInput(windowId, win.webContents);
         const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
         if (isDev) {
           const base = process.env.URCHIN_RENDERER_URL ?? 'http://localhost:5173';
           const u = new URL(base);
           u.searchParams.set('view', 'statusbar');
+          u.searchParams.set('windowId', String(windowId));
           await win.loadURL(u.toString());
         } else {
           await win.loadFile(join(__dirname, '..', 'renderer', 'index.html'), {
-            query: { view: 'statusbar' },
+            query: { view: 'statusbar', windowId: String(windowId) },
           });
         }
       },
-      onAction: (action) => {
-        // 原生右键菜单不经过渲染层 IPC，必须转发给 App 的动作分发器。
-        sendToMainWindow('ui.statusbar.action', action);
-        if (action.type === 'navigate') {
-          // 与 ui.statusbar.action 的导航路径一致，离开输入焦点以同步新 URL。
-          mainWindow.browserWindow.focus?.();
-          const active = tabManager.query({ windowId: mainWindow.id }).find((tab) => tab.active);
-          if (active) tabManager.getTab(active.id)?.webContents.focus?.();
-        }
-      },
-      getBallBounds: () => ctx.statusBarBall?.getBounds() ?? null,
-      onBallOverlap: (barBounds) => ctx.statusBarBall?.ensureClearOfRect(barBounds),
-      isBallDragging: () => ctx.statusBarBall?.isDragging ?? false,
-    });
-    // 悬浮层懒创建：在主渲染同步状态 visible=true（外部网页）时由 applyVisibility 创建。
-
-    // 悬浮球：独立透明子窗口，位于网页区右侧；点击切换折叠，拖动滚动网页。
-    ctx.statusBarBall = new StatusBarBall({
-      getParentWindow: () =>
-        (windowManager.getWindow(mainWindow.id)?.browserWindow ??
-          null) as unknown as StatusBarBallHostWindow | null,
-      preloadPath: join(__dirname, '..', 'preload', 'index.js'),
-      onLoad: async (win) => {
+      onLoadBall: async (win, windowId) => {
         const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
         if (isDev) {
           const base = process.env.URCHIN_RENDERER_URL ?? 'http://localhost:5173';
           const u = new URL(base);
           u.searchParams.set('view', 'statusbar-ball');
+          u.searchParams.set('windowId', String(windowId));
           await win.loadURL(u.toString());
         } else {
           await win.loadFile(join(__dirname, '..', 'renderer', 'index.html'), {
-            query: { view: 'statusbar-ball' },
+            query: { view: 'statusbar-ball', windowId: String(windowId) },
           });
         }
       },
-      onToggleCollapse: () => ctx.statusBarOverlay?.toggleCollapsed(),
-      onScroll: (dx, dy) => scrollActivePage(dx, dy),
-      onPositionChanged: () => ctx.statusBarOverlay?.refreshPosition(),
-      getBarBounds: () => ctx.statusBarOverlay?.getBounds() ?? null,
-      getLayout: () => {
-        const state = getLayoutState('left', mainWindow.id);
-        return {
-          leftWidth: state.leftWidth,
-          rightWidth: state.rightWidth,
-          bottomHeight: state.bottomHeight,
-        };
+      onOverlayAction: (windowId, action) => {
+        const owner = windowManager.getWindow(windowId)?.browserWindow;
+        owner?.webContents.send('ui.statusbar.action', action);
+        if (action.type === 'navigate') {
+          owner?.focus?.();
+          const active = tabManager.getActiveTabInPane(windowId, getFocusedPane(windowId));
+          active?.webContents.focus?.();
+        }
       },
+      getBallConfig: readBallConfig,
+      scrollPage: (windowId, dx, dy) => scrollActivePage(dx, dy, windowId),
     });
-    replayStatusBarState(ctx);
-    // 悬浮球在所有页面常驻（仅全屏/最小化隐藏），但**延后到主窗口首次显示后创建**：
-    // · 主窗口可见前球毫无意义（applyVisibility 本来也会把它隐藏）；
-    // · 更关键的是窗口顺序：Playwright 的 electronApp.firstWindow() 取「最先创建的页面」，
-    //   球窗口若先于主窗口 page 就绪，E2E 就会把球当成主窗口，在主窗口控件上等满超时
-    //   （2026-11-09 CI launch.spec 实测：dblclick [aria-label="右侧边栏"] 30s 超时）。
-    const hostWindow = windowManager.getWindow(mainWindow.id)?.browserWindow;
-    const showBall = (): void => {
-      ctx.statusBarBall?.setVisible(true);
-      // 球页面此刻还在加载，sendConfig 会被暂存到 did-finish-load 后补发
-      sendBallConfig();
-    };
-    const hostVisible = (
-      hostWindow as unknown as { isVisible?: () => boolean } | undefined
-    )?.isVisible?.();
-    if (!hostWindow || hostVisible === true) {
-      showBall();
-    } else {
-      hostWindow.once('show', showBall);
+    if (ctx.pendingStatusBarState) {
+      ctx.statusBars.syncState(mainWindow.id, ctx.pendingStatusBarState);
+      ctx.pendingStatusBarState = undefined;
     }
-    // 初始下发配置 + 监听灵敏度设置变化
-    sendBallConfig();
     ctx.settingsManager.on('changed', (key: string) => {
-      if (key.startsWith('ui.statusBall.')) {
-        sendBallConfig();
-      }
+      if (key.startsWith('ui.statusBall.') || key === 'theme') sendBallConfig();
     });
 
     // 划词翻译结果卡（独立透明子窗口，悬浮于网页之上；§12.3 悬浮窗化落地）。
@@ -1662,16 +1624,14 @@ void app.whenReady().then(async () => {
       if (!snapshot.active) return;
       const tab = tabManager.getTab(snapshot.id);
       const fs = tab?.htmlFullscreen ?? false;
-      ctx.statusBarOverlay?.setHtmlFullscreen(fs);
-      ctx.statusBarBall?.setSuppressed(fs);
+      ctx.statusBars?.setHtmlFullscreen(snapshot.windowId, fs);
       // 结果卡随全屏一并隐藏（进入时；退出不自动恢复，避免残留旧选区结果）
       if (fs) ctx.selectionCardOverlay?.hide();
     });
     tabManager.on('activated', (snapshot) => {
       const tab = tabManager.getTab(snapshot.id);
       const fs = tab?.htmlFullscreen ?? false;
-      ctx.statusBarOverlay?.setHtmlFullscreen(fs);
-      ctx.statusBarBall?.setSuppressed(fs);
+      ctx.statusBars?.setHtmlFullscreen(snapshot.windowId, fs);
     });
 
     markStartup('main:deferred-end');

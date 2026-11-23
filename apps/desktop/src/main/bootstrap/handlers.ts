@@ -9,7 +9,7 @@
  *
  * ⚠ 循环引用（已评估，安全）：本文件从 '../index' 反向导入 7 个仍被
  * index.ts 其他路径（whenReady / 文件关联入口 / 悬浮层）使用的符号
- * （routeLocalFile / sendToMainWindow / sendBallConfig / scrollActivePage /
+ * （routeLocalFile / openInGenOffice / openLocalEntry / sendToMainWindow /
  * GENOFFICE_DISABLED / downloadManager / startupUserDataPath），
  * 而 index.ts 导入本文件的 registerIpcHandlers。两侧引用均只发生在运行时
  * （registerIpcHandlers 于主窗口创建后 setImmediate 调用），不在模块求值期
@@ -101,7 +101,6 @@ import {
 import { registerRuntimeHandlers, resolvePortableNodeExePath } from '../runtime';
 import { registerLogHandlers } from '../logs';
 import type { AppContext } from './app-context';
-import { syncStatusBarState } from '../status-bar/sync-state';
 // 运行时惰性使用的 index.ts 共享符号（循环引用安全性见文件头注释）
 import { applyTheme } from './theme-apply';
 // 运行时惰性使用的 index.ts 共享符号（循环引用安全性见文件头注释）
@@ -110,8 +109,6 @@ import {
   openInGenOffice,
   openLocalEntry,
   sendToMainWindow,
-  sendBallConfig,
-  scrollActivePage,
   GENOFFICE_DISABLED,
   downloadManager,
   startupUserDataPath,
@@ -213,9 +210,12 @@ function installGenOfficeWindowCloseGuard(ctx: AppContext): void {
  * 导致网页无法接收空格/方向键等按键。这里先聚焦主窗口，再聚焦活跃 tab 的
  * webContents（BrowserView），使焦点回到网页。
  */
-function focusActivePage(ctx: AppContext): void {
+function focusActivePage(ctx: AppContext, windowId?: number): void {
   try {
-    const entry = ctx.windowManager.getAllWindows()[0];
+    const entry =
+      windowId === undefined
+        ? ctx.windowManager.getAllWindows()[0]
+        : ctx.windowManager.getWindow(windowId);
     if (!entry) return;
     const active = ctx.tabManager.getActiveTabInPane(entry.id, getFocusedPane(entry.id));
     // P2-7：focus? 已入 BrowserWindowLike / WebContentsLike（可选成员），无需逃逸
@@ -966,8 +966,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
     if (windowId !== undefined) ctx.tabViewIntegration?.refreshWindowBounds(windowId);
     // 布局变化（如右侧栏宽度拖拽调节）时，悬浮面板与状态栏跟随重新定位
     ctx.bookmarkPanel?.refreshPosition();
-    ctx.statusBarOverlay?.refreshPosition();
-    ctx.statusBarBall?.refreshPosition();
+    if (windowId !== undefined) ctx.statusBars?.refreshPosition(windowId);
     log.debug('layout state updated', {
       leftWidth: newState.leftWidth,
       rightWidth: newState.rightWidth,
@@ -1111,63 +1110,67 @@ export function registerIpcHandlers(ctx: AppContext): void {
     return { ok: true as const };
   });
 
-  // UI 域 handler：状态栏状态同步（主渲染 → 主进程，缓存并转发给悬浮层）
-  registerHandler(ipcMain, 'ui.statusbar.sync', (req) => {
-    syncStatusBarState(ctx, req);
-    // 主题 + 灵敏度同步给球（球在所有页面常驻，可见性由主进程独立管理）
-    sendBallConfig();
+  // UI 域 handler：状态栏状态同步（主渲染 → 主进程，按来源窗口缓存并转发）
+  registerHandler(ipcMain, 'ui.statusbar.sync', (req, callCtx) => {
+    if (!ctx.statusBars) {
+      // 注册表延迟构造前只可能收到主窗口首帧；保留一份，构造后重放。
+      ctx.pendingStatusBarState = req;
+      return { ok: true as const };
+    }
+    ctx.statusBars.sync(callCtx.event.sender, req);
     return { ok: true as const };
   });
 
   // UI 域 handler：悬浮层取缓存状态（悬浮层 → 主进程）
-  registerHandler(ipcMain, 'ui.statusbar.getState', () => {
+  registerHandler(ipcMain, 'ui.statusbar.getState', (_req, callCtx) => {
     return (
-      ctx.statusBarOverlay?.getState() ?? ctx.pendingStatusBarState ?? DEFAULT_STATUS_BAR_STATE
+      ctx.statusBars?.getState(callCtx.event.sender) ??
+      ctx.pendingStatusBarState ??
+      DEFAULT_STATUS_BAR_STATE
     );
   });
 
   // UI 域 handler：悬浮层上报建议/提示展开高度（悬浮层 → 主进程，重定位窗口）
-  registerHandler(ipcMain, 'ui.statusbar.setExpanded', (req) => {
-    ctx.statusBarOverlay?.setExpanded(req.panelHeight);
+  registerHandler(ipcMain, 'ui.statusbar.setExpanded', (req, callCtx) => {
+    ctx.statusBars?.setExpanded(callCtx.event.sender, req.panelHeight);
     return { ok: true as const };
   });
 
   // UI 域 handler：折叠/展开地址栏（折叠按钮调用）
-  registerHandler(ipcMain, 'ui.statusbar.collapse', (req) => {
-    ctx.statusBarOverlay?.setCollapsed(req.collapsed);
+  registerHandler(ipcMain, 'ui.statusbar.collapse', (req, callCtx) => {
+    ctx.statusBars?.setCollapsed(callCtx.event.sender, req.collapsed);
     return { ok: true as const };
   });
 
-  // UI 域 handler：悬浮球拖动滚动网页
-  registerHandler(ipcMain, 'ui.statusbar.ball.scroll', (req) => {
-    scrollActivePage(req.dx, req.dy);
+  // UI 域 handler：悬浮球拖动滚动网页（仅来源窗口的焦点栏）
+  registerHandler(ipcMain, 'ui.statusbar.ball.scroll', (req, callCtx) => {
+    ctx.statusBars?.scroll(callCtx.event.sender, req.dx, req.dy);
     return { ok: true as const };
   });
 
   // UI 域 handler：悬浮球右键拖动开始（移动由主进程光标轮询驱动，渲染层只上报起止）
-  registerHandler(ipcMain, 'ui.statusbar.ball.dragStart', () => {
-    ctx.statusBarBall?.startDrag();
+  registerHandler(ipcMain, 'ui.statusbar.ball.dragStart', (_req, callCtx) => {
+    ctx.statusBars?.startDrag(callCtx.event.sender);
     return { ok: true as const };
   });
 
   // UI 域 handler：悬浮球右键拖动结束
-  registerHandler(ipcMain, 'ui.statusbar.ball.dragEnd', () => {
-    ctx.statusBarBall?.stopDrag();
+  registerHandler(ipcMain, 'ui.statusbar.ball.dragEnd', (_req, callCtx) => {
+    ctx.statusBars?.stopDrag(callCtx.event.sender);
     return { ok: true as const };
   });
 
   // UI 域 handler：悬浮球点击切换折叠/展开
-  registerHandler(ipcMain, 'ui.statusbar.ball.click', () => {
-    ctx.statusBarOverlay?.toggleCollapsed();
+  registerHandler(ipcMain, 'ui.statusbar.ball.click', (_req, callCtx) => {
+    ctx.statusBars?.toggleCollapsed(callCtx.event.sender);
     return { ok: true as const };
   });
 
-  // UI 域 handler：悬浮层用户动作转发（悬浮层 → 主进程 → 主渲染）
-  registerHandler(ipcMain, 'ui.statusbar.action', (req) => {
+  // UI 域 handler：悬浮层用户动作转发（悬浮层 → 主进程 → 所属窗口渲染）
+  registerHandler(ipcMain, 'ui.statusbar.action', (req, callCtx) => {
     const action = req;
-    // 转发给主渲染进程（App.tsx 监听 ui.statusbar.action 事件）
-    sendToMainWindow('ui.statusbar.action', action);
-    // 导航类动作：把焦点还回网页，避免悬浮层占用键盘焦点
+    const windowId = ctx.statusBars?.resolveWindowId(callCtx.event.sender);
+    ctx.statusBars?.action(callCtx.event.sender, action);
     if (
       action.type === 'navigate' ||
       action.type === 'back' ||
@@ -1175,7 +1178,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
       action.type === 'reload' ||
       action.type === 'focus-page'
     ) {
-      focusActivePage(ctx);
+      focusActivePage(ctx, windowId);
     }
     return { ok: true as const };
   });

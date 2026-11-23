@@ -60,9 +60,13 @@ export async function waitForShellReady(window: Page, timeout = 15_000): Promise
  * （里面没有地址栏），导致回退到主窗口后超时——这是 2026-10-27 CI E2E
  * 「导航到 URL / 关闭标签」等用例失败的根因。此处按查询参数精确比对。
  */
-export function isStatusBarUrl(url: string): boolean {
+export function isStatusBarUrl(url: string, ownerWindowId?: number): boolean {
   try {
-    return new URL(url).searchParams.get('view') === 'statusbar';
+    const params = new URL(url).searchParams;
+    return (
+      params.get('view') === 'statusbar' &&
+      (ownerWindowId === undefined || params.get('windowId') === String(ownerWindowId))
+    );
   } catch {
     return false;
   }
@@ -89,9 +93,18 @@ export async function getOmniboxPage(
   mainWindow: Page,
   timeout = 15_000,
 ): Promise<Page> {
+  const ownerWindowId = await mainWindow.evaluate(async () => {
+    const urchin = (
+      window as unknown as {
+        urchin: { invoke: (channel: string, req: unknown) => Promise<unknown> };
+      }
+    ).urchin;
+    const result = (await urchin.invoke('window.getCurrent', {})) as { windowId: number };
+    return result.windowId;
+  });
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    const overlay = electronApp.windows().find((p) => isStatusBarUrl(p.url()));
+    const overlay = electronApp.windows().find((p) => isStatusBarUrl(p.url(), ownerWindowId));
     if (overlay) {
       const input = overlay.getByRole('textbox', { name: '地址栏' });
       if (await input.isVisible().catch(() => false)) {

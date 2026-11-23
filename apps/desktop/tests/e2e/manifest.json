@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-10",
+  "updated": "2026-11-24",
   "note": "E2E 按需选择单一真源：每个 spec 一条。durationSec 为本机 2026-11-10 全量实测（JSON reporter 单 spec 合计，含 Electron 启动开销）；pi-agent 两条因缺 OPENCODE_API_KEY 全量时 skip，durationSec 为真实 agent 场景的保守估计（timeout 900s）。ciRuns = CI 上会真实执行（false 表示当前 CI 环境缺依赖而 skip）。规则见 docs/E2E用例选择表.md。",
   "specs": [
     {
@@ -370,6 +370,23 @@
       "ciRuns": true,
       "alwaysRecommend": false,
       "note": "地址栏翻译按钮 → 整页替换 → 恢复原文（本地 HTTP 页，不依赖外网）"
+    },
+    {
+      "spec": "status-bar-multiwindow.spec.ts",
+      "area": "多窗口悬浮组件",
+      "tests": 1,
+      "durationSec": 12,
+      "triggers": [
+        "apps/desktop/src/main/status-bar/**",
+        "apps/desktop/src/main/bootstrap/handlers.ts",
+        "apps/desktop/src/main/index.ts",
+        "apps/desktop/src/main/lifecycle/cleanup.ts",
+        "apps/desktop/tests/e2e/helpers/status-bar.ts"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "两个浏览器窗口独立状态栏地址、windowId 归属与关闭后悬浮组件回收"
     },
     {
       "spec": "split-panes.spec.ts",

@@ -132,6 +132,16 @@ describe('performCleanup', () => {
 
     expect(dshDispose).toHaveBeenCalledTimes(1);
   });
+
+  it('should dispose every window status bar registry entry', async () => {
+    const disposeAll = vi.fn();
+    const { ctx } = makeFakeCtx({ statusBars: { disposeAll } });
+
+    await performCleanup(ctx);
+
+    expect(disposeAll).toHaveBeenCalledOnce();
+    expect(ctx.statusBars).toBeNull();
+  });
 });
 
 describe('runCleanupAndExit', () => {

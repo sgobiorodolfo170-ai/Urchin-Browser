@@ -202,22 +202,14 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
       ctx.disposeDragInjection = null;
     }
 
-    // 4.6.1 销毁底部悬浮状态栏子窗口（不受 WindowManager 管理，需显式释放）
-    if (ctx.statusBarOverlay) {
+    // 4.6.1 销毁所有窗口的底部悬浮状态栏与悬浮球（不受 WindowManager 管理）。
+    if (ctx.statusBars) {
       try {
-        ctx.statusBarOverlay.destroy();
+        ctx.statusBars.disposeAll();
       } catch (e) {
-        log.error('Failed to dispose status bar overlay on quit', { error: String(e) });
+        log.error('Failed to dispose status bar windows on quit', { error: String(e) });
       }
-      ctx.statusBarOverlay = null;
-    }
-    if (ctx.statusBarBall) {
-      try {
-        ctx.statusBarBall.destroy();
-      } catch (e) {
-        log.error('Failed to dispose status bar ball on quit', { error: String(e) });
-      }
-      ctx.statusBarBall = null;
+      ctx.statusBars = null;
     }
 
     // 4.6.2 销毁划词翻译结果卡子窗口（同属状态栏悬浮窗家族，不受 WindowManager 管理）

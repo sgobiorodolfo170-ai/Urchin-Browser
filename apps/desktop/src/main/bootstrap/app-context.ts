@@ -36,8 +36,7 @@ import type { ProviderConfigStore } from '../ai';
 import type { GenOfficeIntegration } from '../genoffice/integration';
 import type { GenOfficeHomeStore } from '../genoffice/home-store';
 import type { BookmarkPanel } from '../panel/bookmark-panel';
-import type { StatusBarOverlay } from '../status-bar/status-bar-overlay';
-import type { StatusBarBall } from '../status-bar/status-bar-ball';
+import type { StatusBarWindowRegistry } from '../status-bar/window-registry';
 import type { SelectionCardOverlay } from '../translate/selection-card-overlay';
 import type { DshLauncher } from '../deepseek-harness';
 import type { PiWebHostLauncher } from '../pi-web-host';
@@ -163,13 +162,10 @@ export interface AppContext {
    */
   bookmarkPickerContext: { url: string; title: string } | null;
 
-  /** 底部悬浮状态栏（独立透明子窗口，悬浮于网页之上）。在 whenReady 内初始化。 */
-  statusBarOverlay: StatusBarOverlay | null;
-  /** 悬浮层尚未构造时收到的首帧状态；构造后重放。 */
+  /** 按窗口隔离的底部悬浮状态栏与悬浮球注册表。 */
+  statusBars: StatusBarWindowRegistry | null;
+  /** 注册表延迟构造前收到的主窗口首帧状态；构造后重放并清空。 */
   pendingStatusBarState?: import('@urchin/ipc-contract').StatusBarState;
-
-  /** 悬浮球（独立透明子窗口，网页区右侧）。在 whenReady 内初始化。 */
-  statusBarBall: StatusBarBall | null;
 
   /** 划词翻译结果卡（独立透明子窗口，悬浮于网页之上）。在 whenReady 内初始化。 */
   selectionCardOverlay: SelectionCardOverlay | null;

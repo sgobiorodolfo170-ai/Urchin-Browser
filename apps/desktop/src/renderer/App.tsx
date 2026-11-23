@@ -149,6 +149,14 @@ export function App() {
   const titlebarBookmarks = useTitlebarBookmarks();
   const bookmarksBarHeight = titlebarBookmarks.enabled && titlebarBookmarks.expanded ? 36 : 0;
   const contentAreaRef = useRef<HTMLDivElement>(null);
+  const rightContentAreaRef = useRef<HTMLDivElement>(null);
+  const getSnapshotAreas = useCallback(() => {
+    const split = splitRef.current;
+    const right = split?.focusedPane === 'right';
+    const focused = right ? rightContentAreaRef.current : contentAreaRef.current;
+    const other = right ? contentAreaRef.current : rightContentAreaRef.current;
+    return { focused, other: split?.enabled ? other : null, split: split?.enabled ?? false };
+  }, []);
 
   /** 每工作区最近一次激活的标签（切回该工作区时恢复）。 */
   const lastActiveByWorkspaceRef = useRef<Record<string, number>>({});
@@ -1129,7 +1137,7 @@ export function App() {
 
   // ── TP7 工作区状态与操作：收拢于 workspaces/use-workspaces.ts hook ──
   // 真源仍归 App 域（currentWorkspaceId 被 tab:event 订阅 / handleNewTab / 总览页 /
-  // 侧栏多处消费；快照采集依赖 contentAreaRef 与 isInternalPage，见 hook 头注释）。
+  // 侧栏多处消费。快照采集读取当前焦点栏的内容区。
   // App 按栏保存最近活动标签，工作区待恢复快照由主进程持有。
   const {
     workspaces,
@@ -1150,10 +1158,11 @@ export function App() {
     handleOpenInWorkspace,
     handleOpenInNewWorkspace,
     handleOpenWorkspacesPage,
+    captureWorkspaceSnapshot,
   } = useWorkspaces({
     tabs,
     activeTabId,
-    contentAreaRef,
+    getSnapshotAreas,
     isInternalPage,
     lastActiveByWorkspaceRef,
     doSelectTab,
@@ -1262,7 +1271,6 @@ export function App() {
   }, [currentWorkspaceId, split.focusedPane]);
 
   // 双栏：右栏可见标签（镜像当前工作区）与活动标签；右栏布局/比例处理
-  const rightContentAreaRef = useRef<HTMLDivElement>(null);
   const rightVisibleTabs = split.enabled
     ? tabs.filter(
         (t) =>
@@ -1788,6 +1796,7 @@ export function App() {
                             handleCloseTab(rightActiveTab.id);
                             return;
                           }
+                          void captureWorkspaceSnapshot(split.rightWorkspaceId);
                           void getCurrentWindowId()
                             .then((windowId) =>
                               window.urchin.invoke('tab.create', {

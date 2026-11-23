@@ -23,6 +23,7 @@
  * 数据全部由 App 推导注入；本组件只负责展示与交互（切换/新建/重排）。
  */
 import {
+  memo,
   useCallback,
   useLayoutEffect,
   useMemo,
@@ -274,20 +275,40 @@ function useGridRowHeight(pageRef: React.RefObject<HTMLDivElement | null>): numb
   return rowHeight;
 }
 
+const WorkspaceCardPreview = memo(function WorkspaceCardPreview({
+  snapshot,
+  name,
+  color,
+}: {
+  snapshot?: string;
+  name: string;
+  color: WorkspaceColor;
+}): React.JSX.Element {
+  if (snapshot) {
+    return (
+      <img
+        src={snapshot}
+        alt=""
+        className="absolute inset-0 h-full w-full object-cover"
+        draggable={false}
+      />
+    );
+  }
+  return (
+    <span
+      className={cn(
+        'absolute inset-0 flex items-center justify-center',
+        WORKSPACE_COLORS[color].avatar,
+      )}
+    >
+      <span className="text-3xl font-semibold text-white/90">{workspaceInitial(name)}</span>
+    </span>
+  );
+});
+
 /**
- * 工作区卡片：整窗截图 + 指针跟随的 3D 悬浮。
- *
- * 结构为什么分两层：
- * - 外层 button 是**固定尺寸的平面命中区**：3D transform 若直接加在按钮上，
- *   倾斜/上浮会把指针“推离”命中区，触发 pointerleave → 复位抖动；
- * - 内层视觉层承载截图/边框/名称/高光并执行 transform，命中区保持稳定。
- * 指针移动只写 CSS 变量（不触发 React 重渲染），倾斜与高光共用同一组变量；
- * 卡片内不使用任何阴影（名称用实色胶囊标签），激活态用 outline 描边表达。
- *
- * 拖拽（可选接入）：onCardPointerDown/Move/End 由父级 hook 注入，仅「可拖」
- * 工作区卡接入；默认工作区卡不注入（保持点击语义、不可拖动）。指针捕获在
- * 卡片本身，拖拽中的 move 事件重定向到被拖卡 → 卡内 tilt 与拖拽引擎共用
- * 同一个 onPointerMove（先 tilt 后拖拽，互不干扰）。
+ * 外层按钮固定命中范围，内层应用倾斜与悬浮变换，避免变换后指针离开命中区。
+ * 默认卡固定原位。可拖卡将同一次指针移动同时用于倾斜和拖拽预览。
  */
 function WorkspaceCard({
   item,
@@ -384,22 +405,11 @@ function WorkspaceCard({
             'perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--lift, 0px)) scale(var(--scale, 1))',
         }}
       >
-        {item.snapshot ? (
-          <img
-            src={item.snapshot}
-            alt=""
-            className="absolute inset-0 h-full w-full object-cover"
-            draggable={false}
-          />
-        ) : (
-          <span
-            className={cn('absolute inset-0 flex items-center justify-center', colorInfo.avatar)}
-          >
-            <span className="text-3xl font-semibold text-white/90">
-              {workspaceInitial(item.workspace.name)}
-            </span>
-          </span>
-        )}
+        <WorkspaceCardPreview
+          snapshot={item.snapshot}
+          name={item.workspace.name}
+          color={item.workspace.color}
+        />
         {/* 指针跟随高光：只做受光提亮，不遮挡截图内容 */}
         <span
           aria-hidden

@@ -5,24 +5,36 @@
  * - currentWorkspaceId 是标签生命周期的不变量锚点（活动标签永远属于当前工作区），
  *   被 tab:event 订阅（lastActive 维护）、handleNewTab、工作区总览页、侧栏列表多处
  *   消费，收进渲染树深处的组件会被迫层层上提、分裂真源；
- * - 整窗快照采集依赖 contentAreaRef（BrowserView 对应矩形）与 isInternalPage 判定，
+ * - 整窗快照依赖焦点栏内容区与内部页判定，
  *   属 App 布局域。
  * hook 仅做代码组织：状态真源经 App 调用仍归 App 渲染域，侧栏/总览页只消费返回值。
  * lastActiveByWorkspaceRef 由 App 的 tab:event 订阅维护。
  * （refactor-plan-p2 §2.3 步骤 6，代码自 App.tsx 原样迁出）
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { captureWindowSnapshot } from './window-snapshot';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { captureWindowSnapshot, type WindowSnapshotContentRect } from './window-snapshot';
 import type { WorkspaceOverviewItem } from './WorkspaceOverviewPage';
 import { DEFAULT_WORKSPACE_ID, type Workspace, type WorkspaceColor } from './types';
 import type { TabSnapshot } from '../tabs/types';
 import { getCurrentWindowId } from '../lib/current-window';
 
+const SNAPSHOT_INTERVAL_MS = 2500;
+
+function elementRect(element: HTMLElement | null): WindowSnapshotContentRect | null {
+  const rect = element?.getBoundingClientRect();
+  if (!rect || rect.width <= 0 || rect.height <= 0) return null;
+  return { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+}
+
 export interface UseWorkspacesOptions {
   readonly tabs: readonly TabSnapshot[];
   readonly activeTabId: number | null;
-  /** 内容区 DOM 引用（整窗快照取 BrowserView 对应矩形） */
-  readonly contentAreaRef: React.RefObject<HTMLDivElement>;
+  /** 返回焦点栏内容区，以及双栏下需遮盖的另一栏内容区。 */
+  readonly getSnapshotAreas: () => {
+    focused: HTMLElement | null;
+    other: HTMLElement | null;
+    split: boolean;
+  };
   /** 活跃标签是否内部页（快照叠加判定：内部页由 React 渲染，不叠加网页截图） */
   readonly isInternalPage: boolean;
   /** 每工作区最近一次激活的标签（tab:event 订阅写入，App 持有） */
@@ -35,7 +47,7 @@ export interface UseWorkspacesOptions {
 export function useWorkspaces({
   tabs,
   activeTabId,
-  contentAreaRef,
+  getSnapshotAreas,
   isInternalPage,
   lastActiveByWorkspaceRef,
   doSelectTab,
@@ -150,64 +162,84 @@ export function useWorkspaces({
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const isWorkspacesTab = !!activeTab?.url?.startsWith('urchin://workspaces');
 
-  /**
-   * 采集指定工作区的整窗快照（工作区总览页卡片）。
-   *
-   * 采集时机（必须在该工作区仍处于激活现场时）：
-   * - 切换到其他工作区前（保留离开时的窗口状态）；
-   * - 打开总览页前（否则截图会包含总览页自身）。
-   * 内部页（设置/主页/总览等）由 React 渲染，窗口截图已包含其内容，不叠加网页；
-   * 普通网页按内容区 DOM 矩形叠加 BrowserView 截图，合成为「整个浏览器窗口」。
-   *
-   * @param throttleMs >0 时按工作区限流（滚轮连续切换避免每步抓图）
-   */
+  const activeTabUrl = activeTab?.url ?? '';
+  const activeTabLoading = activeTab?.loading ?? false;
+  const activeWorkspaceId = activeTab?.workspaceId ?? DEFAULT_WORKSPACE_ID;
+  const internalPageRef = useRef(isInternalPage);
+  const captureRevisionRef = useRef(0);
+  useLayoutEffect(() => {
+    internalPageRef.current = isInternalPage;
+    captureRevisionRef.current++;
+  }, [activeTabId, activeTabUrl, activeWorkspaceId, isInternalPage]);
+
+  const readCaptureFrame = useCallback(
+    (workspaceId: string) => {
+      const tab = tabsRef.current.find((candidate) => candidate.id === activeTabIdRef.current);
+      if (
+        !tab ||
+        (tab.workspaceId ?? DEFAULT_WORKSPACE_ID) !== workspaceId ||
+        tab.url.startsWith('urchin://workspaces')
+      )
+        return null;
+      const { focused, other, split } = getSnapshotAreas();
+      const rect = elementRect(focused);
+      const obscuredRect = elementRect(other);
+      if (!rect || (split && !obscuredRect)) return null;
+      return {
+        revision: captureRevisionRef.current,
+        activeTabId: internalPageRef.current ? null : tab.id,
+        contentRect: rect,
+        obscuredRect,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+      };
+    },
+    [getSnapshotAreas],
+  );
+
   const captureWorkspaceSnapshot = useCallback(
     async (workspaceId: string, throttleMs = 0): Promise<void> => {
       if (workspaceSnapshotInFlightRef.current) return;
-      const now = Date.now();
       const last = lastWorkspaceSnapshotAtRef.current[workspaceId] ?? 0;
-      if (throttleMs > 0 && now - last < throttleMs) return;
+      if (Date.now() - last < throttleMs) return;
+      const frame = readCaptureFrame(workspaceId);
+      if (!frame) return;
 
       workspaceSnapshotInFlightRef.current = true;
       try {
         const windowId = await getCurrentWindowId();
-        const rect = contentAreaRef.current?.getBoundingClientRect();
-        const overlayPage = !isInternalPage && activeTabId !== null;
-        const snapshot = await captureWindowSnapshot({
-          windowId,
-          activeTabId: overlayPage ? activeTabId : null,
-          contentRect:
-            overlayPage && rect
-              ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height }
-              : null,
-        });
-        if (snapshot) {
+        const signature = JSON.stringify(frame);
+        if (signature !== JSON.stringify(readCaptureFrame(workspaceId))) return;
+        const snapshot = await captureWindowSnapshot({ windowId, ...frame });
+        if (snapshot && signature === JSON.stringify(readCaptureFrame(workspaceId))) {
           lastWorkspaceSnapshotAtRef.current[workspaceId] = Date.now();
           setWorkspaceSnapshots((prev) => ({ ...prev, [workspaceId]: snapshot }));
         }
+      } catch (error) {
+        console.error('Failed to capture workspace snapshot:', error);
       } finally {
         workspaceSnapshotInFlightRef.current = false;
       }
     },
-    [activeTabId, isInternalPage, contentAreaRef],
+    [readCaptureFrame],
   );
 
-  // 自动采集当前工作区整窗快照（总览页卡片）：
-  // 标签切换/加载完成后延迟一拍（等页面绘制稳定），同工作区 2.5s 限流。
-  // 不阻塞工作区切换——总览打开时再补一次最新快照（见 handleOpenWorkspacesPage）。
-  const activeTabLoading = activeTab?.loading ?? false;
-  const activeTabUrl = activeTab?.url ?? '';
+  // 等网页加载完毕再采集。打开总览和切换工作区均不等待截图。
   useEffect(() => {
     if (isWorkspacesTab || activeTabId === null || activeTabLoading) return;
-    const timer = window.setTimeout(() => {
-      void captureWorkspaceSnapshot(currentWorkspaceId, 2500);
-    }, 350);
+    const elapsed = Date.now() - (lastWorkspaceSnapshotAtRef.current[activeWorkspaceId] ?? 0);
+    const timer = window.setTimeout(
+      () => {
+        void captureWorkspaceSnapshot(activeWorkspaceId, SNAPSHOT_INTERVAL_MS);
+      },
+      Math.max(350, SNAPSHOT_INTERVAL_MS - elapsed),
+    );
     return () => window.clearTimeout(timer);
   }, [
     activeTabId,
     activeTabUrl,
     activeTabLoading,
-    currentWorkspaceId,
+    activeWorkspaceId,
     isWorkspacesTab,
     captureWorkspaceSnapshot,
   ]);
@@ -541,9 +573,7 @@ export function useWorkspaces({
     }
     // 3. 不存在 → 新建
     void (async () => {
-      void captureWorkspaceSnapshot(currentWorkspaceId).catch((error: unknown) => {
-        console.error('Failed to capture workspace snapshot:', error);
-      });
+      void captureWorkspaceSnapshot(currentWorkspaceId);
       try {
         await window.urchin.invoke('tab.create', {
           windowId: await getCurrentWindowId(),
@@ -603,5 +633,6 @@ export function useWorkspaces({
     handleOpenInWorkspace,
     handleOpenInNewWorkspace,
     handleOpenWorkspacesPage,
+    captureWorkspaceSnapshot,
   } as const;
 }

@@ -261,3 +261,80 @@ test('网页视图聚焦时地址栏跟随，且切回单栏后右栏网页仍�
     server.close();
   }
 });
+
+test('右栏工作区卡片预览只包含焦点栏的网页内容', async () => {
+  const server = createServer((_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end('<!doctype html><title>Right preview</title><style>html{background:#00da32}</style>');
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Fixture server has no TCP port');
+    const { window, cleanup } = await launchApp();
+    try {
+      await waitForShellReady(window);
+      const { windowId } = (await invokeInPage(window, 'window.getCurrent')) as {
+        windowId: number;
+      };
+      const { workspace } = (await invokeInPage(window, 'workspace.create', {
+        name: '右栏预览测试',
+        color: 'green',
+      })) as { workspace: { id: string } };
+      await window.getByLabel('切换为双栏布局').first().click();
+      const left = window.locator('[data-pane="left"]');
+      const right = window.locator('[data-pane="right"]');
+      await expect(right).toBeVisible();
+      await invokeInPage(window, 'tab.create', {
+        windowId,
+        paneId: 'left',
+        url: 'urchin://workspaces',
+        active: true,
+      });
+      const overview = left.getByLabel('工作区总览');
+      await expect(overview).toBeVisible();
+      await overview.evaluate((el) => {
+        el.style.backgroundColor = '#ee008b';
+      });
+
+      await invokeInPage(window, 'tab.create', {
+        windowId,
+        paneId: 'right',
+        workspaceId: workspace.id,
+        url: `http://127.0.0.1:${address.port}/`,
+        active: true,
+      });
+
+      const preview = overview.locator(`[data-workspace-card-id="${workspace.id}"] img`);
+      await expect(preview).toBeVisible({ timeout: 10_000 });
+      await expect
+        .poll(() =>
+          preview.evaluate(async (image) => {
+            const img = image as HTMLImageElement;
+            await img.decode();
+            const canvas = document.createElement('canvas');
+            canvas.width = img.naturalWidth;
+            canvas.height = img.naturalHeight;
+            const ctx = canvas.getContext('2d')!;
+            ctx.drawImage(img, 0, 0);
+            const isGreen = (red: number, green: number, blue: number) =>
+              green > 175 && red < 50 && blue < 90;
+            const left = ctx.getImageData(canvas.width * 0.25, canvas.height * 0.64, 1, 1).data;
+            const right = ctx.getImageData(canvas.width * 0.72, canvas.height * 0.64, 1, 1).data;
+            return {
+              rightPageVisible: isGreen(right[0]!, right[1]!, right[2]!),
+              leftCovered:
+                Math.max(left[0]!, left[1]!, left[2]!) - Math.min(left[0]!, left[1]!, left[2]!) <
+                35,
+            };
+          }),
+        )
+        .toEqual({ rightPageVisible: true, leftCovered: true });
+    } finally {
+      await cleanup();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});

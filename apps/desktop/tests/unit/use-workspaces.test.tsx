@@ -12,6 +12,11 @@ import {
 } from '../../src/renderer/workspaces/use-workspaces';
 import type { Workspace } from '../../src/renderer/workspaces/types';
 import type { TabSnapshot } from '../../src/renderer/tabs/types';
+import { captureWindowSnapshot } from '../../src/renderer/workspaces/window-snapshot';
+
+vi.mock('../../src/renderer/workspaces/window-snapshot', () => ({
+  captureWindowSnapshot: vi.fn(),
+}));
 
 vi.mock('../../src/renderer/lib/current-window', () => ({
   getCurrentWindowId: vi.fn(() => Promise.resolve(1)),
@@ -45,7 +50,7 @@ function makeOptions(tabs: TabSnapshot[], activeTabId: number | null): UseWorksp
   return {
     tabs,
     activeTabId,
-    contentAreaRef: { current: null },
+    getSnapshotAreas: () => ({ focused: null, other: null, split: false }),
     isInternalPage: false,
     lastActiveByWorkspaceRef: { current: {} },
     doSelectTab: vi.fn(() => Promise.resolve()),
@@ -82,6 +87,50 @@ async function renderLoaded(options: UseWorkspacesOptions) {
 }
 
 describe('useWorkspaces pending switch', () => {
+  it('discards a screenshot that returns after focus changed to another workspace', async () => {
+    const right = { ...makeTab(2, 'w1'), paneId: 'right' as const };
+    const left = makeTab(1, 'default');
+    const area = document.createElement('div');
+    vi.spyOn(area, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, 0, 400, 400));
+    const hidden = document.createElement('div');
+    vi.spyOn(hidden, 'getBoundingClientRect').mockReturnValue(new DOMRect(48, 0, 400, 400));
+    const options = {
+      ...makeOptions([left, right], right.id),
+      getSnapshotAreas: () => ({ focused: area, other: hidden, split: true }),
+    };
+    const { result, rerender } = renderHook((props) => useWorkspaces(props), {
+      initialProps: options,
+    });
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('workspace.list', {}));
+    let complete!: (value: string) => void;
+    vi.mocked(captureWindowSnapshot).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve;
+        }),
+    );
+    let capture!: Promise<void>;
+    await act(async () => {
+      capture = result.current.captureWorkspaceSnapshot('w1');
+      await Promise.resolve();
+    });
+    expect(captureWindowSnapshot).toHaveBeenCalledWith(
+      expect.objectContaining({
+        activeTabId: right.id,
+        contentRect: { x: 500, y: 0, width: 400, height: 400 },
+        obscuredRect: { x: 48, y: 0, width: 400, height: 400 },
+      }),
+    );
+    rerender({ ...options, activeTabId: left.id });
+    await act(async () => {
+      complete('outdated-image');
+      await capture;
+    });
+    expect(
+      result.current.workspaceOverviewItems.find((item) => item.workspace.id === 'w1')?.snapshot,
+    ).toBeUndefined();
+  });
+
   it('switches to a freshly created workspace before React commits the refreshed list', async () => {
     const created = {
       id: 'fresh',

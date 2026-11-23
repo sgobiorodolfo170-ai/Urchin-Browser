@@ -261,20 +261,44 @@ for (const mode of ['shared', 'separate'] as const) {
           (await listTabs(window)).some((tab) => tab.paneId === 'right' && tab.active),
         )
         .toBe(true);
-      const layout = await window.evaluate(
-        async ({ leftUrl, rightUrl, mode }) => {
+      const leftSidebar = window.locator('[data-pane="left"]').getByLabel('右侧边栏');
+      const rightSidebar = window.locator('[data-pane="right"]').getByLabel('右侧边栏');
+      const leftHandle = leftSidebar.getByRole('separator', { name: '调节右侧栏宽度' });
+      const rightHandle = rightSidebar.getByRole('separator', { name: '调节右侧栏宽度' });
+      if (!(await leftHandle.isVisible())) await leftSidebar.dispatchEvent('dblclick');
+      await expect(leftHandle).toBeVisible();
+      const expandedWidth = await leftSidebar.evaluate((el) => (el as HTMLElement).style.width);
+      await expect(leftSidebar).toHaveCSS('width', expandedWidth);
+      const start = (await leftHandle.boundingBox())!;
+      const startWidth = (await leftSidebar.boundingBox())!.width;
+      const x = Math.round(start.x + start.width / 2);
+      const y = Math.round(start.y + start.height / 2);
+      await window.mouse.move(x, y);
+      await window.mouse.down();
+      await window.mouse.move(x + Math.round(startWidth - 168), y, { steps: 5 });
+      await window.mouse.up();
+      await window.mouse.move(4, 4);
+      let rightWorkspace = 'default';
+      if (mode === 'separate') {
+        const { workspace } = (await window.evaluate(() =>
+          globalThis.window.urchin.invoke('workspace.create', {
+            name: '右栏重启工作区',
+            color: 'blue',
+          }),
+        )) as { workspace: { id: string } };
+        rightWorkspace = workspace.id;
+        if (!(await rightHandle.isVisible())) await rightSidebar.dispatchEvent('dblclick');
+        await rightSidebar.getByRole('button', { name: '右栏重启工作区', exact: true }).click();
+        await window.mouse.move(4, 4);
+      }
+      if (await rightHandle.isVisible()) await rightSidebar.dispatchEvent('dblclick');
+      await expect(rightHandle).toHaveCount(0);
+
+      const rightTabId = await window.evaluate(
+        async ({ leftUrl, rightUrl, rightWorkspace }) => {
           const { windowId } = (await globalThis.window.urchin.invoke('window.getCurrent', {})) as {
             windowId: number;
           };
-          const workspace =
-            mode === 'separate'
-              ? (
-                  (await globalThis.window.urchin.invoke('workspace.create', {
-                    name: '右栏重启工作区',
-                    color: 'blue',
-                  })) as { workspace: { id: string } }
-                ).workspace.id
-              : 'default';
           await globalThis.window.urchin.invoke('tab.create', {
             windowId,
             url: leftUrl,
@@ -282,24 +306,32 @@ for (const mode of ['shared', 'separate'] as const) {
             workspaceId: 'default',
             paneId: 'left',
           });
-          await globalThis.window.urchin.invoke('tab.create', {
+          const { tab } = (await globalThis.window.urchin.invoke('tab.create', {
             windowId,
             url: rightUrl,
             active: true,
-            workspaceId: workspace,
+            workspaceId: rightWorkspace,
             paneId: 'right',
-          });
+          })) as { tab: { id: number } };
           await globalThis.window.urchin.invoke('ui.splitLayout.set', { ratio: 0.62, windowId });
-          const prefs = {
-            focusedPane: 'right',
-            left: { workspaceId: 'default', sidebar: { expanded: true, width: 168 } },
-            right: { workspaceId: workspace, sidebar: { expanded: false, width: 192 } },
-          };
-          await globalThis.window.urchin.invoke('ui.sessionLayout.set', prefs);
-          return { ...prefs, ratio: 0.62, enabled: true };
+          return tab.id;
         },
-        { leftUrl, rightUrl, mode },
+        { leftUrl, rightUrl, rightWorkspace },
       );
+      await rightSidebar.locator(`[data-tab-id="${rightTabId}"]`).click();
+      await window.mouse.move(4, 4);
+      const readLayout = (shell: Page) =>
+        shell.evaluate(() => globalThis.window.urchin.invoke('ui.sessionLayout.get', {}));
+      await expect
+        .poll(() => readLayout(window))
+        .toMatchObject({
+          enabled: true,
+          ratio: 0.62,
+          focusedPane: 'right',
+          left: { workspaceId: 'default', sidebar: { expanded: true, width: 168 } },
+          right: { workspaceId: rightWorkspace, sidebar: { expanded: false } },
+        });
+      const layout = await readLayout(window);
       await stop();
 
       for (let restart = 0; restart < 2; restart++) {
@@ -315,11 +347,7 @@ for (const mode of ['shared', 'separate'] as const) {
         await expect
           .poll(async () => (await right.getByLabel('右侧边栏').boundingBox())?.width)
           .toBe(44);
-        await expect
-          .poll(() =>
-            window.evaluate(() => globalThis.window.urchin.invoke('ui.sessionLayout.get', {})),
-          )
-          .toEqual(layout);
+        await expect.poll(() => readLayout(window)).toEqual(layout);
         const tabs = await listTabs(window);
         expect(
           tabs.some((tab) => tab.url === rightUrl && tab.paneId === 'right' && tab.active),

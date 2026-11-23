@@ -23,6 +23,7 @@ const log = createLogger('tab-ipc');
 
 /** tab handler 可注入依赖（阶段 2 GenOffice 集成；缺省 = 浏览器原生行为）。 */
 export interface TabHandlerDeps {
+  readonly canMoveToPane?: (sender: unknown, windowId: number) => boolean;
   readonly hasWorkspace?: (workspaceId: string) => boolean;
   readonly genoffice?: {
     resolveTabCreate(url: string): {
@@ -129,6 +130,15 @@ export function registerTabHandlers(
   });
 
   // tab.setActive：激活指定标签
+  registerHandler(ipcMain, 'tab.moveToPane', (req, ctx) => {
+    const tab = tabManager.getTab(req.tabId);
+    const moved =
+      !!tab &&
+      !!deps.canMoveToPane?.(ctx.event.sender, tab.windowId) &&
+      tabManager.moveTabToPane(req.tabId, req.paneId);
+    return { moved };
+  });
+
   registerHandler(ipcMain, 'tab.setActive', (req) => {
     log.info('tab.setActive', { tabId: req.tabId });
 

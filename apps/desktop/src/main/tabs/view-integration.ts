@@ -346,6 +346,11 @@ export function installTabViewIntegration(
     );
     const prev = mountedPaneViews.get(key);
     if (prev === tab.view && !reattach) return;
+    const otherKey = paneKey(windowId, tab.paneId === 'left' ? 'right' : 'left');
+    if (otherKey !== key && mountedPaneViews.get(otherKey) === tab.view) {
+      win.contentView.removeChildView(tab.view);
+      mountedPaneViews.delete(otherKey);
+    }
     if (prev) {
       win.contentView.removeChildView(prev);
     }

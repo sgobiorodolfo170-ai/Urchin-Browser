@@ -2773,6 +2773,10 @@ export const ipcSchema = {
   },
   'tab.list': { req: tabListReqSchema, res: tabListResSchema },
   'tab.setActive': { req: tabSetActiveReqSchema, res: tabSetActiveResSchema },
+  'tab.moveToPane': {
+    req: tabSetActiveReqSchema.extend({ paneId: z.enum(['left', 'right']) }),
+    res: z.object({ moved: z.boolean() }),
+  },
   'tab.reload': { req: tabReloadReqSchema, res: tabReloadResSchema },
   'tab.goBack': { req: tabGoBackReqSchema, res: tabGoBackResSchema },
   'tab.goForward': { req: tabGoForwardReqSchema, res: tabGoForwardResSchema },

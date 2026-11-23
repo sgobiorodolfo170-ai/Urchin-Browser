@@ -194,6 +194,16 @@ test('网页视图聚焦时地址栏跟随，且切回单栏后右栏网页仍�
       await sharedLeftTab.click();
       await expect(addressBar).toHaveValue(new RegExp(`:${address.port}/left$`));
 
+      const leftCard = left.locator(`[data-tab-id="${leftTab.id}"]`);
+      await leftCard.dragTo(sharedLeftTab);
+      await expect(sharedLeftTab).toHaveAttribute('aria-current', 'page');
+      await expect(left.locator(`[data-tab-id="${rightTab.id}"]`)).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      await sharedLeftTab.dragTo(leftCard);
+      await expect(leftCard).toHaveAttribute('aria-current', 'page');
+
       for (const pane of ['left', 'right', 'left', 'right'] as const) {
         const url = urls[pane];
         await expect

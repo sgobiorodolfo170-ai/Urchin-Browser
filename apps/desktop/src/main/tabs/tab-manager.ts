@@ -411,6 +411,30 @@ export class TabManager {
     this.emit('activated', this.toSnapshot(tab));
   }
 
+  /** 同工作区内移动视图。拖动活动标签时交换两栏的活动视图。 */
+  moveTabToPane(tabId: number, destination: PaneId): boolean {
+    const tab = this.tabs.get(tabId);
+    if (tab?.viewKind !== 'browser') return false;
+    const source = tab.paneId;
+    const destinationKey = paneKey(tab.windowId, destination);
+    const destinationId = this.activeTabPerPane.get(destinationKey);
+    const other = destinationId === undefined ? undefined : this.tabs.get(destinationId);
+    if (!other?.active || other.workspaceId !== tab.workspaceId || other.viewKind !== 'browser') {
+      return false;
+    }
+    if (!tab.active || source === destination) {
+      this.setActive(tabId, destination);
+      return true;
+    }
+    tab.paneId = destination;
+    other.paneId = source;
+    this.activeTabPerPane.set(destinationKey, tab.id);
+    this.activeTabPerPane.set(paneKey(tab.windowId, source), other.id);
+    this.emit('activated', this.toSnapshot(other));
+    this.emit('activated', this.toSnapshot(tab));
+    return true;
+  }
+
   /** 按 id 获取 Tab。 */
   getTab(tabId: number): Tab | undefined {
     return this.tabs.get(tabId);

@@ -159,6 +159,7 @@ export function RightPaneView(props: RightPaneViewProps) {
       )}
       onPointerDown={onFocusPane}
       data-pane="right"
+      data-workspace-id={rest.currentWorkspaceId}
     >
       <ContentArea
         {...rest}

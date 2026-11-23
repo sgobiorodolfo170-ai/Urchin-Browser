@@ -1571,6 +1571,7 @@ export function App() {
             }`}
             style={split.enabled ? { flex: `${split.ratio} 1 0%` } : undefined}
             data-pane="left"
+            data-workspace-id={currentWorkspaceId}
             onPointerDown={split.enabled ? () => split.focusPane('left') : undefined}
           >
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">

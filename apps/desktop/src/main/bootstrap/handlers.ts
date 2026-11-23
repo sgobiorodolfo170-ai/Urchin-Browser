@@ -383,6 +383,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
   // M2 tab 域 handler（注入 GenOffice 集成：tab.create 分流 + tab.close 守卫）
   registerTabHandlers(ipcMain, ctx.tabManager, {
     hasWorkspace: (id) => ctx.workspaceRegistry.has(id),
+    canMoveToPane: (sender, windowId) =>
+      ctx.windowManager.getWindowByWebContents(sender)?.id === windowId &&
+      getSplitLayout(windowId).enabled,
     genoffice: ctx.genofficeIntegration ?? undefined,
   });
 

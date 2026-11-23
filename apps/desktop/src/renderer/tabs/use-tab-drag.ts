@@ -200,7 +200,21 @@ export function useTabDrag() {
           e.clientX <= window.innerWidth &&
           e.clientY <= window.innerHeight;
         if (insideWindow || !detachPendingRef.current) {
-          reorderToPointer(st, e.clientY);
+          const source = st.captureEl.closest<HTMLElement>('[data-pane]')?.dataset.pane;
+          const sidebar = document
+            .elementFromPoint?.(e.clientX, e.clientY)
+            ?.closest('aside[aria-label="右侧边栏"]');
+          const target = sidebar?.closest<HTMLElement>('[data-pane]');
+          const paneId = target?.dataset.pane;
+          if (source && (paneId === 'left' || paneId === 'right') && paneId !== source) {
+            if (target?.dataset.workspaceId === st.workspaceId) {
+              void window.urchin
+                .invoke('tab.moveToPane', { tabId: st.tabId, paneId })
+                .catch(console.error);
+            }
+          } else {
+            reorderToPointer(st, e.clientY);
+          }
         }
       }
     }

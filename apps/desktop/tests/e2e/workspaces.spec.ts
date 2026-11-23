@@ -141,6 +141,22 @@ async function navigateAndWait(
   );
 }
 
+async function expectVisibleSession(electronApp: ElectronApplication, name: string): Promise<void> {
+  await expect
+    .poll(
+      () =>
+        electronApp.evaluate(({ BrowserWindow, WebContentsView }) =>
+          BrowserWindow.getAllWindows()
+            .flatMap((win) => win.contentView.children)
+            .filter((view) => view instanceof WebContentsView && view.getBounds().width > 0)
+            .map((view) => (view as InstanceType<typeof WebContentsView>).webContents.getTitle())
+            .filter((title) => title.startsWith('sess:')),
+        ),
+      { timeout: 20_000 },
+    )
+    .toEqual([`sess:${name}`]);
+}
+
 test.describe('工作区（TP7）', () => {
   test('should isolate cookies between workspaces and restore last active tab on switch', async () => {
     const { server, port } = await startWorkspaceServer();
@@ -169,7 +185,7 @@ test.describe('工作区（TP7）', () => {
 
       // ── 在工作区A 登录 alice ──
       await navigateAndWait(electronApp, window, base, '/login?name=alice');
-      await expect(window.getByText('sess:alice').first()).toBeVisible({ timeout: 20_000 });
+      await expectVisibleSession(electronApp, 'alice');
       await window.getByRole('button', { name: '工作A', exact: true }).click({ button: 'right' });
       const manager = window.getByRole('dialog', { name: '管理工作区 工作A' });
       await expect(manager).toBeVisible();
@@ -193,7 +209,7 @@ test.describe('工作区（TP7）', () => {
       await expect(manager).toBeHidden();
       // 验证 /whoami 在同一会话看到 alice（Cookie 已写入分区）
       await navigateAndWait(electronApp, window, base, '/whoami');
-      await expect(window.getByText('sess:alice').first()).toBeVisible({ timeout: 20_000 });
+      await expectVisibleSession(electronApp, 'alice');
 
       // ── 切回默认工作区：默认分区无 alice Cookie → 登录 bob ──
       await window
@@ -201,12 +217,11 @@ test.describe('工作区（TP7）', () => {
         .first()
         .click();
       await navigateAndWait(electronApp, window, base, '/login?name=bob');
-      await expect(window.getByText('sess:bob').first()).toBeVisible({ timeout: 20_000 });
+      await expectVisibleSession(electronApp, 'bob');
 
       // ── 切回工作区A：恢复 alice 会话（最近激活标签），bob 不可见 ──
       await window.getByRole('button', { name: /工作A/ }).first().click();
-      await expect(window.getByText('sess:alice').first()).toBeVisible({ timeout: 20_000 });
-      await expect(window.getByText('sess:bob').first()).not.toBeVisible();
+      await expectVisibleSession(electronApp, 'alice');
 
       // ── 折叠右侧栏：顶部工作区图标滚轮 → 切回默认工作区（bob） ──
       // 显式切回 wheel 模式（开发模式数据目录共享 apps/desktop/data/urchin.db，
@@ -249,8 +264,7 @@ test.describe('工作区（TP7）', () => {
       });
       // 先等待 switcher 反映当前工作区已切回默认（React 状态同步，比标签 title 快）
       await expect(switcher).toHaveAttribute('aria-label', /默认工作区/, { timeout: 15_000 });
-      // 折叠态标签图标 title 反映标签标题
-      await expect(window.locator('[title="sess:bob"]').first()).toBeVisible({ timeout: 20_000 });
+      await expectVisibleSession(electronApp, 'bob');
     } finally {
       await electronApp.close();
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));

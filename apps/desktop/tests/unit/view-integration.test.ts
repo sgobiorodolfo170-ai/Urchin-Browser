@@ -21,6 +21,8 @@ import {
   installTabViewIntegration,
   getLayoutState,
   setLayoutState,
+  setSplitLayout,
+  type TabViewIntegrationHandle,
 } from '../../src/main/tabs/view-integration';
 
 interface FakeBrowserWindow {
@@ -54,6 +56,7 @@ interface FakeTab {
   active: boolean;
   htmlFullscreen?: boolean;
   viewKind?: string;
+  paneId?: 'left' | 'right';
   view: FakeView;
 }
 
@@ -147,7 +150,7 @@ type WindowManagerMock = ReturnType<typeof makeWindowManager>;
 let tabManager: TabManagerMock;
 let windowManager: WindowManagerMock;
 let window: FakeManagedWindow;
-let handle: { dispose: () => void; refreshAllViewBounds: () => void };
+let handle: TabViewIntegrationHandle;
 
 function install(): void {
   handle = installTabViewIntegration(tabManager as never, windowManager as never);
@@ -176,6 +179,56 @@ describe('view-integration', () => {
 
   afterEach(() => {
     handle?.dispose();
+    setSplitLayout({ enabled: false });
+  });
+
+  it('forwards focus only from a mounted webpage in split mode', () => {
+    install();
+    const right = makeTab({ paneId: 'right' });
+    tabManager.register(right);
+    const send = window.browserWindow.webContents.send;
+    fireTab('focused', right);
+    expect(send).not.toHaveBeenCalled();
+
+    setSplitLayout({ enabled: true });
+    fireTab('focused', right);
+    expect(send).not.toHaveBeenCalled();
+
+    fireTab('created', right);
+    fireTab('focused', right);
+    expect(send).toHaveBeenLastCalledWith('tab:event', { type: 'focused', snapshot: right });
+    expect(window.browserWindow.contentView.addChildView).toHaveBeenCalledTimes(1);
+
+    right.url = 'urchin://newtab';
+    send.mockClear();
+    fireTab('focused', right);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('detaches the right view before remounting it as the single active view', () => {
+    install();
+    setSplitLayout({ enabled: true });
+    const left = makeTab({ id: 1, paneId: 'left' });
+    const right = makeTab({ id: 2, paneId: 'right' });
+    for (const tab of [left, right]) {
+      tabManager.register(tab);
+      fireTab('created', tab);
+    }
+    const { addChildView, removeChildView } = window.browserWindow.contentView;
+    handle.remountActiveViews(1);
+    expect(addChildView.mock.calls).toEqual([[left.view], [right.view]]);
+    addChildView.mockClear();
+    left.active = false;
+    right.paneId = 'left';
+    setSplitLayout({ enabled: false });
+    handle.remountActiveViews(1);
+
+    expect(removeChildView.mock.calls).toEqual([[right.view], [left.view]]);
+    expect(addChildView).toHaveBeenCalledTimes(1);
+    expect(addChildView).toHaveBeenCalledWith(right.view);
+    expect(removeChildView.mock.invocationCallOrder[0]).toBeLessThan(
+      addChildView.mock.invocationCallOrder[0]!,
+    );
   });
 
   describe('getLayoutState / setLayoutState', () => {
@@ -503,6 +556,7 @@ describe('view-integration', () => {
       expect(tabManager.listeners.get('activated')).toHaveLength(0);
       expect(tabManager.listeners.get('removed')).toHaveLength(0);
       expect(tabManager.listeners.get('crashed')).toHaveLength(0);
+      expect(tabManager.listeners.get('focused')).toHaveLength(0);
       expect(windowManager.listeners.get('window-created')).toHaveLength(0);
     });
   });

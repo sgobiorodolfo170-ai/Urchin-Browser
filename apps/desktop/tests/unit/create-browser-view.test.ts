@@ -1,8 +1,8 @@
 /**
- * BrowserView 工厂（createBrowserView）单元测试
+ * WebContentsView 工厂（createBrowserView）单元测试
  *
  * 验证：
- * 1. 创建 BrowserView 并配置 M18 安全边界（sandbox / contextIsolation / nodeIntegration 关）
+ * 1. 创建 WebContentsView 并配置 M18 安全边界（sandbox / contextIsolation / nodeIntegration 关）
  * 2. 设置不透明背景色避免加载闪烁（颜色跟随主题，dev.50）
  * 3. 返回符合 BrowserViewLike 接口的实例
  */
@@ -22,7 +22,7 @@ const mockSession = { partition: 'persist:urchin-workspace-test' } as unknown as
 const resolveSession = vi.fn(() => mockSession);
 
 vi.mock('electron', () => ({
-  BrowserView: vi.fn().mockImplementation(() => browserViewMock),
+  WebContentsView: vi.fn().mockImplementation(() => browserViewMock),
   nativeTheme: {
     get shouldUseDarkColors() {
       return electronState.dark;
@@ -31,7 +31,7 @@ vi.mock('electron', () => ({
 }));
 
 import { createBrowserView } from '../../src/main/tabs/create-browser-view';
-import { BrowserView } from 'electron';
+import { WebContentsView } from 'electron';
 
 describe('createBrowserView', () => {
   beforeEach(() => {
@@ -39,10 +39,10 @@ describe('createBrowserView', () => {
     electronState.dark = false;
   });
 
-  it('should create BrowserView with M18 security boundaries + workspace session', () => {
+  it('should create WebContentsView with M18 security boundaries + workspace session', () => {
     const view = createBrowserView('test', resolveSession);
 
-    expect(BrowserView).toHaveBeenCalledWith({
+    expect(WebContentsView).toHaveBeenCalledWith({
       webPreferences: {
         sandbox: true,
         contextIsolation: true,

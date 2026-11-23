@@ -369,6 +369,22 @@
       "note": "地址栏翻译按钮 → 整页替换 → 恢复原文（本地 HTTP 页，不依赖外网）"
     },
     {
+      "spec": "split-panes.spec.ts",
+      "area": "双栏布局",
+      "tests": 2,
+      "durationSec": 30,
+      "triggers": [
+        "apps/desktop/src/main/tabs/**",
+        "apps/desktop/src/renderer/App.tsx",
+        "apps/desktop/src/renderer/panes/**",
+        "apps/desktop/src/renderer/sidebar/**"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "独立工作区、原生网页视图焦点与单栏接管"
+    },
+    {
       "spec": "workspaces.spec.ts",
       "area": "工作区",
       "tests": 4,

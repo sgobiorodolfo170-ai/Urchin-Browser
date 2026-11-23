@@ -23,6 +23,6 @@ export interface TabSnapshot {
 
 /** 主进程 tab:event 推送载荷 */
 export interface TabEventPayload {
-  readonly type: 'created' | 'updated' | 'removed' | 'activated' | 'crashed';
+  readonly type: 'created' | 'updated' | 'removed' | 'activated' | 'crashed' | 'focused';
   readonly snapshot: TabSnapshot;
 }

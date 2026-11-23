@@ -5,11 +5,11 @@
  * - 单栏 = 只有 left 栏：focusedPane 恒为 left，activeTabId 即左栏活动标签，
  *   行为与引入分栏前完全一致；
  * - App 的 activeTabId 始终表示「焦点栏活动标签」（地址栏/内容区等单例消费），
- *   左右栏各自的活动标签由本 hook 记录（leftActiveTabIdRef / rightActiveTabId）；
+ *   左右栏各自的活动标签由本 hook 记录；
  * - 切回单栏：主进程 focusPaneForSinglePane 把焦点栏活动标签接管为 left，
  *   非焦点栏标签仅取消激活、一律不关闭。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import type { TabSnapshot } from '../tabs/types';
 import { getCurrentWindowId } from '../lib/current-window';
 
@@ -33,48 +33,42 @@ export function useSplitPanes({
   const [enabled, setEnabled] = useState(false);
   const [ratio, setRatio] = useState(0.5);
   const [focusedPane, setFocusedPane] = useState<PaneId>('left');
+  const [leftActiveTabId, setLeftActiveTabId] = useState<number | null>(null);
   const [rightActiveTabId, setRightActiveTabId] = useState<number | null>(null);
   // 右栏独立工作区（J4：允许两栏不同工作区；初始镜像左栏，之后独立切换）
   const [rightWorkspaceId, setRightWorkspaceId] = useState(currentWorkspaceId);
-  const leftActiveTabIdRef = useRef<number | null>(activeTabId);
   const focusedPaneRef = useRef<PaneId>('left');
-  focusedPaneRef.current = focusedPane;
 
-  // 单栏或左栏为焦点时，让 leftActiveTabIdRef 始终跟随 App.activeTabId：
-  // 否则 focusPane('left') 会用旧值覆盖 activeTabId（曾在关闭激活标签时清空激活态）。
-  useEffect(() => {
-    if (!enabled || focusedPane === 'left') leftActiveTabIdRef.current = activeTabId;
-  }, [enabled, focusedPane, activeTabId]);
-
-  /** tab:event activated 按栏记录活动标签；焦点栏同步 App.activeTabId（单栏等价） */
-  const recordActivated = useCallback(
-    (snapshot: TabSnapshot) => {
-      const pane = snapshot.paneId ?? 'left';
+  const recordActiveTab = useCallback(
+    (pane: PaneId, tabId: number | null) => {
       if (pane === 'right') {
-        setRightActiveTabId(snapshot.id);
+        setRightActiveTabId(tabId);
       } else {
-        leftActiveTabIdRef.current = snapshot.id;
+        setLeftActiveTabId(tabId);
       }
       if (pane === focusedPaneRef.current) {
-        setActiveTabId(snapshot.id);
+        setActiveTabId(tabId);
       }
     },
     [setActiveTabId],
   );
 
   const focusPane = useCallback(
-    (pane: PaneId) => {
+    (pane: PaneId, tabId = pane === 'right' ? rightActiveTabId : leftActiveTabId) => {
+      focusedPaneRef.current = pane;
       setFocusedPane(pane);
-      setActiveTabId(pane === 'right' ? rightActiveTabId : leftActiveTabIdRef.current);
+      recordActiveTab(pane, tabId);
     },
-    [rightActiveTabId, setActiveTabId],
+    [leftActiveTabId, rightActiveTabId, recordActiveTab],
   );
 
   const toggleSplit = useCallback(async () => {
     if (!enabled) {
+      setLeftActiveTabId(activeTabId);
       setEnabled(true);
       setRightWorkspaceId(currentWorkspaceId);
-      await window.urchin.invoke('ui.splitLayout.set', { enabled: true, ratio });
+      const windowId = await getCurrentWindowId();
+      await window.urchin.invoke('ui.splitLayout.set', { windowId, enabled: true, ratio });
       // 右栏初始化（批 2 镜像当前工作区）：优先复用右栏已有标签，否则新建主页
       const rightTabs = tabs.filter(
         (t) =>
@@ -85,7 +79,6 @@ export function useSplitPanes({
         setRightActiveTabId(candidate.id);
         await doSelectTab(candidate.id);
       } else {
-        const windowId = await getCurrentWindowId();
         const res = (await window.urchin.invoke('tab.create', {
           windowId,
           url: 'urchin://newtab',
@@ -98,14 +91,20 @@ export function useSplitPanes({
       return;
     }
     // 切回单栏：主进程焦点栏接管（右栏活动标签若焦点在右则改写为 left）
-    await window.urchin.invoke('ui.splitLayout.set', { enabled: false, focusedPane });
+    await window.urchin.invoke('ui.splitLayout.set', {
+      windowId: await getCurrentWindowId(),
+      enabled: false,
+      focusedPane,
+    });
     setEnabled(false);
-    setActiveTabId(focusedPane === 'right' ? rightActiveTabId : leftActiveTabIdRef.current);
+    setActiveTabId(focusedPane === 'right' ? rightActiveTabId : leftActiveTabId);
+    focusedPaneRef.current = 'left';
     setFocusedPane('left');
   }, [
     enabled,
     ratio,
     focusedPane,
+    leftActiveTabId,
     rightActiveTabId,
     tabs,
     activeTabId,
@@ -117,7 +116,10 @@ export function useSplitPanes({
   const updateRatio = useCallback(async (next: number) => {
     const clamped = Math.min(0.9, Math.max(0.1, next));
     setRatio(clamped);
-    await window.urchin.invoke('ui.splitLayout.set', { ratio: clamped });
+    await window.urchin.invoke('ui.splitLayout.set', {
+      windowId: await getCurrentWindowId(),
+      ratio: clamped,
+    });
   }, []);
 
   /** 右栏独立切换工作区（J4）：只作用于右栏，不影响左栏 currentWorkspaceId */
@@ -150,12 +152,13 @@ export function useSplitPanes({
     enabled,
     ratio,
     focusedPane,
+    leftActiveTabId: enabled ? leftActiveTabId : activeTabId,
     rightActiveTabId,
     rightWorkspaceId,
     toggleSplit,
     updateRatio,
     focusPane,
-    recordActivated,
+    recordActiveTab,
     switchRightWorkspace,
   };
 }

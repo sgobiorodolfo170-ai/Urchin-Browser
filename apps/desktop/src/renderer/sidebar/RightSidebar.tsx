@@ -153,6 +153,7 @@ export function RightSidebar({
             <button
               type="button"
               className="ui-icon-button flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-sm text-text-secondary hover:bg-surface hover:text-text"
+              onPointerDown={(event) => event.stopPropagation()}
               onClick={onToggleSplit}
               aria-label={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
               title={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
@@ -205,6 +206,7 @@ export function RightSidebar({
           <button
             type="button"
             className="ui-icon-button mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text"
+            onPointerDown={(event) => event.stopPropagation()}
             onClick={onToggleSplit}
             aria-label={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
             title={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}

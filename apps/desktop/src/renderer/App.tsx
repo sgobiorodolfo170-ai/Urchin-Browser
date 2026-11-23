@@ -507,6 +507,7 @@ export function App() {
       pending = null;
       if (!evt?.snapshot) return;
       const snapshot = evt.snapshot;
+      const split = splitRef.current;
       // 编辑守卫（事件路径）：新建标签/程序化激活绕过 handleSelectTab，
       // 若将激活事件会把用户从脏编辑标签带离——立即弹回脏标签并弹三键确认，
       // 用户选择后再落位到目标标签。弹回引发的再次 activated 事件
@@ -531,18 +532,27 @@ export function App() {
           case 'created':
             if (prev.some((t) => t.id === snapshot.id)) return prev;
             // 前插：与右侧边栏倒推排序一致（新建标签置顶，LIFO）
-            return [snapshot, ...prev];
+            return snapshot.active && split?.enabled
+              ? [
+                  snapshot,
+                  ...prev.map((t) =>
+                    t.active && (t.paneId ?? 'left') === (snapshot.paneId ?? 'left')
+                      ? { ...t, active: false }
+                      : t,
+                  ),
+                ]
+              : [snapshot, ...prev];
           case 'updated':
             return prev
               .map((t) => (t.id === snapshot.id ? snapshot : t))
               .sort((a, b) => b.indexInWindow - a.indexInWindow || b.id - a.id);
           case 'activated':
-            return prev.map((t) => ({ ...t, active: t.id === snapshot.id }));
+            return prev.map((t) =>
+              split?.enabled && (t.paneId ?? 'left') !== (snapshot.paneId ?? 'left')
+                ? t
+                : { ...t, active: t.id === snapshot.id },
+            );
           case 'removed':
-            // 移除的正是激活标签：清空 activeTabId，避免悬空引用（后续导航报 "Tab not found"）。
-            // 主进程移除激活 tab 后若窗口仍有剩余 tab，会补发 activated 事件重新设置；
-            // 无剩余时仅靠此处清空。用事件快照的 active 标志判断，不依赖异步初始化的 ref。
-            if (snapshot.active) setActiveTabId(null);
             return prev.filter((t) => t.id !== snapshot.id);
           case 'crashed':
             return prev.map((t) => (t.id === snapshot.id ? snapshot : t));
@@ -550,12 +560,16 @@ export function App() {
             return prev;
         }
       });
-      if (evt.type === 'created' && snapshot.active) {
-        setActiveTabId(snapshot.id);
-      }
-      // 双栏：activated 按栏记录活动标签，焦点栏同步 activeTabId（单栏等价）
-      if (evt.type === 'activated') {
-        splitRef.current?.recordActivated(snapshot);
+      if (
+        evt.type === 'activated' ||
+        (snapshot.active && (evt.type === 'created' || evt.type === 'removed'))
+      ) {
+        const tabId = evt.type === 'removed' ? null : snapshot.id;
+        if (split?.enabled) {
+          split.recordActiveTab(snapshot.paneId ?? 'left', tabId);
+        } else {
+          setActiveTabId(tabId);
+        }
       }
       // TP7：维护每工作区「最近激活标签」（切换工作区时恢复现场）。
       // 排除总览页：它是临时页，激活后不应顶掉该工作区真正的现场标签。
@@ -574,6 +588,11 @@ export function App() {
     const unsubscribe = window.urchin.on('tab:event', (payload) => {
       const event = payload as TabEventPayload;
       if (!event?.snapshot) return;
+      if (event.type === 'focused') {
+        const split = splitRef.current;
+        if (split?.enabled) split.focusPane(event.snapshot.paneId ?? 'left', event.snapshot.id);
+        return;
+      }
       if (event.type !== 'updated') {
         // 结构性事件（创建/激活/移除/崩溃）立即处理，不做合并
         if (timer) {
@@ -1179,6 +1198,9 @@ export function App() {
   const rightActiveTab = split.enabled
     ? (tabs.find((t) => t.id === split.rightActiveTabId) ?? null)
     : null;
+  const leftActiveTab = split.enabled
+    ? (tabs.find((t) => t.id === split.leftActiveTabId) ?? null)
+    : activeTab;
   const handleRightPaneLayout = useCallback((rightWidth: number) => {
     void window.urchin.invoke('ui.layout.setState', { paneId: 'right', rightWidth });
   }, []);
@@ -1549,8 +1571,8 @@ export function App() {
               )}
               <ContentArea
                 contentAreaRef={contentAreaRef}
-                activeTab={activeTab}
-                activeTabId={activeTabId}
+                activeTab={leftActiveTab}
+                activeTabId={split.leftActiveTabId}
                 tabCount={tabs.length}
                 onNavigate={(url) => void handleNavigate(url)}
                 onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}
@@ -1590,8 +1612,10 @@ export function App() {
                 e.preventDefault();
                 setWorkspaceManagerTarget(workspace);
               }}
-              tabs={visibleTabs}
-              activeTabId={activeTabId}
+              tabs={
+                split.enabled ? visibleTabs.filter((tab) => tab.paneId !== 'right') : visibleTabs
+              }
+              activeTabId={split.leftActiveTabId}
               onSelectTab={handleSelectTab}
               onCloseTab={handleCloseTab}
               onNewTab={() => void handleNewTab()}

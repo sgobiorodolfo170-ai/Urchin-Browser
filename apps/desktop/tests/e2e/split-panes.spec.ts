@@ -6,8 +6,11 @@
  */
 import { test, expect } from '@playwright/test';
 import { electron } from './helpers/electron-test';
-import type { Page } from '@playwright/test';
+import { getOmniboxPage, waitForShellReady } from './helpers/status-bar';
+import type { ElectronApplication, Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +18,11 @@ import { fileURLToPath } from 'node:url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-async function launchApp(): Promise<{ window: Page; cleanup: () => Promise<void> }> {
+async function launchApp(): Promise<{
+  app: ElectronApplication;
+  window: Page;
+  cleanup: () => Promise<void>;
+}> {
   const appPath = resolve(__dirname, '..', '..');
   const userDataDir = mkdtempSync(join(tmpdir(), 'urchin-e2e-split-'));
   const app = await electron.launch({
@@ -34,6 +41,7 @@ async function launchApp(): Promise<{ window: Page; cleanup: () => Promise<void>
   const window = await app.firstWindow();
   await window.waitForLoadState('domcontentloaded');
   return {
+    app,
     window,
     cleanup: async () => {
       await app.close();
@@ -130,5 +138,109 @@ test('双栏切换后两栏分别显示且右栏可独立切换工作区', async
     await window.screenshot({ path: 'tmp/split-back-single.png' });
   } finally {
     await cleanup();
+  }
+});
+
+test('网页视图聚焦时地址栏跟随，且切回单栏后右栏网页仍挂载', async () => {
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><title>${req.url === '/right' ? 'Right' : 'Left'}</title><p>Pane</p>`);
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Fixture server has no TCP port');
+    const urls = {
+      left: `http://127.0.0.1:${address.port}/left`,
+      right: `http://127.0.0.1:${address.port}/right`,
+    };
+    const { app, window, cleanup } = await launchApp();
+    try {
+      await waitForShellReady(window);
+      const { windowId } = (await invokeInPage(window, 'window.getCurrent')) as {
+        windowId: number;
+      };
+      await invokeInPage(window, 'tab.create', {
+        windowId,
+        paneId: 'left',
+        url: urls.left,
+        active: true,
+      });
+      await window.getByLabel('切换为双栏布局').click();
+      const right = window.locator('[data-pane="right"]');
+      await expect(right).toBeVisible();
+      await expect
+        .poll(async () => {
+          const { tabs } = (await invokeInPage(window, 'tab.list', { windowId })) as {
+            tabs: { id: number; paneId?: string; active: boolean }[];
+          };
+          return tabs.find((tab) => tab.paneId === 'right' && tab.active)?.id;
+        })
+        .toBeDefined();
+      await invokeInPage(window, 'tab.create', {
+        windowId,
+        paneId: 'right',
+        url: urls.right,
+        active: true,
+      });
+
+      const omniboxPage = await getOmniboxPage(app, window);
+      const addressBar = omniboxPage.getByRole('textbox', { name: '地址栏' });
+      for (const pane of ['left', 'right', 'left', 'right'] as const) {
+        const url = urls[pane];
+        await expect
+          .poll(() =>
+            app.evaluate(
+              ({ webContents }, target) =>
+                webContents
+                  .getAllWebContents()
+                  .find((wc) => wc.getURL() === target)
+                  ?.isLoading(),
+              url,
+            ),
+          )
+          .toBe(false);
+        // 直接聚焦原生网页视图。对 Shell DOM 发 click 无法命中叠在其上的 WebContentsView。
+        await app.evaluate(({ app, BrowserWindow, webContents }, target) => {
+          const contents = webContents.getAllWebContents().find((wc) => wc.getURL() === target)!;
+          app.focus({ steal: true });
+          BrowserWindow.getAllWindows()
+            .find((win) =>
+              win.contentView.children.some(
+                (view) => 'webContents' in view && view.webContents === contents,
+              ),
+            )
+            ?.focus();
+          contents.focus();
+          contents.sendInputEvent({
+            type: 'mouseDown',
+            button: 'left',
+            clickCount: 1,
+            x: 40,
+            y: 40,
+          });
+          contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: 40, y: 40 });
+        }, url);
+        await expect(window.locator(`[data-pane="${pane}"]`)).toHaveClass(/ring-inset/);
+        await expect(addressBar).toHaveValue(new RegExp(`:${address.port}/${pane}$`));
+      }
+
+      await window.locator('[data-pane="left"]').getByLabel('切换为单栏布局').click();
+      await expect(right).toHaveCount(0);
+      await expect(addressBar).toHaveValue(new RegExp(`:${address.port}/right$`));
+      const mounted = await app.evaluate(({ BrowserWindow, WebContentsView }, { left, right }) => {
+        const views = BrowserWindow.getAllWindows().flatMap((win) => win.contentView.children);
+        return views
+          .filter((view) => view instanceof WebContentsView && view.getBounds().width > 0)
+          .map((view) => (view as InstanceType<typeof WebContentsView>).webContents.getURL())
+          .filter((url) => url === left || url === right);
+      }, urls);
+      expect(mounted).toEqual([urls.right]);
+    } finally {
+      await cleanup();
+    }
+  } finally {
+    server.close();
   }
 });

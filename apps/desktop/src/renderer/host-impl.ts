@@ -127,7 +127,8 @@ export function createHostFromUrchin(): BrowserHostApi {
       onEvent(handler) {
         const u = getUrchin();
         return u.on('tab:event', (payload) => {
-          handler(payload as TabEvent);
+          const event = payload as TabEvent | { type: 'focused' };
+          if (event.type !== 'focused') handler(event);
         });
       },
     },

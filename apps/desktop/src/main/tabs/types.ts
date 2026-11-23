@@ -277,7 +277,7 @@ export interface CreateTabOptions {
 /**
  * Tab 事件类型。
  */
-export type TabEvent = 'created' | 'updated' | 'removed' | 'activated' | 'crashed';
+export type TabEvent = 'created' | 'updated' | 'removed' | 'activated' | 'crashed' | 'focused';
 
 /**
  * Tab 事件监听器。

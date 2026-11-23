@@ -423,16 +423,21 @@ export class TabManager {
    * 调用方负责随后 refreshAllViewBounds（view-integration 会卸载遗留子视图）。
    */
   focusPaneForSinglePane(windowId: number, focusedPaneId: PaneId): void {
+    const changed: Tab[] = [];
+    this.activeTabPerPane.delete(paneKey(windowId, 'left'));
+    this.activeTabPerPane.delete(paneKey(windowId, 'right'));
     for (const tab of this.tabs.values()) {
       if (tab.windowId !== windowId || !tab.active) continue;
       if (tab.paneId === focusedPaneId) {
-        tab.paneId = 'left';
         this.activeTabPerPane.set(paneKey(windowId, 'left'), tab.id);
+        if (tab.paneId === 'left') continue;
+        tab.paneId = 'left';
       } else {
         tab.active = false;
       }
+      changed.push(tab);
     }
-    this.activeTabPerPane.delete(paneKey(windowId, focusedPaneId === 'left' ? 'right' : 'left'));
+    for (const tab of changed) this.emitUpdated(tab);
   }
 
   /**
@@ -596,6 +601,12 @@ export class TabManager {
    */
   private bindWebContentsEvents(tab: Tab): void {
     const wc = tab.webContents;
+
+    wc.on('focus', () => {
+      if (tab.active && this.tabs.get(tab.id) === tab) {
+        this.emit('focused', this.toSnapshot(tab));
+      }
+    });
 
     // 拦截 window.open / target=_blank 链接点击
     // 根据设置决定在当前标签页打开还是新标签页打开（默认当前标签页）
@@ -932,6 +943,7 @@ export class TabManager {
       snapshot.crashed ? '1' : '0',
       snapshot.indexInWindow,
       snapshot.workspaceId,
+      snapshot.paneId,
       snapshot.viewKind,
       snapshot.dirty ? '1' : '0',
     ].join('\u0000');

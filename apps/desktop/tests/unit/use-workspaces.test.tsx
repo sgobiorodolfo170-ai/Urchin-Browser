@@ -83,6 +83,33 @@ async function renderLoaded(options: UseWorkspacesOptions) {
 }
 
 describe('useWorkspaces pending switch', () => {
+  it('switches to a freshly created workspace before React commits the refreshed list', async () => {
+    const created = {
+      id: 'fresh',
+      name: '新工作区',
+      color: 'green',
+      isDefault: false,
+      createdAt: 6,
+    };
+    const { result } = await renderLoaded(makeOptions([makeTab(1, 'default')], 1));
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === 'workspace.create') return Promise.resolve({ workspace: created });
+      if (channel === 'workspace.list')
+        return Promise.resolve({ workspaces: [...WORKSPACES, created] });
+      return Promise.resolve({ tab: { id: 99 } });
+    });
+
+    await act(() => result.current.handleCreateAndSwitchWorkspace(created.name, 'green'));
+
+    expect(result.current.currentWorkspaceId).toBe(created.id);
+    expect(invokeMock).toHaveBeenCalledWith('tab.create', {
+      windowId: 1,
+      url: 'urchin://newtab',
+      active: true,
+      workspaceId: created.id,
+    });
+  });
+
   it('should not bounce back while activation IPC is still pending', async () => {
     const tabs = [makeTab(1, 'default'), makeTab(2, 'w1'), makeTab(3, 'w2')];
     const { result } = await renderLoaded(makeOptions(tabs, 1));

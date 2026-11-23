@@ -223,17 +223,9 @@ export function useWorkspaces({
   ]);
 
   /** 切换工作区：有标签则激活该工作区最近激活/首个标签；空则自动新建主页标签。 */
-  const handleSwitchWorkspace = useCallback(
+  const switchWorkspace = useCallback(
     (workspaceId: string) => {
       if (workspaceId === currentWorkspaceId) return;
-      if (
-        workspaceId !== DEFAULT_WORKSPACE_ID &&
-        workspaces.length > 0 &&
-        !workspaces.some((ws) => ws.id === workspaceId)
-      ) {
-        console.warn('Switch workspace skipped: workspace no longer exists', workspaceId);
-        return;
-      }
       beginPendingSwitch(workspaceId);
       setCurrentWorkspaceId(workspaceId);
       const list = tabs.filter((t) => (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId);
@@ -289,7 +281,6 @@ export function useWorkspaces({
       })();
     },
     [
-      workspaces,
       tabs,
       currentWorkspaceId,
       activeTabId,
@@ -299,6 +290,21 @@ export function useWorkspaces({
       beginPendingSwitch,
       cancelPendingSwitch,
     ],
+  );
+
+  const handleSwitchWorkspace = useCallback(
+    (workspaceId: string) => {
+      if (
+        workspaceId !== DEFAULT_WORKSPACE_ID &&
+        workspaces.length > 0 &&
+        !workspaces.some((workspace) => workspace.id === workspaceId)
+      ) {
+        console.warn('Switch workspace skipped: workspace no longer exists', workspaceId);
+        return;
+      }
+      switchWorkspace(workspaceId);
+    },
+    [workspaces, switchWorkspace],
   );
 
   // TP7：工作区被删除/清空后，当前工作区失效 → 回退默认工作区。
@@ -357,9 +363,10 @@ export function useWorkspaces({
   const handleCreateAndSwitchWorkspace = useCallback(
     async (name: string, color: WorkspaceColor) => {
       const ws = await handleCreateWorkspace(name, color);
-      if (ws) handleSwitchWorkspace(ws.id);
+      // 创建响应已确认工作区存在，当前闭包的列表可能尚未包含它。
+      if (ws) switchWorkspace(ws.id);
     },
-    [handleCreateWorkspace, handleSwitchWorkspace],
+    [handleCreateWorkspace, switchWorkspace],
   );
 
   // 工作区总览页（urchin://workspaces）点卡切换：激活该工作区的最近激活标签（或第一个），

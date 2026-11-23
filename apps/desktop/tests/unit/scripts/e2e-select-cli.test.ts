@@ -12,6 +12,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
+import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -19,6 +20,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 // tests/unit/scripts → unit → tests → desktop → apps → 仓库根（5 层）
 const REPO_ROOT = resolve(here, '..', '..', '..', '..', '..');
 const SCRIPT = join(REPO_ROOT, 'scripts', 'e2e-select.mjs');
+const specFiles = readdirSync(join(REPO_ROOT, 'apps', 'desktop', 'tests', 'e2e'))
+  .filter((name) => name.endsWith('.spec.ts'))
+  .sort();
 
 interface RecommendedEntry {
   spec: string;
@@ -59,7 +63,7 @@ describe('e2e-select CLI · 会话内选择契约', () => {
     expect(data.recommended.map((entry: RecommendedEntry) => entry.spec)).toContain(
       'launch.spec.ts',
     );
-    expect(data.all).toHaveLength(25);
+    expect(data.all.map((entry) => entry.spec).sort()).toEqual(specFiles);
     expect(
       data.recommended.every(
         (entry: RecommendedEntry) => Array.isArray(entry.reasons) && entry.reasons.length > 0,
@@ -85,10 +89,10 @@ describe('e2e-select CLI · 会话内选择契约', () => {
     expect(stderr).toContain('pnpm e2e');
   });
 
-  it('should list all 25 specs', () => {
+  it('should list every spec file', () => {
     const { status, stdout } = run(['--list']);
     expect(status).toBe(0);
-    expect(stdout.split(/\r?\n/).filter((line) => line.includes('.spec.ts'))).toHaveLength(25);
+    expect(stdout.match(/[\w-]+\.spec\.ts/g)?.sort()).toEqual(specFiles);
   });
 
   it('should fail unknown specs and point to the fallback command', () => {

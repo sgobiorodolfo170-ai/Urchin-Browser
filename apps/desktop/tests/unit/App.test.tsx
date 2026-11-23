@@ -12,7 +12,7 @@
  * 8. 订阅 tab:event 推送并更新 UI
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor, fireEvent, act } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, act, within } from '@testing-library/react';
 import { App } from '../../src/renderer/App';
 import { ThemeProvider } from '../../src/renderer/theme/theme-provider';
 
@@ -117,6 +117,64 @@ describe('App (Browser Shell)', () => {
     await waitFor(() => {
       expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 });
     });
+  });
+
+  it('keeps the address bar on the focused pane when the other pane changes tabs', async () => {
+    const left = { ...makeTab({ url: 'https://left.example/' }), paneId: 'left' };
+    const right = { ...makeTab({ id: 2, url: 'https://right.example/' }), paneId: 'right' };
+    mockInvoke.mockImplementation((channel: string) => {
+      switch (channel) {
+        case 'tab.list':
+          return Promise.resolve({ tabs: [left] });
+        case 'tab.create':
+          return Promise.resolve({ tab: right });
+        case 'bookmark.search':
+          return Promise.resolve({ bookmarks: [] });
+        default:
+          return Promise.resolve({});
+      }
+    });
+    const { container } = renderApp();
+    const expectUrl = async (url: string) => {
+      await waitFor(() => {
+        const call = (mockInvoke.mock.calls as [string, unknown][])
+          .filter(([channel]) => channel === 'ui.statusbar.sync')
+          .at(-1);
+        expect(call?.[1]).toEqual(expect.objectContaining({ url }));
+      });
+    };
+    await expectUrl(left.url);
+
+    fireEvent.click(screen.getByLabelText('切换为双栏布局'));
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith(
+        'tab.create',
+        expect.objectContaining({ paneId: 'right' }),
+      ),
+    );
+    const onTabEvent = mockOn.mock.calls.find(([channel]) => channel === 'tab:event')?.[1] as
+      ((payload: unknown) => void) | undefined;
+    if (!onTabEvent) throw new Error('tab:event handler not registered');
+
+    act(() => onTabEvent({ type: 'created', snapshot: right }));
+    await expectUrl(left.url);
+
+    act(() => onTabEvent({ type: 'focused', snapshot: right }));
+    await expectUrl(right.url);
+    expect(container.querySelector('[data-pane="right"]')).toHaveClass('ring-inset');
+
+    fireEvent.click(
+      within(container.querySelector<HTMLElement>('[data-pane="left"]')!).getByLabelText(
+        '切换为单栏布局',
+      ),
+    );
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith(
+        'ui.splitLayout.set',
+        expect.objectContaining({ enabled: false, focusedPane: 'right' }),
+      ),
+    );
+    await expectUrl(right.url);
   });
 
   it('should hand local file opening to the main-process router (Ctrl+O → file.openPath)', async () => {

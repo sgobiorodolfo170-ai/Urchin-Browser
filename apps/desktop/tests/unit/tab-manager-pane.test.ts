@@ -33,6 +33,24 @@ function createMockView(): BrowserViewLike {
 }
 
 describe('TabManager per-pane activation', () => {
+  it('keeps the right tab active and inherits its workspace after collapsing from the right', () => {
+    const mgr = new TabManager(() => createMockView());
+    const left = mgr.create({ windowId: 1, paneId: 'left', active: true });
+    const right = mgr.create({ windowId: 1, paneId: 'right', workspaceId: 'work', active: true });
+    const updated = vi.fn();
+    mgr.on('updated', updated);
+
+    mgr.focusPaneForSinglePane(1, 'right');
+
+    expect(updated).toHaveBeenCalledWith(expect.objectContaining({ id: left.id, active: false }));
+    expect(updated).toHaveBeenCalledWith(
+      expect.objectContaining({ id: right.id, paneId: 'left', active: true }),
+    );
+    const next = mgr.create({ windowId: 1 });
+    expect(next.workspaceId).toBe('work');
+    expect(next.active).toBe(false);
+  });
+
   it('should keep one active tab per pane without affecting the other pane', () => {
     const mgr = new TabManager(() => createMockView());
     const a = mgr.create({ windowId: 1, paneId: 'left', active: true });

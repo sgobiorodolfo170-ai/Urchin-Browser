@@ -92,7 +92,7 @@ const TAB_EVENT_CHANNEL = 'tab:event';
 
 /** 推送到渲染进程的事件 payload */
 export interface TabEventPayload {
-  readonly type: 'created' | 'updated' | 'removed' | 'activated' | 'crashed';
+  readonly type: 'created' | 'updated' | 'removed' | 'activated' | 'crashed' | 'focused';
   readonly snapshot: TabSnapshot;
 }
 
@@ -281,21 +281,11 @@ export function installTabViewIntegration(
    * contentView.addChildView 同时挂载两栏活动网页；切回单栏时统一卸载。 */
   const mountedPaneViews = new Map<string, BrowserViewLike>();
 
-  /**
-   * 将指定标签的视图挂载到窗口。
-   *
-   * - browser：setBrowserView（原路径）；若此前有编辑器视图先 removeChildView
-   * - genoffice：setBrowserView(null) 让出网页层 → contentView.addChildView
-   *   （重复调用 addChildView 会把视图重排到最上层，正好满足「切回时置顶」）
-   *
-   * 设计理由：BrowserView 与 WebContentsView 的挂载 API 不同且不可互换；
-   * 统一收口此函数，其他生命周期分支只负责调用。
-   * 注意：按事件快照定位 tab 传入（而非在函数内 query active）——TabManager
-   * remove 的事件顺序下 active 标记可能尚未落定，事件驱动更稳。
-   */
+  /** 按栏挂载网页视图。GenOffice 编辑器与同窗口的网页视图互斥。 */
   function mountTabView(
     windowId: number,
     tab: { viewKind: string; view: BrowserViewLike; paneId: PaneId },
+    reattach = false,
   ): void {
     const managed = windowManager.getWindow(windowId);
     if (!managed) return;
@@ -340,7 +330,8 @@ export function installTabViewIntegration(
       splitLayout.enabled ? (tab.paneId ?? DEFAULT_PANE_ID) : DEFAULT_PANE_ID,
     );
     const prev = mountedPaneViews.get(key);
-    if (prev && prev !== tab.view) {
+    if (prev === tab.view && !reattach) return;
+    if (prev) {
       win.contentView.removeChildView(prev);
     }
     win.contentView.addChildView(tab.view);
@@ -359,16 +350,6 @@ export function installTabViewIntegration(
     const managed = windowManager.getWindow(windowId);
     if (!managed) return;
     const win = managed.browserWindow;
-
-    // 切回单栏：卸载非 left 栏的挂载视图（right 栏），left 活动视图保留
-    if (!splitLayout.enabled && mountedPaneViews.size > 0) {
-      for (const [key, view] of mountedPaneViews) {
-        if (!key.endsWith(':left') && win.contentView) {
-          win.contentView.removeChildView(view);
-          mountedPaneViews.delete(key);
-        }
-      }
-    }
 
     // 双栏时每栏各有一个活动标签；单栏恒为一个，行为与原实现等价
     const activeTabs = tabManager.query({ windowId }).filter((t) => t.active);
@@ -435,12 +416,17 @@ export function installTabViewIntegration(
     }
   }
 
-  /**
-   * 分栏切换后重新挂载所有活动标签视图（双栏布局）：
-   * setBrowserView（单视图）与 contentView.addChildView（双栏多视图）是两套挂载模型，
-   * split enabled 翻转时必须按新模型重挂，否则左栏仍停留在旧模型导致遮挡/不显示。
-   */
+  /** 分栏开关改变后按新的栏归属挂载活动视图，并刷新边界。 */
   function remountActiveViews(windowId: number): void {
+    if (!splitLayout.enabled) {
+      // 先卸载右栏旧视图，避免随后接管到左栏的同一视图再次被卸下。
+      const key = paneKey(windowId, 'right');
+      const view = mountedPaneViews.get(key);
+      if (view) {
+        windowManager.getWindow(windowId)?.browserWindow.contentView?.removeChildView(view);
+        mountedPaneViews.delete(key);
+      }
+    }
     const activeTabs = tabManager.query({ windowId }).filter((t) => t.active);
     for (const snapshot of activeTabs) {
       const tab = tabManager.getTab(snapshot.id);
@@ -584,11 +570,22 @@ export function installTabViewIntegration(
     pushEvent(snapshot.windowId, { type: 'crashed', snapshot });
   };
 
+  const onFocused = (snapshot: TabSnapshot): void => {
+    if (!splitLayout.enabled) return;
+    const pane = snapshot.paneId ?? DEFAULT_PANE_ID;
+    if (layoutByPane[pane].browserViewHidden) return;
+    const tab = tabManager.getTab(snapshot.id);
+    if (!tab || tab.viewKind === 'genoffice' || isRendererManagedUrl(snapshot.url)) return;
+    if (mountedPaneViews.get(paneKey(snapshot.windowId, pane)) !== tab.view) return;
+    pushEvent(snapshot.windowId, { type: 'focused', snapshot });
+  };
+
   tabManager.on('created', onCreated);
   tabManager.on('updated', onUpdated);
   tabManager.on('activated', onActivated);
   tabManager.on('removed', onRemoved);
   tabManager.on('crashed', onCrashed);
+  tabManager.on('focused', onFocused);
 
   // 监听所有现有窗口的 resize 事件
   const resizeListeners = new Map<number, () => void>();
@@ -626,7 +623,7 @@ export function installTabViewIntegration(
       if (!activeTab) return;
       const tab = tabManager.getTab(activeTab.id);
       if (!tab) return;
-      mountTabView(windowId, tab);
+      mountTabView(windowId, tab, true);
       updateActiveViewBounds(windowId, true);
       log.info('window ready-to-show, re-attached active view', {
         windowId,
@@ -648,6 +645,7 @@ export function installTabViewIntegration(
     tabManager.off('activated', onActivated);
     tabManager.off('removed', onRemoved);
     tabManager.off('crashed', onCrashed);
+    tabManager.off('focused', onFocused);
     windowManager.off('window-created', onWindowCreated);
     // 清理 resize listeners（窗口可能仍存在）
     for (const [windowId, handler] of resizeListeners) {

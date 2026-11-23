@@ -276,6 +276,8 @@ export type WorkspaceListReq = z.infer<typeof workspaceListReqSchema>;
 
 export const workspaceListResSchema = z.object({
   workspaces: z.array(workspaceSchema),
+  /** 所有窗口中各工作区打开的标签数，供删除/清空前展示跨窗占用。 */
+  openTabCounts: z.record(workspaceIdSchema, z.number().int().nonnegative()),
 });
 export type WorkspaceListRes = z.infer<typeof workspaceListResSchema>;
 

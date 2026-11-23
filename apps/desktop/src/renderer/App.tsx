@@ -1162,6 +1162,8 @@ export function App() {
   // App 按栏保存最近活动标签，工作区待恢复快照由主进程持有。
   const {
     workspaces,
+    openTabCounts,
+    refreshWorkspaces,
     currentWorkspaceId,
     setCurrentWorkspaceId,
     workspaceOverviewItems,
@@ -1189,6 +1191,7 @@ export function App() {
     doSelectTab,
     doCloseTab,
     handleCloseTab,
+    showToast: setActionToast,
   });
 
   const split = useSplitPanes({
@@ -1788,6 +1791,7 @@ export function App() {
               onCreateWorkspace={handleCreateAndSwitchWorkspace}
               onWorkspaceContextMenu={(e, workspace) => {
                 e.preventDefault();
+                void refreshWorkspaces();
                 setWorkspaceManagerTarget(workspace);
               }}
               tabs={visibleTabs}
@@ -1885,6 +1889,7 @@ export function App() {
                   }}
                   onWorkspaceContextMenu={(e, workspace) => {
                     e.preventDefault();
+                    void refreshWorkspaces();
                     setWorkspaceManagerTarget(workspace);
                   }}
                   tabs={rightVisibleTabs}
@@ -1955,6 +1960,11 @@ export function App() {
           <WorkspaceManagerDialog
             workspace={workspaceManagerTarget}
             hasOpenTabs={tabs.some((tab) => tab.workspaceId === workspaceManagerTarget.id)}
+            otherWindowOpenTabs={Math.max(
+              0,
+              (openTabCounts[workspaceManagerTarget.id] ?? 0) -
+                tabs.filter((tab) => tab.workspaceId === workspaceManagerTarget.id).length,
+            )}
             onClose={() => setWorkspaceManagerTarget(null)}
             onSave={(id, patch) => handleUpdateWorkspace(id, patch)}
             onClearData={(id) => handleClearWorkspaceData(id)}

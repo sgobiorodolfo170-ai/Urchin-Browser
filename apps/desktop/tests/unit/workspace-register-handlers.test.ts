@@ -128,6 +128,23 @@ describe('registerWorkspaceHandlers', () => {
     expect(res?.workspaces).toHaveLength(1);
   });
 
+  it('should count open tabs across windows for each workspace', async () => {
+    const { ipcMain, handlers } = createMockIpcMain();
+    const { deps, registry, tabManager } = createDeps();
+    registry.list = vi.fn(() => [wsOf('default', '默认', 'blue', true)]);
+    (tabManager.query as ReturnType<typeof vi.fn>).mockReturnValue([
+      { id: 1, windowId: 1, workspaceId: 'default' },
+      { id: 2, windowId: 2, workspaceId: 'default' },
+      { id: 3, windowId: 2, workspaceId: 'w1' },
+    ]);
+    registerWorkspaceHandlers(ipcMain, deps);
+
+    const res = (await handlers.get('workspace.list')?.({})) as {
+      openTabCounts: Record<string, number>;
+    };
+    expect(res.openTabCounts).toEqual({ default: 2, w1: 1 });
+  });
+
   it('should create workspace and broadcast change', async () => {
     const { ipcMain, handlers } = createMockIpcMain();
     const { deps, broadcastChanged } = createDeps();

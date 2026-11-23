@@ -42,7 +42,12 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
   // workspace.list：返回全部工作区
   registerHandler(ipcMain, 'workspace.list', () => {
     log.info('workspace.list');
-    return { workspaces: deps.registry.list() };
+    const openTabCounts: Record<string, number> = {};
+    for (const tab of deps.tabManager.query({})) {
+      const workspaceId = tab.workspaceId ?? 'default';
+      openTabCounts[workspaceId] = (openTabCounts[workspaceId] ?? 0) + 1;
+    }
+    return { workspaces: deps.registry.list(), openTabCounts };
   });
 
   // workspace.create：创建工作区

@@ -14,7 +14,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { captureWindowSnapshot, type WindowSnapshotContentRect } from './window-snapshot';
 import type { WorkspaceOverviewItem } from './WorkspaceOverviewPage';
-import { DEFAULT_WORKSPACE_ID, type Workspace, type WorkspaceColor } from './types';
+import {
+  DEFAULT_WORKSPACE_ID,
+  extractIpcMessage,
+  type Workspace,
+  type WorkspaceColor,
+} from './types';
 import type { TabSnapshot } from '../tabs/types';
 import { getCurrentWindowId } from '../lib/current-window';
 
@@ -42,6 +47,8 @@ export interface UseWorkspacesOptions {
   readonly doSelectTab: (tabId: number, paneId?: 'left' | 'right') => Promise<void>;
   readonly doCloseTab: (tabId: number) => Promise<void>;
   readonly handleCloseTab: (tabId: number) => void;
+  /** 右键打开失败等需要用户可见反馈的场景。 */
+  readonly showToast?: (message: string) => void;
 }
 
 export function useWorkspaces({
@@ -53,8 +60,10 @@ export function useWorkspaces({
   doSelectTab,
   doCloseTab,
   handleCloseTab,
+  showToast,
 }: UseWorkspacesOptions) {
   const [workspaces, setWorkspaces] = useState<readonly Workspace[]>([]);
+  const [openTabCounts, setOpenTabCounts] = useState<Readonly<Record<string, number>>>({});
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState<string>(DEFAULT_WORKSPACE_ID);
 
   const pendingWorkspaceSwitchRef = useRef<string | null>(null);
@@ -113,9 +122,11 @@ export function useWorkspaces({
     try {
       const result = (await window.urchin.invoke('workspace.list', {})) as {
         workspaces?: readonly Workspace[];
+        openTabCounts?: Readonly<Record<string, number>>;
       };
       // 防御：mock/异常返回缺字段时按空列表处理
       setWorkspaces(Array.isArray(result.workspaces) ? result.workspaces : []);
+      setOpenTabCounts(result.openTabCounts ?? {});
     } catch (e) {
       console.error('Failed to load workspaces:', e);
       setWorkspaces([]);
@@ -517,19 +528,25 @@ export function useWorkspaces({
   );
 
   /** 在另一工作区打开当前页（标签右键菜单）。 */
-  const handleOpenInWorkspace = useCallback(async (workspaceId: string, tab: { url: string }) => {
-    try {
-      const windowId = await getCurrentWindowId();
-      await window.urchin.invoke('tab.create', {
-        windowId,
-        url: tab.url,
-        active: true,
-        workspaceId,
-      });
-    } catch (e) {
-      console.error('Failed to open in workspace:', e);
-    }
-  }, []);
+  const handleOpenInWorkspace = useCallback(
+    async (workspaceId: string, tab: { url: string }) => {
+      try {
+        const windowId = await getCurrentWindowId();
+        await window.urchin.invoke('tab.create', {
+          windowId,
+          url: tab.url,
+          active: true,
+          workspaceId,
+        });
+      } catch (e) {
+        console.error('Failed to open in workspace:', e);
+        showToast?.(`无法在工作区打开页面：${extractIpcMessage(e)}`);
+        // 目标可能刚在其它窗口被删除；以主进程权威列表刷新右键菜单。
+        await refreshWorkspaces();
+      }
+    },
+    [refreshWorkspaces, showToast],
+  );
 
   /** 新建工作区并打开当前页（标签右键菜单兜底）。 */
   const handleOpenInNewWorkspace = useCallback(
@@ -543,9 +560,10 @@ export function useWorkspaces({
         await handleOpenInWorkspace(res.workspace.id, tab);
       } catch (e) {
         console.error('Failed to create workspace and open:', e);
+        showToast?.(`新建工作区并打开失败：${extractIpcMessage(e)}`);
       }
     },
-    [refreshWorkspaces, handleOpenInWorkspace],
+    [refreshWorkspaces, handleOpenInWorkspace, showToast],
   );
 
   /**
@@ -616,6 +634,8 @@ export function useWorkspaces({
 
   return {
     workspaces,
+    openTabCounts,
+    refreshWorkspaces,
     currentWorkspaceId,
     setCurrentWorkspaceId,
     workspaceOverviewItems,

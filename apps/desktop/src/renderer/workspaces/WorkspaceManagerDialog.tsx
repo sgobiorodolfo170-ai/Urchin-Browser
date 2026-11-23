@@ -13,6 +13,7 @@ import { extractIpcMessage } from './types';
 export interface WorkspaceManagerDialogProps {
   readonly workspace: Workspace;
   readonly hasOpenTabs?: boolean;
+  readonly otherWindowOpenTabs?: number;
   readonly onClose: () => void;
   readonly onSave: (id: string, patch: { name?: string; color?: WorkspaceColor }) => Promise<void>;
   readonly onClearData: (id: string) => Promise<void>;
@@ -22,6 +23,7 @@ export interface WorkspaceManagerDialogProps {
 export function WorkspaceManagerDialog({
   workspace,
   hasOpenTabs = false,
+  otherWindowOpenTabs = 0,
   onClose,
   onSave,
   onClearData,
@@ -83,6 +85,7 @@ export function WorkspaceManagerDialog({
   };
 
   const dirty = name.trim() !== workspace.name || color !== workspace.color;
+  const hasAnyOpenTabs = hasOpenTabs || otherWindowOpenTabs > 0;
 
   const handleSave = async (): Promise<void> => {
     if (!name.trim()) {
@@ -182,7 +185,12 @@ export function WorkspaceManagerDialog({
         </div>
 
         {hasOpenTabs && (
-          <p className="mt-2 text-xs text-text-secondary">请先关闭该工作区中的所有标签。</p>
+          <p className="mt-2 text-xs text-text-secondary">请先关闭当前窗口中的相关标签。</p>
+        )}
+        {otherWindowOpenTabs > 0 && (
+          <p className="mt-2 text-xs text-warning">
+            其他窗口仍有 {otherWindowOpenTabs} 个标签打开，请全部关闭后再删除或清空。
+          </p>
         )}
 
         {partitionInspection &&
@@ -246,7 +254,7 @@ export function WorkspaceManagerDialog({
             {!workspace.isDefault && (
               <button
                 type="button"
-                disabled={hasOpenTabs}
+                disabled={hasAnyOpenTabs}
                 onClick={() => void handleRemove()}
                 className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-error hover:bg-error/10 disabled:opacity-40"
               >
@@ -256,7 +264,7 @@ export function WorkspaceManagerDialog({
             )}
             <button
               type="button"
-              disabled={hasOpenTabs}
+              disabled={hasAnyOpenTabs}
               onClick={() => void handleClear()}
               className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-warning hover:bg-warning/10 disabled:opacity-40"
             >

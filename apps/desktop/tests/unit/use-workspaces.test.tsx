@@ -63,7 +63,8 @@ let invokeMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   invokeMock = vi.fn((channel: string) => {
-    if (channel === 'workspace.list') return Promise.resolve({ workspaces: WORKSPACES });
+    if (channel === 'workspace.list')
+      return Promise.resolve({ workspaces: WORKSPACES, openTabCounts: { default: 1, w1: 2 } });
     if (channel === 'tab.create') return Promise.resolve({ tab: { id: 99 } });
     return Promise.resolve({});
   });
@@ -239,5 +240,30 @@ describe('useWorkspaces pending switch', () => {
     act(() => result.current.handleSwitchWorkspace('w1'));
     expect(result.current.currentWorkspaceId).toBe('w1');
     await waitFor(() => expect(result.current.currentWorkspaceId).toBe('default'));
+  });
+
+  it('exposes cross-window open tab counts from the authoritative list', async () => {
+    const { result } = await renderLoaded(makeOptions([makeTab(1, 'default')], 1));
+    expect(result.current.openTabCounts).toEqual({ default: 1, w1: 2 });
+  });
+
+  it('shows a visible error and refreshes workspaces when the target was deleted', async () => {
+    const showToast = vi.fn();
+    const options = { ...makeOptions([makeTab(1, 'default')], 1), showToast };
+    const { result } = await renderLoaded(options);
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === 'workspace.list')
+        return Promise.resolve({ workspaces: [WORKSPACES[0]!], openTabCounts: { default: 1 } });
+      if (channel === 'tab.create') return Promise.reject(new Error('[NOT_FOUND] 工作区不存在'));
+      return Promise.resolve({});
+    });
+
+    await act(async () => {
+      await result.current.handleOpenInWorkspace('deleted', { url: 'https://example.com/' });
+    });
+
+    expect(showToast).toHaveBeenCalledWith('无法在工作区打开页面：工作区不存在');
+    expect(result.current.workspaces.map((workspace) => workspace.id)).toEqual(['default']);
   });
 });

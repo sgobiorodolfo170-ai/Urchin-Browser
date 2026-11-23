@@ -58,6 +58,8 @@ export interface SettingField {
   readonly unit?: string;
   /** textarea 类型专用：显示行数（默认 4） */
   readonly rows?: number;
+  /** 输入框占位文案 */
+  readonly placeholder?: string;
 }
 
 /** 命名提供商配置（设置页保存的「提供商名 → 模型/Key/URL」） */
@@ -268,7 +270,7 @@ export function FieldControl({ field, value, onChange, profileApi }: FieldContro
           className="h-8 min-w-0 flex-1"
           value={toStr(value)}
           onChange={(e) => onChange(e.target.value)}
-          placeholder="留空使用系统默认"
+          placeholder={field.placeholder ?? '留空使用系统默认'}
         />
         <Button
           variant="secondary"

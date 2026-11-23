@@ -24,6 +24,7 @@ import {
   setSplitLayout,
   type TabViewIntegrationHandle,
 } from '../../src/main/tabs/view-integration';
+import { PANE_FOCUS_RING_WIDTH } from '../../src/shared/pane-layout';
 
 interface FakeBrowserWindow {
   on: ReturnType<typeof vi.fn>;
@@ -276,7 +277,12 @@ describe('view-integration', () => {
 
       expect(window.browserWindow.contentView.addChildView).toHaveBeenCalledWith(tab.view);
       expect(tab.view.setBounds).toHaveBeenCalledWith(
-        expect.objectContaining({ x: 52, y: 48, width: 800 - 104, height: 600 - 56 - 6 }),
+        expect.objectContaining({
+          x: 54,
+          y: 50,
+          width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
+          height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+        }),
       );
       expect(window.browserWindow.webContents.send).toHaveBeenCalledWith(
         'tab:event',
@@ -343,7 +349,11 @@ describe('view-integration', () => {
       fireTab('updated', { ...tab });
 
       expect(tab.view.setBounds).toHaveBeenCalledWith(
-        expect.objectContaining({ y: 48, width: 800 - 104, height: 600 - 56 - 6 }),
+        expect.objectContaining({
+          y: 50,
+          width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
+          height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+        }),
       );
     });
 
@@ -613,7 +623,12 @@ describe('HTML5 fullscreen (��Ƕ��Ƶȫ������ UI ��)', ()
     fireTab('updated', tab);
     // �ָ����沼�֣��� 8px ���40px �����������Ҳ�����ײ���ַ��������
     expect(tab.view.setBounds).toHaveBeenCalledWith(
-      expect.objectContaining({ x: 52, y: 48, width: 800 - 104, height: 600 - 56 - 6 }),
+      expect.objectContaining({
+        x: 54,
+        y: 50,
+        width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
+        height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+      }),
     );
   });
 
@@ -629,7 +644,12 @@ describe('HTML5 fullscreen (��Ƕ��Ƶȫ������ UI ��)', ()
       expect(window.browserWindow.contentView.addChildView).toHaveBeenCalledWith(tab.view);
       expect(tab.view.setBounds).toHaveBeenCalledWith(
         // GenOffice ��ǩ��ַ�����أ���ͼ����������ȫ���߶ȣ��Կ�������������
-        expect.objectContaining({ x: 52, y: 48, width: 800 - 104, height: 600 - 56 - 6 }),
+        expect.objectContaining({
+          x: 54,
+          y: 50,
+          width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
+          height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+        }),
       );
     });
 
@@ -672,7 +692,12 @@ describe('HTML5 fullscreen (��Ƕ��Ƶȫ������ UI ��)', ()
 
       expect(tab.view.setBounds).toHaveBeenCalledWith(
         // GenOffice ��ǩ��ַ�����أ���ͼ����������ȫ���߶ȣ��Կ�������������
-        expect.objectContaining({ x: 52, y: 48, width: 800 - 104, height: 600 - 56 - 6 }),
+        expect.objectContaining({
+          x: 54,
+          y: 50,
+          width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
+          height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+        }),
       );
       expect(tab.view.setBounds).not.toHaveBeenCalledWith({
         x: 0,

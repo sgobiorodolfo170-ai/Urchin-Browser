@@ -13,10 +13,9 @@ import { ContentArea } from '../content/ContentArea';
 import { RightSidebar } from '../sidebar/RightSidebar';
 import type { ContentAreaProps } from '../content/ContentArea';
 import type { RightSidebarProps } from '../sidebar/RightSidebar';
-import { cn } from '../lib/utils';
-
-const RIGHT_COLLAPSED = 44;
-const RIGHT_EXPANDED_DEFAULT = 132;
+import { RIGHT_COLLAPSED, RIGHT_EXPANDED } from '../lib/layout-constants';
+import { PaneFocusRing } from './PaneFocusRing';
+import { centerSidebarPointer } from './center-sidebar-pointer';
 
 export interface RightPaneViewProps
   extends
@@ -48,6 +47,9 @@ export interface RightPaneViewProps
   readonly onFocusPane: () => void;
   /** 是否焦点栏（可见标识：边框高亮） */
   readonly focused: boolean;
+  readonly autoExpand: boolean;
+  readonly hoverDelay: number;
+  readonly bookmarksBar?: React.ReactNode;
   /** cards 模式点击工作区图标：打开总览页；缺省时点击展开/折叠本栏右侧栏 */
   readonly onOpenWorkspacesPage?: () => void;
 }
@@ -63,19 +65,22 @@ export function RightPaneView(props: RightPaneViewProps) {
     onSessionSidebarChange,
     onFocusPane,
     focused,
+    autoExpand,
+    hoverDelay,
+    bookmarksBar,
     onOpenWorkspacesPage,
     ...rest
   } = props;
 
   const [expanded, setExpanded] = useState(sessionSidebar?.expanded ?? false);
-  const [expandedWidth, setExpandedWidth] = useState(
-    sessionSidebar?.width ?? RIGHT_EXPANDED_DEFAULT,
-  );
+  const [expandedWidth, setExpandedWidth] = useState(sessionSidebar?.width ?? RIGHT_EXPANDED);
   const [hovered, setHovered] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [retracting, setRetracting] = useState(false);
   const asideRef = useRef<HTMLElement>(null);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retractTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const width = expanded || hovered ? expandedWidth : RIGHT_COLLAPSED;
 
   useEffect(() => {
@@ -103,28 +108,73 @@ export function RightPaneView(props: RightPaneViewProps) {
     return () => cancelAnimationFrame(raf);
   }, [width, expanded, hovered, expandedWidth, onLayoutChange]);
 
-  const handleToggle = useCallback(() => {
-    setExpanded((v) => !v);
+  useEffect(() => {
+    if (autoExpand) return;
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
     setHovered(false);
     setRetracting(false);
-  }, []);
+  }, [autoExpand]);
 
-  const handleMouseEnter = useCallback(() => {
-    if (!expanded) setHovered(true);
-  }, [expanded]);
-  const handleMouseLeave = useCallback(() => {
-    if (!expanded) {
-      setRetracting(true);
+  useEffect(
+    () => () => {
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      if (retractTimerRef.current) clearTimeout(retractTimerRef.current);
+    },
+    [],
+  );
+
+  const handleToggle = useCallback(
+    (event?: React.MouseEvent) => {
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+      if (retractTimerRef.current) clearTimeout(retractTimerRef.current);
+      retractTimerRef.current = null;
+      const next = !expanded;
+      setExpanded(next);
       setHovered(false);
-      window.setTimeout(() => setRetracting(false), 320);
-    }
-  }, [expanded]);
+      setRetracting(false);
+      if (next && event) {
+        centerSidebarPointer(asideRef.current, expandedWidth, event.clientX, event.clientY);
+      }
+    },
+    [expanded, expandedWidth],
+  );
+
+  const handleMouseEnter = useCallback(
+    (event: React.MouseEvent) => {
+      if (expanded || !autoExpand) return;
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+      const expand = () => {
+        hoverTimerRef.current = null;
+        setHovered(true);
+        setRetracting(false);
+        centerSidebarPointer(asideRef.current, expandedWidth, event.clientX, event.clientY);
+      };
+      if (hoverDelay <= 0) expand();
+      else hoverTimerRef.current = setTimeout(expand, hoverDelay);
+    },
+    [autoExpand, expanded, expandedWidth, hoverDelay],
+  );
+
+  const handleMouseLeave = useCallback(() => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    if (expanded || !hovered) return;
+    setRetracting(true);
+    setHovered(false);
+    if (retractTimerRef.current) clearTimeout(retractTimerRef.current);
+    retractTimerRef.current = setTimeout(() => {
+      retractTimerRef.current = null;
+      setRetracting(false);
+    }, 320);
+  }, [expanded, hovered]);
 
   const handleDoubleClick = useCallback(
     (e: React.MouseEvent) => {
       const target = e.target as Element;
       if (target.closest('button, [role="separator"], [data-tab-card]')) return;
-      handleToggle();
+      handleToggle(e);
     },
     [handleToggle],
   );
@@ -150,31 +200,34 @@ export function RightPaneView(props: RightPaneViewProps) {
   }, []);
 
   // cards 模式：打开总览页；wheel 模式：展开/折叠本栏右侧栏（不再误触左栏）
-  const handleSwitcherClick = useCallback(() => {
-    if (rest.switcherMode === 'cards') {
-      onOpenWorkspacesPage?.();
-      return;
-    }
-    handleToggle();
-  }, [rest.switcherMode, onOpenWorkspacesPage, handleToggle]);
+  const handleSwitcherClick = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>) => {
+      if (rest.switcherMode === 'cards') {
+        onOpenWorkspacesPage?.();
+        return;
+      }
+      handleToggle(event);
+    },
+    [rest.switcherMode, onOpenWorkspacesPage, handleToggle],
+  );
 
   return (
     <div
-      className={cn(
-        'flex min-w-0 flex-1 overflow-hidden',
-        focused && 'ring-2 ring-inset ring-primary/40',
-      )}
+      className="relative flex min-w-0 flex-1 overflow-hidden"
       onPointerDown={onFocusPane}
       data-pane="right"
       data-workspace-id={rest.currentWorkspaceId}
     >
-      <ContentArea
-        {...rest}
-        contentAreaRef={contentAreaRef}
-        activeTab={activeTab}
-        activeTabId={activeTabId}
-        tabCount={tabCount}
-      />
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {bookmarksBar}
+        <ContentArea
+          {...rest}
+          contentAreaRef={contentAreaRef}
+          activeTab={activeTab}
+          activeTabId={activeTabId}
+          tabCount={tabCount}
+        />
+      </div>
       <RightSidebar
         {...rest}
         asideRef={asideRef}
@@ -191,6 +244,7 @@ export function RightPaneView(props: RightPaneViewProps) {
         onResizeEnd={handleResizeEnd}
         onSwitcherClick={handleSwitcherClick}
       />
+      {focused && <PaneFocusRing />}
     </div>
   );
 }

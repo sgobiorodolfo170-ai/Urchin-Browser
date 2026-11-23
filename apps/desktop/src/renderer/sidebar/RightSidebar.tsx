@@ -30,7 +30,7 @@ export interface RightSidebarProps {
   readonly retracting: boolean;
   /** 外框拖窗（App 持有唯一 useWindowDrag 实例，侧栏与外框共用） */
   readonly windowDrag: ReturnType<typeof useWindowDrag>;
-  readonly onMouseEnter: () => void;
+  readonly onMouseEnter: (event: React.MouseEvent) => void;
   readonly onMouseLeave: () => void;
   readonly onDoubleClick: (e: React.MouseEvent) => void;
   readonly onResizeStart: (e: React.PointerEvent) => void;
@@ -58,7 +58,7 @@ export interface RightSidebarProps {
   // WorkspaceSwitcher（折叠态图标）
   readonly switcherMode: WorkspaceSwitcherMode;
   readonly onSwitcherCycle: (direction: 1 | -1) => void;
-  readonly onSwitcherClick: () => void;
+  readonly onSwitcherClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   readonly onSwitcherPointerEnter: () => void;
   readonly onSwitcherPointerLeave: () => void;
   /** 单/双栏布局切换（位于工作区按钮下方、新建标签上方） */

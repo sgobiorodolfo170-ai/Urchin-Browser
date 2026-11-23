@@ -887,10 +887,9 @@ void app.whenReady().then(async () => {
       },
       ses,
     );
-    // 账号分区内的下载同样走统一保存位置策略（TP7：否则静默落入默认目录无 UI）
+    // 账号分区内的下载同样走统一保存位置策略（TP7）。
     installWillDownloadForSession(ses, {
-      getSetting: (key) => ctx.settingsManager.get(key) as string | undefined,
-      setSetting: (key, value) => ctx.settingsManager.set(key, value),
+      getSetting: (key) => ctx.settingsManager.get(key),
       getDataDir: () => ctx.currentDataDir,
       downloadManager,
     });
@@ -1016,12 +1015,9 @@ void app.whenReady().then(async () => {
     }
   });
 
-  // 完整下载挂钩（DL1 决策）：BrowserView 使用默认 session，挂载 will-download
-  // 统一处理保存位置（downloadsPath 设置 > 系统对话框询问 > 数据目录/downloads 默认）。
-  // 对话框需要主窗口句柄，故在窗口创建后安装（installWillDownload 内部懒取）。
+  // 完整下载挂钩：downloadsPath 为空时保存到数据目录/downloads。
   installWillDownload({
-    getSetting: (key) => ctx.settingsManager.get(key) as string | undefined,
-    setSetting: (key, value) => ctx.settingsManager.set(key, value),
+    getSetting: (key) => ctx.settingsManager.get(key),
     getDataDir: () => ctx.currentDataDir,
     downloadManager,
   });

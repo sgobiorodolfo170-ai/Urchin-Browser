@@ -190,7 +190,7 @@ test.describe('pi 阶段 2 自研托管服务（M2A 骨架）', () => {
       await window.getByLabel('切换为双栏布局').first().click();
       const right = window.locator('[data-pane="right"]');
       await right.getByLabel('右侧边栏').dispatchEvent('pointerdown');
-      await expect(right).toHaveClass(/ring-inset/);
+      await expect(right.locator('[data-pane-focus-ring]')).toBeVisible();
       await piButton.click();
 
       // 2. 等待 BrowserView 打开 127.0.0.1 的 pi 页面

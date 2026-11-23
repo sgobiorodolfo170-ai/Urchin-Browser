@@ -84,11 +84,12 @@ function isStatusBarUrl(url: string): boolean {
 async function readActiveViewBounds(
   electronApp: ElectronApplication,
 ): Promise<{ x: number; y: number; width: number; height: number } | null> {
-  return electronApp.evaluate(({ BrowserWindow }) => {
-    // 遍历所有窗口，取第一个挂载了 BrowserView 的（悬浮面板窗口无 BrowserView）
-    for (const w of BrowserWindow.getAllWindows()) {
-      const views = w.getBrowserViews();
-      if (views.length > 0) return views[0]!.getBounds();
+  return electronApp.evaluate(({ BrowserWindow, WebContentsView }) => {
+    for (const win of BrowserWindow.getAllWindows()) {
+      const view = win.contentView.children.find(
+        (child): child is InstanceType<typeof WebContentsView> => child instanceof WebContentsView,
+      );
+      if (view) return view.getBounds();
     }
     return null;
   });
@@ -151,9 +152,11 @@ test('收藏夹按钮弹出悬浮面板（子窗口置顶于网页之上）', as
 
     // 面板定位：地址栏上方、右侧栏左侧，且不遮挡网页滚动条（让出 17px + 2px 间隙）。
     // 主窗口 = 挂载了 BrowserView 的那个；面板 = 280×430 的 frameless 小窗。
-    const mainBounds = await electronApp.evaluate(({ BrowserWindow }) => {
-      for (const w of BrowserWindow.getAllWindows()) {
-        if (w.getBrowserViews().length > 0) return w.getBounds();
+    const mainBounds = await electronApp.evaluate(({ BrowserWindow, WebContentsView }) => {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (win.contentView.children.some((child) => child instanceof WebContentsView)) {
+          return win.getBounds();
+        }
       }
       return null;
     });
@@ -211,14 +214,20 @@ test('收藏夹按钮弹出悬浮面板（子窗口置顶于网页之上）', as
     await expect(panelWindow!.getByText(/暂无书签|加载失败/).first()).toBeVisible({
       timeout: 5000,
     });
+    await panelWindow!.getByText('下载列表').first().click();
+    await expect(panelWindow!.getByText('暂无下载记录')).toBeVisible();
+    await panelWindow!.getByRole('button', { name: '下载选项' }).click();
+    await expect(panelWindow!.getByRole('menuitem', { name: '下载目录关联设置' })).toBeVisible();
 
     // 5. 点击主窗口（面板外任意处）→ 面板失焦自动关闭
     //    面板以 show() 抢焦点；真实鼠标点击主窗口时 OS 将焦点切回主窗口 → 面板 blur。
     //    Playwright 的 CDP mouse.click 会被 BrowserView 覆盖区域吃掉、不触发 OS 焦点切换，
     //    因此用 Electron 原生 focus() 忠实模拟"点击主窗口"的焦点行为。
-    await electronApp.evaluate(({ BrowserWindow }) => {
-      // 主窗口 = 挂载了 BrowserView 的窗口（面板窗口无 BrowserView）
-      const main = BrowserWindow.getAllWindows().find((w) => w.getBrowserViews().length > 0);
+    await electronApp.evaluate(({ BrowserWindow, WebContentsView }) => {
+      // 主窗口 = 挂载了 WebContentsView 的窗口（面板窗口无网页视图）
+      const main = BrowserWindow.getAllWindows().find((w) =>
+        w.contentView.children.some((child) => child instanceof WebContentsView),
+      );
       main?.focus();
     });
     await window.waitForTimeout(800);

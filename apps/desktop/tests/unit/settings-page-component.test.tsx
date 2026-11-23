@@ -356,5 +356,12 @@ describe('SettingsPage', () => {
     expect(screen.getByText('剪藏保存路径')).toBeTruthy();
     expect(screen.getByText('下载位置')).toBeTruthy();
     expect(screen.getByText('数据存储位置')).toBeTruthy();
+    expect(
+      screen.getByText('指定后直接保存到此目录；留空保存到数据存储位置下的 downloads。'),
+    ).toBeTruthy();
+    expect(screen.getByLabelText('下载位置')).toHaveAttribute(
+      'placeholder',
+      '留空使用数据目录下的 downloads',
+    );
   });
 });

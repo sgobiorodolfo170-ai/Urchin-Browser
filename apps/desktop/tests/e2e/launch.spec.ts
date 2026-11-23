@@ -14,9 +14,9 @@ import { test, electron } from './helpers/electron-test';
  */
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
-import { resolve, dirname, join } from 'node:path';
+import { resolve, dirname, join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { getOmniboxPage, getStatusBarPage, setMainWindowSize } from './helpers/status-bar';
 
@@ -24,7 +24,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 /** 启动 Electron 应用并返回 Playwright 页面 */
-async function launchApp(): Promise<{ electronApp: ElectronApplication; window: Page }> {
+async function launchApp(): Promise<{
+  electronApp: ElectronApplication;
+  window: Page;
+  userDataDir: string;
+}> {
   const appPath = resolve(__dirname, '..', '..');
   const userDataDir = mkdtempSync(join(tmpdir(), 'urchin-e2e-'));
 
@@ -56,7 +60,7 @@ async function launchApp(): Promise<{ electronApp: ElectronApplication; window: 
     .getByRole('button', { name: '新建标签' })
     .waitFor({ state: 'visible', timeout: 15_000 });
 
-  return { electronApp, window };
+  return { electronApp, window, userDataDir };
 }
 
 test.describe('v0.1 关键路径', () => {
@@ -214,6 +218,163 @@ test.describe('v0.1 关键路径', () => {
       await suggestion.click();
       await expect(address).not.toBeFocused();
       await expect(address).toHaveValue(fixtureUrl);
+    } finally {
+      try {
+        await electronApp.close();
+      } finally {
+        fixture.closeAllConnections();
+        if (fixture.listening) await new Promise<void>((resolve) => fixture.close(() => resolve()));
+      }
+    }
+  });
+
+  test('工作区标签视频不自动播放', async () => {
+    test.setTimeout(60_000);
+    const fixture = createServer((_req, res) => {
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end(`<!doctype html>
+        <title>autoplay-fixture</title>
+        <video id="video" muted autoplay loop controls width="320" height="180"></video>
+        <script>
+          const canvas = document.createElement('canvas');
+          canvas.width = 320;
+          canvas.height = 180;
+          const ctx = canvas.getContext('2d');
+          const stream = canvas.captureStream(12);
+          const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
+          const chunks = [];
+          recorder.ondataavailable = (event) => chunks.push(event.data);
+          recorder.onstop = () => {
+            clearInterval(timer);
+            stream.getTracks().forEach((track) => track.stop());
+            const video = document.getElementById('video');
+            video.src = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
+            video.play().then(() => {
+              window.__autoplayResult = { played: true, paused: video.paused };
+            }).catch((error) => {
+              window.__autoplayResult = { played: false, paused: video.paused, error: error.name };
+            });
+          };
+          const draw = () => {
+            ctx.fillStyle = '#2563eb';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+          };
+          draw();
+          const timer = setInterval(draw, 50);
+          recorder.start();
+          setTimeout(() => recorder.stop(), 600);
+        </script>`);
+    });
+    const { electronApp, window } = await launchApp();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        fixture.once('error', reject);
+        fixture.listen(0, '127.0.0.1', resolve);
+      });
+      const addressInfo = fixture.address();
+      if (!addressInfo || typeof addressInfo === 'string') throw new Error('视频测试服务未就绪');
+      const url = `http://127.0.0.1:${addressInfo.port}/autoplay`;
+      const { windowId } = (await window.evaluate(async () => {
+        return globalThis.window.urchin.invoke('window.getCurrent', {});
+      })) as { windowId: number };
+      await window.evaluate(
+        async ({ windowId: id, url: target }) => {
+          await globalThis.window.urchin.invoke('tab.create', {
+            windowId: id,
+            url: target,
+            active: true,
+          });
+        },
+        { windowId, url },
+      );
+
+      const readResult = () =>
+        electronApp.evaluate(({ webContents }, target) => {
+          const wc = webContents.getAllWebContents().find((item) => item.getURL() === target);
+          return wc?.executeJavaScript('window.__autoplayResult ?? null', true) as Promise<{
+            played: boolean;
+            paused: boolean;
+            error?: string;
+          } | null>;
+        }, url);
+      await expect
+        .poll(readResult, { timeout: 15_000 })
+        .toEqual(expect.objectContaining({ played: false, paused: true }));
+    } finally {
+      try {
+        await electronApp.close();
+      } finally {
+        fixture.closeAllConnections();
+        if (fixture.listening) await new Promise<void>((resolve) => fixture.close(() => resolve()));
+      }
+    }
+  });
+
+  test('下载位置为空时自动保存到数据目录 downloads', async () => {
+    const fixture = createServer((req, res) => {
+      if (req.url === '/download') {
+        res.setHeader('Content-Type', 'text/plain');
+        res.setHeader('Content-Disposition', 'attachment; filename="fallback.txt"');
+        res.end('fallback download');
+        return;
+      }
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.end('<!doctype html><a id="download" href="/download">download</a>');
+    });
+    const { electronApp, window } = await launchApp();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        fixture.once('error', reject);
+        fixture.listen(0, '127.0.0.1', resolve);
+      });
+      const addressInfo = fixture.address();
+      if (!addressInfo || typeof addressInfo === 'string') throw new Error('下载测试服务未就绪');
+      const url = `http://127.0.0.1:${addressInfo.port}/page`;
+      const { windowId } = (await window.evaluate(async () => {
+        return globalThis.window.urchin.invoke('window.getCurrent', {});
+      })) as { windowId: number };
+      await window.evaluate(
+        async ({ windowId: id, url: target }) => {
+          await globalThis.window.urchin.invoke('tab.create', {
+            windowId: id,
+            url: target,
+            active: true,
+          });
+        },
+        { windowId, url },
+      );
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ webContents }, target) => {
+            const wc = webContents.getAllWebContents().find((item) => item.getURL() === target);
+            return wc
+              ? !wc.isLoading() &&
+                  wc.executeJavaScript("!!document.getElementById('download')", true)
+              : false;
+          }, url),
+        )
+        .toBe(true);
+      await electronApp.evaluate(({ webContents }, target) => {
+        const wc = webContents.getAllWebContents().find((item) => item.getURL() === target)!;
+        void wc.executeJavaScript("document.getElementById('download').click()", true);
+      }, url);
+
+      await expect
+        .poll(async () => {
+          const result = (await window.evaluate(async () => {
+            return globalThis.window.urchin.invoke('download.list', {});
+          })) as { downloads: { filename: string; state: string; savePath: string }[] };
+          return result.downloads.find(
+            (item) => item.filename === 'fallback.txt' && item.state === 'completed',
+          )?.savePath;
+        })
+        .toBeTruthy();
+      const result = (await window.evaluate(async () => {
+        return globalThis.window.urchin.invoke('download.list', {});
+      })) as { downloads: { filename: string; state: string; savePath: string }[] };
+      const savePath = result.downloads.find((item) => item.filename === 'fallback.txt')!.savePath;
+      expect(basename(dirname(savePath))).toBe('downloads');
+      expect(readFileSync(savePath, 'utf8')).toBe('fallback download');
     } finally {
       try {
         await electronApp.close();

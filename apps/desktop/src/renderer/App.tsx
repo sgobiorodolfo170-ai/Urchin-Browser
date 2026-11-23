@@ -54,6 +54,8 @@ import { createLayoutDeduper } from './lib/layout-dedupe';
 import { useSplitPanes } from './panes/use-split-panes';
 import { SPLIT_DIVIDER_WIDTH } from '../shared/pane-layout';
 import { RightPaneView } from './panes/RightPaneView';
+import { PaneFocusRing } from './panes/PaneFocusRing';
+import { centerSidebarPointer } from './panes/center-sidebar-pointer';
 import {
   BOTTOM_HEIGHT,
   LEFT_COLLAPSED,
@@ -115,7 +117,7 @@ export function App() {
   const restoredSessionLayoutRef = useRef(false);
   const [rightPaneSidebar, setRightPaneSidebar] = useState<SessionSidebar>({
     expanded: false,
-    width: 132,
+    width: RIGHT_EXPANDED,
   });
   // 右侧栏折叠时的悬停预览展开：鼠标移入自动展开，移出回弹收起
   const [rightHovered, setRightHovered] = useState(false);
@@ -826,27 +828,32 @@ export function App() {
   }, []);
 
   // 通知主进程布局变化
-  const layoutDeduperRef = useRef(createLayoutDeduper());
+  const layoutDeduperRef = useRef({
+    left: createLayoutDeduper(),
+    right: createLayoutDeduper(),
+  });
+  const browserViewHidden = workspaceManagerTarget !== null || tabCardMenu !== null;
   const notifyLayout = useCallback(
-    async (left: number, right: number) => {
+    async (left: number, right: number, paneId: 'left' | 'right' = 'left') => {
       // 五元组去重：rAF 与 pointermove 两通道共用，值未变不发 IPC；
       // 主进程侧每帧 appendFileSync 写日志 + 全量刷新视图是拖拽卡顿根因
-      const key = `${left}|${right}|${BOTTOM_HEIGHT}|${bookmarksBarHeight}|${workspaceManagerTarget !== null}`;
-      if (!layoutDeduperRef.current.shouldSend(key)) return;
+      const key = `${left}|${right}|${BOTTOM_HEIGHT}|${bookmarksBarHeight}|${browserViewHidden}`;
+      const deduper = layoutDeduperRef.current[paneId];
+      if (!deduper.shouldSend(key)) return;
       try {
         await window.urchin.invoke('ui.layout.setState', {
-          leftWidth: left,
+          ...(paneId === 'right' ? { paneId } : { leftWidth: left }),
           rightWidth: right,
           bottomHeight: BOTTOM_HEIGHT,
           bookmarksBarHeight,
-          browserViewHidden: workspaceManagerTarget !== null,
+          browserViewHidden,
         });
       } catch (e) {
-        layoutDeduperRef.current.reset();
+        deduper.reset();
         log.error('ui.layout.setState failed', { error: String(e) });
       }
     },
-    [bookmarksBarHeight, workspaceManagerTarget],
+    [bookmarksBarHeight, browserViewHidden],
   );
 
   const handleToggleLeft = useCallback(() => {
@@ -860,24 +867,28 @@ export function App() {
     );
   }, [leftExpandedWidth, leftExpanded, rightExpanded, rightExpandedWidth, notifyLayout]);
 
-  const handleToggleRight = useCallback(() => {
-    const next = !rightExpanded;
-    setRightExpanded(next);
-    // 手动切换时清除悬停/回弹状态
-    setRightHovered(false);
-    setRightRetracting(false);
-    void notifyLayout(
-      leftExpanded || leftHovered ? leftExpandedWidth : LEFT_COLLAPSED,
-      next ? rightExpandedWidth : RIGHT_COLLAPSED,
-    );
-  }, [
-    leftExpandedWidth,
-    leftExpanded,
-    leftHovered,
-    rightExpanded,
-    rightExpandedWidth,
-    notifyLayout,
-  ]);
+  const handleToggleRight = useCallback(
+    (event?: React.MouseEvent) => {
+      const next = !rightExpanded;
+      setRightExpanded(next);
+      // 手动切换时清除悬停/回弹状态
+      setRightHovered(false);
+      setRightRetracting(false);
+      if (next && event) {
+        centerSidebarPointer(
+          rightAsideRef.current,
+          rightExpandedWidth,
+          event.clientX,
+          event.clientY,
+        );
+      }
+      void notifyLayout(
+        leftExpanded || leftHovered ? leftExpandedWidth : LEFT_COLLAPSED,
+        next ? rightExpandedWidth : RIGHT_COLLAPSED,
+      );
+    },
+    [leftExpandedWidth, leftExpanded, leftHovered, rightExpanded, rightExpandedWidth, notifyLayout],
+  );
 
   // 双击右侧边栏空白处：展开/折叠切换（替代已移除的底部折叠/展开按钮）
   // 与悬停自动展开/自动折叠互斥（右侧栏自动展开开关控制后者）
@@ -887,50 +898,59 @@ export function App() {
     (e: React.MouseEvent) => {
       const target = e.target as Element;
       if (target.closest('button, [role="separator"], [data-tab-card]')) return;
-      handleToggleRight();
+      handleToggleRight(e);
     },
     [handleToggleRight],
   );
 
   // 右侧栏悬停展开：仅当栏处于折叠状态（rightExpanded=false）且设置允许自动展开时触发
   // 使用设置中配置的延迟（debug.sidebarHoverDelay），0 = 立即展开
-  const handleRightMouseEnter = useCallback(() => {
-    if (rightExpanded || !rightSidebarAutoExpand) return;
-    // TP7：鼠标停在工作区切换器图标上时抑制自动展开（滚轮切换工作区不被打断）
-    if (workspaceAvatarHoverRef.current) return;
-    // 清除上一个未触发的定时器，避免重复展开
-    if (rightHoverTimerRef.current) {
-      clearTimeout(rightHoverTimerRef.current);
-      rightHoverTimerRef.current = null;
-    }
-    const doExpand = (): void => {
-      setRightHovered(true);
-      setRightRetracting(false);
-      // 用拖拽后的实际宽度（而非固定 RIGHT_EXPANDED），否则主进程 BrowserView
-      // 布局宽度与栏显示宽度不一致 → 网页滚动条与分割线间出现空白
-      void notifyLayout(
-        leftExpanded || leftHovered ? leftExpandedWidth : LEFT_COLLAPSED,
-        rightExpandedWidth,
-      );
-    };
-    if (sidebarHoverDelay <= 0) {
-      doExpand();
-    } else {
-      rightHoverTimerRef.current = setTimeout(() => {
+  const handleRightMouseEnter = useCallback(
+    (event: React.MouseEvent) => {
+      if (rightExpanded || !rightSidebarAutoExpand) return;
+      // TP7：鼠标停在工作区切换器图标上时抑制自动展开（滚轮切换工作区不被打断）
+      if (workspaceAvatarHoverRef.current) return;
+      // 清除上一个未触发的定时器，避免重复展开
+      if (rightHoverTimerRef.current) {
+        clearTimeout(rightHoverTimerRef.current);
         rightHoverTimerRef.current = null;
+      }
+      const doExpand = (): void => {
+        setRightHovered(true);
+        setRightRetracting(false);
+        centerSidebarPointer(
+          rightAsideRef.current,
+          rightExpandedWidth,
+          event.clientX,
+          event.clientY,
+        );
+        // 用拖拽后的实际宽度（而非固定 RIGHT_EXPANDED），否则主进程 BrowserView
+        // 布局宽度与栏显示宽度不一致 → 网页滚动条与分割线间出现空白
+        void notifyLayout(
+          leftExpanded || leftHovered ? leftExpandedWidth : LEFT_COLLAPSED,
+          rightExpandedWidth,
+        );
+      };
+      if (sidebarHoverDelay <= 0) {
         doExpand();
-      }, sidebarHoverDelay);
-    }
-  }, [
-    rightExpanded,
-    rightSidebarAutoExpand,
-    leftExpandedWidth,
-    leftExpanded,
-    leftHovered,
-    rightExpandedWidth,
-    notifyLayout,
-    sidebarHoverDelay,
-  ]);
+      } else {
+        rightHoverTimerRef.current = setTimeout(() => {
+          rightHoverTimerRef.current = null;
+          doExpand();
+        }, sidebarHoverDelay);
+      }
+    },
+    [
+      rightExpanded,
+      rightSidebarAutoExpand,
+      leftExpandedWidth,
+      leftExpanded,
+      leftHovered,
+      rightExpandedWidth,
+      notifyLayout,
+      sidebarHoverDelay,
+    ],
+  );
 
   // 右侧栏离开回弹：折叠状态下鼠标离开时收起，使用带过冲的弹性缓动
   // 若悬停定时器尚未触发（未展开），则取消定时器不展开
@@ -1181,6 +1201,58 @@ export function App() {
   });
   splitRef.current = split;
 
+  useEffect(() => {
+    if (!split.enabled) return;
+    const paneRightWidth = rightPaneSidebar.expanded ? rightPaneSidebar.width : RIGHT_COLLAPSED;
+    void notifyLayout(leftWidth, paneRightWidth, 'right');
+  }, [
+    bookmarksBarHeight,
+    browserViewHidden,
+    leftWidth,
+    notifyLayout,
+    rightPaneSidebar.expanded,
+    rightPaneSidebar.width,
+    split.enabled,
+  ]);
+
+  const handlePaneNavigate = useCallback(
+    async (url: string, paneId: 'left' | 'right') => {
+      if (split.enabled) splitRef.current?.focusPane(paneId);
+      const tabId = split.enabled
+        ? paneId === 'right'
+          ? split.rightActiveTabId
+          : split.leftActiveTabId
+        : activeTabId;
+      if (tabId) {
+        try {
+          await window.urchin.invoke('tab.loadUrl', { tabId, url });
+        } catch (error) {
+          log.error('Failed to navigate pane:', error);
+        }
+        return;
+      }
+      try {
+        await window.urchin.invoke('tab.create', {
+          windowId: await getCurrentWindowId(),
+          url,
+          active: true,
+          paneId,
+          workspaceId: paneId === 'right' ? split.rightWorkspaceId : currentWorkspaceId,
+        });
+      } catch (error) {
+        log.error('Failed to create pane tab:', error);
+      }
+    },
+    [
+      activeTabId,
+      currentWorkspaceId,
+      split.enabled,
+      split.leftActiveTabId,
+      split.rightActiveTabId,
+      split.rightWorkspaceId,
+    ],
+  );
+
   const { hydrate, restoreDeferredPane } = split;
   useEffect(() => {
     let cancelled = false;
@@ -1285,16 +1357,12 @@ export function App() {
   const leftActiveTab = split.enabled
     ? (tabs.find((t) => t.id === split.leftActiveTabId) ?? null)
     : activeTab;
-  const rightPaneLayoutDeduper = useRef(createLayoutDeduper());
-  const handleRightPaneLayout = useCallback((rightWidth: number) => {
-    if (!rightPaneLayoutDeduper.current.shouldSend(String(rightWidth))) return;
-    void window.urchin
-      .invoke('ui.layout.setState', { paneId: 'right', rightWidth })
-      .catch((error: unknown) => {
-        rightPaneLayoutDeduper.current.reset();
-        log.error('Failed to sync right pane layout:', error);
-      });
-  }, []);
+  const handleRightPaneLayout = useCallback(
+    (paneRightWidth: number) => {
+      void notifyLayout(leftWidth, paneRightWidth, 'right');
+    },
+    [leftWidth, notifyLayout],
+  );
   const splitDividerDrag = useRef<{ id: number; start: number; span: number } | null>(null);
   const handleSplitDividerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0 || splitDividerDrag.current) return;
@@ -1617,6 +1685,9 @@ export function App() {
           <AppTitleBar
             bookmarksEnabled={titlebarBookmarks.enabled}
             bookmarksExpanded={titlebarBookmarks.expanded}
+            bookmarksControls={
+              split.enabled ? 'bookmarks-bar-left bookmarks-bar-right' : 'bookmarks-bar'
+            }
             onToggleBookmarks={titlebarBookmarks.toggle}
           />
         )}
@@ -1658,11 +1729,7 @@ export function App() {
            *  标签/工作区/守卫触发的真源仍在 App（tab 生命周期被侧栏列表、
            *  右键菜单、tab:event 弹回守卫多处消费）。 */}
           <div
-            className={`flex min-w-0 flex-1 overflow-hidden ${
-              split.enabled && split.focusedPane === 'left'
-                ? 'ring-2 ring-inset ring-primary/40'
-                : ''
-            }`}
+            className="relative flex min-w-0 flex-1 overflow-hidden"
             style={split.enabled ? { flex: `${split.ratio} 1 0%` } : undefined}
             data-pane="left"
             data-workspace-id={currentWorkspaceId}
@@ -1671,9 +1738,10 @@ export function App() {
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
               {useCustomChrome && bookmarksBarHeight > 0 && (
                 <BookmarksBar
-                  pageTabId={isInternalPage ? null : activeTabId}
-                  pageUrl={activeTab?.url ?? ''}
-                  onNavigate={(url) => void handleNavigate(url)}
+                  id={split.enabled ? 'bookmarks-bar-left' : 'bookmarks-bar'}
+                  pageTabId={leftActiveTab?.url.startsWith('urchin://') ? null : leftActiveTab?.id}
+                  pageUrl={leftActiveTab?.url ?? ''}
+                  onNavigate={(url) => void handlePaneNavigate(url, 'left')}
                 />
               )}
               <ContentArea
@@ -1684,7 +1752,7 @@ export function App() {
                   split.deferredPane === 'left' ? () => handlePaneFocus('left') : undefined
                 }
                 tabCount={tabs.length}
-                onNavigate={(url) => void handleNavigate(url)}
+                onNavigate={(url) => void handlePaneNavigate(url, 'left')}
                 onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}
                 onFileViewerToast={showEditorToast}
                 workspaceOverviewItems={workspaceOverviewItems}
@@ -1741,6 +1809,7 @@ export function App() {
               onToggleSplit={() => void split.toggleSplit()}
               splitEnabled={split.enabled}
             />
+            {split.enabled && split.focusedPane === 'left' && <PaneFocusRing />}
           </div>
           {split.enabled && (
             <>
@@ -1772,7 +1841,21 @@ export function App() {
                   }
                   onFocusPane={() => handlePaneFocus('right')}
                   focused={split.focusedPane === 'right'}
-                  onNavigate={(url) => void handleNavigate(url)}
+                  autoExpand={rightSidebarAutoExpand}
+                  hoverDelay={sidebarHoverDelay}
+                  bookmarksBar={
+                    useCustomChrome && bookmarksBarHeight > 0 ? (
+                      <BookmarksBar
+                        id="bookmarks-bar-right"
+                        pageTabId={
+                          rightActiveTab?.url.startsWith('urchin://') ? null : rightActiveTab?.id
+                        }
+                        pageUrl={rightActiveTab?.url ?? ''}
+                        onNavigate={(url) => void handlePaneNavigate(url, 'right')}
+                      />
+                    ) : undefined
+                  }
+                  onNavigate={(url) => void handlePaneNavigate(url, 'right')}
                   onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}
                   onFileViewerToast={showEditorToast}
                   workspaceOverviewItems={workspaceOverviewItems}

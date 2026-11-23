@@ -380,6 +380,19 @@ test.describe('M27 笔记 / 便利贴', () => {
     await taskInput.fill('E2E 任务');
     await taskInput.press('Enter');
     await expect(window.getByText('E2E 任务')).toBeVisible();
+    await window.getByText('E2E 任务').dblclick();
+    const taskEditor = window.getByLabel('任务内容');
+    await taskEditor.fill('E2E 任务已修改');
+    await taskEditor.press('Enter');
+    await expect(window.getByText('E2E 任务已修改')).toBeVisible();
+    await expect
+      .poll(async () => {
+        const result = (await window.evaluate(async () => {
+          return globalThis.window.urchin.invoke('settings.get', { key: 'notebook.state' });
+        })) as { value?: { tasks?: { text: string }[] } };
+        return result.value?.tasks?.some((task) => task.text === 'E2E 任务已修改');
+      })
+      .toBe(true);
     await window.getByLabel('标记为已完成').click();
     await expect(window.getByLabel('标记为未完成')).toBeVisible();
 

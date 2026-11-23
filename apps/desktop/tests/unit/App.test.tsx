@@ -28,6 +28,8 @@ interface TabSnapshot {
   readonly canGoForward: boolean;
   readonly crashed: boolean;
   readonly indexInWindow: number;
+  readonly paneId?: 'left' | 'right';
+  readonly workspaceId?: string;
 }
 
 const mockInvoke = vi.fn();
@@ -161,7 +163,9 @@ describe('App (Browser Shell)', () => {
 
     act(() => onTabEvent({ type: 'focused', snapshot: right }));
     await expectUrl(right.url);
-    expect(container.querySelector('[data-pane="right"]')).toHaveClass('ring-inset');
+    const rightPane = container.querySelector('[data-pane="right"]');
+    expect(rightPane?.querySelector('[data-pane-focus-ring]')).toHaveClass('z-[80]');
+    expect(rightPane).not.toHaveClass('ring-inset');
 
     fireEvent.click(
       within(container.querySelector<HTMLElement>('[data-pane="left"]')!).getByLabelText(
@@ -1250,6 +1254,162 @@ describe('App right sidebar auto-expand + collapsed icons', () => {
     await new Promise((r) => setTimeout(r, 400));
     // 自动展开 → 标题可见
     await waitFor(() => expect(screen.getByText('One')).toBeInTheDocument());
+  });
+});
+
+describe('App split right pane sidebar and bookmarks', () => {
+  function setupSplitTabs(autoExpand = false, hoverDelay = 80) {
+    const left = makeTab({
+      id: 1,
+      url: 'https://left.example/',
+      title: 'Left',
+      active: true,
+      paneId: 'left',
+      workspaceId: 'default',
+    });
+    const right = makeTab({
+      id: 2,
+      url: 'https://right.example/',
+      title: 'Right',
+      active: false,
+      paneId: 'right',
+      workspaceId: 'default',
+    });
+    mockInvoke.mockImplementation((channel: string, req: { key?: string }) => {
+      if (channel === 'tab.list') return Promise.resolve({ tabs: [left, right] });
+      if (channel === 'tab.setActive') return Promise.resolve({ tab: right });
+      if (channel === 'bookmark.search') return Promise.resolve({ bookmarks: [] });
+      if (channel === 'bookmark.list') {
+        return Promise.resolve({
+          bookmarks: [
+            {
+              id: 'bookmark-1',
+              parentId: null,
+              type: 'bookmark',
+              title: '示例书签',
+              url: 'https://bookmark.example/',
+              position: 0,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          ],
+        });
+      }
+      if (channel === 'settings.get') {
+        if (req?.key === 'ui.rightSidebarAutoExpand') {
+          return Promise.resolve({ value: autoExpand });
+        }
+        if (req?.key === 'debug.sidebarHoverDelay') {
+          return Promise.resolve({ value: hoverDelay });
+        }
+        if (req?.key === 'ui.titlebarBookmarksToggle') return Promise.resolve({ value: true });
+        return Promise.resolve({ value: null });
+      }
+      return Promise.resolve({});
+    });
+    return { left, right };
+  }
+
+  async function openSplit(container: HTMLElement) {
+    fireEvent.click(screen.getByLabelText('切换为双栏布局'));
+    await waitFor(() => expect(container.querySelector('[data-pane="right"]')).not.toBeNull());
+    return container.querySelector<HTMLElement>('[data-pane="right"]')!;
+  }
+
+  it('keeps the right pane sidebar collapsed when auto-expand is disabled', async () => {
+    setupSplitTabs(false);
+    const { container } = renderApp();
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
+    const rightPane = await openSplit(container);
+    const sidebar = within(rightPane).getByLabelText('右侧边栏');
+
+    fireEvent.mouseEnter(sidebar);
+    await new Promise((resolve) => setTimeout(resolve, 160));
+    expect(sidebar).toHaveStyle({ width: '44px' });
+
+    fireEvent.doubleClick(sidebar);
+    await waitFor(() => expect(sidebar).toHaveStyle({ width: '120px' }));
+  });
+
+  it('honors the configured hover delay in the right pane', async () => {
+    setupSplitTabs(true, 80);
+    const { container } = renderApp();
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
+    const rightPane = await openSplit(container);
+    const sidebar = within(rightPane).getByLabelText('右侧边栏');
+
+    fireEvent.mouseEnter(sidebar);
+    expect(sidebar).toHaveStyle({ width: '44px' });
+    await waitFor(() => expect(sidebar).toHaveStyle({ width: '120px' }));
+    fireEvent.mouseLeave(sidebar);
+    await waitFor(() => expect(sidebar).toHaveStyle({ width: '44px' }));
+  });
+
+  it('renders bookmarks in both panes and navigates the pane that was clicked', async () => {
+    Object.defineProperty(globalThis, 'ResizeObserver', {
+      configurable: true,
+      value: class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    });
+    const { right } = setupSplitTabs(false);
+    const { container } = renderApp();
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
+    fireEvent.click(screen.getByLabelText('展开收藏栏'));
+    await screen.findByRole('navigation', { name: '收藏栏' });
+    const rightPane = await openSplit(container);
+
+    await waitFor(() =>
+      expect(screen.getAllByRole('navigation', { name: '收藏栏' })).toHaveLength(2),
+    );
+    expect(screen.getByLabelText('折叠收藏栏')).toHaveAttribute(
+      'aria-controls',
+      'bookmarks-bar-left bookmarks-bar-right',
+    );
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith(
+        'ui.layout.setState',
+        expect.objectContaining({ paneId: 'right', bookmarksBarHeight: 36 }),
+      ),
+    );
+
+    fireEvent.click(within(rightPane).getByRole('button', { name: '示例书签' }));
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith('tab.loadUrl', {
+        tabId: right.id,
+        url: 'https://bookmark.example/',
+      }),
+    );
+  });
+
+  it('hides native views while a right pane tab context menu is open', async () => {
+    const { right } = setupSplitTabs(false);
+    const { container } = renderApp();
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
+    const rightPane = await openSplit(container);
+    mockInvoke.mockClear();
+
+    fireEvent.contextMenu(rightPane.querySelector(`[data-tab-id="${right.id}"]`)!, {
+      clientX: 320,
+      clientY: 180,
+    });
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith(
+        'ui.layout.setState',
+        expect.objectContaining({ browserViewHidden: true }),
+      ),
+    );
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith(
+        'ui.layout.setState',
+        expect.objectContaining({ browserViewHidden: false }),
+      ),
+    );
   });
 });
 

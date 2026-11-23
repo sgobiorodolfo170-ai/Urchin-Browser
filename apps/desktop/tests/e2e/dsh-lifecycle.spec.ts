@@ -125,7 +125,7 @@ test.describe('DSH 生命周期（§7.1 修复固化）', () => {
       await window.getByLabel('切换为双栏布局').first().click();
       const right = window.locator('[data-pane="right"]');
       await right.getByLabel('右侧边栏').dispatchEvent('pointerdown');
-      await expect(right).toHaveClass(/ring-inset/);
+      await expect(right.locator('[data-pane-focus-ring]')).toBeVisible();
       await clickDshEntry(window);
 
       // 等待 launch 完成：dsh.status 变 running（冷启动含 tsx + Cordis，给足 120s+50%）

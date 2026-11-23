@@ -26,7 +26,7 @@ import type { BrowserViewLike, TabSnapshot } from './types';
 import { DEFAULT_PANE_ID, paneKey, type PaneId } from './types';
 import type { WindowManager } from '../windows/window-manager';
 import { createLogger } from '@urchin/logger';
-import { SPLIT_DIVIDER_WIDTH } from '../../shared/pane-layout';
+import { PANE_FOCUS_RING_WIDTH, SPLIT_DIVIDER_WIDTH } from '../../shared/pane-layout';
 
 const log = createLogger('view-integration');
 
@@ -184,6 +184,7 @@ export function setSplitLayout(next: Partial<SplitLayoutState>, windowId = 1): S
  * x = frame + leftWidth, y = frame + titlebar,
  * width = windowWidth - 2*frame - leftWidth - rightWidth,
  * height = windowHeight - 2*frame - titlebar - SHELL_BOTTOM_INSET。
+ * 原生视图再内缩焦点框宽度，避免 WebContentsView 盖住渲染层焦点外框。
  */
 export function computeViewBounds(
   windowBounds: { width: number; height: number },
@@ -210,15 +211,26 @@ export function computeViewBounds(
   const x0 = WINDOW_FRAME_WIDTH + globalLeftWidth;
   const availWidth = Math.max(0, windowBounds.width - horizontalInset - globalLeftWidth);
   if (!splitLayout.enabled) {
-    // 单栏：与引入栏模型前的公式逐字等价
-    return { x: x0, y, width: Math.max(0, availWidth - ls.rightWidth), height };
+    const width = Math.max(0, availWidth - ls.rightWidth);
+    return {
+      x: x0 + PANE_FOCUS_RING_WIDTH,
+      y: y + PANE_FOCUS_RING_WIDTH,
+      width: Math.max(0, width - PANE_FOCUS_RING_WIDTH),
+      height: Math.max(0, height - PANE_FOCUS_RING_WIDTH),
+    };
   }
   const divider = Math.min(SPLIT_DIVIDER_WIDTH, availWidth);
   const splitWidth = availWidth - divider;
   const leftPaneWidth = Math.round(splitWidth * splitLayout.ratio);
   const x = paneId === 'left' ? x0 : x0 + leftPaneWidth + divider;
   const paneWidth = paneId === 'left' ? leftPaneWidth : splitWidth - leftPaneWidth;
-  return { x, y, width: Math.max(0, paneWidth - ls.rightWidth), height };
+  const width = Math.max(0, paneWidth - ls.rightWidth);
+  return {
+    x: x + PANE_FOCUS_RING_WIDTH,
+    y: y + PANE_FOCUS_RING_WIDTH,
+    width: Math.max(0, width - PANE_FOCUS_RING_WIDTH),
+    height: Math.max(0, height - PANE_FOCUS_RING_WIDTH),
+  };
 }
 
 /** 获取布局当前状态（供 IPC handler 调用；默认 left 栏，单栏等价） */
@@ -432,7 +444,8 @@ export function installTabViewIntegration(
             WINDOW_FRAME_WIDTH * 2 -
             WINDOW_TITLEBAR_HEIGHT -
             (paneLayout.bookmarksBarHeight ?? 0) -
-            SHELL_BOTTOM_INSET,
+            SHELL_BOTTOM_INSET -
+            PANE_FOCUS_RING_WIDTH,
         );
       }
       if (bounds.width <= 0 || bounds.height <= 0) {

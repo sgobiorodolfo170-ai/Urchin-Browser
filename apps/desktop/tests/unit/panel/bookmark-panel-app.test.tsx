@@ -551,6 +551,27 @@ describe('BookmarkPanelApp · 下载列表', () => {
     endTime: 2,
   };
 
+  it('should open download directory settings from the options list even when empty', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'download.list') return { downloads: [] };
+      if (channel === 'tab.list') return { tabs: [{ id: 9, active: true }] };
+      return {};
+    });
+    render(<BookmarkPanelApp />);
+    fireEvent.click(screen.getByText('下载列表'));
+
+    await screen.findByText('暂无下载记录');
+    fireEvent.click(screen.getByRole('button', { name: '下载选项' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: '下载目录关联设置' }));
+    await waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith('tab.loadUrl', {
+        tabId: 9,
+        url: 'urchin://settings?tab=data',
+      });
+      expect(invoke).toHaveBeenCalledWith('ui.panel.close', {});
+    });
+  });
+
   it('should render rows with per-state meta and action buttons', async () => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'download.list') return { downloads: [DL_PROGRESS, DL_DONE] };

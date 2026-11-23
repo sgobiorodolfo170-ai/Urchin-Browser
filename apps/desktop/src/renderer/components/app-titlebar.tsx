@@ -21,10 +21,12 @@ import { displayNameForLocale } from '../../shared/brand';
 export function AppTitleBar({
   bookmarksEnabled = false,
   bookmarksExpanded = false,
+  bookmarksControls = 'bookmarks-bar',
   onToggleBookmarks,
 }: {
   readonly bookmarksEnabled?: boolean;
   readonly bookmarksExpanded?: boolean;
+  readonly bookmarksControls?: string;
   readonly onToggleBookmarks?: () => void;
 }) {
   const [maximized, setMaximized] = useState(false);
@@ -108,7 +110,7 @@ export function AppTitleBar({
             onClick={onToggleBookmarks}
             aria-label={bookmarksExpanded ? '折叠收藏栏' : '展开收藏栏'}
             aria-expanded={bookmarksExpanded}
-            aria-controls="bookmarks-bar"
+            aria-controls={bookmarksControls}
             title={bookmarksExpanded ? '折叠收藏栏' : '展开收藏栏'}
           >
             {bookmarksExpanded ? (

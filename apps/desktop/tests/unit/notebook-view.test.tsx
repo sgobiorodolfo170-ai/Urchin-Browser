@@ -28,6 +28,16 @@ function renderView() {
   return render(<NotebookView />);
 }
 
+async function renderTask(text: string): Promise<HTMLElement> {
+  renderView();
+  await screen.findByText('我的笔记本');
+  fireEvent.click(screen.getByLabelText('切换到任务清单'));
+  const input = await screen.findByLabelText('新任务');
+  fireEvent.change(input, { target: { value: text } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  return screen.findByText(text);
+}
+
 describe('NotebookView', () => {
   let invoke: ReturnType<typeof vi.fn>;
   afterEach(() => vi.unstubAllGlobals());
@@ -222,14 +232,80 @@ describe('NotebookView', () => {
     expect(invoke).toHaveBeenCalledWith('file.read', { path: 'C:\\sample.txt', maxBytes: 800000 });
   });
 
-  it('allows placing a cursor in task text after double click', async () => {
-    renderView();
-    await screen.findByText('我的笔记本');
-    fireEvent.click(screen.getByLabelText('切换到任务清单'));
-    fireEvent.change(screen.getByLabelText('新任务'), { target: { value: '可选择的任务' } });
-    fireEvent.keyDown(screen.getByLabelText('新任务'), { key: 'Enter' });
-    fireEvent.doubleClick(await screen.findByText('可选择的任务'));
-    expect(screen.getByLabelText('任务内容')).toHaveValue('可选择的任务');
+  it('edits a task after double click and persists on Enter', async () => {
+    const task = await renderTask('可选择的任务');
+    fireEvent.doubleClick(task);
+    const editor = screen.getByLabelText<HTMLTextAreaElement>('任务内容');
+    expect(editor).not.toHaveAttribute('readonly');
+    expect(editor).toHaveFocus();
+
+    fireEvent.change(editor, { target: { value: '修改后的任务' } });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(screen.queryByLabelText('任务内容')).toBeNull();
+    expect(await screen.findByText('修改后的任务')).toBeInTheDocument();
+    await waitFor(() => {
+      const saves = invoke.mock.calls.filter(([channel]) => channel === 'settings.set');
+      expect(JSON.stringify(saves.at(-1))).toContain('修改后的任务');
+    });
+  });
+
+  it('saves task edits on blur', async () => {
+    const task = await renderTask('失焦保存');
+    fireEvent.doubleClick(task);
+    const editor = screen.getByLabelText('任务内容');
+    fireEvent.change(editor, { target: { value: '失焦后的新内容' } });
+    fireEvent.blur(editor);
+    expect(await screen.findByText('失焦后的新内容')).toBeInTheDocument();
+    await waitFor(() => {
+      const saves = invoke.mock.calls.filter(([channel]) => channel === 'settings.set');
+      expect(JSON.stringify(saves.at(-1))).toContain('失焦后的新内容');
+    });
+  });
+
+  it('cancels task edits on Escape without saving the draft', async () => {
+    const task = await renderTask('取消修改');
+    await waitFor(() => {
+      expect(
+        JSON.stringify(invoke.mock.calls.filter(([channel]) => channel === 'settings.set').at(-1)),
+      ).toContain('取消修改');
+    });
+    invoke.mockClear();
+
+    fireEvent.doubleClick(task);
+    const editor = screen.getByLabelText('任务内容');
+    fireEvent.change(editor, { target: { value: '不应保存' } });
+    fireEvent.keyDown(editor, { key: 'Escape' });
+    expect(screen.queryByLabelText('任务内容')).toBeNull();
+    expect(screen.getByText('取消修改')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 450));
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'settings.set')).toHaveLength(0);
+  });
+
+  it('keeps the original task when the edit is blank', async () => {
+    const task = await renderTask('不能删空');
+    fireEvent.doubleClick(task);
+    const editor = screen.getByLabelText('任务内容');
+    fireEvent.change(editor, { target: { value: '   ' } });
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(screen.queryByLabelText('任务内容')).toBeNull();
+    expect(screen.getByText('不能删空')).toBeInTheDocument();
+  });
+
+  it('does not commit during IME composition or Shift+Enter', async () => {
+    const task = await renderTask('多行任务');
+    fireEvent.doubleClick(task);
+    const editor = screen.getByLabelText<HTMLTextAreaElement>('任务内容');
+    fireEvent.keyDown(editor, { key: 'Enter', isComposing: true });
+    expect(screen.getByLabelText('任务内容')).toBeInTheDocument();
+    fireEvent.change(editor, { target: { value: '第一行\n第二行' } });
+    fireEvent.keyDown(editor, { key: 'Enter', shiftKey: true });
+    expect(screen.getByLabelText('任务内容')).toBeInTheDocument();
+    fireEvent.keyDown(editor, { key: 'Enter' });
+    expect(screen.queryByLabelText('任务内容')).toBeNull();
+    await waitFor(() => {
+      const saves = invoke.mock.calls.filter(([channel]) => channel === 'settings.set');
+      expect(JSON.stringify(saves.at(-1))).toContain('第一行\\n第二行');
+    });
   });
   it('renders transit audio and video files with playback controls on the canvas', async () => {
     vi.stubGlobal('PointerEvent', MouseEvent);

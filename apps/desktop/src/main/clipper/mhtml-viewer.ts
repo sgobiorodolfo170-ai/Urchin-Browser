@@ -43,6 +43,7 @@ export function createMhtmlView(filePath: string, options: MhtmlViewerOptions): 
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
+      autoplayPolicy: 'document-user-activation-required',
       // 关键：MHTML 可能携带脚本；只读快照不需要任何脚本执行。
       javascript: false,
       // 不注入 preload：外部快照页面绝不暴露宿主 API。

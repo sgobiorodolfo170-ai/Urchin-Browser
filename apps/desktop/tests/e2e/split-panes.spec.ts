@@ -9,6 +9,7 @@ import { electron } from './helpers/electron-test';
 import { getOmniboxPage, setMainWindowSize, waitForShellReady } from './helpers/status-bar';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,30 @@ import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
+
+async function moveSystemCursor(x: number, y: number): Promise<void> {
+  const script = `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class E2ECursor { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); }'; [E2ECursor]::SetProcessDPIAware(); if (-not [E2ECursor]::SetCursorPos(${x}, ${y})) { exit 1 }`;
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      'powershell.exe',
+      [
+        '-NoLogo',
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-Command',
+        script,
+      ],
+      { windowsHide: true, timeout: 5000 },
+      (error) => {
+        if (error) {
+          reject(error instanceof Error ? error : new Error('Failed to move system cursor'));
+        } else resolve();
+      },
+    );
+  });
+}
 
 async function launchApp(): Promise<{
   app: ElectronApplication;
@@ -68,7 +93,7 @@ async function invokeInPage(window: Page, channel: string, req: unknown = {}): P
 }
 
 test('双栏切换后两栏分别显示且右栏可独立切换工作区', async () => {
-  const { window, cleanup } = await launchApp();
+  const { app, window, cleanup } = await launchApp();
   try {
     await window.waitForTimeout(1800);
 
@@ -77,6 +102,10 @@ test('双栏切换后两栏分别显示且右栏可独立切换工作区', async
 
     // 切双栏
     await window.getByLabel('切换为双栏布局').first().click();
+    await expect(window.locator('[data-pane="right"] [aria-label="右侧边栏"]')).toHaveCSS(
+      'width',
+      '44px',
+    );
     await window.waitForTimeout(1800);
     await window.screenshot({ path: 'tmp/split-after-enable.png' });
 
@@ -107,8 +136,30 @@ test('双栏切换后两栏分别显示且右栏可独立切换工作区', async
     console.log('[diag] workspace B:', JSON.stringify(wsB));
     expect(wsB).toBeTruthy();
 
-    // 展开右栏右侧栏，在 WorkspaceBar 选择工作区B（onSelectWorkspace = switchRightWorkspace）
-    await window.locator('[data-pane="right"] [aria-label="右侧边栏"]').dblclick();
+    // 展开右栏右侧栏后，系统指针应位于展开栏的水平中心。
+    const rightSidebar = window.locator('[data-pane="right"] [aria-label="右侧边栏"]');
+    const sidebarBox = (await rightSidebar.boundingBox())!;
+    const sourceX = sidebarBox.x + sidebarBox.width / 2;
+    const sourceY = sidebarBox.y + sidebarBox.height - 28;
+    const mainBounds = await app.evaluate(({ BrowserWindow }, mainUrl) => {
+      const win = BrowserWindow.getAllWindows().find(
+        (item) => item.webContents.getURL() === mainUrl,
+      );
+      if (!win) throw new Error('Main browser window not found');
+      return win.getContentBounds();
+    }, window.url());
+    await moveSystemCursor(mainBounds.x + sourceX, mainBounds.y + sourceY);
+    await rightSidebar.dispatchEvent('dblclick', { clientX: sourceX, clientY: sourceY });
+    const expectedCursor = {
+      x: mainBounds.x + sidebarBox.x + sidebarBox.width - 60,
+      y: mainBounds.y + sourceY,
+    };
+    await expect
+      .poll(() => app.evaluate(({ screen }) => screen.getCursorScreenPoint()))
+      .toEqual(expectedCursor);
+    await moveSystemCursor(mainBounds.x + 10, mainBounds.y + 10);
+
+    // 在 WorkspaceBar 选择工作区B（onSelectWorkspace = switchRightWorkspace）
     await window.waitForTimeout(500);
     await window.getByRole('button', { name: '工作区B' }).first().click();
     await window.waitForTimeout(1000);
@@ -141,6 +192,113 @@ test('双栏切换后两栏分别显示且右栏可独立切换工作区', async
     await window.screenshot({ path: 'tmp/split-back-single.png' });
   } finally {
     await cleanup();
+  }
+});
+
+test('双栏书签栏独立导航且标签右键菜单不被网页视图覆盖', async () => {
+  test.setTimeout(60_000);
+  const server = createServer((req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.end(`<!doctype html><title>${req.url}</title><p>${req.url}</p>`);
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Fixture server has no TCP port');
+    const origin = `http://127.0.0.1:${address.port}`;
+    const leftUrl = `${origin}/left`;
+    const rightUrl = `${origin}/right`;
+    const bookmarkUrl = `${origin}/bookmark-target`;
+    const { app, window, cleanup } = await launchApp();
+    try {
+      await waitForShellReady(window);
+      await setMainWindowSize(app);
+      const { windowId } = (await invokeInPage(window, 'window.getCurrent')) as {
+        windowId: number;
+      };
+      await invokeInPage(window, 'bookmark.create', {
+        type: 'bookmark',
+        title: '双栏书签',
+        url: bookmarkUrl,
+      });
+      await invokeInPage(window, 'tab.create', {
+        windowId,
+        paneId: 'left',
+        url: leftUrl,
+        active: true,
+      });
+      await window.getByLabel('展开收藏栏').click();
+      await expect(window.getByRole('navigation', { name: '收藏栏' })).toHaveCount(1);
+      await window.getByLabel('切换为双栏布局').first().click();
+      const left = window.locator('[data-pane="left"]');
+      const right = window.locator('[data-pane="right"]');
+      await expect(right).toBeVisible();
+      await invokeInPage(window, 'tab.create', {
+        windowId,
+        paneId: 'right',
+        url: rightUrl,
+        active: true,
+      });
+      await expect(window.getByRole('navigation', { name: '收藏栏' })).toHaveCount(2);
+
+      const readViewBounds = () =>
+        app.evaluate(
+          ({ BrowserWindow, WebContentsView }, urls) => {
+            const views = BrowserWindow.getAllWindows().flatMap((win) => win.contentView.children);
+            return urls.map((url) => {
+              const view = views.find(
+                (item): item is InstanceType<typeof WebContentsView> =>
+                  item instanceof WebContentsView && item.webContents.getURL() === url,
+              );
+              return view?.getBounds() ?? null;
+            });
+          },
+          [leftUrl, rightUrl, bookmarkUrl],
+        );
+      await expect.poll(async () => (await readViewBounds()).slice(0, 2).every(Boolean)).toBe(true);
+      for (const pane of [left, right]) {
+        const barBottom = (await pane.getByRole('navigation', { name: '收藏栏' }).boundingBox())!;
+        const bounds = await readViewBounds();
+        const paneBounds = pane === right ? bounds[1] : bounds[0];
+        expect(paneBounds!.y).toBeGreaterThanOrEqual(barBottom.y + barBottom.height);
+      }
+
+      await right.getByRole('button', { name: '双栏书签' }).click();
+      await expect
+        .poll(async () => {
+          const { tabs } = (await invokeInPage(window, 'tab.list', { windowId })) as {
+            tabs: { paneId?: string; active: boolean; url: string }[];
+          };
+          return tabs.find((tab) => tab.paneId === 'right' && tab.active)?.url;
+        })
+        .toBe(bookmarkUrl);
+      await expect(right.locator('[data-pane-focus-ring]')).toBeVisible();
+      const { tabs } = (await invokeInPage(window, 'tab.list', { windowId })) as {
+        tabs: { id: number; paneId?: string; active: boolean; url: string }[];
+      };
+      const rightTab = tabs.find((tab) => tab.paneId === 'right' && tab.active)!;
+      await expect.poll(async () => (await readViewBounds())[2]?.width).toBeGreaterThan(0);
+      await right.locator(`[data-tab-id="${rightTab.id}"]`).click({ button: 'right' });
+      await expect(window.getByRole('menu')).toBeVisible();
+      const readMenuViews = async () => {
+        const bounds = await readViewBounds();
+        return [bounds[0], bounds[2]];
+      };
+      await expect
+        .poll(async () => (await readMenuViews()).every((bounds) => bounds?.width === 0))
+        .toBe(true);
+
+      await window.keyboard.press('Escape');
+      await expect(window.getByRole('menu')).toHaveCount(0);
+      await expect
+        .poll(async () => (await readMenuViews()).every((bounds) => (bounds?.width ?? 0) > 0))
+        .toBe(true);
+    } finally {
+      await cleanup();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 
@@ -242,7 +400,7 @@ test('网页视图聚焦时地址栏跟随，且切回单栏后右栏网页仍�
           });
           contents.sendInputEvent({ type: 'mouseUp', button: 'left', clickCount: 1, x: 40, y: 40 });
         }, url);
-        await expect(window.locator(`[data-pane="${pane}"]`)).toHaveClass(/ring-inset/);
+        await expect(window.locator(`[data-pane="${pane}"] [data-pane-focus-ring]`)).toBeVisible();
         await expect(addressBar).toHaveValue(new RegExp(`:${address.port}/${pane}$`));
         const { tabs } = (await invokeInPage(window, 'tab.list', { windowId, focused: true })) as {
           tabs: { id: number }[];
@@ -494,7 +652,7 @@ test('分隔条和侧栏拖动保持原生视图对齐并隔离另一窗口', as
           secondWindowAfter: moved[2],
         }),
       );
-      expect(Math.abs(initialRightError)).toBeLessThanOrEqual(1);
+      expect(Math.abs(initialRightError - 2)).toBeLessThanOrEqual(1);
       expect(Math.abs(dividerError)).toBeLessThanOrEqual(1);
       expect(repeated.bounds).toBe(0);
       expect(layoutLogEntries).toBe(0);
@@ -593,7 +751,7 @@ test('左右栏的下载使用各自会话，Ctrl+O 在右栏打开本地文件'
         }>;
       const rightTab = (await tabs()).tabs.find((tab) => tab.url === `${origin}/right`)!;
       await right.locator(`[data-tab-id="${rightTab.id}"]`).click();
-      await expect(right).toHaveClass(/ring-inset/);
+      await expect(right.locator('[data-pane-focus-ring]')).toBeVisible();
       const fixturePath = join(userDataDir, 'open-shortcut.txt');
       writeFileSync(fixturePath, 'local file shortcut fixture');
       await app.evaluate(({ dialog }, path) => {

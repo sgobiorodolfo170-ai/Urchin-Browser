@@ -17,7 +17,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DownloadItem, DownloadListRes, DownloadState } from '@urchin/ipc-contract';
-import { invoke } from './panel-ipc';
+import { invoke, openUrlInActiveTab } from './panel-ipc';
 
 /** 下载进度轮询间隔（原 DOWNLOAD_POLL_MS，约束：不得改变） */
 const DOWNLOAD_POLL_MS = 500;
@@ -106,6 +106,7 @@ interface DownloadsSnapshot {
 export function DownloadsTab({ active }: { active: boolean }) {
   const [snapshot, setSnapshot] = useState<DownloadsSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const samplesRef = useRef<DownloadSamples>({});
   const speedsRef = useRef<Record<string, number>>({});
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -186,91 +187,116 @@ export function DownloadsTab({ active }: { active: boolean }) {
     }
   }, [refresh]);
 
-  if (error) {
-    return <div className="empty">加载失败：{error}</div>;
-  }
-  if (!snapshot) {
-    return <div className="empty">加载中…</div>;
-  }
-  if (snapshot.items.length === 0) {
-    return <div className="empty">暂无下载记录</div>;
-  }
+  const openDownloadSettings = useCallback(async (): Promise<void> => {
+    setOptionsOpen(false);
+    await openUrlInActiveTab('urchin://settings?tab=data');
+    await invoke('ui.panel.close', {}).catch(() => {
+      /* 设置页已打开；面板关闭失败时保持现状。 */
+    });
+  }, []);
 
   return (
     <>
-      <div id="dl-list">
-        {snapshot.items.map((d) => {
-          const pct = downloadPercent(d);
-          const indeterminate = d.state === 'progressing' && pct < 0;
-          return (
-            <div
-              className={'item dl-item' + (indeterminate ? ' indeterminate' : '')}
-              data-id={d.id}
-              key={d.id}
-            >
-              <span className="icon">{ICON_DOWNLOAD}</span>
-              <div className="main">
-                <div className="title" title={d.filename}>
-                  {d.filename}
-                </div>
-                <div className="url dl-meta">{downloadMetaText(d, snapshot.speeds[d.id])}</div>
-                {(d.state === 'progressing' || d.state === 'paused') && (
-                  <div className="progress-bar">
-                    <div
-                      className="progress-bar-fill"
-                      style={pct >= 0 ? { width: `${pct.toFixed(1)}%` } : undefined}
-                    />
-                  </div>
-                )}
-              </div>
-              <div className="dl-actions">
-                {d.state === 'progressing' && (
-                  <button
-                    data-act="pause"
-                    data-id={d.id}
-                    onClick={() => void doAction('pause', d.id)}
-                  >
-                    暂停
-                  </button>
-                )}
-                {d.state === 'paused' && (
-                  <button
-                    data-act="resume"
-                    data-id={d.id}
-                    onClick={() => void doAction('resume', d.id)}
-                  >
-                    恢复
-                  </button>
-                )}
-                {(d.state === 'progressing' || d.state === 'paused') && (
-                  <button
-                    data-act="cancel"
-                    data-id={d.id}
-                    onClick={() => void doAction('cancel', d.id)}
-                  >
-                    取消
-                  </button>
-                )}
-                {d.state === 'completed' && (
-                  <button
-                    data-act="show"
-                    data-id={d.id}
-                    title="在文件夹中显示"
-                    onClick={() => void doAction('show', d.id)}
-                  >
-                    📂
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="clear-row">
-        <button id="clear-downloads" onClick={() => void clearFinished()}>
-          清空已结束的下载
+      <div className="download-options">
+        <button
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded={optionsOpen}
+          onClick={() => setOptionsOpen((value) => !value)}
+        >
+          下载选项
         </button>
+        {optionsOpen && (
+          <div className="download-options-menu" role="menu">
+            <button type="button" role="menuitem" onClick={() => void openDownloadSettings()}>
+              下载目录关联设置
+            </button>
+          </div>
+        )}
       </div>
+      {error ? (
+        <div className="empty">加载失败：{error}</div>
+      ) : !snapshot ? (
+        <div className="empty">加载中…</div>
+      ) : snapshot.items.length === 0 ? (
+        <div className="empty">暂无下载记录</div>
+      ) : (
+        <>
+          <div id="dl-list">
+            {snapshot.items.map((d) => {
+              const pct = downloadPercent(d);
+              const indeterminate = d.state === 'progressing' && pct < 0;
+              return (
+                <div
+                  className={'item dl-item' + (indeterminate ? ' indeterminate' : '')}
+                  data-id={d.id}
+                  key={d.id}
+                >
+                  <span className="icon">{ICON_DOWNLOAD}</span>
+                  <div className="main">
+                    <div className="title" title={d.filename}>
+                      {d.filename}
+                    </div>
+                    <div className="url dl-meta">{downloadMetaText(d, snapshot.speeds[d.id])}</div>
+                    {(d.state === 'progressing' || d.state === 'paused') && (
+                      <div className="progress-bar">
+                        <div
+                          className="progress-bar-fill"
+                          style={pct >= 0 ? { width: `${pct.toFixed(1)}%` } : undefined}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  <div className="dl-actions">
+                    {d.state === 'progressing' && (
+                      <button
+                        data-act="pause"
+                        data-id={d.id}
+                        onClick={() => void doAction('pause', d.id)}
+                      >
+                        暂停
+                      </button>
+                    )}
+                    {d.state === 'paused' && (
+                      <button
+                        data-act="resume"
+                        data-id={d.id}
+                        onClick={() => void doAction('resume', d.id)}
+                      >
+                        恢复
+                      </button>
+                    )}
+                    {(d.state === 'progressing' || d.state === 'paused') && (
+                      <button
+                        data-act="cancel"
+                        data-id={d.id}
+                        onClick={() => void doAction('cancel', d.id)}
+                      >
+                        取消
+                      </button>
+                    )}
+                    {d.state === 'completed' && (
+                      <button
+                        data-act="show"
+                        data-id={d.id}
+                        title="在文件夹中显示"
+                        onClick={() => void doAction('show', d.id)}
+                      >
+                        📂
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="clear-row">
+            <button id="clear-downloads" onClick={() => void clearFinished()}>
+              清空已结束的下载
+            </button>
+          </div>
+        </>
+      )}
     </>
   );
 }

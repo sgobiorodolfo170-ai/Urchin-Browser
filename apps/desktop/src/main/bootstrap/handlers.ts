@@ -37,6 +37,7 @@ import { registerHandler } from '@urchin/ipc-contract';
 import { registerCalendarHandlers } from '../calendar/register-handlers';
 import { startCalendarReminders } from '../calendar/reminders';
 import { registerWindowHandlers } from '../windows';
+import { setWindowsCursorPosition } from '../windows/cursor-position';
 import {
   registerTabHandlers,
   getLayoutState,
@@ -1086,6 +1087,26 @@ export function registerIpcHandlers(ctx: AppContext): void {
     const x = pos[0] ?? 0;
     const y = pos[1] ?? 0;
     win.setPosition(x + req.dx, y + req.dy);
+    return { ok: true as const };
+  });
+
+  // 侧栏展开后居中系统指针；仅响应发送方窗口，避免影响其他显示器或窗口。
+  registerHandler(ipcMain, 'ui.pointer.centerInSidebar', async (req, callCtx) => {
+    const managed = ctx.windowManager.getWindowByWebContents(callCtx.event.sender);
+    const win = managed?.browserWindow;
+    if (!win) return { ok: true as const };
+    const bounds = win.getContentBounds();
+    const cursor = screen.getCursorScreenPoint();
+    const sourceX = bounds.x + req.sourceX;
+    const sourceY = bounds.y + req.sourceY;
+    if (Math.hypot(cursor.x - sourceX, cursor.y - sourceY) > 32) return { ok: true as const };
+    const x = Math.max(0, Math.min(bounds.width - 1, req.x));
+    const y = Math.max(0, Math.min(bounds.height - 1, req.y));
+    const scale = screen.getDisplayMatching(bounds).scaleFactor;
+    await setWindowsCursorPosition(
+      Math.round((bounds.x + x) * scale),
+      Math.round((bounds.y + y) * scale),
+    );
     return { ok: true as const };
   });
 

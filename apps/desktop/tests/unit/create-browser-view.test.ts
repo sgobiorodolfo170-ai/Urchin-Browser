@@ -48,6 +48,7 @@ describe('createBrowserView', () => {
         contextIsolation: true,
         nodeIntegration: false,
         webSecurity: true,
+        autoplayPolicy: 'document-user-activation-required',
         session: mockSession,
       },
     });

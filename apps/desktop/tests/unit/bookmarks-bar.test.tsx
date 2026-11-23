@@ -49,7 +49,11 @@ it('点击文件夹经主进程打开菜单子窗口（锚点为按钮左下角�
     value: { invoke, on: () => vi.fn() },
   });
   const navigate = vi.fn();
-  render(<BookmarksBar onNavigate={navigate} />);
+  render(<BookmarksBar id="bookmarks-bar-right" onNavigate={navigate} />);
+  expect(screen.getByRole('navigation', { name: '收藏栏' })).toHaveAttribute(
+    'id',
+    'bookmarks-bar-right',
+  );
   const folderButton = await screen.findByRole('button', { name: '开发夹' });
   expect(folderButton).toHaveAttribute('aria-haspopup', 'menu');
   fireEvent.click(folderButton);

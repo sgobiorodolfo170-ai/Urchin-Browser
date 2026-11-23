@@ -707,6 +707,20 @@ export const uiWindowDragByResSchema = z.object({
 });
 export type UiWindowDragByRes = z.infer<typeof uiWindowDragByResSchema>;
 
+/** ui.pointer.centerInSidebar：侧栏展开后把系统指针移到栏内水平中心。 */
+export const uiPointerCenterInSidebarReqSchema = z.object({
+  x: z.number().int(),
+  y: z.number().int(),
+  sourceX: z.number().int(),
+  sourceY: z.number().int(),
+});
+export type UiPointerCenterInSidebarReq = z.infer<typeof uiPointerCenterInSidebarReqSchema>;
+
+export const uiPointerCenterInSidebarResSchema = z.object({
+  ok: z.literal(true),
+});
+export type UiPointerCenterInSidebarRes = z.infer<typeof uiPointerCenterInSidebarResSchema>;
+
 // ============================================================================
 // 底部悬浮状态栏（独立透明子窗口，悬浮于网页 BrowserView 之上）
 // ============================================================================
@@ -2910,6 +2924,10 @@ export const ipcSchema = {
   'ui.panel.close': { req: uiPanelCloseReqSchema, res: uiPanelCloseResSchema },
   'ui.theme.set': { req: uiThemeSetReqSchema, res: uiThemeSetResSchema },
   'ui.window.dragBy': { req: uiWindowDragByReqSchema, res: uiWindowDragByResSchema },
+  'ui.pointer.centerInSidebar': {
+    req: uiPointerCenterInSidebarReqSchema,
+    res: uiPointerCenterInSidebarResSchema,
+  },
   'ui.statusbar.sync': { req: uiStatusBarSyncReqSchema, res: uiStatusBarSyncResSchema },
   'ui.statusbar.getState': {
     req: uiStatusBarGetStateReqSchema,

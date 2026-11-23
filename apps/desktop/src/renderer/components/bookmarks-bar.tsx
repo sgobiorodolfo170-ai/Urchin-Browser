@@ -43,11 +43,13 @@ export function BookmarksBar({
   addressBarExtraWidth = 0,
   pageTabId = null,
   pageUrl = '',
+  id = 'bookmarks-bar',
 }: {
   readonly onNavigate: (url: string) => void;
   readonly addressBarExtraWidth?: number;
   readonly pageTabId?: number | null;
   readonly pageUrl?: string;
+  readonly id?: string;
 }) {
   const [pageBackground, setPageBackground] = useState<{
     tabId: number;
@@ -167,7 +169,7 @@ export function BookmarksBar({
     >
       <nav
         ref={barRef}
-        id="bookmarks-bar"
+        id={id}
         aria-label="收藏栏"
         className="bookmarks-bar h-7 w-max max-w-full overflow-x-auto overflow-y-hidden rounded-full border border-border/70 text-xs"
         style={{ minWidth: `min(100%, ${minimumWidth}px)` }}

@@ -5,7 +5,7 @@
  * - 笔记：列表 → 单篇全屏编辑（左上角返回列表）
  * - 任务清单：当前笔记本的待办列表
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ArrowLeft, Check, ListTodo, NotebookPen, Plus, Trash2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { makeNotebookId } from './normalize';
@@ -42,7 +42,9 @@ function previewOf(note: NotePage): string {
 }
 
 export function NotesTasksPane({ state, notebook, update }: NotesTasksPaneProps) {
-  const [selectingTask, setSelectingTask] = useState<string | null>(null);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [editingTaskDraft, setEditingTaskDraft] = useState('');
+  const editSettledRef = useRef(false);
   const [taskDraft, setTaskDraft] = useState('');
 
   const notes = notesOf(state, notebook.id);
@@ -104,6 +106,30 @@ export function NotesTasksPane({ state, notebook, update }: NotesTasksPaneProps)
 
   const deleteTask = (taskId: string) => {
     update((prev) => ({ ...prev, tasks: prev.tasks.filter((task) => task.id !== taskId) }));
+  };
+
+  const startTaskEdit = (task: TaskItem) => {
+    editSettledRef.current = false;
+    setEditingTaskId(task.id);
+    setEditingTaskDraft(task.text);
+  };
+
+  const finishTaskEdit = (save: boolean) => {
+    if (editSettledRef.current) return;
+    editSettledRef.current = true;
+    const taskId = editingTaskId;
+    const text = editingTaskDraft.trim();
+    const current = tasks.find((task) => task.id === taskId);
+    if (save && taskId && text && current && current.text !== text) {
+      update((prev) => ({
+        ...prev,
+        tasks: prev.tasks.map((task) =>
+          task.id === taskId ? { ...task, text: text.slice(0, 2000) } : task,
+        ),
+      }));
+    }
+    setEditingTaskId(null);
+    setEditingTaskDraft('');
   };
 
   /** 中转区拖入：任务模式→新建任务，笔记模式→新建笔记 */
@@ -325,13 +351,19 @@ export function NotesTasksPane({ state, notebook, update }: NotesTasksPaneProps)
               tasks.map((task) => (
                 <div
                   key={task.id}
-                  draggable={selectingTask !== task.id}
-                  onDoubleClick={() => setSelectingTask(task.id)}
+                  draggable={editingTaskId !== task.id}
+                  onDoubleClick={(e) => {
+                    if ((e.target as Element).closest('button')) return;
+                    startTaskEdit(task);
+                  }}
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = 'copy';
                     e.dataTransfer.setData('text/plain', task.text);
                   }}
-                  className="group mb-2 flex cursor-grab items-start gap-3 rounded-xl border border-border bg-surface px-3 py-3 shadow-sm transition-colors hover:border-primary/30"
+                  className={cn(
+                    'group mb-2 flex items-start gap-3 rounded-xl border border-border bg-surface px-3 py-3 shadow-sm transition-colors hover:border-primary/30',
+                    editingTaskId === task.id ? 'cursor-text' : 'cursor-grab',
+                  )}
                 >
                   <button
                     type="button"
@@ -353,14 +385,28 @@ export function NotesTasksPane({ state, notebook, update }: NotesTasksPaneProps)
                       task.done ? 'text-text-secondary line-through' : 'text-text',
                     )}
                   >
-                    {selectingTask === task.id ? (
+                    {editingTaskId === task.id ? (
                       <textarea
                         autoFocus
-                        readOnly
                         aria-label="任务内容"
-                        value={task.text}
+                        value={editingTaskDraft}
+                        maxLength={2000}
+                        rows={Math.min(6, Math.max(1, editingTaskDraft.split('\n').length))}
                         className="w-full resize-none bg-transparent text-inherit outline-none"
-                        onBlur={() => setSelectingTask(null)}
+                        onChange={(e) => setEditingTaskDraft(e.target.value)}
+                        onBlur={() => finishTaskEdit(true)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing) return;
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            finishTaskEdit(true);
+                          } else if (e.key === 'Escape') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            finishTaskEdit(false);
+                          }
+                        }}
                       />
                     ) : (
                       task.text

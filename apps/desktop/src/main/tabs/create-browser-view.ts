@@ -59,6 +59,7 @@ export function createBrowserView(
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
+      autoplayPolicy: 'document-user-activation-required',
       // TP7 工作区 session：Cookie/localStorage/IndexedDB/Service Worker 全隔离
       session: resolveSession(workspaceId),
       // ⚠️ 不要添加 preload——见文件头部说明

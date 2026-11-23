@@ -435,6 +435,54 @@ body {
     margin-left: 70%;
   }
 }
+.download-options {
+  position: relative;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+}
+.download-options > button {
+  border: none;
+  background: none;
+  color: var(--text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.download-options > button:hover {
+  color: var(--text);
+}
+.download-options > button:focus-visible,
+.download-options-menu button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.download-options-menu {
+  position: absolute;
+  top: calc(100% - 2px);
+  right: 10px;
+  z-index: 20;
+  min-width: 156px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
+}
+.download-options-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.download-options-menu button:hover {
+  background: var(--bg-secondary);
+}
 .dl-actions {
   grid-column: 2;
   display: flex;

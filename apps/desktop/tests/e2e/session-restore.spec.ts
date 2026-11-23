@@ -339,7 +339,7 @@ for (const mode of ['shared', 'separate'] as const) {
         const { window } = instance;
         const left = window.locator('[data-pane="left"]');
         const right = window.locator('[data-pane="right"]');
-        await expect(right).toHaveClass(/ring-inset/);
+        await expect(right.locator('[data-pane-focus-ring]')).toBeVisible();
         await expect(left.getByRole('button', { name: '恢复此栏' })).toBeVisible();
         await expect
           .poll(async () => (await left.getByLabel('右侧边栏').boundingBox())?.width)
@@ -364,7 +364,7 @@ for (const mode of ['shared', 'separate'] as const) {
           ),
         )
         .toBe(true);
-      await expect(restored.locator('[data-pane="left"]')).toHaveClass(/ring-inset/);
+      await expect(restored.locator('[data-pane="left"] [data-pane-focus-ring]')).toBeVisible();
     } finally {
       await instance?.electronApp.close();
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));

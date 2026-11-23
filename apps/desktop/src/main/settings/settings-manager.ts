@@ -133,6 +133,8 @@ const DEFAULT_SETTINGS: readonly (readonly [string, unknown])[] = [
   // 未登记会导致启动时 session.lastTabs 恒为 undefined——默认工作区标签不恢复、
   // 其他工作区懒恢复也拿不到数据（2026-11-09 修复）。
   ['session.lastTabs', []],
+  ['session.window', null],
+  ['session.windowRecovery', null],
   // 工作区注册表（TP7）：{ version, workspaces }，仅名字/颜色/创建时间等非敏感元数据。
   // 默认 null = 无记录，由 WorkspaceRegistry 种子默认工作区后落盘。
   // 该键必须登记：未登记时启动读回 null → 按空状态重建并立即覆盖原记录，

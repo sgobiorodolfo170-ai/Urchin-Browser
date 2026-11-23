@@ -7,6 +7,7 @@
  * 由 App 统一走 ui.layout.setState(paneId='right') 通知主进程网页矩形。
  * 点击栏内任意处经 onFocusPane 上抛设为焦点栏（J3 单例功能跟随焦点栏）。
  */
+import type { SessionSidebar } from '@urchin/ipc-contract';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ContentArea } from '../content/ContentArea';
 import { RightSidebar } from '../sidebar/RightSidebar';
@@ -40,6 +41,8 @@ export interface RightPaneViewProps
   readonly activeTabId: number | null;
   readonly tabCount: number;
   /** 右栏宽度变化（展开/折叠/拖拽/悬停），App 据此通知主进程 right pane 布局 */
+  readonly sessionSidebar?: SessionSidebar;
+  readonly onSessionSidebarChange: (sidebar: SessionSidebar) => void;
   readonly onLayoutChange: (rightWidth: number) => void;
   /** 点击栏内任意处：设为焦点栏 */
   readonly onFocusPane: () => void;
@@ -56,14 +59,18 @@ export function RightPaneView(props: RightPaneViewProps) {
     activeTabId,
     tabCount,
     onLayoutChange,
+    sessionSidebar,
+    onSessionSidebarChange,
     onFocusPane,
     focused,
     onOpenWorkspacesPage,
     ...rest
   } = props;
 
-  const [expanded, setExpanded] = useState(false);
-  const [expandedWidth, setExpandedWidth] = useState(RIGHT_EXPANDED_DEFAULT);
+  const [expanded, setExpanded] = useState(sessionSidebar?.expanded ?? false);
+  const [expandedWidth, setExpandedWidth] = useState(
+    sessionSidebar?.width ?? RIGHT_EXPANDED_DEFAULT,
+  );
   const [hovered, setHovered] = useState(false);
   const [resizing, setResizing] = useState(false);
   const [retracting, setRetracting] = useState(false);
@@ -74,6 +81,10 @@ export function RightPaneView(props: RightPaneViewProps) {
   useEffect(() => {
     onLayoutChange(width);
   }, [width, onLayoutChange]);
+
+  useEffect(() => {
+    if (!resizing) onSessionSidebarChange({ expanded, width: Math.round(expandedWidth) });
+  }, [expanded, expandedWidth, onSessionSidebarChange, resizing]);
 
   // 宽度过渡期间按实际 DOM 宽度逐帧同步主进程网页矩形（与 App 左栏同一模式）
   useEffect(() => {

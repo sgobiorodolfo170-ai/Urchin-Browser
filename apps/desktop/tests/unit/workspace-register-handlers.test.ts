@@ -91,8 +91,8 @@ describe('registerWorkspaceHandlers', () => {
       [
         'w1',
         [
-          { url: 'https://first.example/', active: false },
-          { url: 'https://second.example/', active: false },
+          { url: 'https://first.example/', title: '', active: false },
+          { url: 'https://second.example/', title: '', active: false },
         ],
       ],
     ]);

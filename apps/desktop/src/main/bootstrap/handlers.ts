@@ -926,6 +926,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
       ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id ?? req.windowId;
     const wasEnabled = getSplitLayout(winId).enabled;
     const next = setSplitLayout({ enabled: req.enabled, ratio: req.ratio }, winId);
+    if (winId === ctx.sessionWindowId && ctx.sessionLayout) {
+      ctx.sessionLayout = { ...ctx.sessionLayout, ...next };
+    }
     if (wasEnabled && !next.enabled && winId !== undefined) {
       ctx.tabManager.focusPaneForSinglePane(winId, req.focusedPane ?? 'left');
     }
@@ -940,6 +943,18 @@ export function registerIpcHandlers(ctx: AppContext): void {
   registerHandler(ipcMain, 'ui.splitLayout.get', (_req, callCtx) =>
     getSplitLayout(ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id),
   );
+
+  registerHandler(ipcMain, 'ui.sessionLayout.get', (_req, callCtx) =>
+    ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id === ctx.sessionWindowId
+      ? ctx.sessionLayout
+      : null,
+  );
+  registerHandler(ipcMain, 'ui.sessionLayout.set', (req, callCtx) => {
+    const id = ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id;
+    if (id === undefined || id !== ctx.sessionWindowId) return { ok: false };
+    ctx.sessionLayout = { ...req, ...getSplitLayout(id) };
+    return { ok: true };
+  });
 
   // UI 域 handler：收藏夹悬浮面板开关（独立子窗口，悬浮于网页之上）
   registerHandler(ipcMain, 'ui.panel.toggle', () => {

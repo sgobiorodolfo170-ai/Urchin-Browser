@@ -649,6 +649,26 @@ export const uiSplitLayoutResSchema = z.object({
 });
 export type UiSplitLayoutRes = z.infer<typeof uiSplitLayoutResSchema>;
 
+const sessionSidebarSchema = z.object({
+  expanded: z.boolean(),
+  width: z.number().int().min(120).max(600),
+});
+const sessionPaneSchema = z.object({
+  workspaceId: z.string().min(1),
+  sidebar: sessionSidebarSchema,
+});
+export const sessionLayoutPreferencesSchema = z.object({
+  focusedPane: z.enum(['left', 'right']),
+  left: sessionPaneSchema,
+  right: sessionPaneSchema,
+});
+export const sessionLayoutSchema = sessionLayoutPreferencesSchema.extend({
+  enabled: z.boolean(),
+  ratio: z.number().min(0.1).max(0.9),
+});
+export type SessionLayout = z.infer<typeof sessionLayoutSchema>;
+export type SessionSidebar = z.infer<typeof sessionSidebarSchema>;
+
 /**
  * ui.theme.set：主题切换通知主进程。
  *
@@ -2849,6 +2869,11 @@ export const ipcSchema = {
   'ui.layout.setState': { req: uiLayoutSetStateReqSchema, res: uiLayoutSetStateResSchema },
   'ui.splitLayout.set': { req: uiSplitLayoutSetReqSchema, res: uiSplitLayoutResSchema },
   'ui.splitLayout.get': { req: z.object({}), res: uiSplitLayoutResSchema },
+  'ui.sessionLayout.get': { req: z.object({}), res: sessionLayoutSchema.nullable() },
+  'ui.sessionLayout.set': {
+    req: sessionLayoutPreferencesSchema,
+    res: z.object({ ok: z.boolean() }),
+  },
   'ui.panel.toggle': { req: uiPanelToggleReqSchema, res: uiPanelToggleResSchema },
   'ui.panel.saveBookmarkPicker': {
     req: uiPanelSaveBookmarkPickerReqSchema,

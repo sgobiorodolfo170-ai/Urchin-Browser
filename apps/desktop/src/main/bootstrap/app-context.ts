@@ -1,3 +1,5 @@
+import type { SessionLayout } from '@urchin/ipc-contract';
+import type { SavedWorkspaceTab } from '../workspaces/restore-tabs';
 import type { NativeDevtoolsInstallation } from '../devtools';
 /**
  * AppContext · 主进程全局状态容器
@@ -86,7 +88,10 @@ export interface AppContext {
    * 在首开工作区标签时惰性配置。
    */
   workspaceRegistry: WorkspaceRegistry;
-  pendingWorkspaceTabs: Map<string, { url: string; title: string; active: boolean }[]>;
+  pendingWorkspaceTabs: Map<string, SavedWorkspaceTab[]>;
+  sessionWindowId: number | null;
+  sessionLayout: SessionLayout | null;
+  sessionRecoveryBackup: unknown;
 
   /** 全局 WorkspaceSessionManager 实例（TP7 工作区）：自定义工作区 = 持久化分区。 */
   workspaceSessions: WorkspaceSessionManager;

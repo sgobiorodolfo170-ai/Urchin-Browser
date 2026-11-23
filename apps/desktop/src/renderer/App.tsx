@@ -44,6 +44,7 @@ import { TabCardContextMenu } from './workspaces/TabCardContextMenu';
 import { WorkspaceManagerDialog } from './workspaces/WorkspaceManagerDialog';
 import { CalendarReminderToast } from './calendar/CalendarReminderToast';
 import type { Workspace } from './workspaces/types';
+import type { SessionLayout, SessionSidebar } from '@urchin/ipc-contract';
 import { DEFAULT_WORKSPACE_ID } from './workspaces/types';
 import type { TabEventPayload, TabSnapshot } from './tabs/types';
 import { LeftSidebar, type PiServiceState } from './sidebar/LeftSidebar';
@@ -109,6 +110,12 @@ export function App() {
   const [leftExpandedWidth, setLeftExpandedWidth] = useState(LEFT_MIN);
   const [resizingLeft, setResizingLeft] = useState(false);
   const [rightExpanded, setRightExpanded] = useState(false);
+  const [sessionLayoutReady, setSessionLayoutReady] = useState(false);
+  const restoredSessionLayoutRef = useRef(false);
+  const [rightPaneSidebar, setRightPaneSidebar] = useState<SessionSidebar>({
+    expanded: false,
+    width: 132,
+  });
   // 右侧栏折叠时的悬停预览展开：鼠标移入自动展开，移出回弹收起
   const [rightHovered, setRightHovered] = useState(false);
   // 回弹动画标记：为 true 时使用带过冲的弹性缓动，营造"有力度"的回弹感
@@ -395,7 +402,8 @@ export function App() {
           typeof res.value === 'number' &&
           Number.isFinite(res.value) &&
           res.value >= RIGHT_MIN &&
-          res.value <= RIGHT_MAX
+          res.value <= RIGHT_MAX &&
+          !restoredSessionLayoutRef.current
         ) {
           setRightExpandedWidth(res.value);
         }
@@ -404,24 +412,6 @@ export function App() {
       }
     }
     void loadRightWidth();
-  }, []);
-
-  // 初始化：加载 tab 列表（多窗口：按当前窗口 id 查询，新窗口加载自己的标签）
-  useEffect(() => {
-    async function loadTabs() {
-      try {
-        const windowId = await getCurrentWindowId();
-        const result = (await window.urchin.invoke('tab.list', { windowId })) as {
-          tabs: readonly TabSnapshot[];
-        };
-        setTabs(result.tabs);
-        const active = result.tabs.find((t) => t.active);
-        setActiveTabId(active ? active.id : (result.tabs[0]?.id ?? null));
-      } catch (e) {
-        log.error('Failed to load tabs:', e);
-      }
-    }
-    void loadTabs();
   }, []);
 
   // TP7：加载工作区列表 / 变更广播 / 跟随活动标签 / 失效回退等 effect 已随工作区
@@ -1144,6 +1134,7 @@ export function App() {
   const {
     workspaces,
     currentWorkspaceId,
+    setCurrentWorkspaceId,
     workspaceOverviewItems,
     visibleTabs,
     handleSwitchWorkspace,
@@ -1179,6 +1170,78 @@ export function App() {
     doSelectTab,
   });
   splitRef.current = split;
+
+  const { hydrate, restoreDeferredPane } = split;
+  useEffect(() => {
+    let cancelled = false;
+    async function loadSession() {
+      try {
+        const windowId = await getCurrentWindowId();
+        const [result, layout] = await Promise.all([
+          window.urchin.invoke('tab.list', { windowId }) as Promise<{
+            tabs: readonly TabSnapshot[];
+          }>,
+          window.urchin
+            .invoke('ui.sessionLayout.get', {})
+            .catch(() => null) as Promise<SessionLayout | null>,
+        ]);
+        if (cancelled) return;
+        setTabs(result.tabs);
+        if (layout?.left && layout.right) {
+          restoredSessionLayoutRef.current = true;
+          setRightExpanded(layout.left.sidebar.expanded);
+          setRightExpandedWidth(layout.left.sidebar.width);
+          setRightPaneSidebar(layout.right.sidebar);
+          if (layout.enabled) {
+            setCurrentWorkspaceId(layout.left.workspaceId);
+          }
+          hydrate(layout, result.tabs);
+        }
+        if (!layout?.enabled) {
+          const active = result.tabs.find((tab) => tab.active);
+          setActiveTabId(active?.id ?? result.tabs[0]?.id ?? null);
+        }
+        setSessionLayoutReady(true);
+      } catch (error) {
+        log.error('Failed to load tabs:', error);
+      }
+    }
+    void loadSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [hydrate, setCurrentWorkspaceId]);
+
+  useEffect(() => {
+    if (!sessionLayoutReady || resizingRight) return;
+    void window.urchin
+      .invoke('ui.sessionLayout.set', {
+        focusedPane: split.focusedPane,
+        left: {
+          workspaceId: currentWorkspaceId,
+          sidebar: { expanded: rightExpanded, width: Math.round(rightExpandedWidth) },
+        },
+        right: { workspaceId: split.rightWorkspaceId, sidebar: rightPaneSidebar },
+      })
+      .catch((error: unknown) => log.error('Failed to record pane session:', error));
+  }, [
+    currentWorkspaceId,
+    resizingRight,
+    rightExpanded,
+    rightExpandedWidth,
+    rightPaneSidebar,
+    sessionLayoutReady,
+    split.focusedPane,
+    split.rightWorkspaceId,
+  ]);
+
+  const handlePaneFocus = (pane: 'left' | 'right') => {
+    split.focusPane(pane);
+    void restoreDeferredPane(pane).catch((error: unknown) => {
+      log.error('Failed to restore pane:', error);
+      setActionToast('恢复此栏失败，请重试');
+    });
+  };
 
   // 新标签页归属当前工作区（TP7），依赖 hook 返回的 currentWorkspaceId，
   // 故声明于 hook 调用之后（仅被 JSX onNewTab 消费，移位不影响行为）。
@@ -1572,7 +1635,7 @@ export function App() {
             style={split.enabled ? { flex: `${split.ratio} 1 0%` } : undefined}
             data-pane="left"
             data-workspace-id={currentWorkspaceId}
-            onPointerDown={split.enabled ? () => split.focusPane('left') : undefined}
+            onPointerDown={split.enabled ? () => handlePaneFocus('left') : undefined}
           >
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
               {useCustomChrome && bookmarksBarHeight > 0 && (
@@ -1586,6 +1649,9 @@ export function App() {
                 contentAreaRef={contentAreaRef}
                 activeTab={leftActiveTab}
                 activeTabId={split.leftActiveTabId}
+                onRestorePane={
+                  split.deferredPane === 'left' ? () => handlePaneFocus('left') : undefined
+                }
                 tabCount={tabs.length}
                 onNavigate={(url) => void handleNavigate(url)}
                 onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}
@@ -1663,7 +1729,12 @@ export function App() {
                   activeTabId={split.rightActiveTabId}
                   tabCount={rightVisibleTabs.length}
                   onLayoutChange={handleRightPaneLayout}
-                  onFocusPane={() => split.focusPane('right')}
+                  sessionSidebar={rightPaneSidebar}
+                  onSessionSidebarChange={setRightPaneSidebar}
+                  onRestorePane={
+                    split.deferredPane === 'right' ? () => handlePaneFocus('right') : undefined
+                  }
+                  onFocusPane={() => handlePaneFocus('right')}
                   focused={split.focusedPane === 'right'}
                   onNavigate={(url) => void handleNavigate(url)}
                   onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}

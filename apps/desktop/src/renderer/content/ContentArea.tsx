@@ -32,6 +32,7 @@ export interface ContentAreaProps {
   readonly contentAreaRef: React.RefObject<HTMLDivElement>;
   readonly activeTab: TabSnapshot | null;
   readonly activeTabId: number | null;
+  readonly onRestorePane?: () => void;
   /** 标签总数：关闭最后一个标签后与 urchin://newtab 一并回落主页 */
   readonly tabCount: number;
   /** 同标签导航（主页 / 文件查看器上/下一个、进入子目录） */
@@ -59,6 +60,7 @@ export function ContentArea({
   contentAreaRef,
   activeTab,
   activeTabId,
+  onRestorePane,
   tabCount,
   onNavigate,
   onOpenFileInGenOffice,
@@ -156,7 +158,17 @@ export function ContentArea({
           }
         >
           {
-            isSettingsTab ? (
+            onRestorePane ? (
+              <div className="grid h-full place-items-center">
+                <button
+                  type="button"
+                  onClick={onRestorePane}
+                  className="rounded-md border border-border px-4 py-2 text-sm text-text hover:bg-surface-hover"
+                >
+                  恢复此栏
+                </button>
+              </div>
+            ) : isSettingsTab ? (
               /* 设置页：React 组件渲染；key 随 ?tab= 深链变化重挂载以定位选项卡 */
               <SettingsPage
                 key={settingsInitialTab ?? 'settings'}

@@ -7,6 +7,7 @@
  */
 import { createLogger } from '@urchin/logger';
 import type { AppContext } from '../bootstrap/app-context';
+import { saveWindowSession } from './window-session';
 import { collectChildPids, terminateChildProcesses, type ChildPidSource } from './child-processes';
 
 // 与 index.ts 保持同一 module 名，日志输出与拆分前完全一致。
@@ -137,27 +138,8 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
       }
     }
 
-    // 1.5. 标签持久化（TP4）：退出前保存全部工作区标签快照到 Settings。
-    //     始终保存（不受 startup.restoreTabs 开关影响——其他工作区懒恢复需要此数据）。
-    //     过滤掉总览页和 GenOffice 编辑器（瞬态视图/需预构建视图，不可恢复）。
     try {
-      const tabSnapshots = ctx.tabManager
-        .query({})
-        .filter(
-          (t) =>
-            !t.url.startsWith('urchin://workspaces') && !t.url.startsWith('urchin://genoffice'),
-        )
-        .map((t) => ({
-          url: t.url,
-          title: t.title,
-          workspaceId: t.workspaceId,
-          active: t.active,
-        }));
-      for (const [workspaceId, pending] of ctx.pendingWorkspaceTabs ?? []) {
-        tabSnapshots.push(...pending.map((tab) => ({ ...tab, workspaceId })));
-      }
-      ctx.settingsManager.set('session.lastTabs', tabSnapshots);
-      log.info('tab session persisted', { count: tabSnapshots.length });
+      saveWindowSession(ctx);
     } catch (e) {
       log.error('Failed to persist tab session', { error: String(e) });
     }

@@ -83,6 +83,7 @@ interface TabView {
   workspaceId: string;
   active: boolean;
   windowId: number;
+  paneId?: 'left' | 'right';
 }
 
 /** 读当前全部标签（渲染层经既有 urchin.invoke 通道，不 mock 主进程）。 */
@@ -233,3 +234,112 @@ test.describe('重启恢复（TP4 / TP7）', () => {
     }
   });
 });
+
+for (const mode of ['shared', 'separate'] as const) {
+  test(`restores right focus and defers the left pane across two restarts (${mode})`, async () => {
+    test.setTimeout(120_000);
+    const { server, base } = await startPageServer();
+    const userDataDir = mkdtempSync(join(tmpdir(), 'urchin-e2e-pane-session-'));
+    const leftUrl = `${base}/pane-left`;
+    const rightUrl = `${base}/pane-right`;
+    let instance: Awaited<ReturnType<typeof launchApp>> | undefined;
+    const stop = async () => {
+      if (!instance) return;
+      const { electronApp } = instance;
+      const closed = electronApp.waitForEvent('close');
+      await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined);
+      await closed;
+      instance = undefined;
+    };
+
+    try {
+      instance = await launchApp(userDataDir);
+      const { window } = instance;
+      await window.getByLabel('切换为双栏布局').click();
+      await expect
+        .poll(async () =>
+          (await listTabs(window)).some((tab) => tab.paneId === 'right' && tab.active),
+        )
+        .toBe(true);
+      const layout = await window.evaluate(
+        async ({ leftUrl, rightUrl, mode }) => {
+          const { windowId } = (await globalThis.window.urchin.invoke('window.getCurrent', {})) as {
+            windowId: number;
+          };
+          const workspace =
+            mode === 'separate'
+              ? (
+                  (await globalThis.window.urchin.invoke('workspace.create', {
+                    name: '右栏重启工作区',
+                    color: 'blue',
+                  })) as { workspace: { id: string } }
+                ).workspace.id
+              : 'default';
+          await globalThis.window.urchin.invoke('tab.create', {
+            windowId,
+            url: leftUrl,
+            active: true,
+            workspaceId: 'default',
+            paneId: 'left',
+          });
+          await globalThis.window.urchin.invoke('tab.create', {
+            windowId,
+            url: rightUrl,
+            active: true,
+            workspaceId: workspace,
+            paneId: 'right',
+          });
+          await globalThis.window.urchin.invoke('ui.splitLayout.set', { ratio: 0.62, windowId });
+          const prefs = {
+            focusedPane: 'right',
+            left: { workspaceId: 'default', sidebar: { expanded: true, width: 168 } },
+            right: { workspaceId: workspace, sidebar: { expanded: false, width: 192 } },
+          };
+          await globalThis.window.urchin.invoke('ui.sessionLayout.set', prefs);
+          return { ...prefs, ratio: 0.62, enabled: true };
+        },
+        { leftUrl, rightUrl, mode },
+      );
+      await stop();
+
+      for (let restart = 0; restart < 2; restart++) {
+        instance = await launchApp(userDataDir);
+        const { window } = instance;
+        const left = window.locator('[data-pane="left"]');
+        const right = window.locator('[data-pane="right"]');
+        await expect(right).toHaveClass(/ring-inset/);
+        await expect(left.getByRole('button', { name: '恢复此栏' })).toBeVisible();
+        await expect
+          .poll(async () => (await left.getByLabel('右侧边栏').boundingBox())?.width)
+          .toBe(168);
+        await expect
+          .poll(async () => (await right.getByLabel('右侧边栏').boundingBox())?.width)
+          .toBe(44);
+        await expect
+          .poll(() =>
+            window.evaluate(() => globalThis.window.urchin.invoke('ui.sessionLayout.get', {})),
+          )
+          .toEqual(layout);
+        const tabs = await listTabs(window);
+        expect(
+          tabs.some((tab) => tab.url === rightUrl && tab.paneId === 'right' && tab.active),
+        ).toBe(true);
+        expect(tabs.some((tab) => tab.url === leftUrl)).toBe(false);
+        if (restart === 0) await stop();
+      }
+      const restored = instance.window;
+      await restored.getByRole('button', { name: '恢复此栏' }).click();
+      await expect
+        .poll(async () =>
+          (await listTabs(restored)).some(
+            (tab) => tab.url === leftUrl && tab.paneId === 'left' && tab.active,
+          ),
+        )
+        .toBe(true);
+      await expect(restored.locator('[data-pane="left"]')).toHaveClass(/ring-inset/);
+    } finally {
+      await instance?.electronApp.close();
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
+}

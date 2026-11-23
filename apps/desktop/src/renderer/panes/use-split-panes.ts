@@ -10,6 +10,7 @@
  *   非焦点栏标签仅取消激活、一律不关闭。
  */
 import { useCallback, useRef, useState } from 'react';
+import type { SessionLayout } from '@urchin/ipc-contract';
 import type { TabSnapshot } from '../tabs/types';
 import { getCurrentWindowId } from '../lib/current-window';
 
@@ -40,6 +41,28 @@ export function useSplitPanes({
   // 右栏独立工作区（J4：允许两栏不同工作区；初始镜像左栏，之后独立切换）
   const [rightWorkspaceId, setRightWorkspaceId] = useState(currentWorkspaceId);
   const focusedPaneRef = useRef<PaneId>('left');
+  const [deferredPane, setDeferredPane] = useState<PaneId | null>(null);
+  const restoringRef = useRef(false);
+
+  const hydrate = useCallback(
+    (layout: SessionLayout, restoredTabs: readonly TabSnapshot[]) => {
+      setRatio(layout.ratio);
+      if (!layout.enabled) return;
+      const left = restoredTabs.find((tab) => tab.active && tab.paneId !== 'right')?.id ?? null;
+      const right = restoredTabs.find((tab) => tab.active && tab.paneId === 'right')?.id ?? null;
+      const focus = layout.focusedPane;
+      focusedPaneRef.current = focus;
+      setFocusedPane(focus);
+      setEnabled(true);
+      setRightWorkspaceId(layout.right.workspaceId);
+      setLeftActiveTabId(left);
+      setRightActiveTabId(right);
+      setActiveTabId(focus === 'left' ? left : right);
+      const other = focus === 'left' ? 'right' : 'left';
+      setDeferredPane((other === 'left' ? left : right) === null ? other : null);
+    },
+    [setActiveTabId],
+  );
 
   const recordActiveTab = useCallback(
     (pane: PaneId, tabId: number | null) => {
@@ -48,6 +71,7 @@ export function useSplitPanes({
       } else {
         setLeftActiveTabId(tabId);
       }
+      if (tabId !== null) setDeferredPane((pending) => (pending === pane ? null : pending));
       if (pane === focusedPaneRef.current) {
         setActiveTabId(tabId);
       }
@@ -98,6 +122,7 @@ export function useSplitPanes({
       focusedPane,
     });
     setEnabled(false);
+    setDeferredPane(null);
     setActiveTabId(focusedPane === 'right' ? rightActiveTabId : leftActiveTabId);
     focusedPaneRef.current = 'left';
     setFocusedPane('left');
@@ -162,8 +187,54 @@ export function useSplitPanes({
     [tabs, doSelectTab, lastActiveByWorkspaceRef],
   );
 
+  const restoreDeferredPane = useCallback(
+    async (pane: PaneId) => {
+      if (deferredPane !== pane || restoringRef.current) return;
+      restoringRef.current = true;
+      try {
+        const windowId = await getCurrentWindowId();
+        const workspaceId = pane === 'left' ? currentWorkspaceId : rightWorkspaceId;
+        const result = (await window.urchin.invoke('workspace.restoreTabs', {
+          windowId,
+          workspaceId,
+          paneId: pane,
+        })) as {
+          restored: boolean;
+          activeTabId: number | null;
+        };
+        if (result?.restored && result.activeTabId !== null) {
+          recordActiveTab(pane, result.activeTabId);
+          return;
+        }
+        const tab = tabs.find(
+          (candidate) =>
+            !candidate.active &&
+            (candidate.workspaceId ?? 'default') === workspaceId &&
+            !candidate.url.startsWith('urchin://workspaces'),
+        );
+        if (tab) {
+          await doSelectTab(tab.id, pane);
+          return;
+        }
+        await window.urchin.invoke('tab.create', {
+          windowId,
+          workspaceId,
+          paneId: pane,
+          url: 'urchin://newtab',
+          active: true,
+        });
+      } finally {
+        restoringRef.current = false;
+      }
+    },
+    [currentWorkspaceId, deferredPane, doSelectTab, recordActiveTab, rightWorkspaceId, tabs],
+  );
+
   return {
     enabled,
+    hydrate,
+    deferredPane,
+    restoreDeferredPane,
     ratio,
     focusedPane,
     leftActiveTabId: enabled ? leftActiveTabId : activeTabId,

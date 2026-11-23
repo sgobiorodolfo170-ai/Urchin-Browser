@@ -15,6 +15,7 @@ import type { IpcMain } from 'electron';
 import { registerHandler, IpcError, IpcErrorCode } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import type { TabManager } from '../tabs/tab-manager';
+import { restoreSavedTabs, type SavedWorkspaceTab } from './restore-tabs';
 import type { WorkspaceRegistry } from './workspace-registry';
 import type { WorkspaceSessionManager } from './workspace-session-manager';
 
@@ -23,7 +24,7 @@ const log = createLogger('workspace-ipc');
 /** workspace handler 依赖。 */
 export interface WorkspaceHandlerDeps {
   readonly registry: WorkspaceRegistry;
-  readonly pendingTabs?: Map<string, { url: string; active: boolean }[]>;
+  readonly pendingTabs?: Map<string, SavedWorkspaceTab[]>;
   readonly sessions: WorkspaceSessionManager;
   /** 用于「删除/清空前必须无打开标签」检查。 */
   readonly tabManager: TabManager;
@@ -66,29 +67,15 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
       return { restored: false, activeTabId: null };
     }
 
-    // 创建与消费均同步执行。任何一步抛错都保留快照，并撤销已创建的标签。
-    const createdIds: number[] = [];
-    let activeTabId: number | null = null;
-    try {
-      for (const tab of saved) {
-        const created = deps.tabManager.create({
-          windowId: req.windowId,
-          workspaceId: req.workspaceId,
-          paneId: req.paneId,
-          url: tab.url,
-          active: false,
-        });
-        createdIds.push(created.id);
-        if (tab.active) activeTabId = created.id;
-      }
-      activeTabId ??= createdIds[0] ?? null;
-      if (activeTabId !== null) deps.tabManager.setActive(activeTabId);
-      deps.pendingTabs?.delete(req.workspaceId);
-      return { restored: true, activeTabId };
-    } catch (error) {
-      for (const tabId of createdIds.reverse()) deps.tabManager.remove(tabId);
-      throw error;
-    }
+    const activeTabId = restoreSavedTabs(
+      deps.tabManager,
+      saved,
+      req.windowId,
+      req.workspaceId,
+      req.paneId,
+    );
+    deps.pendingTabs?.delete(req.workspaceId);
+    return { restored: true, activeTabId };
   });
 
   // workspace.remove：删除工作区（默认工作区由 registry 拒绝）

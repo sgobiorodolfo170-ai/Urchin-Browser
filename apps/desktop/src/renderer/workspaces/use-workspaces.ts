@@ -587,6 +587,7 @@ export function useWorkspaces({
   return {
     workspaces,
     currentWorkspaceId,
+    setCurrentWorkspaceId,
     workspaceOverviewItems,
     visibleTabs,
     handleSwitchWorkspace,

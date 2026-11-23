@@ -43,6 +43,7 @@ import { HistoryManager, type HistoryPersistence } from './history';
 import { BookmarkManager, type BookmarkPersistence } from './bookmarks';
 import { initStartupLog, markStartup } from './startup-log';
 import { SettingsManager } from './settings';
+import { restoreWindowSession } from './lifecycle/window-session';
 import { SujiPersistence } from './settings/suji-persistence';
 import { DownloadManager } from './downloads';
 import type { ProviderConfigStore } from './ai';
@@ -292,6 +293,9 @@ const ctx: AppContext = {
   settingsManager: undefined as unknown as SettingsManager,
   workspaceRegistry: undefined as unknown as WorkspaceRegistry,
   pendingWorkspaceTabs: new Map(),
+  sessionWindowId: null,
+  sessionLayout: null,
+  sessionRecoveryBackup: null,
   workspaceSessions: undefined as unknown as WorkspaceSessionManager,
   providerRegistry: undefined as unknown as ProviderRegistry,
   orchestrator: undefined as unknown as Orchestrator,
@@ -1645,57 +1649,7 @@ void app.whenReady().then(async () => {
     markStartup('main:deferred-end');
   });
 
-  // 在主进程恢复全部工作区，确保未访问的工作区也进入下一次退出快照。
-  // 默认工作区仍遵循 startup.restoreTabs；自定义工作区始终保留标签。
-  {
-    const restoreDefault = ctx.settingsManager.get('startup.restoreTabs') === true;
-    const savedAll = ctx.settingsManager.get('session.lastTabs');
-    let activeTabId: number | undefined;
-    let defaultTabId: number | undefined;
-    if (Array.isArray(savedAll)) {
-      for (const entry of savedAll as unknown[]) {
-        if (typeof entry !== 'object' || entry === null) continue;
-        const tab = entry as Record<string, unknown>;
-        if (
-          !tab ||
-          typeof tab.url !== 'string' ||
-          typeof tab.workspaceId !== 'string' ||
-          !ctx.workspaceRegistry.has(tab.workspaceId) ||
-          (tab.workspaceId === 'default' && !restoreDefault) ||
-          tab.url.startsWith('urchin://ai') ||
-          tab.url.startsWith('urchin://workspaces') ||
-          tab.url.startsWith('urchin://genoffice')
-        )
-          continue;
-        if (tab.workspaceId !== 'default') {
-          const pending = ctx.pendingWorkspaceTabs.get(tab.workspaceId) ?? [];
-          pending.push({
-            url: tab.url,
-            title: typeof tab.title === 'string' ? tab.title : '',
-            active: tab.active === true,
-          });
-          ctx.pendingWorkspaceTabs.set(tab.workspaceId, pending);
-          continue;
-        }
-        const created = tabManager.create({
-          windowId: mainWindow.id,
-          url: tab.url,
-          workspaceId: tab.workspaceId,
-          active: false,
-        });
-        if (tab.workspaceId === 'default') {
-          defaultTabId ??= created.id;
-          if (tab.active) activeTabId = created.id;
-        }
-      }
-    }
-    defaultTabId ??= tabManager.create({
-      windowId: mainWindow.id,
-      url: 'urchin://newtab',
-      workspaceId: 'default',
-    }).id;
-    tabManager.setActive(activeTabId ?? defaultTabId);
-  }
+  restoreWindowSession(ctx, mainWindow.id);
   markStartup('main:first-tab');
 
   // Windows 文件关联 / 默认浏览器启动：命令行带 URL 或文件路径时打开对应内容。

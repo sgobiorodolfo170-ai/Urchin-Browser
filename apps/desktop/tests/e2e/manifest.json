@@ -294,18 +294,19 @@
     {
       "spec": "session-restore.spec.ts",
       "area": "标签与启动",
-      "tests": 1,
-      "durationSec": 5,
+      "tests": 3,
+      "durationSec": 24,
       "triggers": [
         "apps/desktop/src/main/tabs/**",
         "apps/desktop/src/main/workspaces/**",
         "apps/desktop/src/main/lifecycle/**",
-        "apps/desktop/src/main/bootstrap/**"
+        "apps/desktop/src/main/bootstrap/**",
+        "apps/desktop/src/renderer/panes/**"
       ],
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "重启后恢复工作区与标签"
+      "note": "双栏焦点与侧栏状态、工作区懒恢复及两次重启保全"
     },
     {
       "spec": "settings-page.spec.ts",

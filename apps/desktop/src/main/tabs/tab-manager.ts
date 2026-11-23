@@ -396,8 +396,11 @@ export class TabManager {
       throw new Error(`Tab not found: ${tabId}`);
     }
 
-    // 已经是激活状态，无需操作
-    if (tab.active) return;
+    if (tab.active) {
+      // 共享列表中跨栏选择已经显示的标签时，原生焦点也应切换到宿主视图。
+      if (paneId !== undefined && paneId !== tab.paneId) tab.webContents.focus?.();
+      return;
+    }
 
     if (paneId !== undefined) tab.paneId = paneId;
 

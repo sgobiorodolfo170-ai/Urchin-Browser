@@ -9,7 +9,7 @@
  * 驱动主进程 BrowserView bounds），本组件只消费状态并通过回调上抛动作，
  * 避免布局真源分裂。（refactor-plan-p2 §2.3 步骤 3，JSX 自 App.tsx 原样迁出）
  */
-import { Plus } from 'lucide-react';
+import { Columns2, Plus } from 'lucide-react';
 import { TabBar } from '../tabs/TabBar';
 import type { TabSnapshot } from '../tabs/types';
 import { WorkspaceBar } from '../workspaces/WorkspaceBar';
@@ -61,6 +61,9 @@ export interface RightSidebarProps {
   readonly onSwitcherClick: () => void;
   readonly onSwitcherPointerEnter: () => void;
   readonly onSwitcherPointerLeave: () => void;
+  /** 单/双栏布局切换（位于工作区按钮下方、新建标签上方） */
+  readonly onToggleSplit: () => void;
+  readonly splitEnabled: boolean;
 }
 
 export function RightSidebar({
@@ -96,6 +99,8 @@ export function RightSidebar({
   onSwitcherClick,
   onSwitcherPointerEnter,
   onSwitcherPointerLeave,
+  onToggleSplit,
+  splitEnabled,
 }: RightSidebarProps) {
   return (
     <aside
@@ -143,6 +148,20 @@ export function RightSidebar({
             onContextMenu={onWorkspaceContextMenu}
           />
 
+          {/* 单/双栏布局切换（双栏布局批 2）：工作区选项卡条下方、新建标签上方 */}
+          <div className="shrink-0 px-2 pb-1 pt-1">
+            <button
+              type="button"
+              className="ui-icon-button flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-sm text-text-secondary hover:bg-surface hover:text-text"
+              onClick={onToggleSplit}
+              aria-label={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
+              title={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
+            >
+              <Columns2 className="h-4 w-4" />
+              {splitEnabled ? '单栏布局' : '双栏布局'}
+            </button>
+          </div>
+
           {/* 新建标签（2026-11-13 用户指令）：从底部移到顶部，紧贴工作区图标条下方 */}
           <div className="shrink-0 px-2 pb-1 pt-1.5">
             <button
@@ -182,6 +201,16 @@ export function RightSidebar({
             onPointerEnter={onSwitcherPointerEnter}
             onPointerLeave={onSwitcherPointerLeave}
           />
+          {/* 单/双栏布局切换图标（双栏布局批 2）：工作区图标下方、新建标签上方 */}
+          <button
+            type="button"
+            className="ui-icon-button mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text"
+            onClick={onToggleSplit}
+            aria-label={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
+            title={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
+          >
+            <Columns2 className="h-4 w-4" />
+          </button>
           {/* 新建标签「+」（2026-11-13 用户指令）：置于工作区图标下方、标签图标列上方，
            *  功能与展开态「+ 新建标签」完全一致。虚线边框区别于实底标签图标。 */}
           <button

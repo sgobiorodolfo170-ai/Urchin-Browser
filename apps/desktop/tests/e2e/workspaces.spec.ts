@@ -176,8 +176,16 @@ test.describe('工作区（TP7）', () => {
       await expect
         .poll(() =>
           electronApp.evaluate(({ BrowserWindow }) => {
-            const main = BrowserWindow.getAllWindows().find((win) => win.getBrowserView());
-            return main?.getBrowserView()?.getBounds().width;
+            // 网页标签已迁移 WebContentsView：从 contentView.children 找网页视图
+            for (const win of BrowserWindow.getAllWindows()) {
+              const children = win.contentView?.children ?? [];
+              const web = children.find((v) => {
+                const wc = (v as { webContents?: { getURL?: () => string } }).webContents;
+                return /^https?:/.test(wc?.getURL?.() ?? '');
+              });
+              if (web) return web.getBounds().width;
+            }
+            return undefined;
           }),
         )
         .toBe(0);

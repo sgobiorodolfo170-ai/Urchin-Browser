@@ -1,0 +1,168 @@
+/**
+ * T1.1 useWorkspaces pending 切换状态机单测
+ *
+ * 覆盖回归：切换工作区后「跟随活动标签」effect 在激活 IPC 完成前回拉，
+ * 导致快速滚轮在相邻两个工作区间抖动、空工作区新建标签错归属。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, renderHook, waitFor } from '@testing-library/react';
+import {
+  useWorkspaces,
+  type UseWorkspacesOptions,
+} from '../../src/renderer/workspaces/use-workspaces';
+import type { Workspace } from '../../src/renderer/workspaces/types';
+import type { TabSnapshot } from '../../src/renderer/tabs/types';
+
+vi.mock('../../src/renderer/lib/current-window', () => ({
+  getCurrentWindowId: vi.fn(() => Promise.resolve(1)),
+}));
+
+const WORKSPACES: Workspace[] = [
+  { id: 'default', name: '默认', color: 'blue', isDefault: true, createdAt: 1 },
+  { id: 'w1', name: '一', color: 'green', isDefault: false, createdAt: 2 },
+  { id: 'w2', name: '二', color: 'amber', isDefault: false, createdAt: 3 },
+  { id: 'w3', name: '三', color: 'rose', isDefault: false, createdAt: 4 },
+  { id: 'w4', name: '四', color: 'violet', isDefault: false, createdAt: 5 },
+];
+
+function makeTab(id: number, workspaceId: string): TabSnapshot {
+  return {
+    id,
+    windowId: 1,
+    url: `https://example.com/${id}`,
+    title: `tab-${id}`,
+    active: false,
+    loading: false,
+    canGoBack: false,
+    canGoForward: false,
+    crashed: false,
+    indexInWindow: id,
+    workspaceId,
+  };
+}
+
+function makeOptions(tabs: TabSnapshot[], activeTabId: number | null): UseWorkspacesOptions {
+  return {
+    tabs,
+    activeTabId,
+    contentAreaRef: { current: null },
+    isInternalPage: false,
+    lastActiveByWorkspaceRef: { current: {} },
+    savedTabsByWorkspaceRef: { current: {} },
+    doSelectTab: vi.fn(() => Promise.resolve()),
+    doCloseTab: vi.fn(() => Promise.resolve()),
+    handleCloseTab: vi.fn(),
+  };
+}
+
+let invokeMock: ReturnType<typeof vi.fn>;
+
+beforeEach(() => {
+  invokeMock = vi.fn((channel: string) => {
+    if (channel === 'workspace.list') return Promise.resolve({ workspaces: WORKSPACES });
+    if (channel === 'tab.create') return Promise.resolve({ tab: { id: 99 } });
+    return Promise.resolve({});
+  });
+  Object.defineProperty(window, 'urchin', {
+    configurable: true,
+    value: { invoke: invokeMock, on: () => () => undefined },
+  });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function renderLoaded(options: UseWorkspacesOptions) {
+  const rendered = renderHook(() => useWorkspaces(options));
+  await waitFor(() => expect(invokeMock).toHaveBeenCalledWith('workspace.list', {}));
+  await act(async () => {
+    await Promise.resolve();
+  });
+  return rendered;
+}
+
+describe('useWorkspaces pending switch', () => {
+  it('should not bounce back while activation IPC is still pending', async () => {
+    const tabs = [makeTab(1, 'default'), makeTab(2, 'w1'), makeTab(3, 'w2')];
+    const { result } = await renderLoaded(makeOptions(tabs, 1));
+
+    act(() => result.current.handleSwitchWorkspace('w1'));
+    expect(result.current.currentWorkspaceId).toBe('w1');
+
+    // 活动标签仍属 default（激活事件未回），此前实现会在此刻回拉
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.currentWorkspaceId).toBe('w1');
+
+    act(() => result.current.handleSwitchWorkspace('w2'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(result.current.currentWorkspaceId).toBe('w2');
+  });
+
+  it('should cycle through multiple workspaces with throttled rapid wheel', async () => {
+    const tabs = [makeTab(1, 'default'), makeTab(2, 'w1'), makeTab(3, 'w2')];
+    const { result } = await renderLoaded(makeOptions(tabs, 1));
+    vi.useFakeTimers();
+
+    const visited: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      act(() => {
+        result.current.handleCycleWorkspace(1);
+      });
+      // act 返回后 state 已 flush，读取到的是本次切换后的目标工作区
+      visited.push(result.current.currentWorkspaceId);
+      act(() => {
+        vi.advanceTimersByTime(130);
+      });
+    }
+    expect(visited).toEqual(['w1', 'w2', 'w3', 'w4']);
+  });
+
+  it('should revert to the active workspace when pending switch times out', async () => {
+    const tabs = [makeTab(1, 'default'), makeTab(2, 'w1')];
+    const { result } = await renderLoaded(makeOptions(tabs, 1));
+    vi.useFakeTimers();
+
+    act(() => result.current.handleSwitchWorkspace('w1'));
+    expect(result.current.currentWorkspaceId).toBe('w1');
+
+    act(() => {
+      vi.advanceTimersByTime(1600);
+    });
+    expect(result.current.currentWorkspaceId).toBe('default');
+  });
+
+  it('should create the newtab in the target workspace and revert on failure', async () => {
+    const tabs = [makeTab(1, 'default')];
+    const { result } = await renderLoaded(makeOptions(tabs, 1));
+
+    act(() => result.current.handleSwitchWorkspace('w1'));
+    expect(result.current.currentWorkspaceId).toBe('w1');
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        'tab.create',
+        expect.objectContaining({ workspaceId: 'w1', url: 'urchin://newtab', active: true }),
+      ),
+    );
+    // 创建期间活动标签仍属 default，不应回拉
+    expect(result.current.currentWorkspaceId).toBe('w1');
+  });
+
+  it('should revert when the newtab creation rejects', async () => {
+    const tabs = [makeTab(1, 'default')];
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === 'workspace.list') return Promise.resolve({ workspaces: WORKSPACES });
+      if (channel === 'tab.create') return Promise.reject(new Error('ipc down'));
+      return Promise.resolve({});
+    });
+    const { result } = await renderLoaded(makeOptions(tabs, 1));
+
+    act(() => result.current.handleSwitchWorkspace('w1'));
+    expect(result.current.currentWorkspaceId).toBe('w1');
+    await waitFor(() => expect(result.current.currentWorkspaceId).toBe('default'));
+  });
+});

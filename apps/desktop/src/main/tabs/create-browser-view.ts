@@ -25,7 +25,7 @@
  * 此方案已回滚：BrowserView 保持不透明背景（颜色跟随主题，dev.50；
  * 原硬编码白色在深色模式下造成加载白闪 + 缝隙透白），不再做透明合成。
  */
-import { BrowserView } from 'electron';
+import { WebContentsView } from 'electron';
 import type { Session } from 'electron';
 import { createLogger } from '@urchin/logger';
 import { currentThemeBackground } from '../theme';
@@ -34,12 +34,17 @@ import type { BrowserViewLike } from './types';
 const log = createLogger('view-factory');
 
 /**
- * 创建 BrowserView 并配置 M18 安全边界。
+ * 创建 WebContentsView 并配置 M18 安全边界。
+ *
+ * 双栏布局决策（2026-11-23）：网页标签统一使用 WebContentsView，
+ * 经 win.contentView.addChildView 挂载（单栏挂一个、双栏挂两个）。
+ * 旧 BrowserView 仅支持 setBrowserView 单视图模型，且不能传给
+ * contentView.addChildView（Electron 报 conversion failure），无法支撑双栏。
  *
  * @param workspaceId 标签所属工作区（TP7）：默认工作区走默认 session，
  *  自定义工作区使用 persist 分区（Cookie/存储 全隔离）。
  * @param resolveSession 工作区 → Session 解析器（主进程注入，分区幂等配置在解体内完成）
- * @returns 符合 BrowserViewLike 接口的 BrowserView 实例
+ * @returns 符合 BrowserViewLike 接口的 WebContentsView 实例
  */
 export function createBrowserView(
   workspaceId: string,
@@ -47,7 +52,7 @@ export function createBrowserView(
 ): BrowserViewLike {
   log.info('creating browser view', { workspaceId });
 
-  const view = new BrowserView({
+  const view = new WebContentsView({
     webPreferences: {
       // M18 安全边界：与主窗口一致
       sandbox: true,

@@ -23,6 +23,7 @@
  */
 import type { TabManager } from './tab-manager';
 import type { BrowserViewLike, TabSnapshot } from './types';
+import { DEFAULT_PANE_ID, paneKey, type PaneId } from './types';
 import type { WindowManager } from '../windows/window-manager';
 import { createLogger } from '@urchin/logger';
 
@@ -109,14 +110,44 @@ export interface LayoutState {
   browserViewHidden: boolean;
 }
 
-/** 全局布局状态（v0.1 单窗口，简化为全局） */
-const layoutState: LayoutState = {
+const DEFAULT_LAYOUT_STATE: LayoutState = {
   bookmarksBarHeight: 0,
   leftWidth: DEFAULT_LEFT_WIDTH,
   rightWidth: DEFAULT_RIGHT_WIDTH,
   bottomHeight: DEFAULT_BOTTOM_HEIGHT,
   browserViewHidden: false,
 };
+
+/**
+ * 按栏布局状态（双栏布局）。
+ * 单栏 = 只有 left 栏：未显式指定 paneId 的读写一律落到 left，行为与
+ * 引入栏模型前完全等价；right 栏仅在分栏开启后参与计算。
+ * leftWidth（窗口左侧栏）为窗口级共享，仅取 left 栏值（见 computeViewBounds）。
+ */
+const layoutByPane: Record<PaneId, LayoutState> = {
+  left: { ...DEFAULT_LAYOUT_STATE },
+  right: { ...DEFAULT_LAYOUT_STATE },
+};
+
+/** 分栏状态：默认关闭（单栏），开启后按 ratio 在 left/right 间分配内容区宽度 */
+export interface SplitLayoutState {
+  enabled: boolean;
+  /** 左栏占内容区（扣左侧栏后）的比例，0.1–0.9 */
+  ratio: number;
+}
+const splitLayout: SplitLayoutState = { enabled: false, ratio: 0.5 };
+
+export function getSplitLayout(): SplitLayoutState {
+  return { ...splitLayout };
+}
+
+export function setSplitLayout(next: Partial<SplitLayoutState>): SplitLayoutState {
+  if (next.enabled !== undefined) splitLayout.enabled = next.enabled;
+  if (next.ratio !== undefined) {
+    splitLayout.ratio = Math.min(0.9, Math.max(0.1, next.ratio));
+  }
+  return { ...splitLayout };
+}
 
 /**
  * 计算 BrowserView 的 bounds。
@@ -129,32 +160,41 @@ const layoutState: LayoutState = {
  * width = windowWidth - 2*frame - leftWidth - rightWidth,
  * height = windowHeight - 2*frame - titlebar - SHELL_BOTTOM_INSET。
  */
-function computeViewBounds(windowBounds: { width: number; height: number }): {
+export function computeViewBounds(
+  windowBounds: { width: number; height: number },
+  paneId: PaneId = DEFAULT_PANE_ID,
+): {
   x: number;
   y: number;
   width: number;
   height: number;
 } {
+  const ls = layoutByPane[paneId];
   const horizontalInset = WINDOW_FRAME_WIDTH * 2;
   const verticalInset =
     WINDOW_FRAME_WIDTH * 2 +
     WINDOW_TITLEBAR_HEIGHT +
-    (layoutState.bookmarksBarHeight ?? 0) +
+    (ls.bookmarksBarHeight ?? 0) +
     SHELL_BOTTOM_INSET;
-  return {
-    x: WINDOW_FRAME_WIDTH + layoutState.leftWidth,
-    y: WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + (layoutState.bookmarksBarHeight ?? 0),
-    width: Math.max(
-      0,
-      windowBounds.width - horizontalInset - layoutState.leftWidth - layoutState.rightWidth,
-    ),
-    height: Math.max(0, windowBounds.height - verticalInset),
-  };
+  const y = WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + (ls.bookmarksBarHeight ?? 0);
+  const height = Math.max(0, windowBounds.height - verticalInset);
+  // 左侧栏为窗口级共享（仅取 left 栏值），双栏时内容区在其后按 ratio 分配
+  const globalLeftWidth = layoutByPane.left.leftWidth;
+  const x0 = WINDOW_FRAME_WIDTH + globalLeftWidth;
+  const availWidth = Math.max(0, windowBounds.width - horizontalInset - globalLeftWidth);
+  if (!splitLayout.enabled) {
+    // 单栏：与引入栏模型前的公式逐字等价
+    return { x: x0, y, width: Math.max(0, availWidth - ls.rightWidth), height };
+  }
+  const leftPaneWidth = availWidth * splitLayout.ratio;
+  const x = paneId === 'left' ? x0 : x0 + leftPaneWidth;
+  const paneWidth = paneId === 'left' ? leftPaneWidth : availWidth - leftPaneWidth;
+  return { x, y, width: Math.max(0, paneWidth - ls.rightWidth), height };
 }
 
-/** 获取布局当前状态（供 IPC handler 调用） */
-export function getLayoutState(): LayoutState {
-  return { ...layoutState };
+/** 获取布局当前状态（供 IPC handler 调用；默认 left 栏，单栏等价） */
+export function getLayoutState(paneId: PaneId = DEFAULT_PANE_ID): LayoutState {
+  return { ...layoutByPane[paneId] };
 }
 
 /**
@@ -164,14 +204,18 @@ export function getLayoutState(): LayoutState {
  * 为向后兼容，仍接受 contentHidden 入参但忽略（避免破坏既有 IPC 调用）。
  * browserViewHidden：临时隐藏 BrowserView（如收藏夹面板弹出时），避免遮挡弹出层。
  */
-export function setLayoutState(next: {
-  bookmarksBarHeight?: number;
-  leftWidth?: number;
-  rightWidth?: number;
-  bottomHeight?: number;
-  contentHidden?: boolean;
-  browserViewHidden?: boolean;
-}): LayoutState & { contentHidden: boolean } {
+export function setLayoutState(
+  next: {
+    bookmarksBarHeight?: number;
+    leftWidth?: number;
+    rightWidth?: number;
+    bottomHeight?: number;
+    contentHidden?: boolean;
+    browserViewHidden?: boolean;
+  },
+  paneId: PaneId = DEFAULT_PANE_ID,
+): LayoutState & { contentHidden: boolean } {
+  const layoutState = layoutByPane[paneId];
   if (next.bookmarksBarHeight !== undefined)
     layoutState.bookmarksBarHeight = next.bookmarksBarHeight;
   if (next.leftWidth !== undefined) layoutState.leftWidth = next.leftWidth;
@@ -183,12 +227,31 @@ export function setLayoutState(next: {
   return { ...layoutState, contentHidden: false };
 }
 
+/** ui.layout.setState 请求载荷（可选字段；与 setLayoutState 入参一致） */
+export type LayoutStateUpdate = Parameters<typeof setLayoutState>[0];
+
+/**
+ * 布局请求相对现状是否完全无变化（T1.3 主进程短路）。
+ * contentHidden 为废弃兼容字段，不参与比较。
+ */
+export function isLayoutUpdateNoop(req: LayoutStateUpdate, prev: LayoutState): boolean {
+  return (
+    (req.leftWidth === undefined || req.leftWidth === prev.leftWidth) &&
+    (req.rightWidth === undefined || req.rightWidth === prev.rightWidth) &&
+    (req.bottomHeight === undefined || req.bottomHeight === prev.bottomHeight) &&
+    (req.bookmarksBarHeight === undefined || req.bookmarksBarHeight === prev.bookmarksBarHeight) &&
+    (req.browserViewHidden === undefined || req.browserViewHidden === prev.browserViewHidden)
+  );
+}
+
 /** 安装集成后的句柄，包含卸载函数与刷新 bounds 函数 */
 export interface TabViewIntegrationHandle {
   /** 卸载所有监听 */
   dispose: () => void;
   /** 刷新所有窗口的 BrowserView bounds（SidePanel 状态变更后调用） */
   refreshAllViewBounds: () => void;
+  /** 分栏切换后重新挂载所有活动标签视图（双栏布局） */
+  remountActiveViews: (windowId: number) => void;
 }
 
 /**
@@ -214,6 +277,10 @@ export function installTabViewIntegration(
    */
   const mountedEditorViewPerWindow = new Map<number, BrowserViewLike>();
 
+  /** 双栏挂载的网页视图（key = paneKey(windowId, paneId)）：分栏开启时经
+   * contentView.addChildView 同时挂载两栏活动网页；切回单栏时统一卸载。 */
+  const mountedPaneViews = new Map<string, BrowserViewLike>();
+
   /**
    * 将指定标签的视图挂载到窗口。
    *
@@ -226,15 +293,25 @@ export function installTabViewIntegration(
    * 注意：按事件快照定位 tab 传入（而非在函数内 query active）——TabManager
    * remove 的事件顺序下 active 标记可能尚未落定，事件驱动更稳。
    */
-  function mountTabView(windowId: number, tab: { viewKind: string; view: BrowserViewLike }): void {
+  function mountTabView(
+    windowId: number,
+    tab: { viewKind: string; view: BrowserViewLike; paneId: PaneId },
+  ): void {
     const managed = windowManager.getWindow(windowId);
     if (!managed) return;
     const win = managed.browserWindow;
     const mountedEditor = mountedEditorViewPerWindow.get(windowId);
 
     if (tab.viewKind === 'genoffice') {
-      // 让出网页层（内部页/编辑器都由非 BrowserView 渲染）
-      win.setBrowserView(null);
+      // 让出网页层：卸载已挂载的网页视图（统一 contentView 模型）
+      if (win.contentView) {
+        for (const [key, view] of mountedPaneViews) {
+          if (key.startsWith(`${windowId}:`)) {
+            win.contentView.removeChildView(view);
+            mountedPaneViews.delete(key);
+          }
+        }
+      }
       if (!win.contentView) {
         log.warn('window has no contentView, cannot mount editor view', { windowId });
         return;
@@ -247,12 +324,27 @@ export function installTabViewIntegration(
       return;
     }
 
-    // 网页标签：卸载编辑器视图（若有）后走 setBrowserView
+    // 网页标签：卸载编辑器视图（若有）后统一走 contentView 挂载（单栏/双栏同模型）
     if (mountedEditor && win.contentView) {
       win.contentView.removeChildView(mountedEditor);
     }
     mountedEditorViewPerWindow.delete(windowId);
-    win.setBrowserView(tab.view);
+    if (!win.contentView) {
+      log.warn('window has no contentView, cannot mount web view', { windowId });
+      return;
+    }
+    // 单栏只挂 left；双栏按标签所属栏挂载。WebContentsView 可 addChildView 多个，
+    // 不再使用 setBrowserView（BrowserView 单视图模型且与 addChildView 类型不兼容）。
+    const key = paneKey(
+      windowId,
+      splitLayout.enabled ? (tab.paneId ?? DEFAULT_PANE_ID) : DEFAULT_PANE_ID,
+    );
+    const prev = mountedPaneViews.get(key);
+    if (prev && prev !== tab.view) {
+      win.contentView.removeChildView(prev);
+    }
+    win.contentView.addChildView(tab.view);
+    mountedPaneViews.set(key, tab.view);
   }
 
   /** 为指定窗口的活跃 tab 设置 BrowserView bounds。
@@ -266,73 +358,73 @@ export function installTabViewIntegration(
   function updateActiveViewBounds(windowId: number, force = false): void {
     const managed = windowManager.getWindow(windowId);
     if (!managed) return;
-    const tabs = tabManager.query({ windowId });
-    const activeTab = tabs.find((t) => t.active);
-    if (!activeTab) return;
-    const tab = tabManager.getTab(activeTab.id);
-    if (!tab) return;
+    const win = managed.browserWindow;
 
-    // URL 去重：若 URL 未变化且非强制刷新，跳过 setBounds 避免重复布局。
-    // 但 browserViewHidden / htmlFullscreen 状态变更时必须强制刷新（force 由调用方传入）。
-    if (!force && lastBoundsUrlPerTab.get(activeTab.id) === activeTab.url) {
-      return;
-    }
-    lastBoundsUrlPerTab.set(activeTab.id, activeTab.url);
-
-    // 临时隐藏 BrowserView（如收藏夹面板弹出时）：
-    // Electron BrowserView 始终渲染在主窗口 webContents 之上，不隐藏则 React 渲染的
-    // 弹出层（收藏夹/历史面板）被遮挡且不可点击。面板关闭后 browserViewHidden 恢复 false。
-    if (layoutState.browserViewHidden) {
-      tab.view.setBounds(ZERO_BOUNDS);
-      return;
+    // 切回单栏：卸载非 left 栏的挂载视图（right 栏），left 活动视图保留
+    if (!splitLayout.enabled && mountedPaneViews.size > 0) {
+      for (const [key, view] of mountedPaneViews) {
+        if (!key.endsWith(':left') && win.contentView) {
+          win.contentView.removeChildView(view);
+          mountedPaneViews.delete(key);
+        }
+      }
     }
 
-    // HTML5 全屏（内嵌视频点击全屏）：将 BrowserView 撑满整个窗口，
-    // 覆盖浏览器 UI 栏（左/右侧边栏、地址栏），实现视频真正全屏。
-    // 窗口已由 Electron 自动进入 OS 全屏（enter-html-full-screen 触发），
-    // BrowserView 撑满后视频即占满屏幕。
-    if (tab.htmlFullscreen) {
-      const full = managed.browserWindow.getContentBounds();
-      tab.view.setBounds({ x: 0, y: 0, width: full.width, height: full.height });
-      return;
-    }
+    // 双栏时每栏各有一个活动标签；单栏恒为一个，行为与原实现等价
+    const activeTabs = tabManager.query({ windowId }).filter((t) => t.active);
+    for (const activeTab of activeTabs) {
+      const tab = tabManager.getTab(activeTab.id);
+      if (!tab) continue;
 
-    // React 渲染的内部页面（settings / ai / newtab / file-viewer / genoffice-home
-    // 保底页）：隐藏 BrowserView，让 React 组件可见。
-    // ⚠️ genoffice 视图（viewKind='genoffice'）例外：genoffice-home 的**正常路径**
-    // 是上游 shell Home 的 WebContentsView（宿主视图），置零会让它挂载但不可见
-    // （2026-09-21 用户实测「入口打开后一片空白」根因）；仅 React 保底页
-    // （浏览器标签，viewKind='browser'）才走置零分支。
-    if (tab.viewKind !== 'genoffice' && isRendererManagedUrl(activeTab.url)) {
-      tab.view.setBounds(ZERO_BOUNDS);
-      return;
-    }
+      // URL 去重：URL 未变化且非强制刷新则跳过 setBounds，避免加载期反复重排
+      if (!force && lastBoundsUrlPerTab.get(activeTab.id) === activeTab.url) {
+        continue;
+      }
+      lastBoundsUrlPerTab.set(activeTab.id, activeTab.url);
 
-    // 外部网页 + 其他内部 URL：非零 bounds
-    const contentBounds = managed.browserWindow.getContentBounds();
-    const bounds = computeViewBounds(contentBounds);
-    // GenOffice 标签页地址栏在 React 层隐藏（App.tsx !isGenOfficeTab 条件），
-    // 视图需覆盖内容区全部高度。computeViewBounds 已扣除底部外壳阴影，
-    // GenOffice 与普通网页一致铺到底部外壳阴影上方；此分支保留以明示语义并防御回归。
-    if (tab.viewKind === 'genoffice') {
-      bounds.height = Math.max(
-        0,
-        contentBounds.height -
-          WINDOW_FRAME_WIDTH * 2 -
-          WINDOW_TITLEBAR_HEIGHT -
-          (layoutState.bookmarksBarHeight ?? 0) -
-          SHELL_BOTTOM_INSET,
-      );
+      // 临时隐藏 BrowserView（如收藏夹面板弹出时）：按各栏布局状态
+      const paneLayout = layoutByPane[tab.paneId ?? DEFAULT_PANE_ID];
+      if (paneLayout.browserViewHidden) {
+        tab.view.setBounds(ZERO_BOUNDS);
+        continue;
+      }
+
+      // HTML5 全屏：BrowserView 撑满整个窗口，覆盖浏览器 UI 栏
+      if (tab.htmlFullscreen) {
+        const full = win.getContentBounds();
+        tab.view.setBounds({ x: 0, y: 0, width: full.width, height: full.height });
+        continue;
+      }
+
+      // React 渲染的内部页面：隐藏 BrowserView，让 React 组件可见
+      // （genoffice 视图例外，见原实现注释：宿主视图置零会导致入口空白）
+      if (tab.viewKind !== 'genoffice' && isRendererManagedUrl(activeTab.url)) {
+        tab.view.setBounds(ZERO_BOUNDS);
+        continue;
+      }
+
+      // 外部网页 + 其他内部 URL：按栏计算非零 bounds
+      const contentBounds = win.getContentBounds();
+      const bounds = computeViewBounds(contentBounds, tab.paneId ?? DEFAULT_PANE_ID);
+      if (tab.viewKind === 'genoffice') {
+        bounds.height = Math.max(
+          0,
+          contentBounds.height -
+            WINDOW_FRAME_WIDTH * 2 -
+            WINDOW_TITLEBAR_HEIGHT -
+            (paneLayout.bookmarksBarHeight ?? 0) -
+            SHELL_BOTTOM_INSET,
+        );
+      }
+      if (bounds.width <= 0 || bounds.height <= 0) {
+        log.warn('computed bounds are zero or negative', {
+          tabId: activeTab.id,
+          url: activeTab.url,
+          bounds,
+        });
+      }
+      tab.view.setBounds(bounds);
     }
-    // 防御性检查：确保 bounds 宽高不为零，否则网页不可见
-    if (bounds.width <= 0 || bounds.height <= 0) {
-      log.warn('computed bounds are zero or negative', {
-        tabId: activeTab.id,
-        url: activeTab.url,
-        bounds,
-      });
-    }
-    tab.view.setBounds(bounds);
   }
 
   /** 刷新所有窗口的 BrowserView bounds（SidePanel 状态变更后调用） */
@@ -341,6 +433,20 @@ export function installTabViewIntegration(
       // 布局状态变更（如侧边栏折叠/展开），必须强制刷新所有 bounds
       updateActiveViewBounds(managed.id, true);
     }
+  }
+
+  /**
+   * 分栏切换后重新挂载所有活动标签视图（双栏布局）：
+   * setBrowserView（单视图）与 contentView.addChildView（双栏多视图）是两套挂载模型，
+   * split enabled 翻转时必须按新模型重挂，否则左栏仍停留在旧模型导致遮挡/不显示。
+   */
+  function remountActiveViews(windowId: number): void {
+    const activeTabs = tabManager.query({ windowId }).filter((t) => t.active);
+    for (const snapshot of activeTabs) {
+      const tab = tabManager.getTab(snapshot.id);
+      if (tab) mountTabView(windowId, tab);
+    }
+    updateActiveViewBounds(windowId, true);
   }
 
   /** 推送事件到指定窗口的渲染进程 */
@@ -458,8 +564,15 @@ export function installTabViewIntegration(
         }
         mountedEditorViewPerWindow.delete(snapshot.windowId);
       } else {
-        // 被移除的是活跃网页 tab，先卸载 view
-        managed.browserWindow.setBrowserView(null);
+        // 被移除的是活跃网页 tab：卸载其 contentView 挂载（若挂载着）
+        if (managed.browserWindow.contentView) {
+          for (const [key, view] of mountedPaneViews) {
+            if (key.endsWith(`:${snapshot.paneId ?? 'left'}`)) {
+              managed.browserWindow.contentView.removeChildView(view);
+              mountedPaneViews.delete(key);
+            }
+          }
+        }
       }
       // TabManager.remove 内部已自动激活下一个 tab，onActivated 会重新挂载
     }
@@ -551,8 +664,9 @@ export function installTabViewIntegration(
     lastBoundsUrlPerTab.clear();
     lastFullscreenPerTab.clear();
     mountedEditorViewPerWindow.clear();
+    mountedPaneViews.clear();
     log.info('tab view integration uninstalled');
   };
 
-  return { dispose, refreshAllViewBounds };
+  return { dispose, refreshAllViewBounds, remountActiveViews };
 }

@@ -37,6 +37,7 @@ function createMockTabManager(): TabManager & {
     viewKind: 'browser',
     dirty: false,
     workspaceId: 'default',
+    paneId: 'left',
   };
 
   const tab: Tab = {

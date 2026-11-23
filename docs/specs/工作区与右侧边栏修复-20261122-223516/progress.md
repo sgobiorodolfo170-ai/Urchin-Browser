@@ -1,0 +1,61 @@
+# 执行记录（阶段 3）
+
+- 工作区 ID：`工作区与右侧边栏修复-20261122-223516`
+- 输入：[feature-spec.md](feature-spec.md)、[tasks.md](tasks.md)
+- 规则：每批记录改动文件、测试结果、行为变化点与待人工验收项；跨批新发现的问题记「遗留与新增」，不擅自扩范围。
+
+## 批 1：P0 切换回拉 + 布局卡顿（编码完成，验证中）
+
+### 完成任务
+
+- T1.1 useWorkspaces pending 切换状态机
+- T1.2 notifyLayout 五元组去重
+- T1.3 主进程布局 handler 短路 + 日志降级
+
+### 改动文件
+
+| 文件 | 改动 |
+| ---- | ---- |
+| `apps/desktop/src/renderer/workspaces/use-workspaces.ts` | 新增 `pendingWorkspaceSwitchRef` + 1500ms 超时定时器 + tabs/activeTabId 镜像 ref；`beginPendingSwitch` / `cancelPendingSwitch` / `revertToActiveWorkspace`；跟随 effect 在 pending 期间不回拉、激活确认后清 pending；`handleSwitchWorkspace` 接入 pending 并对新建/懒恢复失败回退；`handleOverviewSwitch` 同样接入并补 try/catch；fallback effect（工作区被删）先清 pending；`handleCycleWorkspace` 基准改 `pending ?? current` 并加 120ms 节流（唯一入口） |
+| `apps/desktop/src/renderer/App.tsx` | `notifyLayout` 改用 `createLayoutDeduper` 按五元组 key 去重，失败 reset 允许重试 |
+| `apps/desktop/src/renderer/lib/layout-dedupe.ts` | 新增去重器（可单测） |
+| `apps/desktop/src/main/tabs/view-integration.ts` | 新增 `LayoutStateUpdate` 类型与 `isLayoutUpdateNoop` 纯函数 |
+| `apps/desktop/src/main/tabs/index.ts` | 导出 `isLayoutUpdateNoop` |
+| `apps/desktop/src/main/bootstrap/handlers.ts` | `ui.layout.setState`  noop 短路（跳过全量刷新与三次 refreshPosition）；`layout state updated` 日志 info → debug |
+
+### 测试
+
+- 新增 `tests/unit/use-workspaces.test.tsx`（5 例：pending 不回拉、连续滚轮经过 4 个工作区、超时回退、空工作区新建归属、新建失败回退）
+- 新增 `tests/unit/layout-dedupe.test.ts`（3 例）、`tests/unit/layout-noop.test.ts`（6 例）
+- 相关回归：`use-workspaces` / `layout-dedupe` / `layout-noop` / `view-integration`（28）/ `App.test.tsx`（55）全过
+- `eslint.config.js` ignores 增加 `.codeartsdoer/**`，`.prettierignore` 增加 `.codeartsdoer/`、`.arts/`（agent 工具临时产物非源码，否则 lint/format 门禁必失败）
+
+### verify 结果（2026-11-22）
+
+| 门禁 | 结果 |
+| ---- | ---- |
+| typecheck / check:src / lint / format:check | ✅ 通过 |
+| check:docs / check:e2e-manifest / check:dsh | ✅ 通过 |
+| desktop 全量单测 + coverage | 1987/1991 通过；4 个失败全在 `mail-oauth.test.ts`，`connect ENETUNREACH 127.0.0.1` 回环网络问题，与本批无关 |
+| packages/pi-web-host | 82 个失败同为 `ENETUNREACH 127.0.0.1`，重跑复现，环境性回环问题，与本批无关 |
+| 构建 `pnpm build`（含 build:pi-web） | ✅ 成功 |
+| 手动启动 Electron（生产模式、临时数据目录） | ✅ 正常：窗口显示、日志走到 workspace.list |
+| e2e `workspaces.spec.ts` + `tab-close-activation.spec.ts` | ⚠ 环境不稳定无法作为验收依据：Playwright 在启动早期即 kill Electron（CDP 回环连接失败），同一命令单用例时而过时而不，手动启动应用正常；与用例数、workers 无关 |
+
+结论：本批改动的功能验证由单测覆盖（97 例相关 + App 55 例全绿），e2e 与回环型单测失败均为宿主环境问题，留待 CI 或人工环境复跑。
+
+### 行为变化点（人工验收对照）
+
+1. 切换工作区后侧栏高亮立即落在目标工作区，不再闪回旧工作区；连续滚轮可依次经过多个工作区（120ms 节流）。
+2. 激活/新建 IPC 失败时，约 1.5s 内或失败当即回退到实际活动标签所在工作区，不会卡在工作区高亮与内容不一致的状态。
+3. 侧栏拖拽与展开/折叠动画行为不变，但主进程不再每帧写 `layout state updated` INFO 日志（降 DEBUG）。
+
+### 待人工验收
+
+- 连续滚轮/点击切换多个工作区，确认不抖动、不卡死；
+- 切到空工作区，新建标签归属正确；
+- 拖拽右侧栏宽度、展开/折叠，确认流畅且网页不覆盖侧栏。
+
+### 遗留与新增
+
+- 宿主环境 127.0.0.1 回环连接间歇不可达（影响 e2e 与 mail-oauth/pi-web-host 单测），与本批无关，未处理。

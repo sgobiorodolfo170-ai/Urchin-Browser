@@ -49,6 +49,9 @@ import type { TabEventPayload, TabSnapshot } from './tabs/types';
 import { LeftSidebar, type PiServiceState } from './sidebar/LeftSidebar';
 import { RightSidebar } from './sidebar/RightSidebar';
 import { useWindowDrag } from './lib/use-window-drag';
+import { createLayoutDeduper } from './lib/layout-dedupe';
+import { useSplitPanes } from './panes/use-split-panes';
+import { RightPaneView } from './panes/RightPaneView';
 import {
   BOTTOM_HEIGHT,
   LEFT_COLLAPSED,
@@ -99,6 +102,7 @@ export function App() {
   const { theme } = useTheme();
   const [tabs, setTabs] = useState<readonly TabSnapshot[]>([]);
   const [activeTabId, setActiveTabId] = useState<number | null>(null);
+  const splitRef = useRef<ReturnType<typeof useSplitPanes> | null>(null);
   const [suggestions, setSuggestions] = useState<readonly Suggestion[]>([]);
   // 启动默认折叠：左右侧边栏初始为折叠态，用户可手动展开
   const [leftExpanded, setLeftExpanded] = useState(false);
@@ -533,7 +537,6 @@ export function App() {
               .map((t) => (t.id === snapshot.id ? snapshot : t))
               .sort((a, b) => b.indexInWindow - a.indexInWindow || b.id - a.id);
           case 'activated':
-            setActiveTabId(snapshot.id);
             return prev.map((t) => ({ ...t, active: t.id === snapshot.id }));
           case 'removed':
             // 移除的正是激活标签：清空 activeTabId，避免悬空引用（后续导航报 "Tab not found"）。
@@ -549,6 +552,10 @@ export function App() {
       });
       if (evt.type === 'created' && snapshot.active) {
         setActiveTabId(snapshot.id);
+      }
+      // 双栏：activated 按栏记录活动标签，焦点栏同步 activeTabId（单栏等价）
+      if (evt.type === 'activated') {
+        splitRef.current?.recordActivated(snapshot);
       }
       // TP7：维护每工作区「最近激活标签」（切换工作区时恢复现场）。
       // 排除总览页：它是临时页，激活后不应顶掉该工作区真正的现场标签。
@@ -788,8 +795,13 @@ export function App() {
   }, []);
 
   // 通知主进程布局变化
+  const layoutDeduperRef = useRef(createLayoutDeduper());
   const notifyLayout = useCallback(
     async (left: number, right: number) => {
+      // 五元组去重：rAF 与 pointermove 两通道共用，值未变不发 IPC；
+      // 主进程侧每帧 appendFileSync 写日志 + 全量刷新视图是拖拽卡顿根因
+      const key = `${left}|${right}|${BOTTOM_HEIGHT}|${bookmarksBarHeight}|${workspaceManagerTarget !== null}`;
+      if (!layoutDeduperRef.current.shouldSend(key)) return;
       try {
         await window.urchin.invoke('ui.layout.setState', {
           leftWidth: left,
@@ -799,7 +811,8 @@ export function App() {
           browserViewHidden: workspaceManagerTarget !== null,
         });
       } catch (e) {
-        log.error('Failed to update layout:', e);
+        layoutDeduperRef.current.reset();
+        log.error('ui.layout.setState failed', { error: String(e) });
       }
     },
     [bookmarksBarHeight, workspaceManagerTarget],
@@ -1126,6 +1139,15 @@ export function App() {
     handleCloseTab,
   });
 
+  const split = useSplitPanes({
+    tabs,
+    activeTabId,
+    setActiveTabId,
+    currentWorkspaceId,
+    doSelectTab,
+  });
+  splitRef.current = split;
+
   // 新标签页归属当前工作区（TP7），依赖 hook 返回的 currentWorkspaceId，
   // 故声明于 hook 调用之后（仅被 JSX onNewTab 消费，移位不影响行为）。
   const handleNewTab = useCallback(async () => {
@@ -1137,11 +1159,66 @@ export function App() {
         url: 'urchin://newtab',
         active: true,
         workspaceId: currentWorkspaceId,
+        paneId: split.focusedPane,
       });
     } catch (e) {
       log.error('Failed to create tab:', e);
     }
-  }, [currentWorkspaceId]);
+  }, [currentWorkspaceId, split.focusedPane]);
+
+  // 双栏：右栏可见标签（镜像当前工作区）与活动标签；右栏布局/比例处理
+  const rightContentAreaRef = useRef<HTMLDivElement>(null);
+  const rightVisibleTabs = split.enabled
+    ? tabs.filter(
+        (t) =>
+          (t.paneId ?? 'left') === 'right' &&
+          (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === split.rightWorkspaceId &&
+          !t.url.startsWith('urchin://workspaces'),
+      )
+    : [];
+  const rightActiveTab = split.enabled
+    ? (tabs.find((t) => t.id === split.rightActiveTabId) ?? null)
+    : null;
+  const handleRightPaneLayout = useCallback((rightWidth: number) => {
+    void window.urchin.invoke('ui.layout.setState', { paneId: 'right', rightWidth });
+  }, []);
+  const handleSplitDividerDown = useCallback(
+    (e: React.PointerEvent) => {
+      e.preventDefault();
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      const move = (ev: PointerEvent) => {
+        void split.updateRatio(ev.clientX / window.innerWidth);
+      };
+      const up = () => {
+        window.removeEventListener('pointermove', move);
+        window.removeEventListener('pointerup', up);
+      };
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', up);
+    },
+    [split],
+  );
+  const handleRightPaneNewTab = useCallback(async () => {
+    await window.urchin.invoke('tab.create', {
+      windowId: await getCurrentWindowId(),
+      url: 'urchin://newtab',
+      active: true,
+      workspaceId: split.rightWorkspaceId,
+      paneId: 'right',
+    });
+  }, [split.rightWorkspaceId]);
+
+  /** 右栏工作区循环（折叠态滚轮/图标切换）：只切换右栏，不影响左栏工作区 */
+  const handleCycleRightWorkspace = useCallback(
+    (dir: 1 | -1) => {
+      if (workspaces.length === 0) return;
+      const idx = workspaces.findIndex((w) => w.id === split.rightWorkspaceId);
+      if (idx < 0) return;
+      const next = workspaces[idx + dir];
+      if (next) void split.switchRightWorkspace(next.id);
+    },
+    [workspaces, split],
+  );
 
   /** 折叠态：悬停工作区切换器时抑制侧栏自动展开（滚轮切换不被打断）。 */
   const handleWorkspaceAvatarEnter = useCallback(() => {
@@ -1452,74 +1529,150 @@ export function App() {
            *  展示组件见 content/ContentArea.tsx（refactor-plan-p2 §2.3 步骤 4）；
            *  标签/工作区/守卫触发的真源仍在 App（tab 生命周期被侧栏列表、
            *  右键菜单、tab:event 弹回守卫多处消费）。 */}
-          <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-            {useCustomChrome && bookmarksBarHeight > 0 && (
-              <BookmarksBar
-                pageTabId={isInternalPage ? null : activeTabId}
-                pageUrl={activeTab?.url ?? ''}
+          <div
+            className={`flex min-w-0 flex-1 overflow-hidden ${
+              split.enabled && split.focusedPane === 'left'
+                ? 'ring-2 ring-inset ring-primary/40'
+                : ''
+            }`}
+            style={split.enabled ? { flex: `${split.ratio} 1 0%` } : undefined}
+            data-pane="left"
+            onPointerDown={split.enabled ? () => split.focusPane('left') : undefined}
+          >
+            <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+              {useCustomChrome && bookmarksBarHeight > 0 && (
+                <BookmarksBar
+                  pageTabId={isInternalPage ? null : activeTabId}
+                  pageUrl={activeTab?.url ?? ''}
+                  onNavigate={(url) => void handleNavigate(url)}
+                />
+              )}
+              <ContentArea
+                contentAreaRef={contentAreaRef}
+                activeTab={activeTab}
+                activeTabId={activeTabId}
+                tabCount={tabs.length}
                 onNavigate={(url) => void handleNavigate(url)}
+                onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}
+                onFileViewerToast={showEditorToast}
+                workspaceOverviewItems={workspaceOverviewItems}
+                currentWorkspaceId={currentWorkspaceId}
+                onOverviewSwitch={handleOverviewSwitch}
+                onOverviewCreate={handleOverviewCreate}
+                onOverviewReorder={handleReorderWorkspaces}
+                guardAsk={editorGuardAsk}
+                onGuardDismiss={() => setEditorGuardAsk(null)}
               />
-            )}
-            <ContentArea
-              contentAreaRef={contentAreaRef}
-              activeTab={activeTab}
-              activeTabId={activeTabId}
-              tabCount={tabs.length}
-              onNavigate={(url) => void handleNavigate(url)}
-              onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}
-              onFileViewerToast={showEditorToast}
-              workspaceOverviewItems={workspaceOverviewItems}
+            </div>
+
+            {/* === 右侧栏 ===
+             *  展示组件见 sidebar/RightSidebar.tsx（refactor-plan-p2 §2.3 步骤 3）；
+             *  尺寸/悬停状态仍由 App 持有（rightWidth 驱动主进程 BrowserView bounds）。 */}
+            <RightSidebar
+              asideRef={rightAsideRef}
+              width={rightWidth}
+              effectiveExpanded={effectiveRightExpanded}
+              resizing={resizingRight}
+              retracting={rightRetracting}
+              windowDrag={windowDrag}
+              onMouseEnter={handleRightMouseEnter}
+              onMouseLeave={handleRightMouseLeave}
+              onDoubleClick={handleRightDoubleClick}
+              onResizeStart={handleRightResizeStart}
+              onResizeMove={handleRightResizeMove}
+              onResizeEnd={handleRightResizeEnd}
+              workspaces={workspaces}
               currentWorkspaceId={currentWorkspaceId}
-              onOverviewSwitch={handleOverviewSwitch}
-              onOverviewCreate={handleOverviewCreate}
-              onOverviewReorder={handleReorderWorkspaces}
-              guardAsk={editorGuardAsk}
-              onGuardDismiss={() => setEditorGuardAsk(null)}
+              onSelectWorkspace={handleSwitchWorkspace}
+              onCycleWorkspace={handleCycleWorkspace}
+              onCreateWorkspace={handleCreateAndSwitchWorkspace}
+              onWorkspaceContextMenu={(e, workspace) => {
+                e.preventDefault();
+                setWorkspaceManagerTarget(workspace);
+              }}
+              tabs={visibleTabs}
+              activeTabId={activeTabId}
+              onSelectTab={handleSelectTab}
+              onCloseTab={handleCloseTab}
+              onNewTab={() => void handleNewTab()}
+              onTabPointerDown={handleTabPointerDown}
+              onTabPointerMove={handleTabPointerMove}
+              onTabPointerEnd={handleTabPointerEnd}
+              onTabContextMenu={handleTabContextMenu}
+              switcherMode={workspaceSwitcherMode}
+              onSwitcherCycle={handleCycleWorkspace}
+              onSwitcherClick={
+                workspaceSwitcherMode === 'cards' ? handleOpenWorkspacesPage : handleToggleRight
+              }
+              onSwitcherPointerEnter={handleWorkspaceAvatarEnter}
+              onSwitcherPointerLeave={handleWorkspaceAvatarLeave}
+              onToggleSplit={() => void split.toggleSplit()}
+              splitEnabled={split.enabled}
             />
           </div>
-
-          {/* === 右侧栏 ===
-           *  展示组件见 sidebar/RightSidebar.tsx（refactor-plan-p2 §2.3 步骤 3）；
-           *  尺寸/悬停状态仍由 App 持有（rightWidth 驱动主进程 BrowserView bounds）。 */}
-          <RightSidebar
-            asideRef={rightAsideRef}
-            width={rightWidth}
-            effectiveExpanded={effectiveRightExpanded}
-            resizing={resizingRight}
-            retracting={rightRetracting}
-            windowDrag={windowDrag}
-            onMouseEnter={handleRightMouseEnter}
-            onMouseLeave={handleRightMouseLeave}
-            onDoubleClick={handleRightDoubleClick}
-            onResizeStart={handleRightResizeStart}
-            onResizeMove={handleRightResizeMove}
-            onResizeEnd={handleRightResizeEnd}
-            workspaces={workspaces}
-            currentWorkspaceId={currentWorkspaceId}
-            onSelectWorkspace={handleSwitchWorkspace}
-            onCycleWorkspace={handleCycleWorkspace}
-            onCreateWorkspace={handleCreateAndSwitchWorkspace}
-            onWorkspaceContextMenu={(e, workspace) => {
-              e.preventDefault();
-              setWorkspaceManagerTarget(workspace);
-            }}
-            tabs={visibleTabs}
-            activeTabId={activeTabId}
-            onSelectTab={handleSelectTab}
-            onCloseTab={handleCloseTab}
-            onNewTab={() => void handleNewTab()}
-            onTabPointerDown={handleTabPointerDown}
-            onTabPointerMove={handleTabPointerMove}
-            onTabPointerEnd={handleTabPointerEnd}
-            onTabContextMenu={handleTabContextMenu}
-            switcherMode={workspaceSwitcherMode}
-            onSwitcherCycle={handleCycleWorkspace}
-            onSwitcherClick={
-              workspaceSwitcherMode === 'cards' ? handleOpenWorkspacesPage : handleToggleRight
-            }
-            onSwitcherPointerEnter={handleWorkspaceAvatarEnter}
-            onSwitcherPointerLeave={handleWorkspaceAvatarLeave}
-          />
+          {split.enabled && (
+            <>
+              <div
+                className="w-2 shrink-0 cursor-col-resize border-x border-border/60 bg-surface-secondary/50 hover:bg-primary/30"
+                role="separator"
+                aria-label="调整双栏比例"
+                onPointerDown={handleSplitDividerDown}
+              />
+              <div
+                className="flex min-w-0 overflow-hidden"
+                style={{ flex: `${1 - split.ratio} 1 0%` }}
+              >
+                <RightPaneView
+                  contentAreaRef={rightContentAreaRef}
+                  activeTab={rightActiveTab}
+                  activeTabId={split.rightActiveTabId}
+                  tabCount={rightVisibleTabs.length}
+                  onLayoutChange={handleRightPaneLayout}
+                  onFocusPane={() => split.focusPane('right')}
+                  focused={split.focusedPane === 'right'}
+                  onNavigate={(url) => void handleNavigate(url)}
+                  onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}
+                  onFileViewerToast={showEditorToast}
+                  workspaceOverviewItems={workspaceOverviewItems}
+                  currentWorkspaceId={split.rightWorkspaceId}
+                  onOverviewSwitch={handleOverviewSwitch}
+                  onOverviewCreate={handleOverviewCreate}
+                  onOverviewReorder={handleReorderWorkspaces}
+                  guardAsk={editorGuardAsk}
+                  onGuardDismiss={() => setEditorGuardAsk(null)}
+                  workspaces={workspaces}
+                  onSelectWorkspace={(id) => void split.switchRightWorkspace(id)}
+                  onCycleWorkspace={handleCycleRightWorkspace}
+                  onCreateWorkspace={handleCreateAndSwitchWorkspace}
+                  onWorkspaceContextMenu={(e, workspace) => {
+                    e.preventDefault();
+                    setWorkspaceManagerTarget(workspace);
+                  }}
+                  tabs={rightVisibleTabs}
+                  onSelectTab={(tabId) => {
+                    split.focusPane('right');
+                    void doSelectTab(tabId);
+                  }}
+                  onCloseTab={handleCloseTab}
+                  onNewTab={() => void handleRightPaneNewTab()}
+                  onTabPointerDown={handleTabPointerDown}
+                  onTabPointerMove={handleTabPointerMove}
+                  onTabPointerEnd={handleTabPointerEnd}
+                  onTabContextMenu={handleTabContextMenu}
+                  switcherMode={workspaceSwitcherMode}
+                  onSwitcherCycle={handleCycleRightWorkspace}
+                  onOpenWorkspacesPage={
+                    workspaceSwitcherMode === 'cards' ? handleOpenWorkspacesPage : undefined
+                  }
+                  onSwitcherPointerEnter={handleWorkspaceAvatarEnter}
+                  onSwitcherPointerLeave={handleWorkspaceAvatarLeave}
+                  onToggleSplit={() => void split.toggleSplit()}
+                  splitEnabled={split.enabled}
+                  windowDrag={windowDrag}
+                />
+              </div>
+            </>
+          )}
         </div>
 
         {/* 标签卡片右键菜单（TP7）：在另一工作区打开当前页 / 新工作区 / 关闭标签 */}

@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>双栏布局 UI 小样（非最终实现）</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+  body { background: #E9E2DC; padding: 18px; color: #3A3330; }
+  .note { max-width: 1240px; margin: 0 auto 14px; background: #FFF8EC; border: 1px solid #E4D3B4;
+    border-radius: 10px; padding: 12px 16px; font-size: 13px; line-height: 1.7; }
+  .note b { color: #8A5A00; }
+  .controls { max-width: 1240px; margin: 0 auto 14px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .controls button { border: 1px solid #D8CFC7; background: #FFF; border-radius: 8px; padding: 7px 14px;
+    font-size: 13px; cursor: pointer; }
+  .controls button:hover { background: #F4EEE8; }
+  .controls .state { align-self: center; font-size: 12px; color: #7A6F66; margin-left: 6px; }
+
+  .window { max-width: 1240px; margin: 0 auto; background: #F6F2F0; border-radius: 12px;
+    border: 8px solid #F6F2F0; box-shadow: 0 12px 40px rgba(60,45,35,.18); overflow: hidden;
+    height: 640px; display: flex; flex-direction: column; position: relative; }
+  .titlebar { height: 40px; display: flex; align-items: center; padding: 0 12px; gap: 8px; flex: none; }
+  .titlebar .app { font-size: 12px; color: #8A7E74; }
+  .titlebar .wctl { margin-left: auto; display: flex; gap: 14px; color: #9A8D82; font-size: 13px; }
+  .body { flex: 1; display: flex; min-height: 0; }
+  .rail { width: 44px; flex: none; display: flex; flex-direction: column; align-items: center;
+    padding-top: 10px; gap: 14px; }
+  .rail .ic { width: 28px; height: 28px; border-radius: 8px; background: #E7DFD7; display: flex;
+    align-items: center; justify-content: center; font-size: 14px; color: #7A6C60; }
+  .rail .ic.on { background: #D9CFC4; }
+  .panes { flex: 1; display: flex; min-width: 0; }
+  .pane { display: flex; min-width: 0; border: 2px solid transparent; border-radius: 10px; overflow: hidden; }
+  .pane.focused { border-color: #4F7BD9; box-shadow: 0 0 0 3px rgba(79,123,217,.15); }
+  .pane .web { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .page { flex: 1; margin: 8px; border-radius: 10px; padding: 22px; color: #FFF; position: relative; }
+  .page .url { font-size: 12px; opacity: .85; }
+  .page h2 { margin-top: 10px; font-size: 20px; }
+  .page p { margin-top: 8px; font-size: 13px; opacity: .9; }
+  .ws-a { background: linear-gradient(135deg,#4F7BD9,#7FA3E8); }
+  .ws-b { background: linear-gradient(135deg,#3E9B6E,#7CC7A0); }
+  .ws-a2 { background: linear-gradient(135deg,#6D5BD0,#9C8BE8); }
+  .sidebar { width: 132px; flex: none; background: #F1ECE7; border-left: 1px solid #E3DAD2;
+    display: flex; flex-direction: column; padding: 8px 7px; gap: 6px; }
+  .wsbtn { display: flex; align-items: center; gap: 6px; padding: 6px 7px; border-radius: 8px;
+    background: #E9E1D9; font-size: 12px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .dot.a { background: #4F7BD9; } .dot.b { background: #3E9B6E; }
+  .iconbtn { width: 100%; height: 28px; border: 1px solid #DCD2C9; background: #FFF; border-radius: 8px;
+    font-size: 13px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 5px; }
+  .layoutbtn { position: relative; border-color: #4F7BD9; background: #EAF0FD; }
+  .layoutbtn .new { position: absolute; top: -7px; right: -5px; background: #4F7BD9; color: #FFF;
+    font-size: 9px; padding: 1px 5px; border-radius: 6px; }
+  .tabcard { background: #FFF; border: 1px solid #E4DAD2; border-radius: 8px; padding: 6px 8px;
+    font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .tabcard.active { border-color: #4F7BD9; background: #EAF0FD; }
+  .tabcard .x { margin-left: auto; color: #B0A299; }
+  .fav { width: 10px; height: 10px; border-radius: 3px; background: #C9BCAE; flex: none; }
+  .splitbar { width: 7px; flex: none; cursor: col-resize; background: transparent; position: relative; }
+  .splitbar::after { content: ''; position: absolute; left: 2px; top: 40%; height: 20%; width: 3px;
+    border-radius: 2px; background: #C4B7AA; }
+  .omnibox { position: absolute; left: 50%; transform: translateX(-50%); bottom: 14px;
+    width: 46%; background: #FFF; border-radius: 12px; box-shadow: 0 6px 24px rgba(60,45,35,.2);
+    padding: 9px 16px; font-size: 12px; color: #6B5F55; display: flex; gap: 10px; align-items: center; }
+  .omnibox .focus-tag { font-size: 10px; background: #EAF0FD; color: #4F7BD9; border-radius: 6px; padding: 1px 6px; }
+  .hint { max-width: 1240px; margin: 12px auto 0; font-size: 12px; color: #7A6C60; line-height: 1.8; }
+</style>
+</head>
+<body>
+<div class="note">
+  <b>双栏布局 UI 小样（静态原型，非最终实现）</b>。用于确认：① 布局切换按钮位置（右侧边栏「新建标签」上方、工作区按钮下方，蓝色「新增」标记）；
+  ② 双栏结构（两栏均为「网页区 + 各自右侧边栏」）；③ 分隔条拖拽调比例；④ 焦点栏高亮，地址栏等单例跟随焦点栏；⑤ 同工作区镜像 / 不同工作区。
+  操作：点「切换单/双栏」、点栏内任意处换焦点、拖中间分隔条、切换镜像/不同工作区。
+</div>
+
+<div class="controls">
+  <button id="toggleSplit">切换单/双栏</button>
+  <button id="toggleMirror">切换：同工作区镜像 / 不同工作区</button>
+  <button id="resetRatio">比例复位 50:50</button>
+  <span class="state" id="stateText"></span>
+</div>
+
+<div class="window">
+  <div class="titlebar"><span class="app">顽童浏览器（Urchin Browser）· 双栏小样</span>
+    <div class="wctl"><span>—</span><span>▢</span><span>✕</span></div></div>
+  <div class="body">
+    <div class="rail">
+      <div class="ic on">⌂</div><div class="ic">★</div><div class="ic">⏱</div><div class="ic">⬇</div>
+      <div class="ic" style="margin-top:auto;margin-bottom:12px">⚙</div>
+    </div>
+    <div class="panes" id="panes"></div>
+  </div>
+  <div class="omnibox"><span class="focus-tag" id="focusTag">焦点栏：左栏</span><span id="omniUrl">https://example.com</span></div>
+</div>
+
+<div class="hint" id="hint">当前为单栏。布局切换按钮位于右侧边栏「新建标签」上方、工作区按钮下方。</div>
+
+<script>
+const state = { split: false, ratio: 0.5, focus: 'left', mirror: true };
+const panesEl = document.getElementById('panes');
+
+function sidebar(paneId) {
+  const wsName = paneId === 'left' ? '工作区 A' : (state.mirror ? '工作区 A（镜像）' : '工作区 B');
+  const dotClass = paneId === 'left' || state.mirror ? 'a' : 'b';
+  const tabs = paneId === 'left'
+    ? [{t:'标签 1 · 项目文档',active:true},{t:'标签 2 · 代码仓库',active:false},{t:'标签 3 · 邮件',active:false}]
+    : (state.mirror
+      ? [{t:'标签 1 · 项目文档',active:false},{t:'标签 2 · 代码仓库',active:true},{t:'标签 3 · 邮件',active:false}]
+      : [{t:'标签 1 · 设计稿',active:true},{t:'标签 2 · 竞品分析',active:false}]);
+  return `<div class="sidebar" data-pane="${paneId}">
+    <div class="wsbtn"><span class="dot ${dotClass}"></span>${wsName} ▾</div>
+    <button class="iconbtn layoutbtn">⿻<span class="new">新增</span></button>
+    <button class="iconbtn">＋ 新建标签</button>
+    ${tabs.map(t=>`<div class="tabcard ${t.active?'active':''}"><span class="fav"></span>${t.t}<span class="x">✕</span></div>`).join('')}
+  </div>`;
+}
+
+function paneHtml(paneId) {
+  const pageClass = paneId === 'left' ? 'ws-a' : (state.mirror ? 'ws-a2' : 'ws-b');
+  const title = paneId === 'left' ? '项目文档（工作区 A · 标签 1）'
+    : (state.mirror ? '代码仓库（工作区 A 镜像 · 标签 2）' : '设计稿（工作区 B · 标签 1）');
+  return `<div class="pane ${state.focus===paneId?'focused':''}" data-pane="${paneId}" style="flex:${paneId==='left'?state.ratio:(1-state.ratio)}">
+    <div class="web"><div class="page ${pageClass}">
+      <div class="url">${paneId==='left'?'docs.example.com':(state.mirror?'git.example.com':'design.example.com')}</div>
+      <h2>${title}</h2><p>${state.focus===paneId?'当前为焦点栏：地址栏 / AI / 下载等单例功能作用于本栏':'点击本栏任意处设为焦点栏'}</p>
+    </div></div>
+    ${sidebar(paneId)}
+  </div>`;
+}
+
+function render() {
+  if (!state.split) {
+    panesEl.innerHTML = `<div style="flex:1;display:flex">${paneHtml('left')}</div>`;
+    document.getElementById('panes').querySelector('.pane').style.flex = '1';
+  } else {
+    panesEl.innerHTML = paneHtml('left') + '<div class="splitbar" id="splitbar"></div>' + paneHtml('right');
+    bindSplitbar();
+  }
+  document.querySelectorAll('.pane').forEach(p => p.addEventListener('click', () => {
+    state.focus = p.dataset.pane; render();
+  }));
+  const ft = state.split ? (state.focus === 'left' ? '左栏' : '右栏') : '单栏';
+  document.getElementById('focusTag').textContent = '焦点栏：' + ft;
+  document.getElementById('omniUrl').textContent = state.focus === 'left' ? 'docs.example.com' : (state.mirror ? 'git.example.com' : 'design.example.com');
+  document.getElementById('stateText').textContent =
+    (state.split ? '双栏 · ' + Math.round(state.ratio*100) + ':' + Math.round((1-state.ratio)*100) : '单栏') +
+    (state.split ? (state.mirror ? ' · 同工作区镜像' : ' · 不同工作区') : '');
+  document.getElementById('hint').textContent = state.split
+    ? '切回单栏时保留焦点栏，另一栏标签不关闭（仍归属其工作区）。'
+    : '当前为单栏。布局切换按钮位于右侧边栏「新建标签」上方、工作区按钮下方。';
+}
+
+function bindSplitbar() {
+  const bar = document.getElementById('splitbar');
+  if (!bar) return;
+  bar.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const rect = panesEl.getBoundingClientRect();
+    const move = ev => {
+      state.ratio = Math.min(0.9, Math.max(0.1, (ev.clientX - rect.left) / rect.width));
+      document.querySelector('.pane[data-pane="left"]').style.flex = state.ratio;
+      document.querySelector('.pane[data-pane="right"]').style.flex = 1 - state.ratio;
+      document.getElementById('stateText').textContent =
+        '双栏 · ' + Math.round(state.ratio*100) + ':' + Math.round((1-state.ratio)*100) + (state.mirror?' · 同工作区镜像':' · 不同工作区');
+    };
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  });
+}
+
+document.getElementById('toggleSplit').onclick = () => { state.split = !state.split; if (!state.split) state.focus = 'left'; render(); };
+document.getElementById('toggleMirror').onclick = () => { state.mirror = !state.mirror; render(); };
+document.getElementById('resetRatio').onclick = () => { state.ratio = 0.5; render(); };
+render();
+</script>
+</body>
+</html>

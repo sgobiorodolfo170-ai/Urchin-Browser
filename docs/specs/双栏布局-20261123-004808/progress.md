@@ -1,0 +1,132 @@
+# 双栏布局执行记录（阶段 3）
+
+- 工作区 ID：`双栏布局-20261123-004808`
+- 输入：[feature-spec.md](feature-spec.md)、[tasks.md](tasks.md)
+- 规则：每批记录改动文件、测试结果、行为变化点与待人工验收项；单栏行为等价是每批硬门禁。
+
+## 批 1：主进程地基（per-pane 模型，无 UI 变化）
+
+### 完成任务
+
+- T1.1 pane 状态模型与类型（`PaneId` / `DEFAULT_PANE_ID` / `paneKey`）
+- T1.2 TabManager 活动模型改 per-pane
+- T1.3 布局状态按栏 + 分栏状态
+- T1.4 view-integration 支持双活动 BrowserView 与双栏矩形
+
+### 设计要点（单栏 = 只有 left 栏的特例）
+
+- 所有未显式指定 paneId 的调用默认 left，行为与改造前完全等价；
+- 激活互斥从「窗口」改为「栏」：`activeTabPerPane`（key = windowId:paneId），双栏各有一个活动标签；
+- 关闭接任 `pickAdjacentActiveId` 限本栏，单栏时与旧逻辑（含跨工作区回退）逐值一致；
+- 布局按栏 `layoutByPane`，`computeViewBounds` 在 split disabled 时用原公式；split enabled 时按 ratio 分配内容区、各减本栏 rightWidth，leftWidth 为窗口级共享（取 left 栏）；
+- 双栏挂载走 `contentView.addChildView`（setBrowserView 为单视图模型），切回单栏自动卸载遗留子视图；
+- 所有 `tab.paneId` 读取处 `?? left` 兜底，兼容旧 mock / 反序列化数据。
+
+### 改动文件
+
+- `main/tabs/types.ts`：`PaneId` / `DEFAULT_PANE_ID` / `paneKey`；Tab、TabSnapshot、CreateTabOptions 增 paneId
+- `main/tabs/tab-manager.ts`：per-pane 激活/接任/query/resolveWorkspace/快照
+- `main/tabs/view-integration.ts`：layoutByPane、SplitLayoutState、computeViewBounds 双栏、updateActiveViewBounds 多活动、mountTabView 双栏挂载与单栏清理；导出 computeViewBounds 供测试
+- `main/tabs/index.ts`：导出 getSplitLayout/setSplitLayout/PaneId 等
+- `main/bootstrap/handlers.ts`：`ui.layout.setState` 支持可选 paneId（缺省 left），保留 noop 短路
+- `packages/ipc-contract/src/schemas/ipc-schema.ts`：`tabSnapshotSchema` 与 `uiLayoutSetStateReqSchema` 增可选 paneId（**zod 响应校验会剥离未声明字段，契约必须声明**）
+- `renderer/tabs/types.ts`：快照增可选 paneId
+- 测试：`tab-ipc-handlers.test.ts`、`page-context-ipc-handlers.test.ts` 快照补 paneId；新增 `pane-layout.test.ts`（5 例）、`tab-manager-pane.test.ts`（3 例）
+
+### 测试与验证（2026-11-23）
+
+- typecheck ✅；lint ✅（修复一处 prefer-optional-chain）；format:check ✅
+- 双栏能力单测 8 例全过；相关回归 180 例全过（tab-manager/view-integration/tab-ipc/page-context/App/use-workspaces/layout-noop）
+- desktop 全量单测：1995/1999 通过，4 个失败全在 mail-oauth（`ENETUNREACH 127.0.0.1` 环境回环，与本次无关，同修复工作区既有结论）
+- 构建：`pnpm build` desktop 各部分（tsc/renderer/main/preload/provider）全过；pi-web 首次因 esbuild 服务偶发失败，单独重跑 `build:pi-web` 成功，产物完整
+- 人工验收：单栏无任何行为变化（重点：标签激活/关闭接任、侧栏宽度、网页矩形、工作区切换）
+
+### 行为变化点
+
+- 本批无用户可见变化；分栏能力处于 dormant（split disabled），由批 2 的切换按钮开启。
+
+### 遗留与新增
+
+- 契约响应剥离字段是本次实际踩到的坑：凡快照/布局新增字段必须同步 `ipc-schema`，否则到不了渲染层（已记录，供后续批次注意）。
+## 批 2：UI 小样与双栏渲染
+
+### 完成
+
+- T2.1 UI 小样 `ui-mockup.html`（单/双栏切换、焦点、分隔条、镜像）——用户已确认「符合预期」
+- T2.2 切换按钮：RightSidebar 展开态与折叠态均新增单/双栏按钮（工作区按钮下方、新建标签上方）
+- T2.3 双栏渲染：mainRow 左栏按比例 + 分隔条拖拽 + RightPaneView（右栏独立右侧栏状态）
+- T2.4 栏内标签：右栏镜像当前工作区、各自激活不同标签、新建标签落焦点栏、切回单栏焦点接管
+
+### 主进程新增
+
+- `ui.splitLayout.set/get` IPC（含切回单栏时 `TabManager.focusPaneForSinglePane`：焦点栏活动标签接管为 left、非焦点栏仅取消激活不关闭）
+- `tab.create` 契约与 handler 透传 paneId；`ui.layout.setState` 已支持按栏
+
+### renderer 新增
+
+- `panes/use-split-panes.ts`：split 状态 + 每栏活动标签记录（activeTabId 始终=焦点栏）
+- `panes/RightPaneView.tsx`：右栏容器（ContentArea + 独立右侧栏状态）
+- App：tab:event activated 按栏分发、右栏镜像标签列表、分隔条比例、新建标签 paneId
+
+### 验证
+
+- typecheck / lint / format 全过；相关单测 68 例全过（App 55 + use-workspaces + pane-layout + tab-manager-pane）；App 两处新建标签断言补 paneId: 'left'
+- 构建成功（含 build:pi-web）
+
+### 行为变化点（人工验收）
+
+1. 右侧边栏新增「双栏布局/单栏布局」按钮（工作区按钮下方、新建标签上方）；
+2. 切双栏：右栏镜像当前工作区、两栏可各自激活不同标签、中间分隔条可拖比例；
+3. 每栏右侧栏可独立展开/折叠/调宽；
+4. 切回单栏：保留焦点栏内容，另一栏标签不关闭；
+5. 单栏下一切行为与之前一致。
+
+### 遗留
+
+- 批 3 待做：焦点栏完整归属（地址栏/AI 等）、每栏独立工作区切换；
+- 批 2 右栏为镜像模式（工作区跟随左栏），批 3 才支持独立工作区。
+## 批 2 修复（验收问题 1/3/4/5 + 独立工作区，2026-11-23）
+
+### 根因与修复
+
+| 验收问题 | 根因 | 修复 |
+| ---- | ---- | ---- |
+| 双栏创建失败 / 一边卡死 | 网页标签用 `BrowserView`，`contentView.addChildView` 只接受 `WebContentsView`，Electron 报 conversion failure | **网页标签迁移到 `WebContentsView`**，统一 contentView 挂载模型（单栏挂一个、双栏挂两个）；新增 `remountActiveViews` 分栏切换重挂 |
+| 左区右侧栏调宽挤压右区 | 左栏 ContentArea 与右侧栏是同级 flex 项，调宽连带挤压右区 | 左栏改为独立容器，调宽只在左栏内部挤压 |
+| 双栏工作区同时切换 | 右栏为镜像模式，且 useWorkspaces 跟随 effect 把右栏活动标签工作区同步到左栏 | **实现 `switchRightWorkspace` 右栏独立工作区**；跟随 effect 对右栏活动标签跳过（不同步左栏）；右栏标签过滤/新建/切换均用 rightWorkspaceId |
+| 分隔条不清晰 | 无背景色与边框 | 加粗 2px + 边框 + 底色 + 悬停高亮 |
+
+### e2e 验证（`tests/e2e/split-panes.spec.ts`，全过）
+
+- 切双栏：右栏真实标签创建成功（paneId=right，WebContentsView 挂载无 conversion failure），左栏有内容不空白；
+- 右栏独立切换工作区B：右栏新标签 workspaceId = B，左栏标签 workspaceId 保持 default（不同时切换）；
+- 切回单栏：`splitLayout.enabled=false`，右栏标签（含工作区B）保留不关闭，焦点栏活动标签接管正常；
+- typecheck / build（含 build:pi-web）全过。
+
+### 遗留
+
+- ~~右栏折叠态的 WorkspaceSwitcher 滚轮/点击仍复用左栏处理~~；批 3 已收敛（见下）。
+
+## 批 3：焦点栏与栏内工作区
+
+### 完成
+
+- T3.1 焦点栏模型与可见标识：窗口级 `focusedPane`，点击栏内任意处聚焦；焦点栏加 ring 高亮边框（左右栏各自条件渲染）
+- T3.2 单例功能/快捷键跟随焦点栏：App 的 `activeTabId` 始终表示焦点栏活动标签（recordActivated 按栏分发），地址栏/状态栏/AI/翻译/下载/收藏/查找/截图等消费方自然跟随；渲染层快捷键仅 Ctrl+O（全局）
+- T3.3 右栏独立工作区收敛：
+  - 右栏 `onCycleWorkspace`/`onSwitcherCycle` 改用 `handleCycleRightWorkspace`（基于右栏 rightWorkspaceId 循环，不触碰左栏）
+  - 右栏折叠态工作区图标点击改由 RightPaneView 内部处理：cards 模式打开总览页、wheel 模式展开/折叠本栏右侧栏
+  - 右栏展开态 WorkspaceBar 选择工作区 → `split.switchRightWorkspace`（独立）
+
+### 验证
+
+- typecheck / build（含 build:pi-web）全过
+- e2e `split-panes.spec.ts` 全过：双栏显示、右栏独立切工作区B（左栏保持 default）、切回单栏标签保留
+- 截图确认：左右两栏均有内容、左栏带蓝色焦点边框、中间分隔条清晰、两栏右侧边栏独立显示
+
+### 待人工验收
+
+1. 点击右栏任意处，焦点边框与底部地址栏/状态栏切换到右栏；
+2. 右栏滚轮/点击切换工作区，左栏工作区不变；
+3. 两栏各自打开不同工作区的网页标签，互不串数据；
+4. 切回单栏，焦点栏内容保留、标签不关闭。

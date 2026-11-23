@@ -29,6 +29,7 @@ import type {
   WindowOpenHandlerResponse,
 } from './types';
 import { buildAdBlockCss } from './ad-block-css';
+import { DEFAULT_PANE_ID, paneKey, type PaneId } from './types';
 import { DEFAULT_WORKSPACE_ID, IpcError, IpcErrorCode } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 
@@ -92,8 +93,8 @@ export class TabManager {
   /** 窗口分片：windowId → Set<tabId> */
   private readonly windowTabs = new Map<number, Set<number>>();
 
-  /** 每窗口激活的 tabId */
-  private readonly activeTabPerWindow = new Map<number, number>();
+  /** 每栏激活的 tabId（key = paneKey(windowId, paneId)；单栏即 left 一栏，等价原每窗口模型） */
+  private readonly activeTabPerPane = new Map<string, number>();
 
   /** 事件监听器：event → listeners[] */
   private readonly listeners = new Map<TabEvent, TabEventListener[]>();
@@ -207,7 +208,8 @@ export class TabManager {
     // 其余走 BrowserView 工厂（保持原路径与单测注入语义）。
     const viewKind = opts.viewKind ?? 'browser';
     // TP7：解析工作区（未传则继承窗口活动标签的工作区，无活动标签 → 默认工作区）
-    const workspaceId = opts.workspaceId ?? this.resolveWorkspaceForWindow(opts.windowId);
+    const paneId = opts.paneId ?? DEFAULT_PANE_ID;
+    const workspaceId = opts.workspaceId ?? this.resolveWorkspaceForWindow(opts.windowId, paneId);
     const view = opts.view ?? this.factory(workspaceId);
     const webContents = view.webContents;
 
@@ -220,8 +222,8 @@ export class TabManager {
       Math.max(-1, ...Array.from(windowSet ?? [], (id) => this.tabs.get(id)?.indexInWindow ?? -1)) +
         1;
 
-    // 是否激活：默认 true（如果该窗口还没有 tab 则必须激活）
-    const hasActive = this.activeTabPerWindow.has(opts.windowId);
+    // 是否激活：默认 true（如果该栏还没有 tab 则必须激活）
+    const hasActive = this.activeTabPerPane.has(paneKey(opts.windowId, paneId));
     const active = opts.active ?? !hasActive;
 
     const tab: Tab = {
@@ -237,6 +239,7 @@ export class TabManager {
       crashed: false,
       indexInWindow,
       workspaceId,
+      paneId,
       htmlFullscreen: false,
       viewKind,
       genofficeKind: opts.genofficeKind,
@@ -265,10 +268,10 @@ export class TabManager {
     set.add(id);
     this.windowTabs.set(opts.windowId, set);
 
-    // 激活逻辑
+    // 激活逻辑（互斥范围限本栏，另一栏活动标签不受影响）
     if (active) {
-      this.deactivateOthersInWindow(opts.windowId, id);
-      this.activeTabPerWindow.set(opts.windowId, id);
+      this.deactivateOthersInPane(opts.windowId, paneId, id);
+      this.activeTabPerPane.set(paneKey(opts.windowId, paneId), id);
     }
 
     // 加载 URL：genoffice 标签的视图已在工厂内加载编辑器页面，伪地址不可导航
@@ -331,7 +334,8 @@ export class TabManager {
     // 清理空窗口集合
     if (this.windowTabs.get(tab.windowId)?.size === 0) {
       this.windowTabs.delete(tab.windowId);
-      this.activeTabPerWindow.delete(tab.windowId);
+      this.activeTabPerPane.delete(paneKey(tab.windowId, 'left'));
+      this.activeTabPerPane.delete(paneKey(tab.windowId, 'right'));
     } else if (tab.active) {
       // 如果移除的是激活 tab，自动激活相邻标签（2026-11-10 用户指令）：
       // 右侧边栏按 id 倒序展示（新建置顶、最旧沉底），此前取 Set 首个
@@ -345,7 +349,10 @@ export class TabManager {
           const nextTab = this.tabs.get(nextActive);
           if (nextTab) {
             nextTab.active = true;
-            this.activeTabPerWindow.set(tab.windowId, nextActive);
+            this.activeTabPerPane.set(
+              paneKey(tab.windowId, tab.paneId ?? DEFAULT_PANE_ID),
+              nextActive,
+            );
             this.emit('activated', this.toSnapshot(nextTab));
           }
         }
@@ -362,11 +369,16 @@ export class TabManager {
    * （跨工作区接管，沿用旧行为）。
    */
   private pickAdjacentActiveId(remaining: Set<number>, closed: Tab): number | undefined {
-    const sameWorkspace = [...remaining].filter(
+    // 双栏：接任仅限本栏（另一栏有自己的活动标签，不跨栏接管）；
+    // 单栏时 remaining 全为 left，与旧行为完全等价（含跨工作区回退）。
+    const samePane = [...remaining].filter(
+      (id) => (this.tabs.get(id)?.paneId ?? DEFAULT_PANE_ID) === (closed.paneId ?? DEFAULT_PANE_ID),
+    );
+    const sameWorkspace = samePane.filter(
       (id) => this.tabs.get(id)?.workspaceId === closed.workspaceId,
     );
-    // 同工作区已空 → 回退窗口全量（含跨工作区），保持关窗前总有接任标签
-    const pool = sameWorkspace.length > 0 ? sameWorkspace : [...remaining];
+    // 同工作区已空 → 回退本栏全量（含跨工作区），保持关窗前总有接任标签
+    const pool = sameWorkspace.length > 0 ? sameWorkspace : samePane;
     const below = pool.filter((id) => id < closed.id);
     if (below.length > 0) return Math.max(...below);
     const above = pool.filter((id) => id > closed.id);
@@ -389,12 +401,12 @@ export class TabManager {
     // 已经是激活状态，无需操作
     if (tab.active) return;
 
-    // 取消同窗口其他 tab 的激活态
-    this.deactivateOthersInWindow(tab.windowId, tabId);
+    // 取消同栏其他 tab 的激活态（另一栏活动标签保留）
+    this.deactivateOthersInPane(tab.windowId, tab.paneId ?? DEFAULT_PANE_ID, tabId);
 
     // 激活当前 tab
     tab.active = true;
-    this.activeTabPerWindow.set(tab.windowId, tabId);
+    this.activeTabPerPane.set(paneKey(tab.windowId, tab.paneId ?? DEFAULT_PANE_ID), tabId);
 
     this.emit('activated', this.toSnapshot(tab));
   }
@@ -402,6 +414,25 @@ export class TabManager {
   /** 按 id 获取 Tab。 */
   getTab(tabId: number): Tab | undefined {
     return this.tabs.get(tabId);
+  }
+
+  /**
+   * 切回单栏时的焦点栏接管（双栏布局）：
+   * - 焦点栏活动标签 paneId 改写为 left 并保持激活（成为单栏显示内容）；
+   * - 非焦点栏活动标签取消激活（标签本身保留，不关闭，符合 FR1 防误关条款）。
+   * 调用方负责随后 refreshAllViewBounds（view-integration 会卸载遗留子视图）。
+   */
+  focusPaneForSinglePane(windowId: number, focusedPaneId: PaneId): void {
+    for (const tab of this.tabs.values()) {
+      if (tab.windowId !== windowId || !tab.active) continue;
+      if (tab.paneId === focusedPaneId) {
+        tab.paneId = 'left';
+        this.activeTabPerPane.set(paneKey(windowId, 'left'), tab.id);
+      } else {
+        tab.active = false;
+      }
+    }
+    this.activeTabPerPane.delete(paneKey(windowId, focusedPaneId === 'left' ? 'right' : 'left'));
   }
 
   /**
@@ -485,10 +516,13 @@ export class TabManager {
    * @param info 查询条件（windowId 可选）
    * @returns TabSnapshot 数组
    */
-  query(info: { windowId?: number }): TabSnapshot[] {
+  query(info: { windowId?: number; paneId?: PaneId }): TabSnapshot[] {
     let result = Array.from(this.tabs.values());
     if (info.windowId !== undefined) {
       result = result.filter((t) => t.windowId === info.windowId);
+    }
+    if (info.paneId !== undefined) {
+      result = result.filter((t) => t.paneId === info.paneId);
     }
     // 按可调整的位置倒序排列；新建标签分配最大位置，仍置顶。
     return result
@@ -850,21 +884,21 @@ export class TabManager {
     }
     this.tabs.clear();
     this.windowTabs.clear();
-    this.activeTabPerWindow.clear();
+    this.activeTabPerPane.clear();
     this.lastUpdatedKeys.clear();
     this.faviconSequences.clear();
     this.navigationStartedAt.clear();
     this.navigationDomReadyAt.clear();
   }
 
-  /** 取消同窗口其他 tab 的激活态。 */
-  private deactivateOthersInWindow(windowId: number, exceptTabId: number): void {
+  /** 取消同栏其他 tab 的激活态（双栏时另一栏活动标签不受影响）。 */
+  private deactivateOthersInPane(windowId: number, paneId: PaneId, exceptTabId: number): void {
     const set = this.windowTabs.get(windowId);
     if (!set) return;
     for (const tabId of set) {
       if (tabId !== exceptTabId) {
         const tab = this.tabs.get(tabId);
-        if (tab) {
+        if (tab?.paneId === paneId) {
           tab.active = false;
         }
       }
@@ -875,8 +909,8 @@ export class TabManager {
    * 解析「未显式指定工作区」的建标签请求应归属的工作区（TP7）：
    * 继承窗口当前活动标签的工作区；无活动标签（如首开标签）→ 默认工作区。
    */
-  private resolveWorkspaceForWindow(windowId: number): string {
-    const activeId = this.activeTabPerWindow.get(windowId);
+  private resolveWorkspaceForWindow(windowId: number, paneId: PaneId = DEFAULT_PANE_ID): string {
+    const activeId = this.activeTabPerPane.get(paneKey(windowId, paneId));
     if (activeId !== undefined) {
       const active = this.tabs.get(activeId);
       if (active) return active.workspaceId;
@@ -921,6 +955,7 @@ export class TabManager {
       crashed: tab.crashed,
       indexInWindow: tab.indexInWindow,
       workspaceId: tab.workspaceId,
+      paneId: tab.paneId ?? DEFAULT_PANE_ID,
       viewKind: tab.viewKind,
       dirty: tab.dirty,
     };

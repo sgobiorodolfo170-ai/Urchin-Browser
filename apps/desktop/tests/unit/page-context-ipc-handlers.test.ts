@@ -60,6 +60,7 @@ function createMockTabManager(exists = true): TabManager & {
     viewKind: 'browser',
     dirty: false,
     workspaceId: 'default',
+    paneId: 'left',
   };
   const webContents = createMockWebContents();
   const tab: Tab = {

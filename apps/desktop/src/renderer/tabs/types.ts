@@ -17,6 +17,8 @@ export interface TabSnapshot {
   readonly dirty?: boolean;
   /** 所属工作区（TP7）：决定 session 分区；缺失时按 'default' 处理 */
   readonly workspaceId?: string;
+  /** 所属栏（双栏布局；缺失时按 'left' 处理，单栏等价） */
+  readonly paneId?: 'left' | 'right';
 }
 
 /** 主进程 tab:event 推送载荷 */

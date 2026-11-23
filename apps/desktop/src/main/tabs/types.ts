@@ -130,6 +130,21 @@ export type BrowserViewFactory = (workspaceId: string) => BrowserViewLike;
 export type TabViewKind = 'browser' | 'genoffice';
 
 /**
+ * 栏（pane）标识（双栏布局）。
+ * 单栏 = 只有 left 栏的特例：所有未显式指定 paneId 的调用一律落到 left，
+ * 行为与引入栏模型前完全等价。
+ */
+export type PaneId = 'left' | 'right';
+
+/** 默认栏（单栏 / 未指定 paneId 时使用） */
+export const DEFAULT_PANE_ID: PaneId = 'left';
+
+/** 栏激活键（windowId + paneId）：TabManager 按此键维护每栏活动标签 */
+export function paneKey(windowId: number, paneId: PaneId): string {
+  return `${windowId}:${paneId}`;
+}
+
+/**
  * Tab 内部状态（主进程持有，含不可序列化的 webContents/view）。
  */
 export interface Tab {
@@ -164,6 +179,8 @@ export interface Tab {
   indexInWindow: number;
   /** 所属工作区（TP7）：决定使用的 session 分区（default = 默认 session）。 */
   readonly workspaceId: string;
+  /** 所属栏（双栏布局；默认 left，单栏时全部标签均为 left；切回单栏时可被焦点栏接管改写） */
+  paneId: PaneId;
   /**
    * 页面是否处于 HTML5 全屏（如内嵌视频点击全屏）。
    * 仅主进程持有（不进 TabSnapshot）：全屏时 view-integration 将 BrowserView
@@ -200,6 +217,8 @@ export interface TabSnapshot {
   readonly indexInWindow: number;
   /** 所属工作区（TP7）：决定使用的 session 分区（default = 默认 session）。 */
   readonly workspaceId: string;
+  /** 所属栏（双栏布局；默认 left） */
+  readonly paneId: PaneId;
   /** 视图类型（阶段 2）：渲染层据此隐藏地址栏 / 渲染脏点（契约 schema 同步） */
   readonly viewKind: TabViewKind;
   /** 编辑器未保存修改标记 */
@@ -241,6 +260,8 @@ export interface CreateTabOptions {
    * 决定该标签使用的 session 分区（主进程 factory 解析）。
    */
   workspaceId?: string;
+  /** 所属栏（可选，默认 left）：决定该标签归属的栏与激活互斥范围 */
+  paneId?: PaneId;
   /**
    * 预构建视图（阶段 2）：GenOffice 编辑器标签由调用方（tab.create handler）
    * 创建 WebContentsView 后传入，TabManager 不再经 factory 创建 BrowserView。

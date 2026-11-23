@@ -208,6 +208,7 @@ describe('App (Browser Shell)', () => {
         url: 'urchin://newtab',
         active: true,
         workspaceId: 'default',
+        paneId: 'left',
       });
     });
   });
@@ -232,6 +233,7 @@ describe('App (Browser Shell)', () => {
         url: 'urchin://newtab',
         active: true,
         workspaceId: 'default',
+        paneId: 'left',
       });
     });
   });

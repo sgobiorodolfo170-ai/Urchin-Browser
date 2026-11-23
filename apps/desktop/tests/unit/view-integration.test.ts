@@ -221,7 +221,7 @@ describe('view-integration', () => {
 
       fireTab('created', tab);
 
-      expect(window.browserWindow.setBrowserView).toHaveBeenCalledWith(tab.view);
+      expect(window.browserWindow.contentView.addChildView).toHaveBeenCalledWith(tab.view);
       expect(tab.view.setBounds).toHaveBeenCalledWith(
         expect.objectContaining({ x: 52, y: 48, width: 800 - 104, height: 600 - 56 - 6 }),
       );
@@ -253,7 +253,7 @@ describe('view-integration', () => {
 
       fireTab('created', tab);
 
-      expect(window.browserWindow.setBrowserView).not.toHaveBeenCalled();
+      expect(window.browserWindow.contentView.addChildView).not.toHaveBeenCalled();
     });
   });
 
@@ -268,7 +268,7 @@ describe('view-integration', () => {
 
       fireTab('activated', tab);
 
-      expect(window.browserWindow.setBrowserView).toHaveBeenCalledWith(tab.view);
+      expect(window.browserWindow.contentView.addChildView).toHaveBeenCalledWith(tab.view);
       expect(tab.view.setBounds).toHaveBeenCalled();
       expect(window.browserWindow.webContents.send).toHaveBeenCalledWith(
         'tab:event',
@@ -386,7 +386,7 @@ describe('view-integration', () => {
       fireTab('created', tab);
       fireTab('removed', tab);
 
-      expect(window.browserWindow.setBrowserView).toHaveBeenCalledWith(null);
+      expect(window.browserWindow.contentView.removeChildView).toHaveBeenCalledWith(tab.view);
       expect(window.browserWindow.webContents.send).toHaveBeenCalledWith(
         'tab:event',
         expect.objectContaining({ type: 'removed' }),
@@ -406,7 +406,7 @@ describe('view-integration', () => {
 
       fireTab('created', tab1);
       fireTab('created', tab2);
-      window.browserWindow.setBrowserView.mockClear();
+      window.browserWindow.contentView.addChildView.mockClear();
 
       // �Ƴ���Ծ tab1��ģ��ر�����/AI ��ǩ���� TabManager �Զ����� tab2
       tabManager.emit('removed', tab1 as never);
@@ -414,7 +414,7 @@ describe('view-integration', () => {
 
       // �ؼ���removed��ж�ؾ� view����ǰ��activated������ tab2���ں�
       // ����״̬�� tab2 �� view ���أ�δ������ null ж�ظ��ǣ���
-      const calls = window.browserWindow.setBrowserView.mock.calls;
+      const calls = window.browserWindow.contentView.addChildView.mock.calls;
       // ���һ�ε��ñ����ǹ��� tab2������ null ж�أ�
       expect(calls[calls.length - 1]?.[0]).toBe(tab2.view);
     });
@@ -571,7 +571,7 @@ describe('HTML5 fullscreen (��Ƕ��Ƶȫ������ UI ��)', ()
 
       fireTab('created', tab);
 
-      expect(window.browserWindow.setBrowserView).toHaveBeenCalledWith(null);
+      expect(window.browserWindow.setBrowserView).not.toHaveBeenCalled();
       expect(window.browserWindow.contentView.addChildView).toHaveBeenCalledWith(tab.view);
       expect(tab.view.setBounds).toHaveBeenCalledWith(
         // GenOffice ��ǩ��ַ�����أ���ͼ����������ȫ���߶ȣ��Կ�������������
@@ -599,7 +599,7 @@ describe('HTML5 fullscreen (��Ƕ��Ƶȫ������ UI ��)', ()
       fireTab('activated', webTab);
 
       expect(window.browserWindow.contentView.removeChildView).toHaveBeenCalledWith(editorTab.view);
-      expect(window.browserWindow.setBrowserView).toHaveBeenCalledWith(webTab.view);
+      expect(window.browserWindow.contentView.addChildView).toHaveBeenCalledWith(webTab.view);
     });
 
     it('should give genoffice views real bounds even for renderer-managed urls (shell Home)', () => {

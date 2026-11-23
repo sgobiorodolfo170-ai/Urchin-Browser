@@ -85,6 +85,8 @@ export const tabSnapshotSchema = z.object({
   viewKind: z.enum(['browser', 'genoffice']).default('browser'),
   /** 编辑器未保存修改标记（仅 genoffice 标签有意义）。 */
   dirty: z.boolean().default(false),
+  /** 所属栏（双栏布局；缺省视为 left，单栏等价） */
+  paneId: z.enum(['left', 'right']).optional(),
 });
 export type TabSnapshot = z.infer<typeof tabSnapshotSchema>;
 
@@ -95,6 +97,8 @@ export const tabCreateReqSchema = z.object({
   index: z.number().int().nonnegative().optional(),
   /** 目标工作区（可选；未传时主进程继承窗口活动标签的工作区，无活动则默认工作区）。 */
   workspaceId: workspaceIdSchema.optional(),
+  /** 目标栏（双栏布局；缺省视为 left，单栏等价） */
+  paneId: z.enum(['left', 'right']).optional(),
 });
 export type TabCreateReq = z.infer<typeof tabCreateReqSchema>;
 
@@ -615,6 +619,8 @@ export const uiLayoutSetStateReqSchema = z.object({
   /** 临时隐藏 BrowserView（如收藏夹面板弹出时），避免 BrowserView 遮挡 React 渲染的弹出层。
    *  Electron BrowserView 始终渲染在主窗口 webContents 之上，不隐藏则弹出层被遮挡且不可点击。 */
   browserViewHidden: z.boolean().optional(),
+  /** 目标栏（双栏布局；缺省视为 left，单栏等价） */
+  paneId: z.enum(['left', 'right']).optional(),
 });
 export type UiLayoutSetStateReq = z.infer<typeof uiLayoutSetStateReqSchema>;
 
@@ -626,6 +632,21 @@ export const uiLayoutSetStateResSchema = z.object({
   browserViewHidden: z.boolean(),
 });
 export type UiLayoutSetStateRes = z.infer<typeof uiLayoutSetStateResSchema>;
+
+/** 分栏布局设置（双栏）：enabled/ratio/focusedPane（切回单栏时焦点栏接管用） */
+export const uiSplitLayoutSetReqSchema = z.object({
+  enabled: z.boolean().optional(),
+  ratio: z.number().min(0.1).max(0.9).optional(),
+  focusedPane: z.enum(['left', 'right']).optional(),
+  windowId: windowIdSchema.optional(),
+});
+export type UiSplitLayoutSetReq = z.infer<typeof uiSplitLayoutSetReqSchema>;
+
+export const uiSplitLayoutResSchema = z.object({
+  enabled: z.boolean(),
+  ratio: z.number(),
+});
+export type UiSplitLayoutRes = z.infer<typeof uiSplitLayoutResSchema>;
 
 /**
  * ui.theme.set：主题切换通知主进程。
@@ -2813,6 +2834,8 @@ export const ipcSchema = {
   'settings.set': { req: settingsSetReqSchema, res: settingsSetResSchema },
   'settings.getAll': { req: settingsGetAllReqSchema, res: settingsGetAllResSchema },
   'ui.layout.setState': { req: uiLayoutSetStateReqSchema, res: uiLayoutSetStateResSchema },
+  'ui.splitLayout.set': { req: uiSplitLayoutSetReqSchema, res: uiSplitLayoutResSchema },
+  'ui.splitLayout.get': { req: z.object({}), res: uiSplitLayoutResSchema },
   'ui.panel.toggle': { req: uiPanelToggleReqSchema, res: uiPanelToggleResSchema },
   'ui.panel.saveBookmarkPicker': {
     req: uiPanelSaveBookmarkPickerReqSchema,

@@ -72,6 +72,7 @@ export function registerTabHandlers(
       active: req.active,
       index: req.index,
       workspaceId: req.workspaceId,
+      paneId: req.paneId,
       ...(resolved.view
         ? { view: resolved.view as BrowserViewLike, viewKind: resolved.viewKind }
         : {}),

@@ -54,6 +54,51 @@ export function useWorkspaces({
 }: UseWorkspacesOptions) {
   const [workspaces, setWorkspaces] = useState<readonly Workspace[]>([]);
   const [currentWorkspaceId, setCurrentWorkspaceId] = useState<string>(DEFAULT_WORKSPACE_ID);
+
+  const pendingWorkspaceSwitchRef = useRef<string | null>(null);
+  const pendingSwitchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastCycleAtRef = useRef(0);
+  const tabsRef = useRef(tabs);
+  tabsRef.current = tabs;
+  const activeTabIdRef = useRef(activeTabId);
+  activeTabIdRef.current = activeTabId;
+
+  const clearPendingSwitchTimer = useCallback(() => {
+    if (pendingSwitchTimerRef.current !== null) {
+      clearTimeout(pendingSwitchTimerRef.current);
+      pendingSwitchTimerRef.current = null;
+    }
+  }, []);
+
+  const revertToActiveWorkspace = useCallback(() => {
+    const active = tabsRef.current.find((t) => t.id === activeTabIdRef.current);
+    setCurrentWorkspaceId(active?.workspaceId ?? DEFAULT_WORKSPACE_ID);
+  }, []);
+
+  const beginPendingSwitch = useCallback(
+    (workspaceId: string) => {
+      pendingWorkspaceSwitchRef.current = workspaceId;
+      clearPendingSwitchTimer();
+      pendingSwitchTimerRef.current = setTimeout(() => {
+        pendingSwitchTimerRef.current = null;
+        if (pendingWorkspaceSwitchRef.current !== workspaceId) return;
+        pendingWorkspaceSwitchRef.current = null;
+        revertToActiveWorkspace();
+      }, 1500);
+    },
+    [clearPendingSwitchTimer, revertToActiveWorkspace],
+  );
+
+  const cancelPendingSwitch = useCallback(
+    (revert: boolean) => {
+      pendingWorkspaceSwitchRef.current = null;
+      clearPendingSwitchTimer();
+      if (revert) revertToActiveWorkspace();
+    },
+    [clearPendingSwitchTimer, revertToActiveWorkspace],
+  );
+
+  useEffect(() => () => clearPendingSwitchTimer(), [clearPendingSwitchTimer]);
   /** 工作区整窗快照（总览页卡片；仅内存，不持久化）。key = workspaceId。 */
   const [workspaceSnapshots, setWorkspaceSnapshots] = useState<Record<string, string>>({});
   /** 快照采集中标记：避免切换/打开总览并发抓图。 */
@@ -90,13 +135,27 @@ export function useWorkspaces({
   }, [refreshWorkspaces]);
 
   // TP7：当前工作区跟随活动标签（不变量：活动标签永远属于当前工作区）。
+  // pending 切换期间不回拉：目标未激活完成前活动标签仍属旧工作区，若此时回拉
+  // 会让快速滚轮在相邻两个工作区间抖动、新建标签错归属旧工作区。
   useEffect(() => {
     if (activeTabId == null) return;
     const active = tabs.find((t) => t.id === activeTabId);
-    if (active?.workspaceId && active.workspaceId !== currentWorkspaceId) {
+    if (!active?.workspaceId) return;
+    // 双栏：活动标签属于右栏时不同步左栏工作区（右栏工作区独立，见 useSplitPanes）
+    if ((active.paneId ?? 'left') === 'right') return;
+    const pending = pendingWorkspaceSwitchRef.current;
+    if (pending) {
+      if (active.workspaceId === pending) {
+        pendingWorkspaceSwitchRef.current = null;
+        clearPendingSwitchTimer();
+        if (currentWorkspaceId !== active.workspaceId) setCurrentWorkspaceId(active.workspaceId);
+      }
+      return;
+    }
+    if (active.workspaceId !== currentWorkspaceId) {
       setCurrentWorkspaceId(active.workspaceId);
     }
-  }, [activeTabId, tabs, currentWorkspaceId]);
+  }, [activeTabId, tabs, currentWorkspaceId, clearPendingSwitchTimer]);
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const isWorkspacesTab = !!activeTab?.url?.startsWith('urchin://workspaces');
@@ -167,6 +226,15 @@ export function useWorkspaces({
   const handleSwitchWorkspace = useCallback(
     (workspaceId: string) => {
       if (workspaceId === currentWorkspaceId) return;
+      if (
+        workspaceId !== DEFAULT_WORKSPACE_ID &&
+        workspaces.length > 0 &&
+        !workspaces.some((ws) => ws.id === workspaceId)
+      ) {
+        console.warn('Switch workspace skipped: workspace no longer exists', workspaceId);
+        return;
+      }
+      beginPendingSwitch(workspaceId);
       setCurrentWorkspaceId(workspaceId);
       const list = tabs.filter((t) => (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId);
       const last = lastActiveByWorkspaceRef.current[workspaceId];
@@ -199,6 +267,7 @@ export function useWorkspaces({
             }
           } catch (e) {
             console.error('Failed to restore saved tabs in workspace:', e);
+            cancelPendingSwitch(true);
           }
         })();
         return;
@@ -215,10 +284,21 @@ export function useWorkspaces({
           });
         } catch (e) {
           console.error('Failed to open newtab in workspace:', e);
+          cancelPendingSwitch(true);
         }
       })();
     },
-    [tabs, currentWorkspaceId, activeTabId, doSelectTab],
+    [
+      workspaces,
+      tabs,
+      currentWorkspaceId,
+      activeTabId,
+      doSelectTab,
+      lastActiveByWorkspaceRef,
+      savedTabsByWorkspaceRef,
+      beginPendingSwitch,
+      cancelPendingSwitch,
+    ],
   );
 
   // TP7：工作区被删除/清空后，当前工作区失效 → 回退默认工作区。
@@ -232,15 +312,22 @@ export function useWorkspaces({
   useEffect(() => {
     if (currentWorkspaceId === DEFAULT_WORKSPACE_ID) return;
     if (workspaces.length > 0 && !workspaces.some((w) => w.id === currentWorkspaceId)) {
+      cancelPendingSwitch(false);
       handleSwitchWorkspace(DEFAULT_WORKSPACE_ID);
     }
-  }, [workspaces, currentWorkspaceId, handleSwitchWorkspace]);
+  }, [workspaces, currentWorkspaceId, handleSwitchWorkspace, cancelPendingSwitch]);
 
-  /** 滚轮切换（折叠态）：dir=1 下一个 / -1 上一个。 */
+  /** 滚轮切换（折叠态）：dir=1 下一个 / -1 上一个。120ms 节流为全项目唯一入口。 */
   const handleCycleWorkspace = useCallback(
     (dir: 1 | -1) => {
+      const now = Date.now();
+      if (now - lastCycleAtRef.current < 120) return;
+      lastCycleAtRef.current = now;
       if (workspaces.length === 0) return;
-      const idx = workspaces.findIndex((w) => w.id === currentWorkspaceId);
+      // pending 期间以目标工作区为基准推进，避免快速滚轮被回拉卡在相邻两项
+      const baseId = pendingWorkspaceSwitchRef.current ?? currentWorkspaceId;
+      const idx = workspaces.findIndex((w) => w.id === baseId);
+      if (idx < 0) return;
       const nextIdx = idx + dir;
       // 不循环：到第一个/最后一个后继续滚动不再切换
       if (nextIdx < 0 || nextIdx >= workspaces.length) return;
@@ -290,26 +377,40 @@ export function useWorkspaces({
         );
         const last = lastActiveByWorkspaceRef.current[workspaceId];
         const target = list.find((t) => t.id === last) ?? list[0];
+        beginPendingSwitch(workspaceId);
         setCurrentWorkspaceId(workspaceId);
-        if (target) {
-          // 先激活目标标签（总览页变为 inactive），再关闭总览页；
-          // 否则关闭 active 的总览页会让主进程激活任意剩余 tab
-          if (target.id !== activeTabId) await doSelectTab(target.id);
-        } else {
-          // 空工作区：新建主页标签（目标工作区）
-          const windowId = await getCurrentWindowId();
-          await window.urchin.invoke('tab.create', {
-            windowId,
-            url: 'urchin://newtab',
-            active: true,
-            workspaceId,
-          });
+        try {
+          if (target) {
+            // 先激活目标标签（总览页变为 inactive），再关闭总览页；
+            // 否则关闭 active 的总览页会让主进程激活任意剩余 tab
+            if (target.id !== activeTabId) await doSelectTab(target.id);
+          } else {
+            // 空工作区：新建主页标签（目标工作区）
+            const windowId = await getCurrentWindowId();
+            await window.urchin.invoke('tab.create', {
+              windowId,
+              url: 'urchin://newtab',
+              active: true,
+              workspaceId,
+            });
+          }
+          // 此刻总览页已非 active，安全关闭
+          if (activeTabId != null) handleCloseTab(activeTabId);
+        } catch (e) {
+          console.error('Failed to switch workspace from overview:', e);
+          cancelPendingSwitch(true);
         }
-        // 此刻总览页已非 active，安全关闭
-        if (activeTabId != null) handleCloseTab(activeTabId);
       })();
     },
-    [tabs, activeTabId, doSelectTab, handleCloseTab],
+    [
+      tabs,
+      activeTabId,
+      doSelectTab,
+      handleCloseTab,
+      lastActiveByWorkspaceRef,
+      beginPendingSwitch,
+      cancelPendingSwitch,
+    ],
   );
 
   // 工作区总览页新建工作区（2026-11-15 用户指令：创建后留在总览页，不切换不关页）：

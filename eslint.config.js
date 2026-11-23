@@ -48,6 +48,8 @@ export default tseslint.config(
       'apps/desktop/ico/**',
       // 本地调试/一次性脚本与日志（不入版本控制；含超大 bundle 快照，避免拖垮 lint）
       'tmp/**',
+      // CodeArts agent 工具临时产物（accept/fsm 备份等），非项目源码
+      '.codeartsdoer/**',
       // apps/pi-web：全量继承 pi-web-ui 源码（MIT），自带 oxlint 工具链，
       // 不纳入本项目 eslint（类型感知规则与 pi-web-ui 的 strict 设置不兼容）
       'apps/pi-web/**',

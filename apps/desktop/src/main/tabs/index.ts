@@ -11,9 +11,17 @@ export {
   installTabViewIntegration,
   getLayoutState,
   setLayoutState,
+  getSplitLayout,
+  setSplitLayout,
+  isLayoutUpdateNoop,
   WINDOW_FRAME_WIDTH,
 } from './view-integration';
-export type { TabEventPayload, TabViewIntegrationHandle, LayoutState } from './view-integration';
+export type {
+  TabEventPayload,
+  TabViewIntegrationHandle,
+  LayoutState,
+  SplitLayoutState,
+} from './view-integration';
 export type {
   WebContentsLike,
   BrowserViewLike,
@@ -23,4 +31,6 @@ export type {
   CreateTabOptions,
   TabEvent,
   TabEventListener,
+  PaneId,
 } from './types';
+export { DEFAULT_PANE_ID, paneKey } from './types';

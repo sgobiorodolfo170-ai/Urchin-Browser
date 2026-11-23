@@ -75,6 +75,14 @@ function defaultWorkspace(): Workspace {
   };
 }
 
+/** 注册表读取可信度：分区清理只允许在 valid 状态下执行。 */
+export type WorkspaceRegistryTrust = 'first-run' | 'valid' | 'invalid' | 'unsupported';
+
+interface NormalizedRecord {
+  record: WorkspaceStoredRecord;
+  trust: WorkspaceRegistryTrust;
+}
+
 /**
  * 规范化原始存储记录：
  * 丢弃非法条目、保证默认工作区恒在（且恒为唯一 default）、应用用户自定义顺序。
@@ -84,7 +92,7 @@ function defaultWorkspace(): Workspace {
  * - 新记录有 order → 过滤掉已不存在/重复/默认工作区的条目后应用，
  *   缺失的工作区按 createdAt 排在末尾（防手改存储或降级升级丢顺序）
  */
-function normalizeStored(raw: unknown): WorkspaceStoredRecord {
+function normalizeStored(raw: unknown): NormalizedRecord {
   // null / undefined = 尚无记录（首次运行，或键在 DEFAULT_SETTINGS 中默认为 null），
   // 按空状态种子默认工作区，不告警——否则每次首启都会刷一条假的「记录非法」。
   // 只有「确有记录但形状非法」才算真实脏数据，需要告警。
@@ -130,7 +138,18 @@ function normalizeStored(raw: unknown): WorkspaceStoredRecord {
 
   // Map 插入序 = 展示序：默认工作区恒在首位，list() 无需再排序
   const workspaces = [byId.get(DEFAULT_WORKSPACE_ID)!, ...ordered];
-  return { version: STORAGE_VERSION, workspaces, order: ordered.map((ws) => ws.id) };
+  const trust: WorkspaceRegistryTrust =
+    raw == null
+      ? 'first-run'
+      : !parsed?.success
+        ? 'invalid'
+        : parsed.data.version === STORAGE_VERSION
+          ? 'valid'
+          : 'unsupported';
+  return {
+    record: { version: STORAGE_VERSION, workspaces, order: ordered.map((ws) => ws.id) },
+    trust,
+  };
 }
 
 /**
@@ -138,12 +157,16 @@ function normalizeStored(raw: unknown): WorkspaceStoredRecord {
  */
 export class WorkspaceRegistry {
   private readonly workspaces: Map<WorkspaceId, Workspace>;
+  /** 原始记录是否足以安全判断孤儿分区；损坏/未知版本时不得清理磁盘。 */
+  readonly trust: WorkspaceRegistryTrust;
 
   constructor(private readonly persistence: WorkspacePersistence) {
-    const record = normalizeStored(persistence.load());
-    this.workspaces = new Map(record.workspaces.map((ws) => [ws.id, ws]));
-    // 首次运行种子落盘（无记录时建立默认工作区持久化身份）
-    this.save();
+    const normalized = normalizeStored(persistence.load());
+    this.trust = normalized.trust;
+    this.workspaces = new Map(normalized.record.workspaces.map((ws) => [ws.id, ws]));
+    // 首次运行种子落盘；合法记录迁移 order 字段。损坏或未知版本保留原始记录，
+    // 避免“回退默认工作区”时把唯一可用证据覆盖掉。
+    if (this.trust === 'first-run' || this.trust === 'valid') this.save();
   }
 
   /** 返回全部工作区（默认工作区恒在首位；其后按用户自定义顺序，未自定义按创建序）。 */

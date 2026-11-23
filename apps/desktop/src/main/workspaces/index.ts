@@ -5,7 +5,19 @@
  * 职责：工作区元数据注册表 + session 分区解析 + IPC handler。
  */
 export { WorkspaceRegistry } from './workspace-registry';
-export type { WorkspacePersistence, WorkspaceStoredRecord } from './workspace-registry';
+export type {
+  WorkspacePersistence,
+  WorkspaceRegistryTrust,
+  WorkspaceStoredRecord,
+} from './workspace-registry';
 export { WorkspaceSessionManager, partitionForWorkspace } from './workspace-session-manager';
+export { WorkspacePartitionRecovery } from './workspace-partition-recovery';
+export type {
+  QuarantinedWorkspacePartition,
+  WorkspacePartitionCandidate,
+  WorkspacePartitionInspection,
+  WorkspacePartitionRecoveryOptions,
+  WorkspacePartitionSkipped,
+} from './workspace-partition-recovery';
 export { registerWorkspaceHandlers } from './register-handlers';
 export type { WorkspaceHandlerDeps } from './register-handlers';

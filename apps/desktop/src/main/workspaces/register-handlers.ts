@@ -18,6 +18,7 @@ import type { TabManager } from '../tabs/tab-manager';
 import { restoreSavedTabs, type SavedWorkspaceTab } from './restore-tabs';
 import type { WorkspaceRegistry } from './workspace-registry';
 import type { WorkspaceSessionManager } from './workspace-session-manager';
+import type { WorkspacePartitionRecovery } from './workspace-partition-recovery';
 
 const log = createLogger('workspace-ipc');
 
@@ -28,6 +29,8 @@ export interface WorkspaceHandlerDeps {
   readonly sessions: WorkspaceSessionManager;
   /** 用于「删除/清空前必须无打开标签」检查。 */
   readonly tabManager: TabManager;
+  /** 孤儿分区只读检查、确认后隔离与恢复。 */
+  readonly partitionRecovery?: WorkspacePartitionRecovery;
   /** 工作区变更广播（create/update/remove/clearData 后调用，通知所有窗口刷新）。 */
   readonly broadcastChanged: () => void;
 }
@@ -114,6 +117,25 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     log.info('workspace.reorder', { order: req.orderedIds });
     deps.registry.reorder(req.orderedIds);
     deps.broadcastChanged();
+    return { ok: true as const };
+  });
+
+  registerHandler(ipcMain, 'workspace.partitions.inspect', async () => {
+    if (!deps.partitionRecovery) throw new Error('分区维护服务未初始化');
+    return deps.partitionRecovery.inspect();
+  });
+
+  registerHandler(ipcMain, 'workspace.partitions.quarantine', async (req) => {
+    if (!deps.partitionRecovery) throw new Error('分区维护服务未初始化');
+    const result = await deps.partitionRecovery.quarantine(req.workspaceIds);
+    log.info('workspace partitions quarantined', { count: result.quarantined });
+    return { ok: true as const, quarantined: result.quarantined };
+  });
+
+  registerHandler(ipcMain, 'workspace.partitions.restore', async (req) => {
+    if (!deps.partitionRecovery) throw new Error('分区维护服务未初始化');
+    await deps.partitionRecovery.restore(req.workspaceId);
+    log.info('workspace partition restored', { workspaceId: req.workspaceId });
     return { ok: true as const };
   });
 

@@ -25,7 +25,11 @@ import type { HistoryManager } from '../history';
 import type { BookmarkManager } from '../bookmarks';
 import type { FaviconService } from '../favicons/favicon-service';
 import type { SettingsManager } from '../settings';
-import type { WorkspaceRegistry, WorkspaceSessionManager } from '../workspaces';
+import type {
+  WorkspacePartitionRecovery,
+  WorkspaceRegistry,
+  WorkspaceSessionManager,
+} from '../workspaces';
 import type { ProviderRegistry } from '../orchestrator/provider-registry';
 import type { Orchestrator } from '../orchestrator/orchestrator';
 import type { ProviderConfigStore } from '../ai';
@@ -95,6 +99,9 @@ export interface AppContext {
 
   /** 全局 WorkspaceSessionManager 实例（TP7 工作区）：自定义工作区 = 持久化分区。 */
   workspaceSessions: WorkspaceSessionManager;
+
+  /** 孤儿分区检查、确认后同盘隔离与恢复；不执行永久删除。 */
+  workspacePartitionRecovery: WorkspacePartitionRecovery;
 
   /**
    * Provider 注册表（M11）：扫描 %APPDATA%/Urchin/providers/ 目录。

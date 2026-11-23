@@ -334,6 +334,59 @@ export const workspaceReorderResSchema = z.object({
 });
 export type WorkspaceReorderRes = z.infer<typeof workspaceReorderResSchema>;
 
+/** 孤儿分区检查：只读扫描，不移动或删除任何目录。 */
+export const workspacePartitionsInspectReqSchema = z.object({}).default({});
+export type WorkspacePartitionsInspectReq = z.infer<typeof workspacePartitionsInspectReqSchema>;
+
+export const workspacePartitionsInspectResSchema = z.object({
+  trust: z.enum(['first-run', 'valid', 'invalid', 'unsupported']),
+  canQuarantine: z.boolean(),
+  candidates: z.array(z.object({ workspaceId: workspaceIdSchema, name: z.string() })),
+  skipped: z.array(
+    z.object({
+      name: z.string(),
+      reason: z.enum(['protected', 'unsafe-entry', 'invalid-name']),
+    }),
+  ),
+  quarantined: z.array(
+    z.object({
+      workspaceId: workspaceIdSchema,
+      originalName: z.string(),
+      quarantineName: z.string(),
+      movedAt: z.number().int().nonnegative(),
+      status: z.enum(['moving', 'quarantined']),
+      conflict: z.boolean(),
+    }),
+  ),
+});
+export type WorkspacePartitionsInspectRes = z.infer<typeof workspacePartitionsInspectResSchema>;
+
+/** 确认后的同盘隔离；永久删除不在本接口范围。 */
+export const workspacePartitionsQuarantineReqSchema = z.object({
+  workspaceIds: z.array(workspaceIdSchema).min(1).max(100),
+});
+export type WorkspacePartitionsQuarantineReq = z.infer<
+  typeof workspacePartitionsQuarantineReqSchema
+>;
+
+export const workspacePartitionsQuarantineResSchema = z.object({
+  ok: z.literal(true),
+  quarantined: z.number().int().nonnegative(),
+});
+export type WorkspacePartitionsQuarantineRes = z.infer<
+  typeof workspacePartitionsQuarantineResSchema
+>;
+
+export const workspacePartitionsRestoreReqSchema = z.object({
+  workspaceId: workspaceIdSchema,
+});
+export type WorkspacePartitionsRestoreReq = z.infer<typeof workspacePartitionsRestoreReqSchema>;
+
+export const workspacePartitionsRestoreResSchema = z.object({
+  ok: z.literal(true),
+});
+export type WorkspacePartitionsRestoreRes = z.infer<typeof workspacePartitionsRestoreResSchema>;
+
 /** 查询当前渲染进程所属窗口 id（多窗口下渲染层不再硬编码 windowId=1）。 */
 export const windowGetCurrentReqSchema = z.object({}).default({});
 export type WindowGetCurrentReq = z.infer<typeof windowGetCurrentReqSchema>;
@@ -2881,6 +2934,18 @@ export const ipcSchema = {
   'workspace.remove': { req: workspaceRemoveReqSchema, res: workspaceRemoveResSchema },
   'workspace.clearData': { req: workspaceClearDataReqSchema, res: workspaceClearDataResSchema },
   'workspace.reorder': { req: workspaceReorderReqSchema, res: workspaceReorderResSchema },
+  'workspace.partitions.inspect': {
+    req: workspacePartitionsInspectReqSchema,
+    res: workspacePartitionsInspectResSchema,
+  },
+  'workspace.partitions.quarantine': {
+    req: workspacePartitionsQuarantineReqSchema,
+    res: workspacePartitionsQuarantineResSchema,
+  },
+  'workspace.partitions.restore': {
+    req: workspacePartitionsRestoreReqSchema,
+    res: workspacePartitionsRestoreResSchema,
+  },
   'history.record': { req: historyRecordReqSchema, res: historyRecordResSchema },
   'history.search': { req: historySearchReqSchema, res: historySearchResSchema },
   'history.list': { req: historyListReqSchema, res: historyListResSchema },

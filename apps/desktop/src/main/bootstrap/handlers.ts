@@ -518,6 +518,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
     pendingTabs: ctx.pendingWorkspaceTabs,
     sessions: ctx.workspaceSessions,
     tabManager: ctx.tabManager,
+    partitionRecovery: ctx.workspacePartitionRecovery,
     broadcastChanged: () => {
       for (const managed of ctx.windowManager.getAllWindows()) {
         managed.browserWindow.webContents.send('workspace:changed', {});

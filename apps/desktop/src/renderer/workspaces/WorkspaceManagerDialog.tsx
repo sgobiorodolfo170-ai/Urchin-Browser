@@ -2,8 +2,9 @@
  * 工作区管理对话框（TP7）：重命名 / 更换颜色 / 清空数据 / 删除。
  * 由右键工作区选项卡触发；删除默认工作区被禁用。
  */
-import { useState } from 'react';
-import { Check, Trash2, Eraser } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { ArchiveRestore, Check, FolderArchive, Trash2, Eraser } from 'lucide-react';
+import type { WorkspacePartitionsInspectRes } from '@urchin/ipc-contract';
 import { cn } from '../lib/utils';
 import type { Workspace, WorkspaceColor } from './types';
 import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS, workspaceInitial } from './workspace-colors';
@@ -30,6 +31,56 @@ export function WorkspaceManagerDialog({
   const [color, setColor] = useState<WorkspaceColor>(workspace.color);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [partitionInspection, setPartitionInspection] =
+    useState<WorkspacePartitionsInspectRes | null>(null);
+  const [partitionBusy, setPartitionBusy] = useState(false);
+
+  const refreshPartitionInspection = useCallback(async (): Promise<void> => {
+    const result = (await window.urchin.invoke(
+      'workspace.partitions.inspect',
+      {},
+    )) as WorkspacePartitionsInspectRes;
+    setPartitionInspection(result);
+  }, []);
+
+  useEffect(() => {
+    void refreshPartitionInspection().catch((err: unknown) => {
+      setError(extractIpcMessage(err));
+    });
+  }, [refreshPartitionInspection]);
+
+  const handleQuarantine = async (workspaceId: string): Promise<void> => {
+    if (
+      !window.confirm(
+        `将工作区 ${workspaceId} 的遗留分区移动到同盘隔离区？\n不会永久删除，可随时恢复。`,
+      )
+    ) {
+      return;
+    }
+    setPartitionBusy(true);
+    try {
+      await window.urchin.invoke('workspace.partitions.quarantine', {
+        workspaceIds: [workspaceId],
+      });
+      await refreshPartitionInspection();
+    } catch (err) {
+      setError(extractIpcMessage(err));
+    } finally {
+      setPartitionBusy(false);
+    }
+  };
+
+  const handleRestore = async (workspaceId: string): Promise<void> => {
+    setPartitionBusy(true);
+    try {
+      await window.urchin.invoke('workspace.partitions.restore', { workspaceId });
+      await refreshPartitionInspection();
+    } catch (err) {
+      setError(extractIpcMessage(err));
+    } finally {
+      setPartitionBusy(false);
+    }
+  };
 
   const dirty = name.trim() !== workspace.name || color !== workspace.color;
 
@@ -133,6 +184,61 @@ export function WorkspaceManagerDialog({
         {hasOpenTabs && (
           <p className="mt-2 text-xs text-text-secondary">请先关闭该工作区中的所有标签。</p>
         )}
+
+        {partitionInspection &&
+          (partitionInspection.candidates.length > 0 ||
+            partitionInspection.quarantined.length > 0 ||
+            !partitionInspection.canQuarantine) && (
+            <div className="mt-3 rounded-md border border-border bg-surface-secondary p-2">
+              <div className="mb-1 flex items-center gap-1 text-xs font-medium text-text">
+                <FolderArchive className="h-3.5 w-3.5" />
+                遗留分区维护
+              </div>
+              {!partitionInspection.canQuarantine && (
+                <p className="text-xs text-text-secondary">
+                  注册表不可信或尚未初始化，已跳过分区隔离。
+                </p>
+              )}
+              {partitionInspection.candidates.map((candidate) => (
+                <div
+                  key={candidate.workspaceId}
+                  className="flex items-center justify-between gap-2 py-1 text-xs"
+                >
+                  <span className="truncate text-text-secondary" title={candidate.workspaceId}>
+                    {candidate.workspaceId}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!partitionInspection.canQuarantine || partitionBusy}
+                    onClick={() => void handleQuarantine(candidate.workspaceId)}
+                    className="shrink-0 rounded px-2 py-1 text-warning hover:bg-warning/10 disabled:opacity-40"
+                  >
+                    隔离
+                  </button>
+                </div>
+              ))}
+              {partitionInspection.quarantined.map((item) => (
+                <div
+                  key={item.workspaceId}
+                  className="flex items-center justify-between gap-2 py-1 text-xs"
+                >
+                  <span className="truncate text-text-secondary" title={item.workspaceId}>
+                    {item.workspaceId}
+                    {item.conflict ? '（原路径已有数据）' : '（已隔离）'}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={item.conflict || partitionBusy}
+                    onClick={() => void handleRestore(item.workspaceId)}
+                    className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-primary hover:bg-primary/10 disabled:opacity-40"
+                  >
+                    <ArchiveRestore className="h-3 w-3" />
+                    恢复
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         {error && <p className="mt-2 text-xs text-error">{error}</p>}
 
         <div className="mt-4 flex items-center justify-between">

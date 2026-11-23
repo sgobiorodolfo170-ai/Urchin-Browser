@@ -88,6 +88,7 @@ import {
 } from './storage/data-location';
 import { installWillDownload, installWillDownloadForSession } from './downloads/will-download';
 import {
+  WorkspacePartitionRecovery,
   WorkspaceRegistry,
   WorkspaceSessionManager,
   type WorkspacePersistence,
@@ -299,6 +300,7 @@ const ctx: AppContext = {
   sessionLayout: null,
   sessionRecoveryBackup: null,
   workspaceSessions: undefined as unknown as WorkspaceSessionManager,
+  workspacePartitionRecovery: undefined as unknown as WorkspacePartitionRecovery,
   providerRegistry: undefined as unknown as ProviderRegistry,
   orchestrator: undefined as unknown as Orchestrator,
   providerConfigStore: undefined as unknown as ProviderConfigStore,
@@ -878,6 +880,29 @@ void app.whenReady().then(async () => {
     save: (record) => ctx.settingsManager.set('workspaces.registry', record),
   };
   ctx.workspaceRegistry = new WorkspaceRegistry(workspacePersistence);
+  ctx.workspacePartitionRecovery = new WorkspacePartitionRecovery({
+    partitionsRoot: join(dataDir, 'cookies', 'Partitions'),
+    ledgerPath: join(dataDir, 'workspace-partition-quarantine.json'),
+    registry: ctx.workspaceRegistry,
+    getProtectedWorkspaceIds: () =>
+      new Set([
+        ...ctx.pendingWorkspaceTabs.keys(),
+        ...tabManager.query({}).map((tab) => tab.workspaceId ?? 'default'),
+      ]),
+  });
+  // 首次解析自定义工作区 Session 前完成只读检查；维护失败不阻断浏览器启动。
+  try {
+    const partitionInspection = await ctx.workspacePartitionRecovery.inspect();
+    log.info('workspace partition inspection', {
+      trust: partitionInspection.trust,
+      candidates: partitionInspection.candidates.length,
+      quarantined: partitionInspection.quarantined.length,
+    });
+  } catch (error) {
+    log.warn('workspace partition inspection failed', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
   ctx.workspaceSessions = new WorkspaceSessionManager();
   ctx.workspaceSessions.setSessionConfigure((ses) => {
     // 分区 session 也需可访问 urchin:// 内部页（settings/ai/newtab 等 React 占位页）

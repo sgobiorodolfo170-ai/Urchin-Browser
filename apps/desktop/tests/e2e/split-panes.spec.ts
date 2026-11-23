@@ -6,9 +6,9 @@
  */
 import { test, expect } from '@playwright/test';
 import { electron } from './helpers/electron-test';
-import { getOmniboxPage, waitForShellReady } from './helpers/status-bar';
+import { getOmniboxPage, setMainWindowSize, waitForShellReady } from './helpers/status-bar';
 import type { ElectronApplication, Page } from '@playwright/test';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -21,6 +21,7 @@ const __dirname = dirname(__filename);
 async function launchApp(): Promise<{
   app: ElectronApplication;
   window: Page;
+  userDataDir: string;
   cleanup: () => Promise<void>;
 }> {
   const appPath = resolve(__dirname, '..', '..');
@@ -34,6 +35,7 @@ async function launchApp(): Promise<{
       PLAYWRIGHT: '1',
       URCHIN_TEST_USER_DATA: userDataDir,
       URCHIN_TEST_DATA_DIR: join(userDataDir, 'data'),
+      URCHIN_LOG_LEVEL: 'info',
       NODE_OPTIONS: '',
     },
     timeout: 30_000,
@@ -43,6 +45,7 @@ async function launchApp(): Promise<{
   return {
     app,
     window,
+    userDataDir,
     cleanup: async () => {
       await app.close();
     },
@@ -241,7 +244,27 @@ test('网页视图聚焦时地址栏跟随，且切回单栏后右栏网页仍�
         }, url);
         await expect(window.locator(`[data-pane="${pane}"]`)).toHaveClass(/ring-inset/);
         await expect(addressBar).toHaveValue(new RegExp(`:${address.port}/${pane}$`));
+        const { tabs } = (await invokeInPage(window, 'tab.list', { windowId, focused: true })) as {
+          tabs: { id: number }[];
+        };
+        expect(tabs).toHaveLength(1);
+        const { context } = (await invokeInPage(window, 'page.extract', {
+          tabId: tabs[0]!.id,
+        })) as {
+          context: { url: string; title: string };
+        };
+        expect(context.url).toBe(url);
+        await invokeInPage(omniboxPage, 'ui.statusbar.action', { type: 'focus-page' });
+        await expect
+          .poll(() =>
+            app.evaluate(
+              ({ webContents }, target) => webContents.getFocusedWebContents()?.getURL() === target,
+              url,
+            ),
+          )
+          .toBe(true);
       }
+      await expect(addressBar).toHaveValue(new RegExp(`:${address.port}/right$`));
 
       await window.locator('[data-pane="left"]').getByLabel('切换为单栏布局').click();
       await expect(right).toHaveCount(0);
@@ -259,6 +282,335 @@ test('网页视图聚焦时地址栏跟随，且切回单栏后右栏网页仍�
     }
   } finally {
     server.close();
+  }
+});
+
+test('分隔条和侧栏拖动保持原生视图对齐并隔离另一窗口', async () => {
+  const server = createServer((_req, res) =>
+    res.end('<!doctype html><title>Layout fixture</title>'),
+  );
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Fixture server has no TCP port');
+    const origin = `http://127.0.0.1:${address.port}`;
+    const urls = [`${origin}/left`, `${origin}/right`, `${origin}/other-window`];
+    const { app, window, cleanup, userDataDir } = await launchApp();
+    try {
+      await waitForShellReady(window);
+      await setMainWindowSize(app);
+      const { windowId } = (await invokeInPage(window, 'window.getCurrent')) as {
+        windowId: number;
+      };
+      await window.getByLabel('切换为双栏布局').first().click();
+      const left = window.locator('[data-pane="left"]');
+      const right = window.locator('[data-pane="right"]');
+      await expect(right).toBeVisible();
+      for (const [i, paneId] of ['left', 'right'].entries()) {
+        await invokeInPage(window, 'tab.create', { windowId, paneId, url: urls[i], active: true });
+      }
+      const secondary = (await invokeInPage(window, 'window.create', {})) as { windowId: number };
+      let other: Page | undefined;
+      await expect
+        .poll(async () => {
+          for (const candidate of app.windows()) {
+            if (candidate === window) continue;
+            const result = (await invokeInPage(candidate, 'window.getCurrent').catch(
+              () => null,
+            )) as { windowId: number } | null;
+            if (result?.windowId === secondary.windowId) {
+              other = candidate;
+              return true;
+            }
+          }
+          return false;
+        })
+        .toBe(true);
+      if (!other) throw new Error('Secondary shell is missing');
+      await waitForShellReady(other);
+      await invokeInPage(other, 'tab.create', {
+        windowId: secondary.windowId,
+        url: urls[2],
+        active: true,
+      });
+      const readBounds = () =>
+        app.evaluate(({ BrowserWindow, WebContentsView }, targets) => {
+          const views = BrowserWindow.getAllWindows()
+            .flatMap((win) => win.contentView.children)
+            .filter(
+              (view): view is InstanceType<typeof WebContentsView> =>
+                view instanceof WebContentsView,
+            );
+          return targets.map((url) => {
+            const view = views.find(
+              (item) => item.webContents.getURL() === url && !item.webContents.isLoading(),
+            );
+            return view?.getBounds() ?? null;
+          });
+        }, urls);
+      await expect.poll(async () => (await readBounds()).every(Boolean)).toBe(true);
+      const leftSidebar = left.getByLabel('右侧边栏');
+      const rightSidebar = right.getByLabel('右侧边栏');
+      const divider = window.getByRole('separator', { name: '调整双栏比例' });
+
+      const readMetrics = () =>
+        app.evaluate(() => {
+          const metrics = (globalThis as unknown as { layoutMetrics: Record<string, number> })
+            .layoutMetrics;
+          const snapshot = { ...metrics };
+          for (const key of Object.keys(metrics)) metrics[key] = 0;
+          return snapshot;
+        });
+      await app.evaluate(({ BrowserWindow, WebContentsView, ipcMain }, targets) => {
+        const metrics: Record<string, number> = { pane: 0, split: 0, bounds: 0, mounts: 0 };
+        (globalThis as unknown as { layoutMetrics: Record<string, number> }).layoutMetrics =
+          metrics;
+        type LayoutHandler = (...args: unknown[]) => unknown;
+        const invoke = (ipcMain as unknown as { _invokeHandlers: Map<string, LayoutHandler> })
+          ._invokeHandlers;
+        for (const [key, channel] of [
+          ['pane', 'ui.layout.setState'],
+          ['split', 'ui.splitLayout.set'],
+        ]) {
+          const original = invoke.get(channel!)!;
+          invoke.set(channel!, (...args) => {
+            metrics[key!]!++;
+            return original(...args);
+          });
+        }
+        const owner = BrowserWindow.getAllWindows().find((win) =>
+          win.contentView.children.some(
+            (view) => view instanceof WebContentsView && view.webContents.getURL() === targets[0],
+          ),
+        )!;
+        const add = owner.contentView.addChildView.bind(owner.contentView);
+        owner.contentView.addChildView = (...args) => {
+          metrics.mounts!++;
+          add(...args);
+        };
+        for (const view of owner.contentView.children) {
+          if (!(view instanceof WebContentsView) || !targets.includes(view.webContents.getURL()))
+            continue;
+          const set = view.setBounds.bind(view);
+          view.setBounds = (bounds) => {
+            metrics.bounds!++;
+            set(bounds);
+          };
+        }
+        owner.focus();
+      }, urls);
+
+      await window.mouse.move(4, 4);
+      await expect(rightSidebar).toHaveCSS('width', '44px');
+      const initial = await readBounds();
+      const sidebarBox = await rightSidebar.boundingBox();
+      const dividerBox = (await divider.boundingBox())!;
+      const initialRightError = initial[1]!.x - dividerBox.x - dividerBox.width;
+      const before = (await invokeInPage(window, 'ui.splitLayout.get')) as { ratio: number };
+      await readMetrics();
+      for (let repeat = 0; repeat < 5; repeat++) {
+        await invokeInPage(window, 'ui.splitLayout.set', { ratio: before.ratio, windowId });
+      }
+      const repeated = await readMetrics();
+      const dividerX = Math.round(dividerBox.x + dividerBox.width / 2);
+      const y = Math.round(dividerBox.y + dividerBox.height / 2);
+      await window.mouse.move(dividerX, y);
+      await window.mouse.down();
+      await window.mouse.move(dividerX + 110, y, { steps: 10 });
+      await window.mouse.up();
+      await expect
+        .poll(async () => Math.round((await divider.boundingBox())!.x - dividerBox.x))
+        .toBeGreaterThan(80);
+      const resizedDivider = (await divider.boundingBox())!;
+      const dividerError = resizedDivider.x - dividerBox.x - 110;
+      const dividerDrag = await readMetrics();
+
+      await leftSidebar.dispatchEvent('dblclick');
+      const handle = leftSidebar.getByLabel('调节右侧栏宽度');
+      await expect(handle).toBeVisible();
+      const expandedWidth = await leftSidebar.evaluate((el) => (el as HTMLElement).style.width);
+      await expect(leftSidebar).toHaveCSS('width', expandedWidth);
+      const expansion = await readMetrics();
+      const handleBox = (await handle.boundingBox())!;
+      const handleX = Math.round(handleBox.x + handleBox.width / 2);
+      const initialWidth = parseInt(expandedWidth, 10);
+      await window.mouse.move(handleX, y);
+      await window.mouse.down();
+      for (let dx = 10; dx <= 60; dx += 10) {
+        await window.mouse.move(handleX - dx, y);
+        await expect(leftSidebar).toHaveCSS('width', `${initialWidth + dx}px`);
+        const edge = (await leftSidebar.boundingBox())!.x;
+        await expect
+          .poll(async () => {
+            const view = (await readBounds())[0]!;
+            return view.x + view.width - edge;
+          })
+          .toBeLessThanOrEqual(1);
+      }
+      await window.mouse.up();
+      await window.mouse.move(4, 4);
+      await expect
+        .poll(async () => Math.round((await leftSidebar.boundingBox())!.width))
+        .toBe(initialWidth + 60);
+      await expect(rightSidebar).toHaveCSS('width', '44px');
+      const sidebarDrag = await readMetrics();
+      const moved = await readBounds();
+      const leftBox = (await leftSidebar.boundingBox())!;
+      const rightBox = (await rightSidebar.boundingBox())!;
+      const leftOverlap = moved[0]!.x + moved[0]!.width - leftBox.x;
+      const rightOverlap = moved[1]!.x + moved[1]!.width - rightBox.x;
+      await leftSidebar.dispatchEvent('dblclick');
+      await expect(leftSidebar).toHaveCSS('width', '44px');
+      const foldedEdge = (await leftSidebar.boundingBox())!.x;
+      await expect
+        .poll(async () => {
+          const view = (await readBounds())[0]!;
+          return Math.abs(view.x + view.width - foldedEdge);
+        })
+        .toBeLessThanOrEqual(1);
+      const collapse = await readMetrics();
+      const logs = join(userDataDir, 'data', 'data', 'logs');
+      const layoutLogEntries = readdirSync(logs)
+        .filter((name) => /^app-.*\.log$/.test(name))
+        .flatMap((name) => readFileSync(join(logs, name), 'utf8').split('\n'))
+        .filter((line) => line.includes('layout state updated')).length;
+      console.log(
+        '[pane-layout-measurement]',
+        JSON.stringify({
+          initialRightError,
+          dividerError,
+          repeated,
+          dividerDrag,
+          expansion,
+          collapse,
+          sidebarDrag,
+          leftOverlap,
+          rightOverlap,
+          layoutLogEntries,
+          rightSidebarWidthBefore: sidebarBox!.width,
+          rightSidebarWidthAfter: rightBox.width,
+          secondWindow: initial[2],
+          secondWindowAfter: moved[2],
+        }),
+      );
+      expect(Math.abs(initialRightError)).toBeLessThanOrEqual(1);
+      expect(Math.abs(dividerError)).toBeLessThanOrEqual(1);
+      expect(repeated.bounds).toBe(0);
+      expect(layoutLogEntries).toBe(0);
+      expect(dividerDrag.mounts).toBe(0);
+      expect(leftOverlap).toBeLessThanOrEqual(1);
+      expect(rightOverlap).toBeLessThanOrEqual(1);
+      expect(rightBox.width).toBe(sidebarBox!.width);
+      expect(moved[2]).toEqual(initial[2]);
+      await expect(other.locator('[data-pane="right"]')).toHaveCount(0);
+    } finally {
+      await cleanup();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+test('左右栏的下载使用各自会话，Ctrl+O 在右栏打开本地文件', async () => {
+  const requests: Record<string, string> = {};
+  const server = createServer((req, res) => {
+    const path = req.url ?? '/';
+    const pane = path.startsWith('/right') ? 'right' : 'left';
+    if (path.endsWith('/attachment')) {
+      requests[pane] = req.headers.cookie ?? '';
+      res.setHeader('content-disposition', `attachment; filename="${pane}-pane.txt"`);
+      res.end(`${pane} fixture`);
+      return;
+    }
+    if (path !== '/left' && path !== '/right') {
+      res.writeHead(204).end();
+      return;
+    }
+    res.setHeader('content-type', 'text/html');
+    res.setHeader('set-cookie', `pane_source=${pane}; Path=/`);
+    res.end(`<title>${pane} fixture</title><a href="/${pane}/attachment">下载文件</a>`);
+  });
+  server.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('Fixture server has no TCP port');
+    const origin = `http://127.0.0.1:${address.port}`;
+    const { app, window, cleanup, userDataDir } = await launchApp();
+    try {
+      await waitForShellReady(window);
+      await invokeInPage(window, 'settings.set', { key: 'downloadsPath', value: userDataDir });
+      const { windowId } = (await invokeInPage(window, 'window.getCurrent')) as {
+        windowId: number;
+      };
+      const { workspace } = (await invokeInPage(window, 'workspace.create', {
+        name: '右栏独立下载',
+        color: 'blue',
+      })) as { workspace: { id: string } };
+      await window.getByLabel('切换为双栏布局').first().click();
+      const right = window.locator('[data-pane="right"]');
+      const sidebar = right.getByLabel('右侧边栏');
+      await expect(sidebar).toBeVisible();
+      await sidebar.dispatchEvent('dblclick');
+      await sidebar.getByRole('button', { name: '右栏独立下载', exact: true }).click();
+      await expect(right).toHaveAttribute('data-workspace-id', workspace.id);
+
+      for (const paneId of ['left', 'right'] as const) {
+        const sourceUrl = `${origin}/${paneId}`;
+        await invokeInPage(window, 'tab.create', {
+          windowId,
+          paneId,
+          url: sourceUrl,
+          active: true,
+          workspaceId: paneId === 'left' ? 'default' : workspace.id,
+        });
+        const trigger = () =>
+          app.evaluate(async ({ webContents }, url) => {
+            const page = webContents.getAllWebContents().find((wc) => wc.getURL() === url);
+            if (!page || page.isLoading()) return false;
+            await page.executeJavaScript("document.querySelector('a').click()");
+            return true;
+          }, sourceUrl);
+        await expect.poll(trigger).toBe(true);
+        await expect
+          .poll(async () => {
+            const { downloads } = (await invokeInPage(window, 'download.list')) as {
+              downloads: { url: string; state: string }[];
+            };
+            return downloads.find((entry) => entry.url === `${sourceUrl}/attachment`)?.state;
+          })
+          .toBe('completed');
+        expect(requests[paneId]).toBe(`pane_source=${paneId}`);
+        expect(readFileSync(join(userDataDir, `${paneId}-pane.txt`), 'utf8')).toBe(
+          `${paneId} fixture`,
+        );
+      }
+
+      const tabs = () =>
+        invokeInPage(window, 'tab.list', { windowId }) as Promise<{
+          tabs: { id: number; paneId: string; workspaceId: string; url: string; active: boolean }[];
+        }>;
+      const rightTab = (await tabs()).tabs.find((tab) => tab.url === `${origin}/right`)!;
+      await right.locator(`[data-tab-id="${rightTab.id}"]`).click();
+      await expect(right).toHaveClass(/ring-inset/);
+      const fixturePath = join(userDataDir, 'open-shortcut.txt');
+      writeFileSync(fixturePath, 'local file shortcut fixture');
+      await app.evaluate(({ dialog }, path) => {
+        dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] });
+      }, fixturePath);
+      await window.keyboard.press('Control+o');
+      await expect
+        .poll(async () => (await tabs()).tabs.find((tab) => tab.url.includes('open-shortcut.txt')))
+        .toMatchObject({ workspaceId: workspace.id, paneId: 'right', active: true });
+      expect((await tabs()).tabs.find((tab) => tab.paneId === 'left' && tab.active)?.url).toBe(
+        `${origin}/left`,
+      );
+    } finally {
+      await cleanup();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
   }
 });
 

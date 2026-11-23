@@ -35,6 +35,7 @@ export function useSplitPanes({
 }: UseSplitPanesOptions) {
   const [enabled, setEnabled] = useState(false);
   const [ratio, setRatio] = useState(0.5);
+  const ratioRef = useRef(0.5);
   const [focusedPane, setFocusedPane] = useState<PaneId>('left');
   const [leftActiveTabId, setLeftActiveTabId] = useState<number | null>(null);
   const [rightActiveTabId, setRightActiveTabId] = useState<number | null>(null);
@@ -46,6 +47,7 @@ export function useSplitPanes({
 
   const hydrate = useCallback(
     (layout: SessionLayout, restoredTabs: readonly TabSnapshot[]) => {
+      ratioRef.current = layout.ratio;
       setRatio(layout.ratio);
       if (!layout.enabled) return;
       const left = restoredTabs.find((tab) => tab.active && tab.paneId !== 'right')?.id ?? null;
@@ -141,6 +143,8 @@ export function useSplitPanes({
 
   const updateRatio = useCallback(async (next: number) => {
     const clamped = Math.min(0.9, Math.max(0.1, next));
+    if (ratioRef.current === clamped) return;
+    ratioRef.current = clamped;
     setRatio(clamped);
     await window.urchin.invoke('ui.splitLayout.set', {
       windowId: await getCurrentWindowId(),

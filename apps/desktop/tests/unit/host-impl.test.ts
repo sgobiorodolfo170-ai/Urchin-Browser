@@ -89,6 +89,7 @@ describe('createHostFromUrchin', () => {
 
       const active = await host.page.getActive();
 
+      expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1, focused: true });
       expect(active).toEqual({ id: 2, url: 'https://urchin.dev', title: 'Urchin', loading: false });
     });
 

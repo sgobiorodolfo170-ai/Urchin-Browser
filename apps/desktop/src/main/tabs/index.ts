@@ -13,6 +13,8 @@ export {
   setLayoutState,
   getSplitLayout,
   setSplitLayout,
+  getFocusedPane,
+  setFocusedPane,
   isLayoutUpdateNoop,
   WINDOW_FRAME_WIDTH,
 } from './view-integration';

@@ -88,10 +88,11 @@
       "spec": "dsh-lifecycle.spec.ts",
       "area": "DeepSeek Harness",
       "tests": 1,
-      "durationSec": 9,
+      "durationSec": 80,
       "triggers": [
         "apps/desktop/src/main/deepseek-harness/**",
         "apps/desktop/src/renderer/sidebar/**",
+        "apps/desktop/src/renderer/lib/use-module-openers.ts",
         "apps/desktop/src/main/tabs/**",
         "scripts/fetch-dsh.mjs",
         "scripts/fetch-node.mjs"
@@ -278,18 +279,19 @@
       "spec": "pi-web-host.spec.ts",
       "area": "pi 托管",
       "tests": 2,
-      "durationSec": 9,
+      "durationSec": 12,
       "triggers": [
         "apps/desktop/src/main/pi-web-host/**",
         "packages/pi-web-host/**",
         "apps/pi-web/**",
         "apps/desktop/src/renderer/sidebar/**",
+        "apps/desktop/src/renderer/lib/use-module-openers.ts",
         "scripts/build-pi-web.mjs"
       ],
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "launch → 鉴权 URL → 前端加载 + WS 握手 → 退出杀进程"
+      "note": "鉴权 URL、右栏 π 入口、前端加载与 WS 握手、应用退出后停止服务"
     },
     {
       "spec": "session-restore.spec.ts",
@@ -372,11 +374,12 @@
     {
       "spec": "split-panes.spec.ts",
       "area": "双栏布局",
-      "tests": 4,
-      "durationSec": 40,
+      "tests": 6,
+      "durationSec": 50,
       "triggers": [
         "apps/desktop/src/main/tabs/**",
         "apps/desktop/src/main/workspaces/**",
+        "apps/desktop/src/shared/pane-layout.ts",
         "apps/desktop/src/renderer/App.tsx",
         "apps/desktop/src/renderer/panes/**",
         "apps/desktop/src/renderer/sidebar/**",
@@ -386,7 +389,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "独立工作区、原生网页视图焦点、单栏接管、预览遮盖与跨工作区 Cookie 移交"
+      "note": "独立工作区、焦点与单栏接管、拖动与窗口隔离、下载、Ctrl+O、预览与 Cookie 移交"
     },
     {
       "spec": "workspaces.spec.ts",

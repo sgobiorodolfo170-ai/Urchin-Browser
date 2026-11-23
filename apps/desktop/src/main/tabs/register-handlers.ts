@@ -17,13 +17,14 @@ import { createLogger } from '@urchin/logger';
 import { fallbackGenOfficeUrl } from '../genoffice/url';
 import { redactUrlToken } from '../../shared/redact-url';
 import type { TabManager } from './tab-manager';
-import type { BrowserViewLike } from './types';
+import type { BrowserViewLike, PaneId } from './types';
 
 const log = createLogger('tab-ipc');
 
 /** tab handler 可注入依赖（阶段 2 GenOffice 集成；缺省 = 浏览器原生行为）。 */
 export interface TabHandlerDeps {
   readonly canMoveToPane?: (sender: unknown, windowId: number) => boolean;
+  readonly getFocusedPane?: (windowId: number) => PaneId;
   readonly hasWorkspace?: (workspaceId: string) => boolean;
   readonly genoffice?: {
     resolveTabCreate(url: string): {
@@ -124,6 +125,12 @@ export function registerTabHandlers(
   registerHandler(ipcMain, 'tab.list', (req) => {
     log.info('tab.list', { windowId: req.windowId });
 
+    if (req.focused) {
+      const id = req.windowId ?? 1;
+      const tab = tabManager.getActiveTabInPane(id, deps.getFocusedPane?.(id) ?? 'left');
+      const snapshot = tab && tabManager.getSnapshot(tab.id);
+      return { tabs: snapshot ? [snapshot] : [] };
+    }
     const tabs = tabManager.query({ windowId: req.windowId });
 
     return { tabs };

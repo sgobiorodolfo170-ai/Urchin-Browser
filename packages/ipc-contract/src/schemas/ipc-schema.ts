@@ -122,6 +122,7 @@ export type TabCloseRes = z.infer<typeof tabCloseResSchema>;
 
 export const tabListReqSchema = z.object({
   windowId: windowIdSchema.optional(),
+  focused: z.boolean().optional(),
 });
 export type TabListReq = z.infer<typeof tabListReqSchema>;
 

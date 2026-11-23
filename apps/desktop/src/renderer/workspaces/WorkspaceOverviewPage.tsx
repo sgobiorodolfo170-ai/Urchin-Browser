@@ -107,20 +107,20 @@ function useOverviewCardDrag({
   onReorder: (orderedIds: readonly string[]) => void;
 }) {
   const [draggingId, setDraggingId] = useState<string | null>(null);
-  const [previewOthers, setPreviewOthers] = useState<readonly WorkspaceOverviewItem[] | null>(null);
+  const [previewOthers, setPreviewOthers] = useState<readonly string[] | null>(null);
   const sessionRef = useRef<DragSession | null>(null);
   /** previewOthers 的同步镜像（applyPreview 维护；commit 读它，规避批处理时序）。 */
-  const previewRef = useRef<readonly WorkspaceOverviewItem[] | null>(null);
+  const previewRef = useRef<readonly string[] | null>(null);
+  const othersRef = useRef(others);
+  useLayoutEffect(() => {
+    othersRef.current = others;
+  }, [others]);
 
   /** 更新拖拽预览顺序（值或 updater 均可；ref 同步写，commit 侧无时序依赖）。 */
   const applyPreview = useCallback(
     (
       next:
-        | readonly WorkspaceOverviewItem[]
-        | null
-        | ((
-            prev: readonly WorkspaceOverviewItem[] | null,
-          ) => readonly WorkspaceOverviewItem[] | null),
+        readonly string[] | null | ((prev: readonly string[] | null) => readonly string[] | null),
     ): void => {
       const resolved = typeof next === 'function' ? next(previewRef.current) : next;
       previewRef.current = resolved;
@@ -130,13 +130,13 @@ function useOverviewCardDrag({
   );
 
   const handleCardPointerDown = useCallback(
-    (event: ReactPointerEvent<HTMLButtonElement>, item: WorkspaceOverviewItem): void => {
+    (event: ReactPointerEvent<HTMLButtonElement>, workspaceId: string): void => {
       if (event.button !== 0) return;
       if (sessionRef.current) return; // 已有拖拽会话（多指针防御）
       const el = event.currentTarget;
       sessionRef.current = {
         pointerId: event.pointerId,
-        workspaceId: item.workspace.id,
+        workspaceId,
         captureEl: el,
         startX: event.clientX,
         startY: event.clientY,
@@ -168,8 +168,8 @@ function useOverviewCardDrag({
           return;
         }
         session.started = true;
-        session.originalIds = others.map((it) => it.workspace.id);
-        applyPreview([...others]);
+        session.originalIds = othersRef.current.map((it) => it.workspace.id);
+        applyPreview(session.originalIds);
         setDraggingId(session.workspaceId);
       }
 
@@ -189,8 +189,8 @@ function useOverviewCardDrag({
       if (!targetId || targetId === session.workspaceId) return;
       applyPreview((prev) => {
         const arr = prev ?? [];
-        const from = arr.findIndex((it) => it.workspace.id === session.workspaceId);
-        const to = arr.findIndex((it) => it.workspace.id === targetId);
+        const from = arr.indexOf(session.workspaceId);
+        const to = arr.indexOf(targetId);
         if (from < 0 || to < 0 || from === to) return prev;
         const next = [...arr];
         const [moved] = next.splice(from, 1);
@@ -199,7 +199,7 @@ function useOverviewCardDrag({
         return next;
       });
     },
-    [others, pageRef, applyPreview],
+    [pageRef, applyPreview],
   );
 
   const handleCardPointerEnd = useCallback(
@@ -224,14 +224,16 @@ function useOverviewCardDrag({
         return;
       }
       const preview = previewRef.current;
-      const ids = (preview ?? others).map((it) => it.workspace.id);
+      const currentIds = othersRef.current.map((item) => item.workspace.id);
+      const ids = preview ?? currentIds;
       const changed =
-        ids.length === session.originalIds.length &&
+        currentIds.length === session.originalIds.length &&
+        currentIds.every((id, i) => id === session.originalIds[i]) &&
         ids.some((id, i) => id !== session.originalIds[i]);
       applyPreview(null);
       if (changed) onReorder(ids);
     },
-    [others, onReorder, applyPreview],
+    [onReorder, applyPreview],
   );
 
   return {
@@ -310,8 +312,9 @@ const WorkspaceCardPreview = memo(function WorkspaceCardPreview({
  * 外层按钮固定命中范围，内层应用倾斜与悬浮变换，避免变换后指针离开命中区。
  * 默认卡固定原位。可拖卡将同一次指针移动同时用于倾斜和拖拽预览。
  */
-function WorkspaceCard({
-  item,
+const WorkspaceCard = memo(function WorkspaceCard({
+  workspace,
+  snapshot,
   active,
   onSwitch,
   dragging = false,
@@ -319,18 +322,22 @@ function WorkspaceCard({
   onCardPointerMove,
   onCardPointerEnd,
 }: {
-  readonly item: WorkspaceOverviewItem;
+  readonly workspace: Workspace;
+  readonly snapshot?: string;
   readonly active: boolean;
   readonly onSwitch: (workspaceId: string) => void;
   /** 拖拽中的卡片：视觉层加描边提示（顺序在预览中已生效）。 */
   readonly dragging?: boolean;
   /** 拖拽引擎三键（未注入 = 固定卡：默认工作区）。 */
-  readonly onCardPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  readonly onCardPointerDown?: (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    workspaceId: string,
+  ) => void;
   readonly onCardPointerMove?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
   readonly onCardPointerEnd?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
 }): React.JSX.Element {
   const cardRef = useRef<HTMLButtonElement | null>(null);
-  const colorInfo = WORKSPACE_COLORS[item.workspace.color];
+  const colorInfo = WORKSPACE_COLORS[workspace.color];
 
   const resetTilt = useCallback((): void => {
     const el = cardRef.current;
@@ -370,12 +377,14 @@ function WorkspaceCard({
     <button
       ref={cardRef}
       type="button"
-      title={`切换到工作区 ${item.workspace.name}`}
-      data-workspace-card-id={item.workspace.id}
+      title={`切换到工作区 ${workspace.name}`}
+      data-workspace-card-id={workspace.id}
       aria-pressed={active}
       data-workspace-card-dragging={dragging || undefined}
-      onClick={() => onSwitch(item.workspace.id)}
-      onPointerDown={onCardPointerDown}
+      onClick={() => onSwitch(workspace.id)}
+      onPointerDown={
+        onCardPointerDown ? (event) => onCardPointerDown(event, workspace.id) : undefined
+      }
       onPointerMove={(event) => {
         handlePointerMove(event);
         onCardPointerMove?.(event);
@@ -405,11 +414,7 @@ function WorkspaceCard({
             'perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--lift, 0px)) scale(var(--scale, 1))',
         }}
       >
-        <WorkspaceCardPreview
-          snapshot={item.snapshot}
-          name={item.workspace.name}
-          color={item.workspace.color}
-        />
+        <WorkspaceCardPreview snapshot={snapshot} name={workspace.name} color={workspace.color} />
         {/* 指针跟随高光：只做受光提亮，不遮挡截图内容 */}
         <span
           aria-hidden
@@ -423,12 +428,12 @@ function WorkspaceCard({
         {/* 工作区名：实色胶囊标签（无渐变/无阴影），保持整窗截图比例不被底部遮罩侵占 */}
         <span className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-text">
           <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', colorInfo.avatar)} />
-          <span className="min-w-0 truncate">{item.workspace.name}</span>
+          <span className="min-w-0 truncate">{workspace.name}</span>
         </span>
       </span>
     </button>
   );
-}
+});
 
 /** 新建工作区卡片（虚线边框 + 命名 + 色板），尺寸与工作区卡一致（网格单元铺满）。
  *  创建成功后留在总览页（2026-11-15 用户指令）：收起面板并清空表单，便于连续
@@ -544,6 +549,12 @@ export function WorkspaceOverviewPage({
 }: WorkspaceOverviewPageProps): React.JSX.Element {
   const pageRef = useRef<HTMLDivElement | null>(null);
   const rowHeight = useGridRowHeight(pageRef);
+  const actions = useRef({ onSwitch, onReorder });
+  useLayoutEffect(() => {
+    actions.current = { onSwitch, onReorder };
+  }, [onSwitch, onReorder]);
+  const switchCard = useCallback((id: string) => actions.current.onSwitch(id), []);
+  const reorderCards = useCallback((ids: readonly string[]) => actions.current.onReorder(ids), []);
 
   // 可拖卡集合 = 非默认工作区（默认工作区卡 + 「新建」卡固定原位不可拖动）。
   // 注册表保证默认工作区恒在且唯一，items 首项即默认卡；防御性用 isDefault
@@ -556,20 +567,16 @@ export function WorkspaceOverviewPage({
     handleCardPointerDown,
     handleCardPointerMove,
     handleCardPointerEnd,
-  } = useOverviewCardDrag({ pageRef, others, onReorder });
+  } = useOverviewCardDrag({ pageRef, others, onReorder: reorderCards });
 
   // 「新建」卡恒居全部卡片末位（用户指令 2026-11-15，原为固定第 9 格）：
   // 渲染序 = 默认卡 + 全部可拖卡 + 新建卡；工作区多时末位随滚动出现。
-  const displayOthers = previewOthers ?? others;
-
-  const dragProps = (item: WorkspaceOverviewItem) =>
-    ({
-      onCardPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) =>
-        handleCardPointerDown(event, item),
-      onCardPointerMove: handleCardPointerMove,
-      onCardPointerEnd: handleCardPointerEnd,
-      dragging: draggingId === item.workspace.id,
-    }) as const;
+  const displayOthers = useMemo(() => {
+    if (previewOthers?.length !== others.length) return others;
+    const byId = new Map(others.map((item) => [item.workspace.id, item]));
+    const ordered = previewOthers.map((id) => byId.get(id));
+    return ordered.every((item) => item !== undefined) ? ordered : others;
+  }, [others, previewOthers]);
 
   return (
     // 页面级滚动容器（与旧版同构）：卡片悬停的 3D 倾斜溢出（scale 1.05 ≈ 每侧
@@ -595,19 +602,24 @@ export function WorkspaceOverviewPage({
         {defaultItem && (
           <WorkspaceCard
             key={defaultItem.workspace.id}
-            item={defaultItem}
+            workspace={defaultItem.workspace}
+            snapshot={defaultItem.snapshot}
             active={defaultItem.workspace.id === currentWorkspaceId}
-            onSwitch={onSwitch}
+            onSwitch={switchCard}
           />
         )}
 
         {displayOthers.map((item) => (
           <WorkspaceCard
             key={item.workspace.id}
-            item={item}
+            workspace={item.workspace}
+            snapshot={item.snapshot}
             active={item.workspace.id === currentWorkspaceId}
-            onSwitch={onSwitch}
-            {...dragProps(item)}
+            onSwitch={switchCard}
+            onCardPointerDown={handleCardPointerDown}
+            onCardPointerMove={handleCardPointerMove}
+            onCardPointerEnd={handleCardPointerEnd}
+            dragging={draggingId === item.workspace.id}
           />
         ))}
 

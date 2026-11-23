@@ -36,8 +36,10 @@ import {
   createBrowserView,
   installTabViewIntegration,
   getLayoutState,
+  getFocusedPane,
   WINDOW_FRAME_WIDTH,
   type BrowserViewLike,
+  type PaneId,
 } from './tabs';
 import { HistoryManager, type HistoryPersistence } from './history';
 import { BookmarkManager, type BookmarkPersistence } from './bookmarks';
@@ -358,7 +360,7 @@ function recordRecentIfEditable(path: string): void {
  *
  * @returns true = 已受理（含回落路径）；false = 路由异常（已记日志）
  */
-export function routeLocalFile(windowId: number, path: string): boolean {
+export function routeLocalFile(windowId: number, path: string, paneId?: PaneId): boolean {
   try {
     const name = basename(path);
     const kind = classifyFileKind(name);
@@ -369,7 +371,7 @@ export function routeLocalFile(windowId: number, path: string): boolean {
       const view = createMhtmlView(path, {
         openUrl: (targetUrl) => {
           if (/^https?:\/\//i.test(targetUrl)) {
-            tabManager.create({ windowId, url: targetUrl, active: true });
+            tabManager.create({ windowId, paneId, url: targetUrl, active: true });
           }
         },
         backgroundColor: currentThemeBackground(),
@@ -377,6 +379,7 @@ export function routeLocalFile(windowId: number, path: string): boolean {
       });
       tabManager.create({
         windowId,
+        paneId,
         url: pathToFileURL(path).toString(),
         active: true,
         // P2-7：createMhtmlView 返回真实 BrowserView，BrowserViewLike 已按
@@ -393,6 +396,7 @@ export function routeLocalFile(windowId: number, path: string): boolean {
       );
       tabManager.create({
         windowId,
+        paneId,
         url: resolved.url,
         active: true,
         ...(resolved.view
@@ -410,14 +414,14 @@ export function routeLocalFile(windowId: number, path: string): boolean {
     if (target.channel === 'browser') {
       // html：作为普通网页在标签里直开（浏览器的本职），不进查看器内嵌 iframe
       // （相对资源解析有问题）。用 pathToFileURL 编码，文件名含 # / ? 不会被截断。
-      tabManager.create({ windowId, url: pathToFileURL(path).toString(), active: true });
+      tabManager.create({ windowId, paneId, url: pathToFileURL(path).toString(), active: true });
       recordRecentIfEditable(path);
       log.info('open local html as web page', { kind, path });
       return true;
     }
 
     // viewer（含 GenOffice 集成缺失时的回落）
-    tabManager.create({ windowId, url: buildFileViewerUrl(path), active: true });
+    tabManager.create({ windowId, paneId, url: buildFileViewerUrl(path), active: true });
     recordRecentIfEditable(path);
     log.info('open local file (viewer)', { kind, path });
     return true;
@@ -441,17 +445,20 @@ export async function openLocalEntry(
   path: string,
   origin: 'external' | 'genoffice' = 'external',
 ): Promise<boolean> {
+  const paneId = getFocusedPane(windowId);
   try {
     const info = await stat(path);
     if (!info.isFile()) {
-      tabManager.create({ windowId, url: buildDirViewerUrl(path), active: true });
+      tabManager.create({ windowId, paneId, url: buildDirViewerUrl(path), active: true });
       log.info('open local directory', { path });
       return true;
     }
   } catch {
     // stat 失败（不存在/无权限）：交给路由走既有失败路径（记日志 + 返回 false）
   }
-  return origin === 'genoffice' ? openInGenOffice(windowId, path) : routeLocalFile(windowId, path);
+  return origin === 'genoffice'
+    ? openInGenOffice(windowId, path, paneId)
+    : routeLocalFile(windowId, path, paneId);
 }
 
 /**
@@ -463,7 +470,7 @@ export async function openLocalEntry(
  *
  * @returns true = 已受理（含转交浏览器通道）
  */
-export function openInGenOffice(windowId: number, path: string): boolean {
+export function openInGenOffice(windowId: number, path: string, paneId?: PaneId): boolean {
   try {
     const name = basename(path);
     const kind = classifyFileKind(name);
@@ -475,6 +482,7 @@ export function openInGenOffice(windowId: number, path: string): boolean {
       if (resolved.viewKind === 'genoffice') {
         tabManager.create({
           windowId,
+          paneId,
           url: resolved.url,
           active: true,
           ...(resolved.view ? { view: resolved.view as BrowserViewLike } : {}),
@@ -488,7 +496,7 @@ export function openInGenOffice(windowId: number, path: string): boolean {
     }
     // GenOffice 打不开 / 产物缺失 / 未启用 → 浏览器通道（同一套外部路由）
     log.info('genoffice cannot open — handing over to browser channel', { kind, path });
-    return routeLocalFile(windowId, path);
+    return routeLocalFile(windowId, path, paneId);
   } catch (err) {
     log.warn('failed to open local file in genoffice', { path, error: String(err) });
     return false;
@@ -682,8 +690,7 @@ export function scrollActivePage(dx: number, dy: number): void {
   try {
     const entry = windowManager.getAllWindows()[0];
     if (!entry) return;
-    const active = tabManager.query({ windowId: entry.id }).find((t) => t.active);
-    const tab = active ? tabManager.getTab(active.id) : undefined;
+    const tab = tabManager.getActiveTabInPane(entry.id, getFocusedPane(entry.id));
     // P2-7：executeJavaScript 已在 WebContentsLike（必选成员），无需逃逸回 Electron 类型
     tab?.webContents
       .executeJavaScript(`window.scrollBy(${Math.round(dx)}, ${Math.round(dy)});`, true)

@@ -12,6 +12,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { TabSnapshot } from '../tabs/types';
 import { getCurrentWindowId } from './current-window';
 import { sameServiceOrigin } from '../../shared/dsh-url';
+import type { PaneId } from '../panes/use-split-panes';
 
 /** pi 托管服务状态（ADR-014：常驻服务，侧栏 π 按钮状态灯依据） */
 export type PiServiceState = 'stopped' | 'starting' | 'running' | 'error';
@@ -94,85 +95,89 @@ export function useModuleOpeners({
   // 打开 pi 模块（ADR-014）：确保服务运行 → 直接打开/聚焦 pi 聊天页（http 标签）。
   // 服务常驻——关 pi 标签不停服务；无启动器中间页；无 toggle 关闭语义。
   // origin 匹配复用标签（兼容页面导航后 token 丢失、URL 变化）。
-  const handleOpenPi = useCallback(async () => {
-    let piUrl: string | null = null;
-    let piState: string | undefined;
-    try {
-      const s = (await window.urchin.invoke('pihost.status', {})) as {
-        state?: string;
-        url?: string;
-      };
-      piState = s.state;
-      if (s.state === 'running' && typeof s.url === 'string') piUrl = s.url;
-    } catch {
-      // IPC 未就绪：提示错误
-      setActionToast('pi 服务状态查询失败');
-      setPiServiceState('error');
-      return;
-    }
-
-    // starting：服务正在启动，提示等待
-    if (piState === 'starting') {
-      setActionToast('正在启动 pi…');
-      return;
-    }
-
-    // stopped / error：启动服务（launch 幂等，error 态会重启）
-    if (!piUrl) {
-      setPiServiceState('starting');
-      setActionToast('正在启动 pi…');
+  const handleOpenPi = useCallback(
+    async (paneId: PaneId = 'left') => {
+      let piUrl: string | null = null;
+      let piState: string | undefined;
       try {
-        const res = (await window.urchin.invoke('pihost.launch', {})) as {
+        const s = (await window.urchin.invoke('pihost.status', {})) as {
+          state?: string;
           url?: string;
         };
-        if (typeof res.url === 'string') {
-          piUrl = res.url;
-        } else {
-          throw new Error('launch returned no url');
-        }
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        setActionToast(`pi 启动失败：${msg}`);
+        piState = s.state;
+        if (s.state === 'running' && typeof s.url === 'string') piUrl = s.url;
+      } catch {
+        // IPC 未就绪：提示错误
+        setActionToast('pi 服务状态查询失败');
         setPiServiceState('error');
         return;
       }
-    }
 
-    // 服务就绪：按 origin 复用/新建 pi 标签
-    const targetOrigin = (() => {
-      try {
-        return piUrl ? new URL(piUrl).origin : null;
-      } catch {
-        return null;
+      // starting：服务正在启动，提示等待
+      if (piState === 'starting') {
+        setActionToast('正在启动 pi…');
+        return;
       }
-    })();
-    const existing = targetOrigin
-      ? tabs.find((t) => {
-          try {
-            return t.url && new URL(t.url).origin === targetOrigin;
-          } catch {
-            return false;
+
+      // stopped / error：启动服务（launch 幂等，error 态会重启）
+      if (!piUrl) {
+        setPiServiceState('starting');
+        setActionToast('正在启动 pi…');
+        try {
+          const res = (await window.urchin.invoke('pihost.launch', {})) as {
+            url?: string;
+          };
+          if (typeof res.url === 'string') {
+            piUrl = res.url;
+          } else {
+            throw new Error('launch returned no url');
           }
-        })
-      : undefined;
-    if (existing) {
-      try {
-        await window.urchin.invoke('tab.setActive', { tabId: existing.id });
-      } catch (e) {
-        console.error('Failed to activate pi tab:', e);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          setActionToast(`pi 启动失败：${msg}`);
+          setPiServiceState('error');
+          return;
+        }
       }
-      return;
-    }
-    try {
-      await window.urchin.invoke('tab.create', {
-        windowId: await getCurrentWindowId(),
-        url: piUrl,
-        active: true,
-      });
-    } catch (e) {
-      console.error('Failed to open pi tab:', e);
-    }
-  }, [tabs]);
+
+      // 服务就绪：按 origin 复用/新建 pi 标签
+      const targetOrigin = (() => {
+        try {
+          return piUrl ? new URL(piUrl).origin : null;
+        } catch {
+          return null;
+        }
+      })();
+      const existing = targetOrigin
+        ? tabs.find((t) => {
+            try {
+              return t.url && new URL(t.url).origin === targetOrigin;
+            } catch {
+              return false;
+            }
+          })
+        : undefined;
+      if (existing) {
+        try {
+          await window.urchin.invoke('tab.setActive', { tabId: existing.id });
+        } catch (e) {
+          console.error('Failed to activate pi tab:', e);
+        }
+        return;
+      }
+      try {
+        await window.urchin.invoke('tab.create', {
+          windowId: await getCurrentWindowId(),
+          url: piUrl,
+          active: true,
+          ...(paneId === 'right' ? { paneId } : {}),
+        });
+      } catch (e) {
+        console.error('Failed to open pi tab:', e);
+      }
+    },
+    [tabs, setActionToast, setPiServiceState],
+  );
 
   /**
    * 打开邮箱标签页（M25）：toggle 模式——已存在则激活，否则创建。
@@ -233,74 +238,79 @@ export function useModuleOpeners({
    * 与 piWeb 不同：关闭该标签页后自动停止后端（主进程 tab-lifecycle 绑定）。
    * toggle 语义：已激活则关闭标签（触发后端停止）；未激活则激活；未运行则启动。
    */
-  const handleOpenDeepSeekHarness = useCallback(async () => {
-    // 查 dsh 服务状态：running 则复用/激活标签
-    let dshUrl: string | null = null;
-    try {
-      const s = (await window.urchin.invoke('dsh.status', {})) as {
-        state?: string;
-        url?: string;
-      };
-      if (s.state === 'running' && typeof s.url === 'string') dshUrl = s.url;
-    } catch {
-      // 状态查询失败：回落到启动流程
-    }
-    if (dshUrl) {
-      // §7.1 修复（2026-11-06）：认证 URL 在 303 重定向后 tab.url 是干净 URL，
-      // 旧 startsWith(dshUrl) 必然落空 → 已开标签找不到 → 重复开。改为 origin
-      // 匹配（与主进程 tab-lifecycle、pinner 同型），toggle 语义恢复正常。
-      const dshTab = tabs.find(
-        (t) => typeof t.url === 'string' && sameServiceOrigin(t.url, dshUrl),
-      );
-      if (dshTab) {
-        if (dshTab.id === activeTabId) {
-          // 已激活 → 关闭标签（触发后端停止）
-          try {
-            await window.urchin.invoke('tab.close', { tabId: dshTab.id });
-          } catch (e) {
-            console.error('Failed to close dsh tab:', e);
+  const handleOpenDeepSeekHarness = useCallback(
+    async (paneId: PaneId = 'left') => {
+      // 查 dsh 服务状态：running 则复用/激活标签
+      let dshUrl: string | null = null;
+      try {
+        const s = (await window.urchin.invoke('dsh.status', {})) as {
+          state?: string;
+          url?: string;
+        };
+        if (s.state === 'running' && typeof s.url === 'string') dshUrl = s.url;
+      } catch {
+        // 状态查询失败：回落到启动流程
+      }
+      if (dshUrl) {
+        // §7.1 修复（2026-11-06）：认证 URL 在 303 重定向后 tab.url 是干净 URL，
+        // 旧 startsWith(dshUrl) 必然落空 → 已开标签找不到 → 重复开。改为 origin
+        // 匹配（与主进程 tab-lifecycle、pinner 同型），toggle 语义恢复正常。
+        const dshTab = tabs.find(
+          (t) => typeof t.url === 'string' && sameServiceOrigin(t.url, dshUrl),
+        );
+        if (dshTab) {
+          if (dshTab.id === activeTabId) {
+            // 已激活 → 关闭标签（触发后端停止）
+            try {
+              await window.urchin.invoke('tab.close', { tabId: dshTab.id });
+            } catch (e) {
+              console.error('Failed to close dsh tab:', e);
+            }
+          } else {
+            try {
+              await window.urchin.invoke('tab.setActive', { tabId: dshTab.id });
+            } catch (e) {
+              console.error('Failed to activate dsh tab:', e);
+            }
           }
-        } else {
-          try {
-            await window.urchin.invoke('tab.setActive', { tabId: dshTab.id });
-          } catch (e) {
-            console.error('Failed to activate dsh tab:', e);
-          }
+          return;
+        }
+        // 服务运行但标签已关闭 → 新开标签
+        try {
+          await window.urchin.invoke('tab.create', {
+            windowId: await getCurrentWindowId(),
+            url: dshUrl,
+            active: true,
+            ...(paneId === 'right' ? { paneId } : {}),
+          });
+        } catch (e) {
+          console.error('Failed to open dsh tab:', e);
         }
         return;
       }
-      // 服务运行但标签已关闭 → 新开标签
+      // 未运行 → launch → 打开标签
+      setDshStarting(true);
       try {
+        const res = (await window.urchin.invoke('dsh.launch', {})) as {
+          url: string;
+          port: number;
+        };
         await window.urchin.invoke('tab.create', {
           windowId: await getCurrentWindowId(),
-          url: dshUrl,
+          url: res.url,
           active: true,
+          ...(paneId === 'right' ? { paneId } : {}),
         });
       } catch (e) {
-        console.error('Failed to open dsh tab:', e);
+        const message = e instanceof Error ? e.message : String(e);
+        setActionToast(`DeepSeek Harness 启动失败：${message}`);
+        console.error('Failed to launch dsh:', e);
+      } finally {
+        setDshStarting(false);
       }
-      return;
-    }
-    // 未运行 → launch → 打开标签
-    setDshStarting(true);
-    try {
-      const res = (await window.urchin.invoke('dsh.launch', {})) as {
-        url: string;
-        port: number;
-      };
-      await window.urchin.invoke('tab.create', {
-        windowId: await getCurrentWindowId(),
-        url: res.url,
-        active: true,
-      });
-    } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
-      setActionToast(`DeepSeek Harness 启动失败：${message}`);
-      console.error('Failed to launch dsh:', e);
-    } finally {
-      setDshStarting(false);
-    }
-  }, [tabs, activeTabId]);
+    },
+    [tabs, activeTabId, setActionToast, setDshStarting],
+  );
 
   return {
     handleOpenSettings,

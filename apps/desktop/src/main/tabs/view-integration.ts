@@ -26,6 +26,7 @@ import type { BrowserViewLike, TabSnapshot } from './types';
 import { DEFAULT_PANE_ID, paneKey, type PaneId } from './types';
 import type { WindowManager } from '../windows/window-manager';
 import { createLogger } from '@urchin/logger';
+import { SPLIT_DIVIDER_WIDTH } from '../../shared/pane-layout';
 
 const log = createLogger('view-integration');
 
@@ -132,7 +133,7 @@ export interface SplitLayoutState {
 }
 const windowLayouts = new Map<
   number,
-  { panes: Record<PaneId, LayoutState>; split: SplitLayoutState }
+  { panes: Record<PaneId, LayoutState>; split: SplitLayoutState; focusedPane: PaneId }
 >();
 
 function layoutForWindow(windowId: number) {
@@ -141,6 +142,7 @@ function layoutForWindow(windowId: number) {
     layout = {
       panes: { left: { ...DEFAULT_LAYOUT_STATE }, right: { ...DEFAULT_LAYOUT_STATE } },
       split: { enabled: false, ratio: 0.5 },
+      focusedPane: DEFAULT_PANE_ID,
     };
     windowLayouts.set(windowId, layout);
   }
@@ -151,9 +153,21 @@ export function getSplitLayout(windowId = 1): SplitLayoutState {
   return { ...layoutForWindow(windowId).split };
 }
 
+export function getFocusedPane(windowId: number): PaneId {
+  const layout = layoutForWindow(windowId);
+  return layout.split.enabled ? layout.focusedPane : DEFAULT_PANE_ID;
+}
+
+export function setFocusedPane(windowId: number, pane: PaneId): void {
+  layoutForWindow(windowId).focusedPane = pane;
+}
+
 export function setSplitLayout(next: Partial<SplitLayoutState>, windowId = 1): SplitLayoutState {
   const splitLayout = layoutForWindow(windowId).split;
-  if (next.enabled !== undefined) splitLayout.enabled = next.enabled;
+  if (next.enabled !== undefined) {
+    splitLayout.enabled = next.enabled;
+    if (!next.enabled) setFocusedPane(windowId, DEFAULT_PANE_ID);
+  }
   if (next.ratio !== undefined) {
     splitLayout.ratio = Math.min(0.9, Math.max(0.1, next.ratio));
   }
@@ -199,9 +213,11 @@ export function computeViewBounds(
     // 单栏：与引入栏模型前的公式逐字等价
     return { x: x0, y, width: Math.max(0, availWidth - ls.rightWidth), height };
   }
-  const leftPaneWidth = availWidth * splitLayout.ratio;
-  const x = paneId === 'left' ? x0 : x0 + leftPaneWidth;
-  const paneWidth = paneId === 'left' ? leftPaneWidth : availWidth - leftPaneWidth;
+  const divider = Math.min(SPLIT_DIVIDER_WIDTH, availWidth);
+  const splitWidth = availWidth - divider;
+  const leftPaneWidth = Math.round(splitWidth * splitLayout.ratio);
+  const x = paneId === 'left' ? x0 : x0 + leftPaneWidth + divider;
+  const paneWidth = paneId === 'left' ? leftPaneWidth : splitWidth - leftPaneWidth;
   return { x, y, width: Math.max(0, paneWidth - ls.rightWidth), height };
 }
 
@@ -426,7 +442,14 @@ export function installTabViewIntegration(
           bounds,
         });
       }
-      tab.view.setBounds(bounds);
+      const current = tab.view.getBounds?.();
+      if (
+        current?.x !== bounds.x ||
+        current.y !== bounds.y ||
+        current.width !== bounds.width ||
+        current.height !== bounds.height
+      )
+        tab.view.setBounds(bounds);
     }
   }
 
@@ -600,6 +623,7 @@ export function installTabViewIntegration(
     const tab = tabManager.getTab(snapshot.id);
     if (!tab || tab.viewKind === 'genoffice' || isRendererManagedUrl(snapshot.url)) return;
     if (mountedPaneViews.get(paneKey(snapshot.windowId, pane)) !== tab.view) return;
+    setFocusedPane(snapshot.windowId, pane);
     pushEvent(snapshot.windowId, { type: 'focused', snapshot });
   };
 

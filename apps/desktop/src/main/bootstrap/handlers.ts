@@ -43,6 +43,8 @@ import {
   setLayoutState,
   getSplitLayout,
   setSplitLayout,
+  getFocusedPane,
+  setFocusedPane,
   isLayoutUpdateNoop,
   type BrowserViewLike,
 } from '../tabs';
@@ -214,12 +216,10 @@ function focusActivePage(ctx: AppContext): void {
   try {
     const entry = ctx.windowManager.getAllWindows()[0];
     if (!entry) return;
+    const active = ctx.tabManager.getActiveTabInPane(entry.id, getFocusedPane(entry.id));
     // P2-7：focus? 已入 BrowserWindowLike / WebContentsLike（可选成员），无需逃逸
     entry.browserWindow.focus?.();
-    const active = ctx.tabManager.query({ windowId: entry.id }).find((t) => t.active);
-    if (active) {
-      ctx.tabManager.getTab(active.id)?.webContents.focus?.();
-    }
+    active?.webContents.focus?.();
   } catch (err) {
     log.warn('focus active page failed', { error: String(err) });
   }
@@ -386,6 +386,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
   // M2 tab 域 handler（注入 GenOffice 集成：tab.create 分流 + tab.close 守卫）
   registerTabHandlers(ipcMain, ctx.tabManager, {
     hasWorkspace: (id) => ctx.workspaceRegistry.has(id),
+    getFocusedPane,
     canMoveToPane: (sender, windowId) =>
       ctx.windowManager.getWindowByWebContents(sender)?.id === windowId &&
       getSplitLayout(windowId).enabled,
@@ -985,17 +986,19 @@ export function registerIpcHandlers(ctx: AppContext): void {
   registerHandler(ipcMain, 'ui.splitLayout.set', (req, callCtx) => {
     const winId =
       ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id ?? req.windowId;
-    const wasEnabled = getSplitLayout(winId).enabled;
+    const previous = getSplitLayout(winId);
     const next = setSplitLayout({ enabled: req.enabled, ratio: req.ratio }, winId);
+    if (previous.enabled === next.enabled && previous.ratio === next.ratio) return next;
     if (winId === ctx.sessionWindowId && ctx.sessionLayout) {
       ctx.sessionLayout = { ...ctx.sessionLayout, ...next };
     }
-    if (wasEnabled && !next.enabled && winId !== undefined) {
+    if (previous.enabled && !next.enabled && winId !== undefined) {
       ctx.tabManager.focusPaneForSinglePane(winId, req.focusedPane ?? 'left');
     }
     // 分栏模型翻转（含比例变化前的首次开启）：按新挂载模型重挂活动视图
     if (winId !== undefined) {
-      ctx.tabViewIntegration?.remountActiveViews(winId);
+      if (previous.enabled !== next.enabled) ctx.tabViewIntegration?.remountActiveViews(winId);
+      else ctx.tabViewIntegration?.refreshWindowBounds(winId);
     } else {
       ctx.tabViewIntegration?.refreshAllViewBounds();
     }
@@ -1012,8 +1015,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
   );
   registerHandler(ipcMain, 'ui.sessionLayout.set', (req, callCtx) => {
     const id = ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id;
-    if (id === undefined || id !== ctx.sessionWindowId) return { ok: false };
-    ctx.sessionLayout = { ...req, ...getSplitLayout(id) };
+    if (id === undefined) return { ok: false };
+    setFocusedPane(id, req.focusedPane);
+    if (id === ctx.sessionWindowId) ctx.sessionLayout = { ...req, ...getSplitLayout(id) };
     return { ok: true };
   });
 
@@ -1025,9 +1029,13 @@ export function registerIpcHandlers(ctx: AppContext): void {
 
   // UI 域 handler：以 picker 模式打开面板（星标按钮未收藏时调用）。
   // 解析活动标签 url/title 存上下文，面板加载 ?mode=picker 后渲染「选择文件夹保存」视图。
-  registerHandler(ipcMain, 'ui.panel.saveBookmarkPicker', () => {
-    const tabs = ctx.tabManager.query({});
-    const active = tabs.find((t) => t.active) ?? tabs[0];
+  registerHandler(ipcMain, 'ui.panel.saveBookmarkPicker', (_req, callCtx) => {
+    const id = (
+      ctx.windowManager.getWindowByWebContents(callCtx.event.sender) ??
+      ctx.windowManager.getAllWindows()[0]
+    )?.id;
+    const active =
+      id === undefined ? undefined : ctx.tabManager.getActiveTabInPane(id, getFocusedPane(id));
     const url = active?.url ?? '';
     // 仅 http/https 可收藏（与渲染层 isBookmarkable 一致；星标本就禁用，此处防御式校验）
     if (!/^https?:\/\//i.test(url)) {

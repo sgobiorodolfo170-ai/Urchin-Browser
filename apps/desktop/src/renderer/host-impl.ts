@@ -82,7 +82,10 @@ export function createHostFromUrchin(): BrowserHostApi {
       },
       async getActive() {
         const u = getUrchin();
-        const res = (await u.invoke('tab.list', { windowId: await getCurrentWindowId() })) as {
+        const res = (await u.invoke('tab.list', {
+          windowId: await getCurrentWindowId(),
+          focused: true,
+        })) as {
           tabs: readonly TabSnapshot[];
         };
         const active = res.tabs.find((t) => t.active);

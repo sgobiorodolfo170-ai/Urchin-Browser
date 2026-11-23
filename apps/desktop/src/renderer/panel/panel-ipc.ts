@@ -21,7 +21,7 @@ interface TabListRes {
  */
 export async function openUrlInActiveTab(url: string): Promise<void> {
   try {
-    const res = await invoke<TabListRes>('tab.list', { windowId: 1 });
+    const res = await invoke<TabListRes>('tab.list', { windowId: 1, focused: true });
     const active = (res.tabs ?? []).find((t) => t.active);
     if (active) await invoke('tab.loadUrl', { tabId: active.id, url });
   } catch {

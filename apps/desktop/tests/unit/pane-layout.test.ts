@@ -12,6 +12,7 @@ import {
   setLayoutState,
   setSplitLayout,
 } from '../../src/main/tabs/view-integration';
+import { SPLIT_DIVIDER_WIDTH } from '../../src/shared/pane-layout';
 
 const FRAME = 8;
 const TITLEBAR = 40;
@@ -51,11 +52,11 @@ describe('computeViewBounds 双栏', () => {
 
     const left = computeViewBounds({ width: 1280, height: 800 }, 'left');
     const right = computeViewBounds({ width: 1280, height: 800 }, 'right');
-    const avail = 1280 - FRAME * 2 - 44;
+    const avail = 1280 - FRAME * 2 - 44 - SPLIT_DIVIDER_WIDTH;
 
     expect(left.x).toBe(FRAME + 44);
     expect(left.width).toBe(avail * 0.5 - 44);
-    expect(right.x).toBe(FRAME + 44 + avail * 0.5);
+    expect(right.x).toBe(FRAME + 44 + avail * 0.5 + SPLIT_DIVIDER_WIDTH);
     expect(right.width).toBe(avail * 0.5 - 200);
     // 两栏不重叠：右栏起点 = 左栏起点 + 左栏内容宽（含其右侧栏）
     expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);

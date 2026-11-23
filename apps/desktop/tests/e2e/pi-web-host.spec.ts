@@ -179,7 +179,7 @@ test.describe('pi 阶段 2 自研托管服务（M2A 骨架）', () => {
     expect(await probe(`http://127.0.0.1:${launchRes.port}/`).catch(() => 0)).toBe(0);
   });
 
-  test('π 按钮 → 服务启动 → pi 页面渲染 → 无凭据仍可 WS 握手', async () => {
+  test('右栏聚焦 → π 按钮 → pi 页面在右栏渲染并完成 WS 握手', async () => {
     test.setTimeout(180_000);
     const { electronApp, window } = await launchApp();
 
@@ -187,6 +187,10 @@ test.describe('pi 阶段 2 自研托管服务（M2A 骨架）', () => {
       // 1. 点击左侧栏 π 入口（真实用户路径：确保服务运行 + 打开/聚焦聊天页）
       const piButton = window.locator('button[aria-label="pi"]').first();
       await expect(piButton).toBeVisible({ timeout: 15_000 });
+      await window.getByLabel('切换为双栏布局').first().click();
+      const right = window.locator('[data-pane="right"]');
+      await right.getByLabel('右侧边栏').dispatchEvent('pointerdown');
+      await expect(right).toHaveClass(/ring-inset/);
       await piButton.click();
 
       // 2. 等待 BrowserView 打开 127.0.0.1 的 pi 页面
@@ -203,6 +207,14 @@ test.describe('pi 阶段 2 自研托管服务（M2A 骨架）', () => {
       });
       expect(opened.found).toBe(true);
       expect(opened.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+/);
+      await expect
+        .poll(async () => {
+          const result = (await invoke(window, 'tab.list', { windowId: 1 })) as {
+            tabs: { url: string; paneId?: string; active: boolean }[];
+          };
+          return result.tabs.find((tab) => /^http:\/\/127\.0\.0\.1:\d+/.test(tab.url));
+        })
+        .toMatchObject({ paneId: 'right', active: true });
 
       // 3. 无凭据（临时 userData 无 provider 配置）：页面仍应完成渲染并显示输入区，
       //    而不是白屏/崩溃；实际 UI 允许用户随后在 pi 设置里补 Provider。

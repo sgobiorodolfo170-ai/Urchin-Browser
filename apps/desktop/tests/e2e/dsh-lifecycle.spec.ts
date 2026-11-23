@@ -116,12 +116,16 @@ async function clickDshEntry(window: Page): Promise<void> {
 }
 
 test.describe('DSH 生命周期（§7.1 修复固化）', () => {
-  test('入口启动 → 303 干净 URL → 二次点击不重复开 → 关标签停后端', async () => {
+  test('右栏入口启动 → 303 干净 URL → 二次点击不重复开 → 关标签停后端', async () => {
     test.setTimeout(240_000);
     const { electronApp, window } = await launchApp();
 
     try {
       // 1. 首次点入口：dsh not running → launch → 打开认证 URL 标签
+      await window.getByLabel('切换为双栏布局').first().click();
+      const right = window.locator('[data-pane="right"]');
+      await right.getByLabel('右侧边栏').dispatchEvent('pointerdown');
+      await expect(right).toHaveClass(/ring-inset/);
       await clickDshEntry(window);
 
       // 等待 launch 完成：dsh.status 变 running（冷启动含 tsx + Cordis，给足 120s+50%）
@@ -185,13 +189,18 @@ test.describe('DSH 生命周期（§7.1 修复固化）', () => {
 
       // 3. 开一个无关标签使其聚焦（非 dsh 标签激活态），再点入口：
       //    origin 匹配应命中已存在的 dsh 标签 → 激活而非新开（重复开标签缺陷回归位）
-      await invoke(window, 'tab.create', { windowId: 1, url: 'urchin://newtab', active: true });
+      await invoke(window, 'tab.create', {
+        windowId: 1,
+        paneId: 'right',
+        url: 'urchin://newtab',
+        active: true,
+      });
 
       // 等待标签清单稳定（主进程创建已完成）——tab.list 响应形状为 { tabs: [...]
       // （ipc-schema.ts tabListResSchema），不是裸数组}
       const tabsBefore = (
         (await invoke(window, 'tab.list', {})) as {
-          tabs: { id: number; url: string; active: boolean }[];
+          tabs: { id: number; url: string; active: boolean; paneId?: string }[];
         }
       ).tabs;
       const dshTabsBefore = tabsBefore.filter((t) => {
@@ -202,26 +211,22 @@ test.describe('DSH 生命周期（§7.1 修复固化）', () => {
         }
       });
       expect(dshTabsBefore.length).toBe(1);
+      expect(dshTabsBefore[0]!.paneId).toBe('right');
       const dshTabId = dshTabsBefore[0]!.id;
 
       await clickDshEntry(window);
 
-      const tabsAfter = (
-        (await invoke(window, 'tab.list', {})) as {
-          tabs: { id: number; url: string; active: boolean }[];
-        }
-      ).tabs;
-      const dshTabsAfter = tabsAfter.filter((t) => {
-        try {
-          return new URL(t.url).origin === origin;
-        } catch {
-          return false;
-        }
-      });
       // 不重复开：仍只有同一个 dsh 标签，且已被激活
-      expect(dshTabsAfter.length).toBe(1);
-      expect(dshTabsAfter[0]!.id).toBe(dshTabId);
-      expect(dshTabsAfter[0]!.active).toBe(true);
+      await expect
+        .poll(async () => {
+          const { tabs } = (await invoke(window, 'tab.list', {})) as {
+            tabs: { id: number; url: string; active: boolean; paneId?: string }[];
+          };
+          return tabs
+            .filter((t) => t.url.startsWith(`${origin}/`))
+            .map((t) => ({ id: t.id, active: t.active, paneId: t.paneId }));
+        })
+        .toEqual([{ id: dshTabId, active: true, paneId: 'right' }]);
 
       // 4. dsh 标签已激活 → 再点入口 = 关闭标签 → tab-lifecycle 停后端
       await clickDshEntry(window);

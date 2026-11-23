@@ -2,7 +2,7 @@ import { DEFAULT_WORKSPACE_ID, sessionLayoutSchema } from '@urchin/ipc-contract'
 import { createLogger } from '@urchin/logger';
 import { z } from 'zod';
 import type { AppContext } from '../bootstrap/app-context';
-import { setLayoutState, setSplitLayout } from '../tabs/view-integration';
+import { setFocusedPane, setLayoutState, setSplitLayout } from '../tabs/view-integration';
 import { restoreSavedTabs, type SavedWorkspaceTab } from '../workspaces/restore-tabs';
 
 const log = createLogger('window-session');
@@ -61,6 +61,7 @@ export function restoreWindowSession(ctx: AppContext, windowId: number): void {
     if (!layout.enabled) layout.focusedPane = 'left';
     ctx.sessionLayout = layout;
     setSplitLayout({ enabled: layout.enabled, ratio: layout.ratio }, windowId);
+    setFocusedPane(windowId, layout.focusedPane);
     for (const paneId of ['left', 'right'] as const) {
       const sidebar = layout[paneId].sidebar;
       setLayoutState({ rightWidth: sidebar.expanded ? sidebar.width : 44 }, paneId, windowId);

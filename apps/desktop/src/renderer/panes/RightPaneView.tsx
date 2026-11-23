@@ -79,10 +79,6 @@ export function RightPaneView(props: RightPaneViewProps) {
   const width = expanded || hovered ? expandedWidth : RIGHT_COLLAPSED;
 
   useEffect(() => {
-    onLayoutChange(width);
-  }, [width, onLayoutChange]);
-
-  useEffect(() => {
     if (!resizing) onSessionSidebarChange({ expanded, width: Math.round(expandedWidth) });
   }, [expanded, expandedWidth, onSessionSidebarChange, resizing]);
 
@@ -103,7 +99,7 @@ export function RightPaneView(props: RightPaneViewProps) {
       }
       if (Date.now() < stopAt && stable < 6) raf = requestAnimationFrame(sync);
     };
-    raf = requestAnimationFrame(sync);
+    sync();
     return () => cancelAnimationFrame(raf);
   }, [width, expanded, hovered, expandedWidth, onLayoutChange]);
 

@@ -52,6 +52,7 @@ import { RightSidebar } from './sidebar/RightSidebar';
 import { useWindowDrag } from './lib/use-window-drag';
 import { createLayoutDeduper } from './lib/layout-dedupe';
 import { useSplitPanes } from './panes/use-split-panes';
+import { SPLIT_DIVIDER_WIDTH } from '../shared/pane-layout';
 import { RightPaneView } from './panes/RightPaneView';
 import {
   BOTTOM_HEIGHT,
@@ -1284,25 +1285,47 @@ export function App() {
   const leftActiveTab = split.enabled
     ? (tabs.find((t) => t.id === split.leftActiveTabId) ?? null)
     : activeTab;
+  const rightPaneLayoutDeduper = useRef(createLayoutDeduper());
   const handleRightPaneLayout = useCallback((rightWidth: number) => {
-    void window.urchin.invoke('ui.layout.setState', { paneId: 'right', rightWidth });
+    if (!rightPaneLayoutDeduper.current.shouldSend(String(rightWidth))) return;
+    void window.urchin
+      .invoke('ui.layout.setState', { paneId: 'right', rightWidth })
+      .catch((error: unknown) => {
+        rightPaneLayoutDeduper.current.reset();
+        log.error('Failed to sync right pane layout:', error);
+      });
   }, []);
-  const handleSplitDividerDown = useCallback(
-    (e: React.PointerEvent) => {
-      e.preventDefault();
-      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-      const move = (ev: PointerEvent) => {
-        void split.updateRatio(ev.clientX / window.innerWidth);
-      };
-      const up = () => {
-        window.removeEventListener('pointermove', move);
-        window.removeEventListener('pointerup', up);
-      };
-      window.addEventListener('pointermove', move);
-      window.addEventListener('pointerup', up);
+  const splitDividerDrag = useRef<{ id: number; start: number; span: number } | null>(null);
+  const handleSplitDividerDown = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || splitDividerDrag.current) return;
+    const divider = e.currentTarget.getBoundingClientRect();
+    const left = e.currentTarget.previousElementSibling?.getBoundingClientRect();
+    const row = e.currentTarget.parentElement?.getBoundingClientRect();
+    if (!left || !row) return;
+    const span = row.right - left.left - divider.width;
+    if (span <= 0) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    splitDividerDrag.current = {
+      id: e.pointerId,
+      start: left.left + e.clientX - divider.left,
+      span,
+    };
+  }, []);
+  const { updateRatio } = split;
+  const handleSplitDividerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const drag = splitDividerDrag.current;
+      if (drag?.id !== e.pointerId) return;
+      void updateRatio((e.clientX - drag.start) / drag.span).catch((error: unknown) =>
+        log.error('Failed to update split ratio:', error),
+      );
     },
-    [split],
+    [updateRatio],
   );
+  const handleSplitDividerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
+    if (splitDividerDrag.current?.id === e.pointerId) splitDividerDrag.current = null;
+  }, []);
   const handleRightPaneNewTab = useCallback(async () => {
     await window.urchin.invoke('tab.create', {
       windowId: await getCurrentWindowId(),
@@ -1621,8 +1644,8 @@ export function App() {
             onMouseEnter={handleLeftMouseEnter}
             onMouseLeave={handleLeftMouseLeave}
             onDoubleClick={handleLeftDoubleClick}
-            onOpenDeepSeekHarness={() => void handleOpenDeepSeekHarness()}
-            onOpenPi={() => void handleOpenPi()}
+            onOpenDeepSeekHarness={() => void handleOpenDeepSeekHarness(split.focusedPane)}
+            onOpenPi={() => void handleOpenPi(split.focusedPane)}
             onOpenNotebook={() => void handleOpenNotebook()}
             onOpenGenOfficeHome={() => void handleOpenGenOfficeHome()}
             onOpenMail={() => void handleOpenMail()}
@@ -1722,10 +1745,15 @@ export function App() {
           {split.enabled && (
             <>
               <div
-                className="w-2 shrink-0 cursor-col-resize border-x border-border/60 bg-surface-secondary/50 hover:bg-primary/30"
+                className="shrink-0 touch-none cursor-col-resize border-x border-border/60 bg-surface-secondary/50 hover:bg-primary/30"
+                style={{ width: SPLIT_DIVIDER_WIDTH }}
                 role="separator"
                 aria-label="调整双栏比例"
                 onPointerDown={handleSplitDividerDown}
+                onPointerMove={handleSplitDividerMove}
+                onPointerUp={handleSplitDividerEnd}
+                onPointerCancel={handleSplitDividerEnd}
+                onLostPointerCapture={handleSplitDividerEnd}
               />
               <div
                 className="flex min-w-0 overflow-hidden"

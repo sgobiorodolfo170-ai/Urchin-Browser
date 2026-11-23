@@ -84,6 +84,40 @@ function createDeps() {
 }
 
 describe('registerWorkspaceHandlers', () => {
+  it('rolls back partial recovery and consumes the snapshot only after a successful retry', async () => {
+    const { ipcMain, handlers } = createMockIpcMain();
+    const { deps, registry, tabManager } = createDeps();
+    const pendingTabs = new Map([
+      [
+        'w1',
+        [
+          { url: 'https://first.example/', active: false },
+          { url: 'https://second.example/', active: false },
+        ],
+      ],
+    ]);
+    registry.has = vi.fn(() => true);
+    tabManager.create = vi
+      .fn()
+      .mockReturnValueOnce({ id: 1 })
+      .mockImplementationOnce(() => {
+        throw new Error('view creation failed');
+      })
+      .mockReturnValueOnce({ id: 2 })
+      .mockReturnValueOnce({ id: 3 });
+    tabManager.remove = vi.fn();
+    tabManager.setActive = vi.fn();
+    registerWorkspaceHandlers(ipcMain, { ...deps, pendingTabs });
+    const invoke = handlers.get('workspace.restoreTabs')!;
+    const request = { windowId: 1, workspaceId: 'w1' };
+    await expect(invoke(request)).resolves.toMatchObject({ code: 'INTERNAL' });
+    expect(tabManager.remove).toHaveBeenCalledWith(1);
+    expect(pendingTabs.get('w1')).toHaveLength(2);
+    await expect(invoke(request)).resolves.toEqual({ restored: true, activeTabId: 2 });
+    expect(tabManager.setActive).toHaveBeenCalledWith(2);
+    expect(pendingTabs.has('w1')).toBe(false);
+  });
+
   it('should list workspaces', async () => {
     const { ipcMain, handlers } = createMockIpcMain();
     const { deps, registry } = createDeps();

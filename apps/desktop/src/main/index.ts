@@ -291,6 +291,7 @@ const ctx: AppContext = {
   faviconService: undefined,
   settingsManager: undefined as unknown as SettingsManager,
   workspaceRegistry: undefined as unknown as WorkspaceRegistry,
+  pendingWorkspaceTabs: new Map(),
   workspaceSessions: undefined as unknown as WorkspaceSessionManager,
   providerRegistry: undefined as unknown as ProviderRegistry,
   orchestrator: undefined as unknown as Orchestrator,
@@ -1454,7 +1455,7 @@ void app.whenReady().then(async () => {
       getParentWindow: () => windowManager.getWindow(mainWindow.id)?.browserWindow ?? null,
       preloadPath: join(__dirname, '..', 'preload', 'index.js'),
       getLayout: () => {
-        const state = getLayoutState();
+        const state = getLayoutState('left', mainWindow.id);
         // 面板吸附在内容区右下角：额外让出外框（Windows 为 8px；其他平台 0）。
         return {
           rightWidth: state.rightWidth + WINDOW_FRAME_WIDTH,
@@ -1504,7 +1505,7 @@ void app.whenReady().then(async () => {
           null) as unknown as StatusBarHostWindow | null,
       preloadPath: join(__dirname, '..', 'preload', 'index.js'),
       getLayout: () => {
-        const state = getLayoutState();
+        const state = getLayoutState('left', mainWindow.id);
         return {
           leftWidth: state.leftWidth,
           rightWidth: state.rightWidth,
@@ -1565,7 +1566,7 @@ void app.whenReady().then(async () => {
       onPositionChanged: () => ctx.statusBarOverlay?.refreshPosition(),
       getBarBounds: () => ctx.statusBarOverlay?.getBounds() ?? null,
       getLayout: () => {
-        const state = getLayoutState();
+        const state = getLayoutState('left', mainWindow.id);
         return {
           leftWidth: state.leftWidth,
           rightWidth: state.rightWidth,
@@ -1666,6 +1667,16 @@ void app.whenReady().then(async () => {
           tab.url.startsWith('urchin://genoffice')
         )
           continue;
+        if (tab.workspaceId !== 'default') {
+          const pending = ctx.pendingWorkspaceTabs.get(tab.workspaceId) ?? [];
+          pending.push({
+            url: tab.url,
+            title: typeof tab.title === 'string' ? tab.title : '',
+            active: tab.active === true,
+          });
+          ctx.pendingWorkspaceTabs.set(tab.workspaceId, pending);
+          continue;
+        }
         const created = tabManager.create({
           windowId: mainWindow.id,
           url: tab.url,

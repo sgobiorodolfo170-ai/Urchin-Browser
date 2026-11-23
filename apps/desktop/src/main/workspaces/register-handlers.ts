@@ -23,6 +23,7 @@ const log = createLogger('workspace-ipc');
 /** workspace handler 依赖。 */
 export interface WorkspaceHandlerDeps {
   readonly registry: WorkspaceRegistry;
+  readonly pendingTabs?: Map<string, { url: string; active: boolean }[]>;
   readonly sessions: WorkspaceSessionManager;
   /** 用于「删除/清空前必须无打开标签」检查。 */
   readonly tabManager: TabManager;
@@ -59,6 +60,37 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     return { workspace };
   });
 
+  registerHandler(ipcMain, 'workspace.restoreTabs', (req) => {
+    const saved = deps.pendingTabs?.get(req.workspaceId);
+    if (!saved?.length || !deps.registry.has(req.workspaceId)) {
+      return { restored: false, activeTabId: null };
+    }
+
+    // 创建与消费均同步执行。任何一步抛错都保留快照，并撤销已创建的标签。
+    const createdIds: number[] = [];
+    let activeTabId: number | null = null;
+    try {
+      for (const tab of saved) {
+        const created = deps.tabManager.create({
+          windowId: req.windowId,
+          workspaceId: req.workspaceId,
+          paneId: req.paneId,
+          url: tab.url,
+          active: false,
+        });
+        createdIds.push(created.id);
+        if (tab.active) activeTabId = created.id;
+      }
+      activeTabId ??= createdIds[0] ?? null;
+      if (activeTabId !== null) deps.tabManager.setActive(activeTabId);
+      deps.pendingTabs?.delete(req.workspaceId);
+      return { restored: true, activeTabId };
+    } catch (error) {
+      for (const tabId of createdIds.reverse()) deps.tabManager.remove(tabId);
+      throw error;
+    }
+  });
+
   // workspace.remove：删除工作区（默认工作区由 registry 拒绝）
   // 先清除分区数据（Cookie/存储/缓存），再删元数据——确保 UI 承诺的"清除"真正落地。
   // clearData 之后需二次守卫：await 清存储期间其它窗口可能又在该工作区新建标签，
@@ -70,6 +102,7 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     await deps.sessions.clearData(req.id);
     assertNoOpenTabs(deps.tabManager, req.id, '删除');
     deps.registry.remove(req.id);
+    deps.pendingTabs?.delete(req.id);
     deps.broadcastChanged();
     return { ok: true as const };
   });

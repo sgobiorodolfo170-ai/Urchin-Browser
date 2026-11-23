@@ -86,6 +86,7 @@ export interface AppContext {
    * 在首开工作区标签时惰性配置。
    */
   workspaceRegistry: WorkspaceRegistry;
+  pendingWorkspaceTabs: Map<string, { url: string; title: string; active: boolean }[]>;
 
   /** 全局 WorkspaceSessionManager 实例（TP7 工作区）：自定义工作区 = 持久化分区。 */
   workspaceSessions: WorkspaceSessionManager;

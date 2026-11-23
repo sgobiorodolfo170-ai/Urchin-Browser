@@ -124,24 +124,35 @@ const DEFAULT_LAYOUT_STATE: LayoutState = {
  * 引入栏模型前完全等价；right 栏仅在分栏开启后参与计算。
  * leftWidth（窗口左侧栏）为窗口级共享，仅取 left 栏值（见 computeViewBounds）。
  */
-const layoutByPane: Record<PaneId, LayoutState> = {
-  left: { ...DEFAULT_LAYOUT_STATE },
-  right: { ...DEFAULT_LAYOUT_STATE },
-};
-
 /** 分栏状态：默认关闭（单栏），开启后按 ratio 在 left/right 间分配内容区宽度 */
 export interface SplitLayoutState {
   enabled: boolean;
   /** 左栏占内容区（扣左侧栏后）的比例，0.1–0.9 */
   ratio: number;
 }
-const splitLayout: SplitLayoutState = { enabled: false, ratio: 0.5 };
+const windowLayouts = new Map<
+  number,
+  { panes: Record<PaneId, LayoutState>; split: SplitLayoutState }
+>();
 
-export function getSplitLayout(): SplitLayoutState {
-  return { ...splitLayout };
+function layoutForWindow(windowId: number) {
+  let layout = windowLayouts.get(windowId);
+  if (!layout) {
+    layout = {
+      panes: { left: { ...DEFAULT_LAYOUT_STATE }, right: { ...DEFAULT_LAYOUT_STATE } },
+      split: { enabled: false, ratio: 0.5 },
+    };
+    windowLayouts.set(windowId, layout);
+  }
+  return layout;
 }
 
-export function setSplitLayout(next: Partial<SplitLayoutState>): SplitLayoutState {
+export function getSplitLayout(windowId = 1): SplitLayoutState {
+  return { ...layoutForWindow(windowId).split };
+}
+
+export function setSplitLayout(next: Partial<SplitLayoutState>, windowId = 1): SplitLayoutState {
+  const splitLayout = layoutForWindow(windowId).split;
   if (next.enabled !== undefined) splitLayout.enabled = next.enabled;
   if (next.ratio !== undefined) {
     splitLayout.ratio = Math.min(0.9, Math.max(0.1, next.ratio));
@@ -163,13 +174,15 @@ export function setSplitLayout(next: Partial<SplitLayoutState>): SplitLayoutStat
 export function computeViewBounds(
   windowBounds: { width: number; height: number },
   paneId: PaneId = DEFAULT_PANE_ID,
+  windowId = 1,
 ): {
   x: number;
   y: number;
   width: number;
   height: number;
 } {
-  const ls = layoutByPane[paneId];
+  const { panes, split: splitLayout } = layoutForWindow(windowId);
+  const ls = panes[paneId];
   const horizontalInset = WINDOW_FRAME_WIDTH * 2;
   const verticalInset =
     WINDOW_FRAME_WIDTH * 2 +
@@ -179,7 +192,7 @@ export function computeViewBounds(
   const y = WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + (ls.bookmarksBarHeight ?? 0);
   const height = Math.max(0, windowBounds.height - verticalInset);
   // 左侧栏为窗口级共享（仅取 left 栏值），双栏时内容区在其后按 ratio 分配
-  const globalLeftWidth = layoutByPane.left.leftWidth;
+  const globalLeftWidth = panes.left.leftWidth;
   const x0 = WINDOW_FRAME_WIDTH + globalLeftWidth;
   const availWidth = Math.max(0, windowBounds.width - horizontalInset - globalLeftWidth);
   if (!splitLayout.enabled) {
@@ -193,8 +206,8 @@ export function computeViewBounds(
 }
 
 /** 获取布局当前状态（供 IPC handler 调用；默认 left 栏，单栏等价） */
-export function getLayoutState(paneId: PaneId = DEFAULT_PANE_ID): LayoutState {
-  return { ...layoutByPane[paneId] };
+export function getLayoutState(paneId: PaneId = DEFAULT_PANE_ID, windowId = 1): LayoutState {
+  return { ...layoutForWindow(windowId).panes[paneId] };
 }
 
 /**
@@ -214,8 +227,9 @@ export function setLayoutState(
     browserViewHidden?: boolean;
   },
   paneId: PaneId = DEFAULT_PANE_ID,
+  windowId = 1,
 ): LayoutState & { contentHidden: boolean } {
-  const layoutState = layoutByPane[paneId];
+  const layoutState = layoutForWindow(windowId).panes[paneId];
   if (next.bookmarksBarHeight !== undefined)
     layoutState.bookmarksBarHeight = next.bookmarksBarHeight;
   if (next.leftWidth !== undefined) layoutState.leftWidth = next.leftWidth;
@@ -250,6 +264,7 @@ export interface TabViewIntegrationHandle {
   dispose: () => void;
   /** 刷新所有窗口的 BrowserView bounds（SidePanel 状态变更后调用） */
   refreshAllViewBounds: () => void;
+  refreshWindowBounds: (windowId: number) => void;
   /** 分栏切换后重新挂载所有活动标签视图（双栏布局） */
   remountActiveViews: (windowId: number) => void;
 }
@@ -327,7 +342,7 @@ export function installTabViewIntegration(
     // 不再使用 setBrowserView（BrowserView 单视图模型且与 addChildView 类型不兼容）。
     const key = paneKey(
       windowId,
-      splitLayout.enabled ? (tab.paneId ?? DEFAULT_PANE_ID) : DEFAULT_PANE_ID,
+      layoutForWindow(windowId).split.enabled ? (tab.paneId ?? DEFAULT_PANE_ID) : DEFAULT_PANE_ID,
     );
     const prev = mountedPaneViews.get(key);
     if (prev === tab.view && !reattach) return;
@@ -364,8 +379,10 @@ export function installTabViewIntegration(
       lastBoundsUrlPerTab.set(activeTab.id, activeTab.url);
 
       // 临时隐藏 BrowserView（如收藏夹面板弹出时）：按各栏布局状态
-      const paneLayout = layoutByPane[tab.paneId ?? DEFAULT_PANE_ID];
-      if (paneLayout.browserViewHidden) {
+      const layout = layoutForWindow(windowId);
+      const pane = layout.split.enabled ? tab.paneId : DEFAULT_PANE_ID;
+      const paneLayout = layout.panes[pane];
+      if (layout.panes.left.browserViewHidden || paneLayout.browserViewHidden) {
         tab.view.setBounds(ZERO_BOUNDS);
         continue;
       }
@@ -386,7 +403,7 @@ export function installTabViewIntegration(
 
       // 外部网页 + 其他内部 URL：按栏计算非零 bounds
       const contentBounds = win.getContentBounds();
-      const bounds = computeViewBounds(contentBounds, tab.paneId ?? DEFAULT_PANE_ID);
+      const bounds = computeViewBounds(contentBounds, pane, windowId);
       if (tab.viewKind === 'genoffice') {
         bounds.height = Math.max(
           0,
@@ -418,7 +435,7 @@ export function installTabViewIntegration(
 
   /** 分栏开关改变后按新的栏归属挂载活动视图，并刷新边界。 */
   function remountActiveViews(windowId: number): void {
-    if (!splitLayout.enabled) {
+    if (!layoutForWindow(windowId).split.enabled) {
       // 先卸载右栏旧视图，避免随后接管到左栏的同一视图再次被卸下。
       const key = paneKey(windowId, 'right');
       const view = mountedPaneViews.get(key);
@@ -553,7 +570,7 @@ export function installTabViewIntegration(
         // 被移除的是活跃网页 tab：卸载其 contentView 挂载（若挂载着）
         if (managed.browserWindow.contentView) {
           for (const [key, view] of mountedPaneViews) {
-            if (key.endsWith(`:${snapshot.paneId ?? 'left'}`)) {
+            if (key === paneKey(snapshot.windowId, snapshot.paneId ?? DEFAULT_PANE_ID)) {
               managed.browserWindow.contentView.removeChildView(view);
               mountedPaneViews.delete(key);
             }
@@ -571,9 +588,10 @@ export function installTabViewIntegration(
   };
 
   const onFocused = (snapshot: TabSnapshot): void => {
-    if (!splitLayout.enabled) return;
+    const layout = layoutForWindow(snapshot.windowId);
+    if (!layout.split.enabled) return;
     const pane = snapshot.paneId ?? DEFAULT_PANE_ID;
-    if (layoutByPane[pane].browserViewHidden) return;
+    if (layout.panes.left.browserViewHidden || layout.panes[pane].browserViewHidden) return;
     const tab = tabManager.getTab(snapshot.id);
     if (!tab || tab.viewKind === 'genoffice' || isRendererManagedUrl(snapshot.url)) return;
     if (mountedPaneViews.get(paneKey(snapshot.windowId, pane)) !== tab.view) return;
@@ -631,7 +649,15 @@ export function installTabViewIntegration(
       });
     });
   };
+  const onWindowClosed = (windowId: number): void => {
+    windowLayouts.delete(windowId);
+    resizeListeners.delete(windowId);
+    mountedPaneViews.delete(paneKey(windowId, 'left'));
+    mountedPaneViews.delete(paneKey(windowId, 'right'));
+    mountedEditorViewPerWindow.delete(windowId);
+  };
   windowManager.on('window-created', onWindowCreated);
+  windowManager.on('window-closed', onWindowClosed);
 
   log.info('tab view integration installed');
 
@@ -647,6 +673,7 @@ export function installTabViewIntegration(
     tabManager.off('crashed', onCrashed);
     tabManager.off('focused', onFocused);
     windowManager.off('window-created', onWindowCreated);
+    windowManager.off('window-closed', onWindowClosed);
     // 清理 resize listeners（窗口可能仍存在）
     for (const [windowId, handler] of resizeListeners) {
       const managed = windowManager.getWindow(windowId);
@@ -666,5 +693,10 @@ export function installTabViewIntegration(
     log.info('tab view integration uninstalled');
   };
 
-  return { dispose, refreshAllViewBounds, remountActiveViews };
+  return {
+    dispose,
+    refreshAllViewBounds,
+    refreshWindowBounds: (id) => updateActiveViewBounds(id, true),
+    remountActiveViews,
+  };
 }

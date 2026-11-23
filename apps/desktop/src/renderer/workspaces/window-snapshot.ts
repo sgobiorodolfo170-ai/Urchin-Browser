@@ -13,10 +13,10 @@
  */
 
 /** 合成图最大宽度（px）：控制内存与 dataURL 体积（卡片预览足够清晰）。 */
-const MAX_SNAPSHOT_WIDTH = 1280;
+const MAX_SNAPSHOT_WIDTH = 960;
 
 /** JPEG 质量：窗口截图含大量文字/渐变，0.85 在体积与清晰度间平衡。 */
-const JPEG_QUALITY = 0.85;
+const JPEG_QUALITY = 0.8;
 
 export interface WindowSnapshotContentRect {
   readonly x: number;

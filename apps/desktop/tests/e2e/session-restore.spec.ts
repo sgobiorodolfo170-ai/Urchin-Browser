@@ -99,7 +99,7 @@ async function listTabs(window: Page): Promise<TabView[]> {
 }
 
 test.describe('重启恢复（TP4 / TP7）', () => {
-  test('should restore workspaces and open tabs after restart', async () => {
+  test('should defer custom-workspace tabs and preserve them across two restarts', async () => {
     test.setTimeout(120_000);
     const { server, base } = await startPageServer();
     const userDataDir = mkdtempSync(join(tmpdir(), 'urchin-e2e-session-restore-'));
@@ -188,7 +188,7 @@ test.describe('重启恢复（TP4 / TP7）', () => {
       // 未访问自定义工作区就再次退出：不能用默认工作区快照覆盖其标签。
       expect(
         state.tabs.filter((t) => t.workspaceId === created.workspaceId).map((t) => t.url),
-      ).toEqual([workspaceUrl]);
+      ).toEqual([]);
       const closedAgain = electronApp.waitForEvent('close');
       await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined);
       await closedAgain;
@@ -199,7 +199,7 @@ test.describe('重启恢复（TP4 / TP7）', () => {
         (await listTabs(third.window))
           .filter((t) => t.workspaceId === created.workspaceId)
           .map((t) => t.url),
-      ).toEqual([workspaceUrl]);
+      ).toEqual([]);
       const restoredWindow = third.window;
 
       // ── 4. 切到自定义工作区：显示上次打开的标签 ──

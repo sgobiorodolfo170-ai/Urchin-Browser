@@ -33,6 +33,22 @@ function createMockView(): BrowserViewLike {
 }
 
 describe('TabManager per-pane activation', () => {
+  it('activates a shared inactive tab in the requesting pane without moving a visible tab', () => {
+    const mgr = new TabManager(() => createMockView());
+    const left = mgr.create({ windowId: 1, active: true });
+    const candidate = mgr.create({ windowId: 1, active: false });
+    const right = mgr.create({ windowId: 1, paneId: 'right', active: true });
+
+    mgr.setActive(candidate.id, 'right');
+    expect(candidate).toMatchObject({ active: true, paneId: 'right' });
+    expect(right.active).toBe(false);
+    expect(left.active).toBe(true);
+
+    mgr.setActive(left.id, 'right');
+    expect(left.paneId).toBe('left');
+    expect(candidate.active).toBe(true);
+  });
+
   it('keeps the right tab active and inherits its workspace after collapsing from the right', () => {
     const mgr = new TabManager(() => createMockView());
     const left = mgr.create({ windowId: 1, paneId: 'left', active: true });

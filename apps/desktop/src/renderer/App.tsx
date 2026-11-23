@@ -145,10 +145,7 @@ export function App() {
 
   /** 每工作区最近一次激活的标签（切回该工作区时恢复）。 */
   const lastActiveByWorkspaceRef = useRef<Record<string, number>>({});
-  /** 标签持久化（TP4）：退出时保存的标签，按工作区分组。非默认工作区的标签在此懒恢复。 */
-  const savedTabsByWorkspaceRef = useRef<
-    Record<string, { url: string; title: string; active: boolean }[]>
-  >({});
+  const rightLastActiveByWorkspaceRef = useRef<Record<string, number>>({});
   /** 折叠态工作区切换器悬停标记：悬停期间抑制侧栏自动展开（滚轮切换不被打断）。 */
   const workspaceAvatarHoverRef = useRef(false);
   // 标签卡片右键菜单 + 标签拖出窗口（收拢于 tabs/use-tab-drag.ts，真源仍归 App 域：
@@ -442,9 +439,17 @@ export function App() {
     }
   }, []);
 
-  const doSelectTab = useCallback(async (tabId: number) => {
+  const doSelectTab = useCallback(async (tabId: number, paneId?: 'left' | 'right') => {
     try {
-      await window.urchin.invoke('tab.setActive', { tabId });
+      const { tab } = (await window.urchin.invoke('tab.setActive', {
+        tabId,
+        ...(paneId === undefined ? {} : { paneId }),
+      })) as { tab?: TabSnapshot };
+      const split = splitRef.current;
+      if (paneId !== undefined && split?.enabled && tab && tab.paneId !== paneId) {
+        // 一个网页视图只有一个宿主栏，选到另一栏正在显示的标签时聚焦宿主栏。
+        split.focusPane(tab.paneId ?? 'left', tab.id);
+      }
     } catch (e) {
       log.error('Failed to set active tab:', e);
     }
@@ -464,12 +469,12 @@ export function App() {
 
   /** 切换标签：将从脏编辑会话所在标签离开时先弹三键确认。 */
   const handleSelectTab = useCallback(
-    (tabId: number) => {
+    (tabId: number, paneId?: 'left' | 'right') => {
       if (switchNeedsGuard(tabId)) {
-        setEditorGuardAsk({ kind: 'switch', tabId, run: () => void doSelectTab(tabId) });
+        setEditorGuardAsk({ kind: 'switch', tabId, run: () => void doSelectTab(tabId, paneId) });
         return;
       }
-      void doSelectTab(tabId);
+      void doSelectTab(tabId, paneId);
     },
     [doSelectTab],
   );
@@ -548,9 +553,11 @@ export function App() {
               .sort((a, b) => b.indexInWindow - a.indexInWindow || b.id - a.id);
           case 'activated':
             return prev.map((t) =>
-              split?.enabled && (t.paneId ?? 'left') !== (snapshot.paneId ?? 'left')
-                ? t
-                : { ...t, active: t.id === snapshot.id },
+              t.id === snapshot.id
+                ? snapshot
+                : split?.enabled && (t.paneId ?? 'left') !== (snapshot.paneId ?? 'left')
+                  ? t
+                  : { ...t, active: t.id === snapshot.id },
             );
           case 'removed':
             return prev.filter((t) => t.id !== snapshot.id);
@@ -574,13 +581,19 @@ export function App() {
       // TP7：维护每工作区「最近激活标签」（切换工作区时恢复现场）。
       // 排除总览页：它是临时页，激活后不应顶掉该工作区真正的现场标签。
       if (snapshot.active && !snapshot.url.startsWith('urchin://workspaces')) {
-        lastActiveByWorkspaceRef.current[snapshot.workspaceId ?? DEFAULT_WORKSPACE_ID] =
-          snapshot.id;
+        const lastActive =
+          snapshot.paneId === 'right'
+            ? rightLastActiveByWorkspaceRef.current
+            : lastActiveByWorkspaceRef.current;
+        lastActive[snapshot.workspaceId ?? DEFAULT_WORKSPACE_ID] = snapshot.id;
       }
       if (evt.type === 'removed') {
-        for (const key of Object.keys(lastActiveByWorkspaceRef.current)) {
-          if (lastActiveByWorkspaceRef.current[key] === snapshot.id) {
-            delete lastActiveByWorkspaceRef.current[key];
+        for (const lastActive of [
+          lastActiveByWorkspaceRef.current,
+          rightLastActiveByWorkspaceRef.current,
+        ]) {
+          for (const key of Object.keys(lastActive)) {
+            if (lastActive[key] === snapshot.id) delete lastActive[key];
           }
         }
       }
@@ -1127,8 +1140,7 @@ export function App() {
   // ── TP7 工作区状态与操作：收拢于 workspaces/use-workspaces.ts hook ──
   // 真源仍归 App 域（currentWorkspaceId 被 tab:event 订阅 / handleNewTab / 总览页 /
   // 侧栏多处消费；快照采集依赖 contentAreaRef 与 isInternalPage，见 hook 头注释）。
-  // lastActive / TP4 懒恢复两个 ref 仍由 App 持有传入（分别被 tab:event 订阅与
-  // 启动加载 effect 写入）。
+  // App 按栏保存最近活动标签，工作区待恢复快照由主进程持有。
   const {
     workspaces,
     currentWorkspaceId,
@@ -1136,6 +1148,7 @@ export function App() {
     visibleTabs,
     handleSwitchWorkspace,
     handleCycleWorkspace,
+    handleCreateWorkspace,
     handleCreateAndSwitchWorkspace,
     handleOverviewSwitch,
     handleOverviewCreate,
@@ -1152,7 +1165,6 @@ export function App() {
     contentAreaRef,
     isInternalPage,
     lastActiveByWorkspaceRef,
-    savedTabsByWorkspaceRef,
     doSelectTab,
     doCloseTab,
     handleCloseTab,
@@ -1163,6 +1175,7 @@ export function App() {
     activeTabId,
     setActiveTabId,
     currentWorkspaceId,
+    lastActiveByWorkspaceRef: rightLastActiveByWorkspaceRef,
     doSelectTab,
   });
   splitRef.current = split;
@@ -1190,7 +1203,6 @@ export function App() {
   const rightVisibleTabs = split.enabled
     ? tabs.filter(
         (t) =>
-          (t.paneId ?? 'left') === 'right' &&
           (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === split.rightWorkspaceId &&
           !t.url.startsWith('urchin://workspaces'),
       )
@@ -1612,11 +1624,9 @@ export function App() {
                 e.preventDefault();
                 setWorkspaceManagerTarget(workspace);
               }}
-              tabs={
-                split.enabled ? visibleTabs.filter((tab) => tab.paneId !== 'right') : visibleTabs
-              }
+              tabs={visibleTabs}
               activeTabId={split.leftActiveTabId}
-              onSelectTab={handleSelectTab}
+              onSelectTab={(id) => handleSelectTab(id, split.enabled ? 'left' : undefined)}
               onCloseTab={handleCloseTab}
               onNewTab={() => void handleNewTab()}
               onTabPointerDown={handleTabPointerDown}
@@ -1659,7 +1669,18 @@ export function App() {
                   onFileViewerToast={showEditorToast}
                   workspaceOverviewItems={workspaceOverviewItems}
                   currentWorkspaceId={split.rightWorkspaceId}
-                  onOverviewSwitch={handleOverviewSwitch}
+                  onOverviewSwitch={(id) => {
+                    void split
+                      .switchRightWorkspace(id)
+                      .then(() => {
+                        if (rightActiveTab?.url.startsWith('urchin://workspaces')) {
+                          handleCloseTab(rightActiveTab.id);
+                        }
+                      })
+                      .catch((error: unknown) =>
+                        log.error('Failed to switch right workspace:', error),
+                      );
+                  }}
                   onOverviewCreate={handleOverviewCreate}
                   onOverviewReorder={handleReorderWorkspaces}
                   guardAsk={editorGuardAsk}
@@ -1667,7 +1688,10 @@ export function App() {
                   workspaces={workspaces}
                   onSelectWorkspace={(id) => void split.switchRightWorkspace(id)}
                   onCycleWorkspace={handleCycleRightWorkspace}
-                  onCreateWorkspace={handleCreateAndSwitchWorkspace}
+                  onCreateWorkspace={async (name, color) => {
+                    const workspace = await handleCreateWorkspace(name, color);
+                    if (workspace) await split.switchRightWorkspace(workspace.id);
+                  }}
                   onWorkspaceContextMenu={(e, workspace) => {
                     e.preventDefault();
                     setWorkspaceManagerTarget(workspace);
@@ -1675,7 +1699,7 @@ export function App() {
                   tabs={rightVisibleTabs}
                   onSelectTab={(tabId) => {
                     split.focusPane('right');
-                    void doSelectTab(tabId);
+                    handleSelectTab(tabId, 'right');
                   }}
                   onCloseTab={handleCloseTab}
                   onNewTab={() => void handleRightPaneNewTab()}
@@ -1686,7 +1710,27 @@ export function App() {
                   switcherMode={workspaceSwitcherMode}
                   onSwitcherCycle={handleCycleRightWorkspace}
                   onOpenWorkspacesPage={
-                    workspaceSwitcherMode === 'cards' ? handleOpenWorkspacesPage : undefined
+                    workspaceSwitcherMode === 'cards'
+                      ? () => {
+                          if (rightActiveTab?.url.startsWith('urchin://workspaces')) {
+                            handleCloseTab(rightActiveTab.id);
+                            return;
+                          }
+                          void getCurrentWindowId()
+                            .then((windowId) =>
+                              window.urchin.invoke('tab.create', {
+                                windowId,
+                                url: 'urchin://workspaces',
+                                workspaceId: split.rightWorkspaceId,
+                                paneId: 'right',
+                                active: true,
+                              }),
+                            )
+                            .catch((error: unknown) =>
+                              log.error('Failed to open right workspace overview:', error),
+                            );
+                        }
+                      : undefined
                   }
                   onSwitcherPointerEnter={handleWorkspaceAvatarEnter}
                   onSwitcherPointerLeave={handleWorkspaceAvatarLeave}
@@ -1718,6 +1762,7 @@ export function App() {
         {workspaceManagerTarget && (
           <WorkspaceManagerDialog
             workspace={workspaceManagerTarget}
+            hasOpenTabs={tabs.some((tab) => tab.workspaceId === workspaceManagerTarget.id)}
             onClose={() => setWorkspaceManagerTarget(null)}
             onSave={(id, patch) => handleUpdateWorkspace(id, patch)}
             onClearData={(id) => handleClearWorkspaceData(id)}

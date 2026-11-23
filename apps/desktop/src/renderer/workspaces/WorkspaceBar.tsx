@@ -49,6 +49,7 @@ export function WorkspaceBar({
       e.preventDefault();
       // 从 wheel 事件直接取鼠标 X（比 onMouseMove 更可靠——快速滚轮时鼠标可能没移动）
       mouseClientXRef.current = e.clientX;
+      if (e.deltaY === 0 || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
       onCycle(e.deltaY > 0 ? 1 : -1);
     };
     container.addEventListener('wheel', handleWheel, { passive: false });

@@ -23,6 +23,7 @@ const log = createLogger('tab-ipc');
 
 /** tab handler 可注入依赖（阶段 2 GenOffice 集成；缺省 = 浏览器原生行为）。 */
 export interface TabHandlerDeps {
+  readonly hasWorkspace?: (workspaceId: string) => boolean;
   readonly genoffice?: {
     resolveTabCreate(url: string): {
       url: string;
@@ -55,6 +56,9 @@ export function registerTabHandlers(
   // 集成整体停用（URCHIN_DISABLE_GENOFFICE=1）时 deps.genoffice 缺省，
   // 此处把带路径的伪地址改写为内置查看器，保证降级模式下「打开文件」仍可用。
   registerHandler(ipcMain, 'tab.create', (req) => {
+    if (req.workspaceId && deps.hasWorkspace?.(req.workspaceId) === false) {
+      throw new IpcError(IpcErrorCode.NOT_FOUND, 'Workspace not found', { channel: 'tab.create' });
+    }
     // §7.3（2026-11-06）：渲染层会把 dsh/pi 认证 URL 原样传入 tab.create——
     // 入参日志必须打码 token（其它参数/路径保留供排障；业务流用 req.url 原值）
     log.info('tab.create', { windowId: req.windowId, url: redactUrlToken(req.url) });
@@ -128,7 +132,8 @@ export function registerTabHandlers(
   registerHandler(ipcMain, 'tab.setActive', (req) => {
     log.info('tab.setActive', { tabId: req.tabId });
 
-    tabManager.setActive(req.tabId);
+    if (req.paneId === undefined) tabManager.setActive(req.tabId);
+    else tabManager.setActive(req.tabId, req.paneId);
 
     const snapshot = tabManager.getSnapshot(req.tabId);
     if (!snapshot) {

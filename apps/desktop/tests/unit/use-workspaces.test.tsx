@@ -48,7 +48,6 @@ function makeOptions(tabs: TabSnapshot[], activeTabId: number | null): UseWorksp
     contentAreaRef: { current: null },
     isInternalPage: false,
     lastActiveByWorkspaceRef: { current: {} },
-    savedTabsByWorkspaceRef: { current: {} },
     doSelectTab: vi.fn(() => Promise.resolve()),
     doCloseTab: vi.fn(() => Promise.resolve()),
     handleCloseTab: vi.fn(),

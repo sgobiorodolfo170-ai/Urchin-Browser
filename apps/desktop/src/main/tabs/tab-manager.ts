@@ -342,12 +342,14 @@ export class TabManager {
       // （插入序 = 创建序 = 最旧）导致关闭后总是跳到列表最底部的标签；
       // 现改为激活侧边栏位次的相邻项——优先正下方（id 更小的相邻项），
       // 无则正上方（id 更大的相邻项）；同工作区已空时按同规则回退窗口全量。
+      this.activeTabPerPane.delete(paneKey(tab.windowId, tab.paneId));
       const remaining = this.windowTabs.get(tab.windowId);
       if (remaining && remaining.size > 0) {
         const nextActive = this.pickAdjacentActiveId(remaining, tab);
         if (nextActive !== undefined) {
           const nextTab = this.tabs.get(nextActive);
           if (nextTab) {
+            nextTab.paneId = tab.paneId;
             nextTab.active = true;
             this.activeTabPerPane.set(
               paneKey(tab.windowId, tab.paneId ?? DEFAULT_PANE_ID),
@@ -369,15 +371,11 @@ export class TabManager {
    * （跨工作区接管，沿用旧行为）。
    */
   private pickAdjacentActiveId(remaining: Set<number>, closed: Tab): number | undefined {
-    // 双栏：接任仅限本栏（另一栏有自己的活动标签，不跨栏接管）；
-    // 单栏时 remaining 全为 left，与旧行为完全等价（含跨工作区回退）。
-    const samePane = [...remaining].filter(
-      (id) => (this.tabs.get(id)?.paneId ?? DEFAULT_PANE_ID) === (closed.paneId ?? DEFAULT_PANE_ID),
-    );
-    const sameWorkspace = samePane.filter(
+    const inactive = [...remaining].filter((id) => !this.tabs.get(id)?.active);
+    const sameWorkspace = inactive.filter(
       (id) => this.tabs.get(id)?.workspaceId === closed.workspaceId,
     );
-    // 同工作区已空 → 回退本栏全量（含跨工作区），保持关窗前总有接任标签
+    const samePane = inactive.filter((id) => this.tabs.get(id)?.paneId === closed.paneId);
     const pool = sameWorkspace.length > 0 ? sameWorkspace : samePane;
     const below = pool.filter((id) => id < closed.id);
     if (below.length > 0) return Math.max(...below);
@@ -392,7 +390,7 @@ export class TabManager {
    * @param tabId 要激活的 tab ID
    * @throws 若 tab 不存在
    */
-  setActive(tabId: number): void {
+  setActive(tabId: number, paneId?: PaneId): void {
     const tab = this.tabs.get(tabId);
     if (!tab) {
       throw new Error(`Tab not found: ${tabId}`);
@@ -400,6 +398,8 @@ export class TabManager {
 
     // 已经是激活状态，无需操作
     if (tab.active) return;
+
+    if (paneId !== undefined) tab.paneId = paneId;
 
     // 取消同栏其他 tab 的激活态（另一栏活动标签保留）
     this.deactivateOthersInPane(tab.windowId, tab.paneId ?? DEFAULT_PANE_ID, tabId);
@@ -427,14 +427,12 @@ export class TabManager {
     this.activeTabPerPane.delete(paneKey(windowId, 'left'));
     this.activeTabPerPane.delete(paneKey(windowId, 'right'));
     for (const tab of this.tabs.values()) {
-      if (tab.windowId !== windowId || !tab.active) continue;
-      if (tab.paneId === focusedPaneId) {
-        this.activeTabPerPane.set(paneKey(windowId, 'left'), tab.id);
-        if (tab.paneId === 'left') continue;
-        tab.paneId = 'left';
-      } else {
-        tab.active = false;
-      }
+      if (tab.windowId !== windowId) continue;
+      const active = tab.active && tab.paneId === focusedPaneId;
+      if (active) this.activeTabPerPane.set(paneKey(windowId, 'left'), tab.id);
+      if (tab.paneId === 'left' && tab.active === active) continue;
+      tab.paneId = 'left';
+      tab.active = active;
       changed.push(tab);
     }
     for (const tab of changed) this.emitUpdated(tab);

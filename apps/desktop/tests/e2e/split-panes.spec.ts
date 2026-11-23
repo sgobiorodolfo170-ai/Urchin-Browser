@@ -161,12 +161,12 @@ test('网页视图聚焦时地址栏跟随，且切回单栏后右栏网页仍�
       const { windowId } = (await invokeInPage(window, 'window.getCurrent')) as {
         windowId: number;
       };
-      await invokeInPage(window, 'tab.create', {
+      const { tab: leftTab } = (await invokeInPage(window, 'tab.create', {
         windowId,
         paneId: 'left',
         url: urls.left,
         active: true,
-      });
+      })) as { tab: { id: number } };
       await window.getByLabel('切换为双栏布局').click();
       const right = window.locator('[data-pane="right"]');
       await expect(right).toBeVisible();
@@ -178,15 +178,22 @@ test('网页视图聚焦时地址栏跟随，且切回单栏后右栏网页仍�
           return tabs.find((tab) => tab.paneId === 'right' && tab.active)?.id;
         })
         .toBeDefined();
-      await invokeInPage(window, 'tab.create', {
+      const { tab: rightTab } = (await invokeInPage(window, 'tab.create', {
         windowId,
         paneId: 'right',
         url: urls.right,
         active: true,
-      });
+      })) as { tab: { id: number } };
 
       const omniboxPage = await getOmniboxPage(app, window);
       const addressBar = omniboxPage.getByRole('textbox', { name: '地址栏' });
+      const left = window.locator('[data-pane="left"]');
+      await expect(left.locator(`[data-tab-id="${rightTab.id}"]`)).toBeVisible();
+      const sharedLeftTab = right.locator(`[data-tab-id="${leftTab.id}"]`);
+      await expect(sharedLeftTab).toBeVisible();
+      await sharedLeftTab.click();
+      await expect(addressBar).toHaveValue(new RegExp(`:${address.port}/left$`));
+
       for (const pane of ['left', 'right', 'left', 'right'] as const) {
         const url = urls[pane];
         await expect

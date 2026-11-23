@@ -31,6 +31,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Check, Plus } from 'lucide-react';
+import { suppressNextClick } from '../lib/suppress-next-click';
 import { cn } from '../lib/utils';
 import type { Workspace, WorkspaceColor } from './types';
 import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS, workspaceInitial } from './workspace-colors';
@@ -215,14 +216,7 @@ function useOverviewCardDrag({
       }
       // 拖拽发生过：抑制紧随的 click（否则松手会触发「切换工作区」）
       if (event.type !== 'pointercancel') {
-        session.captureEl.addEventListener(
-          'click',
-          (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-          },
-          { capture: true, once: true },
-        );
+        suppressNextClick(session.captureEl);
       }
       if (event.type === 'pointercancel') {
         applyPreview(null); // 取消：不提交，恢复原顺序

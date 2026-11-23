@@ -11,6 +11,7 @@ import { extractIpcMessage } from './types';
 
 export interface WorkspaceManagerDialogProps {
   readonly workspace: Workspace;
+  readonly hasOpenTabs?: boolean;
   readonly onClose: () => void;
   readonly onSave: (id: string, patch: { name?: string; color?: WorkspaceColor }) => Promise<void>;
   readonly onClearData: (id: string) => Promise<void>;
@@ -19,6 +20,7 @@ export interface WorkspaceManagerDialogProps {
 
 export function WorkspaceManagerDialog({
   workspace,
+  hasOpenTabs = false,
   onClose,
   onSave,
   onClearData,
@@ -128,6 +130,9 @@ export function WorkspaceManagerDialog({
           ))}
         </div>
 
+        {hasOpenTabs && (
+          <p className="mt-2 text-xs text-text-secondary">请先关闭该工作区中的所有标签。</p>
+        )}
         {error && <p className="mt-2 text-xs text-error">{error}</p>}
 
         <div className="mt-4 flex items-center justify-between">
@@ -135,8 +140,9 @@ export function WorkspaceManagerDialog({
             {!workspace.isDefault && (
               <button
                 type="button"
+                disabled={hasOpenTabs}
                 onClick={() => void handleRemove()}
-                className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-error hover:bg-error/10"
+                className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-error hover:bg-error/10 disabled:opacity-40"
               >
                 <Trash2 className="h-3.5 w-3.5" />
                 删除
@@ -144,8 +150,9 @@ export function WorkspaceManagerDialog({
             )}
             <button
               type="button"
+              disabled={hasOpenTabs}
               onClick={() => void handleClear()}
-              className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-warning hover:bg-warning/10"
+              className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs text-warning hover:bg-warning/10 disabled:opacity-40"
             >
               <Eraser className="h-3.5 w-3.5" />
               清空数据

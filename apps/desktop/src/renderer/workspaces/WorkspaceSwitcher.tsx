@@ -48,6 +48,7 @@ export function WorkspaceSwitcher({
     if (!el) return;
     const handleWheel = (e: WheelEvent): void => {
       e.preventDefault();
+      if (e.deltaY === 0 || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
       onCycle(e.deltaY > 0 ? 1 : -1);
     };
     el.addEventListener('wheel', handleWheel, { passive: false });

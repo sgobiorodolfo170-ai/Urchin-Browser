@@ -8,8 +8,7 @@
  * - 整窗快照采集依赖 contentAreaRef（BrowserView 对应矩形）与 isInternalPage 判定，
  *   属 App 布局域。
  * hook 仅做代码组织：状态真源经 App 调用仍归 App 渲染域，侧栏/总览页只消费返回值。
- * lastActiveByWorkspaceRef / savedTabsByWorkspaceRef 由 App 持有传入——前者由
- * tab:event 订阅写入（声明须早于该订阅），后者由 TP4 启动加载 effect 填充。
+ * lastActiveByWorkspaceRef 由 App 的 tab:event 订阅维护。
  * （refactor-plan-p2 §2.3 步骤 6，代码自 App.tsx 原样迁出）
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -18,12 +17,6 @@ import type { WorkspaceOverviewItem } from './WorkspaceOverviewPage';
 import { DEFAULT_WORKSPACE_ID, type Workspace, type WorkspaceColor } from './types';
 import type { TabSnapshot } from '../tabs/types';
 import { getCurrentWindowId } from '../lib/current-window';
-
-/** TP4 懒恢复的保存标签（按工作区分组；App 启动时从 session.lastTabs 读取）。 */
-export type SavedTabsByWorkspace = Record<
-  string,
-  { url: string; title: string; active: boolean }[]
->;
 
 export interface UseWorkspacesOptions {
   readonly tabs: readonly TabSnapshot[];
@@ -34,9 +27,7 @@ export interface UseWorkspacesOptions {
   readonly isInternalPage: boolean;
   /** 每工作区最近一次激活的标签（tab:event 订阅写入，App 持有） */
   readonly lastActiveByWorkspaceRef: React.MutableRefObject<Record<string, number>>;
-  /** TP4 懒恢复的保存标签（App 启动时填充，切换工作区时消费并逐条删除） */
-  readonly savedTabsByWorkspaceRef: React.MutableRefObject<SavedTabsByWorkspace>;
-  readonly doSelectTab: (tabId: number) => Promise<void>;
+  readonly doSelectTab: (tabId: number, paneId?: 'left' | 'right') => Promise<void>;
   readonly doCloseTab: (tabId: number) => Promise<void>;
   readonly handleCloseTab: (tabId: number) => void;
 }
@@ -47,7 +38,6 @@ export function useWorkspaces({
   contentAreaRef,
   isInternalPage,
   lastActiveByWorkspaceRef,
-  savedTabsByWorkspaceRef,
   doSelectTab,
   doCloseTab,
   handleCloseTab,
@@ -228,46 +218,26 @@ export function useWorkspaces({
       if (workspaceId === currentWorkspaceId) return;
       beginPendingSwitch(workspaceId);
       setCurrentWorkspaceId(workspaceId);
-      const list = tabs.filter((t) => (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId);
+      const list = tabs.filter(
+        (t) =>
+          (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId &&
+          (t.paneId !== 'right' || !t.active),
+      );
       const last = lastActiveByWorkspaceRef.current[workspaceId];
       const target = list.find((t) => t.id === last) ?? list[0];
       if (target) {
-        if (target.id !== activeTabId) void doSelectTab(target.id);
+        if (target.id !== activeTabId)
+          void doSelectTab(target.id, target.paneId === 'right' ? 'left' : undefined);
         return;
       }
-      // 空工作区：先检查是否有保存的标签可懒恢复（TP4）
-      const saved = savedTabsByWorkspaceRef.current[workspaceId];
-      if (saved && saved.length > 0) {
-        // 只恢复一次：从 ref 中删除
-        delete savedTabsByWorkspaceRef.current[workspaceId];
-        void (async () => {
-          try {
-            const windowId = await getCurrentWindowId();
-            let activeId: number | undefined;
-            for (const tab of saved) {
-              const res = (await window.urchin.invoke('tab.create', {
-                windowId,
-                url: tab.url,
-                workspaceId,
-                active: false,
-              })) as { tab: { id: number } };
-              if (tab.active) activeId = res.tab.id;
-            }
-            // 激活上次活跃的标签（或第一个创建的——TabManager 首个自动激活）
-            if (activeId) {
-              await window.urchin.invoke('tab.setActive', { tabId: activeId });
-            }
-          } catch (e) {
-            console.error('Failed to restore saved tabs in workspace:', e);
-            cancelPendingSwitch(true);
-          }
-        })();
-        return;
-      }
-      // 无保存标签：自动新建主页标签（TP7 确认行为）
       void (async () => {
         try {
           const windowId = await getCurrentWindowId();
+          const result = (await window.urchin.invoke('workspace.restoreTabs', {
+            windowId,
+            workspaceId,
+          })) as { restored: boolean };
+          if (result?.restored) return;
           await window.urchin.invoke('tab.create', {
             windowId,
             url: 'urchin://newtab',
@@ -286,7 +256,6 @@ export function useWorkspaces({
       activeTabId,
       doSelectTab,
       lastActiveByWorkspaceRef,
-      savedTabsByWorkspaceRef,
       beginPendingSwitch,
       cancelPendingSwitch,
     ],
@@ -380,6 +349,7 @@ export function useWorkspaces({
         const list = tabs.filter(
           (t) =>
             (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId &&
+            (t.paneId !== 'right' || !t.active) &&
             !t.url.startsWith('urchin://workspaces'),
         );
         const last = lastActiveByWorkspaceRef.current[workspaceId];
@@ -390,16 +360,23 @@ export function useWorkspaces({
           if (target) {
             // 先激活目标标签（总览页变为 inactive），再关闭总览页；
             // 否则关闭 active 的总览页会让主进程激活任意剩余 tab
-            if (target.id !== activeTabId) await doSelectTab(target.id);
+            if (target.id !== activeTabId)
+              await doSelectTab(target.id, target.paneId === 'right' ? 'left' : undefined);
           } else {
             // 空工作区：新建主页标签（目标工作区）
             const windowId = await getCurrentWindowId();
-            await window.urchin.invoke('tab.create', {
+            const result = (await window.urchin.invoke('workspace.restoreTabs', {
               windowId,
-              url: 'urchin://newtab',
-              active: true,
               workspaceId,
-            });
+            })) as { restored: boolean };
+            if (!result?.restored) {
+              await window.urchin.invoke('tab.create', {
+                windowId,
+                url: 'urchin://newtab',
+                active: true,
+                workspaceId,
+              });
+            }
           }
           // 此刻总览页已非 active，安全关闭
           if (activeTabId != null) handleCloseTab(activeTabId);
@@ -449,7 +426,6 @@ export function useWorkspaces({
       // savedTabs 残留最实质——被删工作区的懒恢复标签会成会话内死数据（仅退出时
       // 全量覆写自愈）；其余为小泄漏，一并清理。
       delete lastActiveByWorkspaceRef.current[id];
-      delete savedTabsByWorkspaceRef.current[id];
       delete lastWorkspaceSnapshotAtRef.current[id];
       setWorkspaceSnapshots((prev) => {
         if (!(id in prev)) return prev;
@@ -468,7 +444,6 @@ export function useWorkspaces({
       currentWorkspaceId,
       handleSwitchWorkspace,
       lastActiveByWorkspaceRef,
-      savedTabsByWorkspaceRef,
       lastWorkspaceSnapshotAtRef,
     ],
   );
@@ -566,7 +541,9 @@ export function useWorkspaces({
     }
     // 3. 不存在 → 新建
     void (async () => {
-      await captureWorkspaceSnapshot(currentWorkspaceId);
+      void captureWorkspaceSnapshot(currentWorkspaceId).catch((error: unknown) => {
+        console.error('Failed to capture workspace snapshot:', error);
+      });
       try {
         await window.urchin.invoke('tab.create', {
           windowId: await getCurrentWindowId(),
@@ -614,6 +591,7 @@ export function useWorkspaces({
     visibleTabs,
     handleSwitchWorkspace,
     handleCycleWorkspace,
+    handleCreateWorkspace,
     handleCreateAndSwitchWorkspace,
     handleOverviewSwitch,
     handleOverviewCreate,

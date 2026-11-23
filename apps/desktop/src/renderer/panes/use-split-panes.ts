@@ -20,7 +20,8 @@ export interface UseSplitPanesOptions {
   readonly activeTabId: number | null;
   readonly setActiveTabId: (id: number | null) => void;
   readonly currentWorkspaceId: string;
-  readonly doSelectTab: (tabId: number) => Promise<void>;
+  readonly lastActiveByWorkspaceRef: React.RefObject<Record<string, number>>;
+  readonly doSelectTab: (tabId: number, paneId?: PaneId) => Promise<void>;
 }
 
 export function useSplitPanes({
@@ -28,6 +29,7 @@ export function useSplitPanes({
   activeTabId,
   setActiveTabId,
   currentWorkspaceId,
+  lastActiveByWorkspaceRef,
   doSelectTab,
 }: UseSplitPanesOptions) {
   const [enabled, setEnabled] = useState(false);
@@ -70,14 +72,13 @@ export function useSplitPanes({
       const windowId = await getCurrentWindowId();
       await window.urchin.invoke('ui.splitLayout.set', { windowId, enabled: true, ratio });
       // 右栏初始化（批 2 镜像当前工作区）：优先复用右栏已有标签，否则新建主页
-      const rightTabs = tabs.filter(
-        (t) =>
-          (t.paneId ?? 'left') === 'right' && (t.workspaceId ?? 'default') === currentWorkspaceId,
+      const rightTabs = tabs.filter((t) => (t.workspaceId ?? 'default') === currentWorkspaceId);
+      const candidate = rightTabs.find(
+        (t) => t.id !== activeTabId && !t.active && !t.url.startsWith('urchin://workspaces'),
       );
-      const candidate = rightTabs.find((t) => t.id !== activeTabId) ?? rightTabs[0];
       if (candidate) {
         setRightActiveTabId(candidate.id);
-        await doSelectTab(candidate.id);
+        await doSelectTab(candidate.id, 'right');
       } else {
         const res = (await window.urchin.invoke('tab.create', {
           windowId,
@@ -127,15 +128,28 @@ export function useSplitPanes({
     async (workspaceId: string) => {
       setRightWorkspaceId(workspaceId);
       const list = tabs.filter(
-        (t) => (t.paneId ?? 'left') === 'right' && (t.workspaceId ?? 'default') === workspaceId,
+        (t) =>
+          (t.workspaceId ?? 'default') === workspaceId &&
+          (t.paneId === 'right' || !t.active) &&
+          !t.url.startsWith('urchin://workspaces'),
       );
-      const target = list[0];
+      const last = lastActiveByWorkspaceRef.current?.[workspaceId];
+      const target = list.find((tab) => tab.id === last) ?? list[0];
       if (target) {
         setRightActiveTabId(target.id);
-        await doSelectTab(target.id);
+        await doSelectTab(target.id, 'right');
         return;
       }
       const windowId = await getCurrentWindowId();
+      const restored = (await window.urchin.invoke('workspace.restoreTabs', {
+        windowId,
+        workspaceId,
+        paneId: 'right',
+      })) as { restored: boolean; activeTabId: number | null };
+      if (restored?.restored) {
+        setRightActiveTabId(restored.activeTabId);
+        return;
+      }
       const res = (await window.urchin.invoke('tab.create', {
         windowId,
         url: 'urchin://newtab',
@@ -145,7 +159,7 @@ export function useSplitPanes({
       })) as { tab: { id: number } };
       setRightActiveTabId(res.tab.id);
     },
-    [tabs, doSelectTab],
+    [tabs, doSelectTab, lastActiveByWorkspaceRef],
   );
 
   return {

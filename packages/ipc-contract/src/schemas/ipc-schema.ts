@@ -131,6 +131,7 @@ export const tabListResSchema = z.object({
 export type TabListRes = z.infer<typeof tabListResSchema>;
 
 export const tabSetActiveReqSchema = z.object({
+  paneId: z.enum(['left', 'right']).optional(),
   tabId: tabIdSchema,
 });
 export type TabSetActiveReq = z.infer<typeof tabSetActiveReqSchema>;
@@ -2807,6 +2808,14 @@ export const ipcSchema = {
   'workspace.list': { req: workspaceListReqSchema, res: workspaceListResSchema },
   'workspace.create': { req: workspaceCreateReqSchema, res: workspaceCreateResSchema },
   'workspace.update': { req: workspaceUpdateReqSchema, res: workspaceUpdateResSchema },
+  'workspace.restoreTabs': {
+    req: z.object({
+      windowId: z.number().int().positive(),
+      workspaceId: z.string().min(1),
+      paneId: z.enum(['left', 'right']).optional(),
+    }),
+    res: z.object({ restored: z.boolean(), activeTabId: z.number().int().positive().nullable() }),
+  },
   'workspace.remove': { req: workspaceRemoveReqSchema, res: workspaceRemoveResSchema },
   'workspace.clearData': { req: workspaceClearDataReqSchema, res: workspaceClearDataResSchema },
   'workspace.reorder': { req: workspaceReorderReqSchema, res: workspaceReorderResSchema },

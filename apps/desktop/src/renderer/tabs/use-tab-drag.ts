@@ -22,6 +22,7 @@
  * 右键菜单状态也在此收拢：菜单渲染在 App 根层（TabCardContextMenu），
  * 跨工作区打开/关闭等动作依赖 App 的标签生命周期，故状态经 hook 归 App 域。
  */
+import { suppressNextClick } from '../lib/suppress-next-click';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { DEFAULT_WORKSPACE_ID } from '../workspaces/types';
 import type { TabSnapshot } from './types';
@@ -190,15 +191,8 @@ export function useTabDrag() {
     if (!st) return;
     const moved = Math.hypot(e.clientX - st.startX, e.clientY - st.startY) > 6;
     if (moved) {
-      st.captureEl.addEventListener(
-        'click',
-        (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-        },
-        { capture: true, once: true },
-      );
       if (e.type !== 'pointercancel') {
+        suppressNextClick(st.captureEl);
         // 拖出挂起 + 窗外松手 = 拖出提交语义，不做侧栏排序（主进程看门狗随后提交开新窗）
         const insideWindow =
           e.clientX >= 0 &&

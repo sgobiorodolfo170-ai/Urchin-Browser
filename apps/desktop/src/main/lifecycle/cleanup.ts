@@ -153,6 +153,9 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
           workspaceId: t.workspaceId,
           active: t.active,
         }));
+      for (const [workspaceId, pending] of ctx.pendingWorkspaceTabs ?? []) {
+        tabSnapshots.push(...pending.map((tab) => ({ ...tab, workspaceId })));
+      }
       ctx.settingsManager.set('session.lastTabs', tabSnapshots);
       log.info('tab session persisted', { count: tabSnapshots.length });
     } catch (e) {

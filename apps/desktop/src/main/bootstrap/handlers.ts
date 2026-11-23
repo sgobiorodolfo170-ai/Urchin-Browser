@@ -382,6 +382,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
 
   // M2 tab 域 handler（注入 GenOffice 集成：tab.create 分流 + tab.close 守卫）
   registerTabHandlers(ipcMain, ctx.tabManager, {
+    hasWorkspace: (id) => ctx.workspaceRegistry.has(id),
     genoffice: ctx.genofficeIntegration ?? undefined,
   });
 
@@ -448,6 +449,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
   // TP7 workspace 域 handler：CRUD + 清空数据；变更广播所有窗口刷新。
   registerWorkspaceHandlers(ipcMain, {
     registry: ctx.workspaceRegistry,
+    pendingTabs: ctx.pendingWorkspaceTabs,
     sessions: ctx.workspaceSessions,
     tabManager: ctx.tabManager,
     broadcastChanged: () => {
@@ -578,7 +580,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
     getParentWindow: () => ctx.windowManager.getAllWindows()[0]?.browserWindow ?? null,
     preloadPath: join(__dirname, '..', 'preload', 'index.js'),
     getLayout: () => {
-      const state = getLayoutState();
+      const state = getLayoutState('left', ctx.windowManager.getAllWindows()[0]?.id);
       return {
         leftWidth: state.leftWidth,
         rightWidth: state.rightWidth,
@@ -868,9 +870,10 @@ export function registerIpcHandlers(ctx: AppContext): void {
   }
 
   // UI 域 handler：布局状态切换（左/右侧栏宽度 + 下侧栏高度 + 内容区可见性）
-  registerHandler(ipcMain, 'ui.layout.setState', (req) => {
+  registerHandler(ipcMain, 'ui.layout.setState', (req, callCtx) => {
+    const windowId = ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id;
     const paneId = req.paneId ?? 'left';
-    const prev = getLayoutState(paneId);
+    const prev = getLayoutState(paneId, windowId);
     // 布局未变直接短路：侧栏拖拽/动画期间该通道每帧触发，全量刷新 + INFO 日志
     // 同步写盘会阻塞主进程（renderer 侧另有五元组去重，此处兜底）
     if (isLayoutUpdateNoop(req, prev)) {
@@ -891,9 +894,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
         browserViewHidden: req.browserViewHidden,
       },
       paneId,
+      windowId,
     );
-    // 立即刷新所有窗口的 BrowserView bounds
-    ctx.tabViewIntegration?.refreshAllViewBounds();
+    if (windowId !== undefined) ctx.tabViewIntegration?.refreshWindowBounds(windowId);
     // 布局变化（如右侧栏宽度拖拽调节）时，悬浮面板与状态栏跟随重新定位
     ctx.bookmarkPanel?.refreshPosition();
     ctx.statusBarOverlay?.refreshPosition();
@@ -915,10 +918,11 @@ export function registerIpcHandlers(ctx: AppContext): void {
   });
 
   // 双栏布局：分栏开关/比例设置；切回单栏时焦点栏接管显示、非焦点栏标签保留
-  registerHandler(ipcMain, 'ui.splitLayout.set', (req) => {
-    const wasEnabled = getSplitLayout().enabled;
-    const next = setSplitLayout({ enabled: req.enabled, ratio: req.ratio });
-    const winId = req.windowId ?? ctx.windowManager.getAllWindows()[0]?.id;
+  registerHandler(ipcMain, 'ui.splitLayout.set', (req, callCtx) => {
+    const winId =
+      ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id ?? req.windowId;
+    const wasEnabled = getSplitLayout(winId).enabled;
+    const next = setSplitLayout({ enabled: req.enabled, ratio: req.ratio }, winId);
     if (wasEnabled && !next.enabled && winId !== undefined) {
       ctx.tabManager.focusPaneForSinglePane(winId, req.focusedPane ?? 'left');
     }
@@ -930,7 +934,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
     }
     return next;
   });
-  registerHandler(ipcMain, 'ui.splitLayout.get', () => getSplitLayout());
+  registerHandler(ipcMain, 'ui.splitLayout.get', (_req, callCtx) =>
+    getSplitLayout(ctx.windowManager.getWindowByWebContents(callCtx.event.sender)?.id),
+  );
 
   // UI 域 handler：收藏夹悬浮面板开关（独立子窗口，悬浮于网页之上）
   registerHandler(ipcMain, 'ui.panel.toggle', () => {

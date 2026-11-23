@@ -80,3 +80,16 @@ describe('layout state per pane', () => {
     expect(getLayoutState().rightWidth).toBe(44);
   });
 });
+
+it('keeps split ratio and sidebar widths local to each window', () => {
+  const first = 11;
+  const second = 12;
+  const bounds = { width: 1280, height: 800 };
+  const initial = computeViewBounds(bounds, 'left', second);
+  setSplitLayout({ enabled: true, ratio: 0.6 }, first);
+  setLayoutState({ rightWidth: 180 }, 'left', first);
+  expect(getSplitLayout(first)).toEqual({ enabled: true, ratio: 0.6 });
+  expect(getSplitLayout(second)).toEqual({ enabled: false, ratio: 0.5 });
+  expect(computeViewBounds(bounds, 'left', first).width).toBeLessThan(initial.width);
+  expect(computeViewBounds(bounds, 'left', second)).toEqual(initial);
+});

@@ -110,9 +110,12 @@ export default defineConfig(({ mode }) => {
         outDir: 'dist/main',
         emptyOutDir: true,
         lib: {
-          entry: resolve(__dirname, 'src/main/index.ts'),
+          entry: {
+            index: resolve(__dirname, 'src/main/index.ts'),
+            'pi-upgrade-worker': resolve(__dirname, 'src/main/storage/pi-upgrade-worker.ts'),
+          },
           formats: ['cjs'],
-          fileName: () => 'index.js',
+          fileName: (_format, name) => `${name}.js`,
         },
         rollupOptions: {
           external: nodeBuiltins,

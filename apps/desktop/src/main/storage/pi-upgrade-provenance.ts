@@ -91,18 +91,30 @@ export function resolvePiProvenance(
   return { ok: true as const, epoch, origin };
 }
 
-/** 只给主库普通配置生成证据；旧Pi库内ai键需单独适配，不能借主库规则搬运。 */
+/** 主库与Pi库分别绑定指纹；两处普通配置证据不可互换。 */
 export function buildPiOwnershipEvidence(
   inspection: Extract<InspectionResult, { ok: true }>,
   raw: unknown,
 ) {
+  const slot =
+    inspection.snapshots.piTarget.state.state === 'readable'
+      ? 'piTarget'
+      : inspection.snapshots.piLegacy.state.state === 'readable'
+        ? 'piLegacy'
+        : 'legacyData';
+  const parsed = attestationSchema.safeParse(raw);
+  const database =
+    parsed.success && parsed.data.location === 'pi-database-settings' ? slot : undefined;
+  const snapshot = database ? inspection.snapshots[database] : undefined;
+  const archiveDigest =
+    snapshot?.state.state === 'readable' ? snapshot.state.fingerprint : inspection.mainFingerprint;
   const provenance = resolvePiProvenance(raw, {
     scopeDigest: upgradeScope(inspection.paths),
-    archiveDigest: inspection.mainFingerprint,
+    archiveDigest,
   });
   if (!provenance.ok)
     return { ok: false as const, code: provenance.code, evidence: [] as OwnershipEvidence[] };
-  if (provenance.origin.location !== 'main-settings')
+  if (provenance.origin.location !== 'main-settings' && !database)
     return {
       ok: false as const,
       code: 'source-location-not-supported',
@@ -113,7 +125,10 @@ export function buildPiOwnershipEvidence(
   );
   const evidence: OwnershipEvidence[] = [];
   const deferred: { entryId: string; reason: 'secret-or-retired-key' | 'unlisted-key' }[] = [];
-  for (const row of inspection.mainRows) {
+  const rows = snapshot
+    ? snapshot.settings.map((row) => ({ key: row.key, value: row.rawJson }))
+    : inspection.mainRows;
+  for (const row of rows) {
     if (!allowed.has(row.key)) {
       deferred.push({
         entryId: upgradeHash(row.key),
@@ -128,6 +143,7 @@ export function buildPiOwnershipEvidence(
     evidence.push({
       key: row.key,
       valueDigest,
+      ...(database ? { database } : {}),
       evidenceId:
         'pv1-' +
         upgradeHash(
@@ -136,6 +152,7 @@ export function buildPiOwnershipEvidence(
             provenance.origin.reviewId,
             provenance.origin.scopeDigest,
             provenance.origin.archiveDigest,
+            ...(database ? [database] : []),
             row.key,
             valueDigest,
           ]),

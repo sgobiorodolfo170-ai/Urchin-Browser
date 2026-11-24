@@ -33,6 +33,7 @@ const inventorySchema = z
             entryId: id,
             key: z.string().min(1).max(128),
             rawJson: z.string().max(8192),
+            database: z.enum(['legacyData', 'piLegacy', 'piTarget']).optional(),
             attribution: z.discriminatedUnion('owner', [
               z.object({ owner: z.literal('unknown') }).strict(),
               z.object({ owner: z.literal('pi'), evidenceId: id }).strict(),
@@ -93,6 +94,8 @@ export interface PiUpgradePlan {
     readonly expectedValueDigest: string;
     readonly targetMustBeAbsent: true;
   }[];
+  /** 仅删除已确认归属的库内旧普通键；主库及凭据不在此范围。 */
+  readonly settingsRemovals?: readonly { readonly sourceKey: string; readonly rawDigest: string }[];
   readonly entries: readonly {
     readonly entryId: string;
     readonly disposition:
@@ -201,6 +204,14 @@ export function planPiUpgrade(rawInventory: unknown): PiUpgradePlan {
       reasons.add(reason);
       entries.push({ entryId: entry.entryId, disposition: 'quarantine' });
     };
+    if (
+      entry.database &&
+      (databases[entry.database].state !== 'readable' ||
+        entry.database !== (sources[0] ?? 'piTarget'))
+    ) {
+      quarantine('invalid-inventory');
+      continue;
+    }
     if (['settings:ai.apiKey', 'settings:pi.apiKey'].includes(entry.key)) {
       quarantine('secret-requires-separate-upgrade');
       continue;
@@ -229,6 +240,19 @@ export function planPiUpgrade(rawInventory: unknown): PiUpgradePlan {
     candidates.set(targetKey, group);
   }
   const operations: PiUpgradePlan['settingsOperations'][number][] = [];
+  const removals: NonNullable<PiUpgradePlan['settingsRemovals']>[number][] = [];
+  for (const entry of input.legacySettings) {
+    if (
+      entry.database &&
+      entry.key.startsWith('settings:ai.') &&
+      keys.has(entry.key) &&
+      entry.attribution.owner === 'pi'
+    )
+      removals.push({
+        sourceKey: entry.key,
+        rawDigest: createHash('sha256').update(entry.rawJson).digest('hex'),
+      });
+  }
   for (const [targetKey, group] of candidates) {
     const first = group[0]!;
     const conflict = group.some((entry) => entry.value !== first.value);
@@ -263,11 +287,14 @@ export function planPiUpgrade(rawInventory: unknown): PiUpgradePlan {
   const db = source ? databases[source] : undefined;
   return {
     migrationId: PI_UPGRADE_ID,
-    decision: source || operations.length ? 'migrate' : 'no-op',
+    decision: source || operations.length || removals.length ? 'migrate' : 'no-op',
     reasons: [],
     entries,
     settingsOperations: operations,
-    ...(source || operations.length ? { databasePreconditions: databases } : {}),
+    ...(removals.length
+      ? { settingsRemovals: removals.sort((a, b) => a.sourceKey.localeCompare(b.sourceKey)) }
+      : {}),
+    ...(source || operations.length || removals.length ? { databasePreconditions: databases } : {}),
     ...(source && db?.state === 'readable'
       ? {
           databaseOperation: {

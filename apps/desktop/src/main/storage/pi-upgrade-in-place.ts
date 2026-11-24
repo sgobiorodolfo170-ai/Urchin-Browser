@@ -12,6 +12,7 @@ import {
 } from './pi-upgrade-files';
 import {
   databaseFingerprint,
+  databaseUpgradeEntries,
   inspectPiDatabase,
   inspectPiUpgrade,
   resolveUpgradePaths,
@@ -62,7 +63,10 @@ export async function executePiInPlaceUpgrade(
     ...inspection.inventory,
     journal: { state: 'absent' as const },
     databases: { ...inspection.inventory.databases, piTarget: original.state },
-    currentSettings: original.settings,
+    currentSettings: original.settings.filter((row) => row.key.startsWith('settings:pi.')),
+    legacySettings: inspection.inventory.legacySettings
+      .filter((entry) => !entry.database)
+      .concat(databaseUpgradeEntries(original, 'piTarget', options.ownershipEvidence ?? [])),
   };
   const plan = planPiUpgrade(inventory);
   if (plan.decision !== 'migrate' || plan.databaseOperation)
@@ -144,7 +148,7 @@ export async function executePiInPlaceUpgrade(
       // 与写操作在同一事务内比较，不能用事务外检查替代目标版本前提。
       if (databaseFingerprint(db) !== originalFingerprint) throw new Error('target-changed');
       for (const op of plan.settingsOperations) {
-        const entry = inspection.inventory.legacySettings.find(
+        const entry = inventory.legacySettings.find(
           (e) => e.entryId === op.entryId && e.key === op.sourceKey,
         );
         if (
@@ -157,6 +161,14 @@ export async function executePiInPlaceUpgrade(
           entry.rawJson,
           Date.now(),
         );
+      }
+      for (const removal of plan.settingsRemovals ?? []) {
+        const rows = db
+          .prepare('SELECT value FROM settings WHERE key=?')
+          .all(removal.sourceKey) as { value: string }[];
+        if (rows.length !== 1 || upgradeHash(rows[0]!.value) !== removal.rawDigest)
+          throw new Error('source-changed');
+        db.prepare('DELETE FROM settings WHERE key=?').run(removal.sourceKey);
       }
       db.exec(
         'CREATE TABLE pi_upgrade_metadata (migration_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, receipts TEXT NOT NULL)',
@@ -284,6 +296,21 @@ function restoreInPlaceSynchronously(
       )
         return blocked('backup-invalid');
       const originalKeys = new Set(backup.settings.map((s) => s.key));
+      const backupDb = factory(paths.stage, true);
+      let oldRows: { key: string; value: string; updated_at: number }[];
+      try {
+        backupDb.exec('BEGIN');
+        if (databaseFingerprint(backupDb) !== session.sourceFingerprint)
+          throw new Error('backup-invalid');
+        oldRows = backupDb
+          .prepare(
+            "SELECT key,value,updated_at FROM settings WHERE key IN ('settings:ai.model','settings:ai.providerId','settings:ai.baseUrl')",
+          )
+          .all() as typeof oldRows;
+        backupDb.exec('COMMIT');
+      } finally {
+        backupDb.close();
+      }
       const db = factory(paths.piTarget, false);
       let committed = false;
       try {
@@ -293,6 +320,15 @@ function restoreInPlaceSynchronously(
         // 仅撤回本升级新增的白名单键和元数据；提交前必须与原备份完整指纹相同。
         for (const key of ['settings:pi.model', 'settings:pi.providerId', 'settings:pi.baseUrl']) {
           if (!originalKeys.has(key)) db.prepare('DELETE FROM settings WHERE key=?').run(key);
+        }
+        for (const row of oldRows) {
+          const present = db.prepare('SELECT key FROM settings WHERE key=?').all(row.key);
+          if (!present.length)
+            db.prepare('INSERT INTO settings (key,value,updated_at) VALUES (?,?,?)').run(
+              row.key,
+              row.value,
+              row.updated_at,
+            );
         }
         db.exec('DROP TABLE pi_upgrade_metadata');
         if (databaseFingerprint(db) !== session.sourceFingerprint)

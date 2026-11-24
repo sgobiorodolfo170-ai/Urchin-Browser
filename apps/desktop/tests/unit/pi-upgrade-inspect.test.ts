@@ -27,7 +27,7 @@ describe('CUT-B read-only archive inspection', () => {
     'settings:pi.apiKey',
     'settings:summary.model',
     'settings:pi.providerProfiles',
-  ])('blocks unresolved %s inside a Pi database without returning its value', async (key) => {
+  ])('blocks unresolved %s inside a Pi database and redacts secret values', async (key) => {
     const sample = createPiUpgradeFixture('legacy-only');
     try {
       sample.legacy
@@ -42,7 +42,8 @@ describe('CUT-B read-only archive inspection', () => {
       }));
       const inspected = inspectPiUpgrade(roots(sample), upgradeTestFactory, ownershipEvidence);
       if (!inspected.ok) throw new Error('inspection failed');
-      expect(JSON.stringify(inspected)).not.toContain('database-secret-canary');
+      if (key !== 'settings:ai.model')
+        expect(JSON.stringify(inspected)).not.toContain('database-secret-canary');
       expect(inspected.snapshots.piLegacy.legacyKeys).toContain(key);
       expect(
         inspected.inventory.legacySettings.find(

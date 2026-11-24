@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { z } from 'zod';
 import { PI_UPGRADE_ID, type PiUpgradeInventory } from './pi-upgrade-plan';
+import { ordinaryPiProviderConfig } from './pi-upgrade-config';
 
 export interface UpgradeDatabase {
   prepare(sql: string): {
@@ -58,6 +59,7 @@ export interface OwnershipEvidence {
   readonly key: string;
   readonly valueDigest: string;
   readonly evidenceId: string;
+  readonly database?: Slot;
 }
 export const upgradeHash = (text: string): string =>
   createHash('sha256').update(text).digest('hex');
@@ -201,41 +203,6 @@ function identity(path: string): string {
 function guardDatabasePath(root: string, path: string): void {
   for (const suffix of ['', '-wal', '-shm', '-journal']) checkedUpgradePath(root, path + suffix);
 }
-/** 旧提供商配置可能曾把凭据放进JSON；只生成复核信号，绝不回传字段值。 */
-function providerConfigNeedsSecretReview(raw: unknown): boolean {
-  if (typeof raw !== 'string' || raw.length > 8192) return true;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return true;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return true;
-  const pending: unknown[] = [parsed];
-  let count = 0;
-  const sensitive = new Set([
-    'apikey',
-    'token',
-    'accesstoken',
-    'refreshtoken',
-    'password',
-    'clientsecret',
-    'secret',
-    'authorization',
-    'proxyauthorization',
-  ]);
-  while (pending.length) {
-    if (++count > 1000) return true;
-    const next = pending.pop();
-    if (next && typeof next === 'object')
-      for (const [key, value] of Object.entries(next)) {
-        if (sensitive.has(key.replace(/[_-]/g, '').toLowerCase())) return true;
-        if (value && typeof value === 'object') pending.push(value);
-      }
-  }
-  return false;
-}
-
 export function inspectPiDatabase(path: string, root: string, factory: UpgradeDatabaseFactory) {
   guardDatabasePath(root, path);
   if (!lstatSync(path, { throwIfNoEntry: false }))
@@ -279,15 +246,29 @@ export function inspectPiDatabase(path: string, root: string, factory: UpgradeDa
           )
           .all(),
       );
-    for (const row of configs)
-      if (providerConfigNeedsSecretReview(row.value)) legacyKeys.push(row.key);
+    for (const row of configs) if (!ordinaryPiProviderConfig(row.value)) legacyKeys.push(row.key);
+    const providerSecrets = z
+      .array(z.object({ provider_id: z.string().max(128), key_name: z.string().max(128) }))
+      .max(1000)
+      .parse(
+        db
+          .prepare(
+            'SELECT provider_id,key_name FROM provider_secrets_index ORDER BY provider_id,key_name LIMIT 1001',
+          )
+          .all(),
+      );
+    // 全局Pi凭据执行器不能冒充任意提供商凭据适配器；索引未适配时阻断整库切换。
+    for (const row of providerSecrets)
+      legacyKeys.push(
+        `provider-secret/${upgradeHash(JSON.stringify([row.provider_id, row.key_name]))}`,
+      );
     const settings = z
       .array(rowSchema)
       .max(1000)
       .parse(
         db
           .prepare(
-            "SELECT key,value FROM settings WHERE key IN ('settings:pi.model','settings:pi.providerId','settings:pi.baseUrl') ORDER BY key LIMIT 1001",
+            "SELECT key,value FROM settings WHERE key IN ('settings:ai.model','settings:ai.providerId','settings:ai.baseUrl','settings:pi.model','settings:pi.providerId','settings:pi.baseUrl') ORDER BY key LIMIT 1001",
           )
           .all(),
       )
@@ -337,6 +318,26 @@ export function inspectPiDatabase(path: string, root: string, factory: UpgradeDa
 }
 
 export type InspectionResult = ReturnType<typeof inspectPiUpgrade>;
+export function databaseUpgradeEntries(
+  snapshot: ReturnType<typeof inspectPiDatabase>,
+  slot: Slot,
+  evidence: readonly OwnershipEvidence[],
+): PiUpgradeInventory['legacySettings'] {
+  return snapshot.legacyKeys.map((key) => {
+    const row = snapshot.settings.find((item) => item.key === key);
+    const rule = evidence.find((item) => item.database === slot && item.key === key);
+    return {
+      entryId: upgradeHash(`database/${slot}/${key}`),
+      key,
+      database: slot,
+      rawJson: row?.rawJson ?? '"redacted"',
+      attribution:
+        row && rule?.valueDigest === upgradeHash(row.rawJson)
+          ? { owner: 'pi' as const, evidenceId: rule.evidenceId }
+          : { owner: 'unknown' as const },
+    };
+  });
+}
 /** ownershipEvidence 必须由可信升级规则提供，不接受renderer或模型推断。缺省全部unknown。 */
 export function inspectPiUpgrade(
   roots: UpgradeRoots,
@@ -381,29 +382,31 @@ export function inspectPiUpgrade(
     }
     const evidence = new Map<string, OwnershipEvidence>();
     for (const item of ownershipEvidence) {
+      const evidenceKey = `${item.database ?? 'main'}/${item.key}`;
       if (
-        evidence.has(item.key) ||
+        evidence.has(evidenceKey) ||
+        (item.database !== undefined &&
+          !['legacyData', 'piLegacy', 'piTarget'].includes(item.database)) ||
         !id.safeParse(item.evidenceId).success ||
         !digest.safeParse(item.valueDigest).success
       )
         throw new Error('invalid-evidence');
-      evidence.set(item.key, item);
+      evidence.set(evidenceKey, item);
     }
     const receipts = session?.phase === 'completed' ? snapshots.piTarget.receipts : [];
     const authority =
-      snapshots.piTarget.state.state === 'readable'
-        ? 'piTarget'
-        : snapshots.piLegacy.state.state === 'readable'
-          ? 'piLegacy'
-          : 'legacyData';
-    const databaseLegacyEntries: PiUpgradeInventory['legacySettings'] = snapshots[
-      authority
-    ].legacyKeys.map((key) => ({
-      entryId: upgradeHash(`database/${authority}/${key}`),
-      key,
-      rawJson: '"redacted"',
-      attribution: { owner: 'unknown' },
-    }));
+      session && session.phase !== 'completed' && session.mode !== 'in-place'
+        ? session.source
+        : snapshots.piTarget.state.state === 'readable'
+          ? 'piTarget'
+          : snapshots.piLegacy.state.state === 'readable'
+            ? 'piLegacy'
+            : 'legacyData';
+    const databaseLegacyEntries = databaseUpgradeEntries(
+      snapshots[authority],
+      authority,
+      ownershipEvidence,
+    );
     const inventory: PiUpgradeInventory = {
       databases: {
         legacyData: snapshots.legacyData.state,
@@ -424,7 +427,7 @@ export function inspectPiUpgrade(
           (row) => !receipts.some((r) => r.key === row.key && r.digest === upgradeHash(row.value)),
         )
         .map((row): PiUpgradeInventory['legacySettings'][number] => {
-          const rule = evidence.get(row.key);
+          const rule = evidence.get(`main/${row.key}`);
           return {
             entryId: upgradeHash(row.key),
             key: row.key,
@@ -443,6 +446,9 @@ export function inspectPiUpgrade(
             ? snapshots.piLegacy.settings
             : snapshots.legacyData.settings,
     };
+    inventory.currentSettings = inventory.currentSettings.filter((row) =>
+      row.key.startsWith('settings:pi.'),
+    );
     return {
       ok: true as const,
       paths,

@@ -94,3 +94,67 @@ test('CUT-B Electron原生驱动包含WAL备份且重复执行无副作用', asy
     }
   }
 });
+
+test('CUT-B 隔离维护贯通普通配置转换、SQLite worker与Windows DPAPI', async () => {
+  test.skip(process.platform !== 'win32', '本维护加密适配器仅开放Windows DPAPI');
+  test.setTimeout(120000);
+  const appPath = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'urchin-upgrade-maintenance-')));
+  const generatedParent = join(appPath, 'tmp');
+  mkdirSync(generatedParent, { recursive: true });
+  const generated = realpathSync(mkdtempSync(join(generatedParent, 'cut-b-maintenance-')));
+  try {
+    const main = join(generated, 'main.cjs');
+    const worker = join(generated, 'worker.cjs');
+    for (const [entry, outfile] of [
+      [join(appPath, 'tests/fixtures/pi-upgrade/maintenance-smoke.ts'), main],
+      [join(appPath, 'src/main/storage/pi-upgrade-worker.ts'), worker],
+    ])
+      await build({
+        entryPoints: [entry!],
+        outfile: outfile!,
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        target: 'es2022',
+        packages: 'external',
+        logLevel: 'silent',
+      });
+    const executable = createRequire(import.meta.url)('electron') as string;
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      NODE_OPTIONS: '',
+      PLAYWRIGHT: '1',
+      URCHIN_TEST_USER_DATA: join(root, 'userData'),
+      URCHIN_TEST_DATA_DIR: join(root, 'data'),
+    };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const result = await promisify(execFile)(
+      executable,
+      [
+        main,
+        root,
+        join(appPath, 'tests/fixtures/pi-upgrade/legacy-pi-v1.sql'),
+        process.env.URCHIN_TEST_PI_UPGRADE_WORKER ?? worker,
+      ],
+      { cwd: appPath, env, windowsHide: true, timeout: 60000 },
+    );
+    expect(JSON.parse(result.stdout.trim())).toEqual({
+      status: 'completed',
+      worker: true,
+      osProtection: 'windows-dpapi',
+      oldKeysRemoved: true,
+      sourceRetained: true,
+      credentialRoundtrip: true,
+    });
+  } finally {
+    for (const [path, parent] of [
+      [root, realpathSync(tmpdir())],
+      [generated, realpathSync(generatedParent)],
+    ]) {
+      const rel = relative(parent!, realpathSync(path!));
+      if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue;
+      rmSync(path!, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    }
+  }
+});

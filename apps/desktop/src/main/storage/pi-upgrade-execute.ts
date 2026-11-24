@@ -20,6 +20,7 @@ import { executePiInPlaceUpgrade } from './pi-upgrade-in-place';
 import { planPiUpgrade } from './pi-upgrade-plan';
 import {
   checkedUpgradePath,
+  databaseFingerprint,
   inspectPiDatabase,
   inspectPiUpgrade,
   resolveUpgradePaths,
@@ -106,7 +107,9 @@ export async function executePiUpgrade(
         ...inspection.inventory.databases,
         piTarget: { state: 'absent' },
       };
-      plannedInventory.currentSettings = inspection.snapshots[session.source].settings;
+      plannedInventory.currentSettings = inspection.snapshots[session.source].settings.filter(
+        (row) => row.key.startsWith('settings:pi.'),
+      );
     }
     const plan = planPiUpgrade(plannedInventory);
     if (session?.phase === 'completed') {
@@ -189,6 +192,8 @@ export async function executePiUpgrade(
         const db = factory(paths.stage, false);
         try {
           db.exec('BEGIN IMMEDIATE');
+          if (databaseFingerprint(db) !== session.sourceFingerprint)
+            throw new Error('source-changed');
           for (const op of plan.settingsOperations) {
             const row = inspection.inventory.legacySettings.find(
               (r) => r.entryId === op.entryId && r.key === op.sourceKey,
@@ -203,6 +208,14 @@ export async function executePiUpgrade(
               row.rawJson,
               Date.now(),
             );
+          }
+          for (const removal of plan.settingsRemovals ?? []) {
+            const rows = db
+              .prepare('SELECT value FROM settings WHERE key=?')
+              .all(removal.sourceKey) as { value: string }[];
+            if (rows.length !== 1 || upgradeHash(rows[0]!.value) !== removal.rawDigest)
+              throw new Error('source-changed');
+            db.prepare('DELETE FROM settings WHERE key=?').run(removal.sourceKey);
           }
           db.exec(
             'CREATE TABLE pi_upgrade_metadata (migration_id TEXT PRIMARY KEY, instance_id TEXT NOT NULL, receipts TEXT NOT NULL)',
@@ -229,6 +242,8 @@ export async function executePiUpgrade(
         if (!value || upgradeHash(JSON.stringify(JSON.parse(value))) !== op.expectedValueDigest)
           throw new Error('stage-verification-failed');
       }
+      if ((plan.settingsRemovals ?? []).some((op) => verified.legacyKeys.includes(op.sourceKey)))
+        throw new Error('stage-verification-failed');
       const f = openSync(paths.stage, 'r+');
       try {
         fsyncSync(f);

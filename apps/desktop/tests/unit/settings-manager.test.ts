@@ -96,13 +96,14 @@ describe('SettingsManager', () => {
     //   translate.targetLang/translate.engine/translate.autoTranslate 网页翻译 dev.79/
     //   ui.workspaceSwitcherMode 折叠态工作区切换模式 TP7/
     //   startup.restoreTabs 标签恢复开关 TP4/session.lastTabs 标签快照 TP4/
+    //   session.window/session.windowRecovery 主窗口双栏会话与恢复备份/
     //   workspaces.registry 工作区注册表 TP7/
     //   clipper.* 剪藏默认格式/清洗/选中优先/懒加载/尾部信息栏剪除/模板/保存路径 8 项/
     //   notebook.state 笔记与便利贴整体状态 M27/
     //   mail.state 邮箱页三区栏宽 2026-11-10/
     //   transit.items 中转区项目索引/
     //   ui.minimizeToTray 关闭窗口驻留托盘默认关闭 2026-11-10） + 自定义 1 项
-    expect(entries).toHaveLength(46);
+    expect(entries).toHaveLength(48);
     expect(mgr.get('home.frequentSiteOrder')).toEqual([]);
     expect(mgr.get('home.recentSiteOrder')).toEqual([]);
 

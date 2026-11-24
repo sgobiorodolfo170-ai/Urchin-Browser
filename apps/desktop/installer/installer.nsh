@@ -13,8 +13,12 @@
 
   Function UrchinShow
     InitPluginsDir
-    File /oname=$PLUGINSDIR\urchin-onboarding.png "${URCHIN_INSTALLER_DIR}\onboarding.png"
-    UrchinInstaller::Start /NOUNLOAD "$PLUGINSDIR\urchin-onboarding.png"
+    CreateDirectory "$PLUGINSDIR\urchin-art"
+    File /oname=$PLUGINSDIR\urchin-art\onboarding.png "${URCHIN_INSTALLER_DIR}\onboarding.png"
+    File /oname=$PLUGINSDIR\urchin-art\ai-reading.png "${URCHIN_INSTALLER_DIR}\ai-reading.png"
+    File /oname=$PLUGINSDIR\urchin-art\workspace.png "${URCHIN_INSTALLER_DIR}\workspace.png"
+    File /oname=$PLUGINSDIR\urchin-art\office.png "${URCHIN_INSTALLER_DIR}\office.png"
+    UrchinInstaller::Start /NOUNLOAD "$PLUGINSDIR\urchin-art"
     SetDetailsView show
   FunctionEnd
 

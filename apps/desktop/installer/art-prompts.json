@@ -1,0 +1,17 @@
+{
+  "generator": "Built-in imagegen",
+  "assets": [
+    {
+      "file": "ai-reading.png",
+      "prompt": "Create one landscape 3:2 premium 3D editorial illustration for Urchin Browser AI reading onboarding. An elegant mint glass browser displaying a luminous open book, floating small quotation cards and a warm gold sparkle that links the page to a translucent chat bubble. Calm warm ivory background, emerald and seafoam glass, restrained peach, soft lighting and shadows. Central composition, generous margins. No text, no letters, no numbers, no logos, no watermark. Visually distinct from a plain browser hero. Artwork only; exact Chinese instructional text is typeset separately."
+    },
+    {
+      "file": "workspace.png",
+      "prompt": "Create one landscape 3:2 premium 3D editorial illustration for Urchin Browser workspace and split view onboarding. Two luminous mint glass browser panels stand side by side on a soft ivory desk, connected by a thin flowing ribbon. Small orderly tab cards float above them and a teal compass sits nearby. Warm ivory background, emerald seafoam glass, restrained peach, soft lighting and shadows. Clean central composition with generous margins. No text, no letters, no numbers, no logos, no watermark. Artwork only; Chinese instructional text is typeset separately."
+    },
+    {
+      "file": "office.png",
+      "prompt": "Create one landscape 3:2 premium 3D editorial illustration for Urchin Browser integrated office and creative work onboarding. A sculptural collection of a cream paper document, a mint spreadsheet grid with teal bars, an elegant peach presentation card and a small fountain pen, floating just above an ivory desk within a translucent mint browser frame. Warm ivory background, emerald seafoam glass, restrained peach, soft lighting and shadows. Clean central composition, generous margins. No text, no letters, no numbers, no logos, no watermark. Artwork only; Chinese instructional text is typeset separately."
+    }
+  ]
+}

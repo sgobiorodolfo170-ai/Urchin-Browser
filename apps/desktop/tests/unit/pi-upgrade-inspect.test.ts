@@ -14,12 +14,83 @@ import { createPiUpgradeFixture } from '../helpers/pi-upgrade-fixture';
 import { upgradeTestFactory } from '../helpers/pi-upgrade-native';
 import { inspectPiUpgrade, upgradeHash } from '../../src/main/storage/pi-upgrade-inspect';
 import { planPiUpgrade } from '../../src/main/storage/pi-upgrade-plan';
+import { executePiUpgrade } from '../../src/main/storage/pi-upgrade-execute';
 
 function roots(sample: ReturnType<typeof createPiUpgradeFixture>) {
   return { userData: join(sample.root, 'userData'), data: join(sample.root, 'data') };
 }
 
 describe('CUT-B read-only archive inspection', () => {
+  it.each([
+    'settings:ai.model',
+    'settings:ai.apiKey',
+    'settings:pi.apiKey',
+    'settings:summary.model',
+    'settings:pi.providerProfiles',
+  ])('blocks unresolved %s inside a Pi database without returning its value', async (key) => {
+    const sample = createPiUpgradeFixture('legacy-only');
+    try {
+      sample.legacy
+        .prepare('INSERT INTO settings VALUES (?,?,?)')
+        .run(key, '"database-secret-canary"', 1);
+      const ownershipEvidence = ['model', 'providerId'].map((name) => ({
+        key: `settings:ai.${name}`,
+        evidenceId: 'synthetic-v1',
+        valueDigest: upgradeHash(
+          JSON.stringify(name === 'model' ? 'fixture-legacy-model' : 'fixture-provider'),
+        ),
+      }));
+      const inspected = inspectPiUpgrade(roots(sample), upgradeTestFactory, ownershipEvidence);
+      if (!inspected.ok) throw new Error('inspection failed');
+      expect(JSON.stringify(inspected)).not.toContain('database-secret-canary');
+      expect(inspected.snapshots.piLegacy.legacyKeys).toContain(key);
+      expect(
+        inspected.inventory.legacySettings.find(
+          (e) => e.entryId === upgradeHash('settings:ai.providerId'),
+        )?.attribution.owner,
+      ).toBe('pi');
+      expect(planPiUpgrade(inspected.inventory).decision).toBe('quarantine');
+      expect(
+        (
+          await executePiUpgrade(roots(sample), upgradeTestFactory, {
+            maintenance: 'offline',
+            ownershipEvidence,
+          })
+        ).status,
+      ).toBe('blocked');
+      expect(existsSync(sample.targetPath)).toBe(false);
+    } finally {
+      sample.cleanup();
+    }
+  });
+  it.each(['settings', 'provider-table'] as const)(
+    'blocks credential-bearing %s config without returning raw JSON',
+    (location) => {
+      const sample = createPiUpgradeFixture('legacy-only');
+      try {
+        const config = JSON.stringify({ headers: { Authorization: 'private-provider-token' } });
+        if (location === 'settings')
+          sample.legacy
+            .prepare('UPDATE settings SET value=? WHERE key=?')
+            .run(config, 'provider_config:fixture-provider');
+        else
+          sample.legacy
+            .prepare('INSERT INTO providers VALUES (?,?,?,?,?,?,?)')
+            .run('fixture-provider', 'synthetic', '{}', config, 1, 1, null);
+        const inspected = inspectPiUpgrade(roots(sample), upgradeTestFactory);
+        if (!inspected.ok) throw new Error('inspection failed');
+        expect(JSON.stringify(inspected)).not.toContain('private-provider-token');
+        expect(inspected.snapshots.piLegacy.legacyKeys).toContain(
+          location === 'settings'
+            ? 'provider_config:fixture-provider'
+            : 'provider/fixture-provider',
+        );
+        expect(planPiUpgrade(inspected.inventory).decision).toBe('quarantine');
+      } finally {
+        sample.cleanup();
+      }
+    },
+  );
   it('recognizes the physical pre-DD1 source directory without moving it', () => {
     const sample = createPiUpgradeFixture('legacy-only');
     try {

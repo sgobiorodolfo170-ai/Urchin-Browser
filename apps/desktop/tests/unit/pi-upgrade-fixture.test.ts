@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { createRequire } from 'node:module';
 import { existsSync, copyFileSync, writeFileSync } from 'node:fs';

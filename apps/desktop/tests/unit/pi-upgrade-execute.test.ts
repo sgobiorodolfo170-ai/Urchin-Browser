@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { join } from 'node:path';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -66,17 +67,23 @@ describe('CUT-B offline new-target execution', () => {
     }
   });
 
-  it('refuses in-place target upgrades until their backup protocol is implemented', async () => {
+  it('backs up an existing target while preserving its valid model', async () => {
     const sample = createPiUpgradeFixture('conflict');
     try {
       sample.close();
       renameSync(sample.legacyPath, join(sample.root, 'retained-fixture-ai.db'));
-      const before = readFileSync(sample.targetPath);
       expect(await run(sample)).toEqual({
-        status: 'blocked',
-        code: 'in-place-upgrade-not-supported',
+        status: 'completed',
+        code: 'in-place-backup-preserved',
       });
-      expect(readFileSync(sample.targetPath)).toEqual(before);
+      const target = upgradeTestFactory(sample.targetPath, true);
+      try {
+        expect(
+          target.prepare('SELECT value FROM settings WHERE key=?').all('settings:pi.model'),
+        ).toEqual([{ value: '"fixture-target-model"' }]);
+      } finally {
+        target.close();
+      }
     } finally {
       sample.cleanup();
     }

@@ -279,7 +279,7 @@
       "spec": "pi-upgrade-driver.spec.ts",
       "area": "二丫数据升级准备",
       "tests": 1,
-      "durationSec": 10,
+      "durationSec": 20,
       "triggers": [
         "apps/desktop/src/main/storage/pi-upgrade-*.ts",
         "apps/desktop/tests/fixtures/pi-upgrade/**"
@@ -287,7 +287,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "Electron Node模式真实better-sqlite3驱动：隔离WAL备份、设置回读、重复执行及源库保留"
+      "note": "Electron Node模式真实better-sqlite3：隔离WAL备份、原地升级/回退、子进程直接退出后死锁恢复和继续执行"
     },
     {
       "spec": "erya-cut-a.spec.ts",

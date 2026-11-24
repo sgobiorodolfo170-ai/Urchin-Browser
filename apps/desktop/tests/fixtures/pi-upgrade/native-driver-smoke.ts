@@ -1,8 +1,24 @@
 /** 只由隔离的driver spec运行，使用Electron Node模式的真实better-sqlite3。 */
-import { readFileSync, mkdirSync, existsSync, realpathSync, readdirSync, lstatSync } from 'node:fs';
+import {
+  readFileSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  realpathSync,
+  readdirSync,
+  lstatSync,
+} from 'node:fs';
 import { join, relative, isAbsolute, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { executePiUpgrade } from '../../../src/main/storage/pi-upgrade-execute';
+import {
+  reviewPiUpgradeRecovery,
+  recoverPiUpgrade,
+} from '../../../src/main/storage/pi-upgrade-recovery';
+import {
+  reviewPiInPlaceRollback,
+  restorePiInPlaceUpgrade,
+} from '../../../src/main/storage/pi-upgrade-in-place';
 import {
   loadPiUpgradeDatabaseFactory,
   upgradeHash,
@@ -10,6 +26,9 @@ import {
 
 const root = process.argv[2]!;
 const sqlPath = process.argv[3]!;
+const mode = process.argv[4] ?? 'normal';
+if (!['normal', 'crash-worker', 'recover-worker'].includes(mode))
+  throw new Error('unknown fixture mode');
 if (!root || !sqlPath) throw new Error('isolated fixture arguments required');
 const relativeRoot = relative(realpathSync(tmpdir()), realpathSync(root));
 if (
@@ -18,11 +37,41 @@ if (
   isAbsolute(relativeRoot) ||
   lstatSync(root).isSymbolicLink() ||
   !basename(root).startsWith('urchin-upgrade-native-') ||
-  readdirSync(root).length
+  (mode !== 'recover-worker' && readdirSync(root).length)
 )
   throw new Error('fresh isolated temporary root required');
 const userData = join(root, 'userData');
 const data = join(root, 'data');
+const baseOptions = {
+  maintenance: 'offline' as const,
+  ownershipEvidence: [
+    {
+      key: 'settings:ai.providerId',
+      evidenceId: 'native-synthetic-v1',
+      valueDigest: upgradeHash('"native-fixture-provider"'),
+    },
+  ],
+};
+if (mode === 'recover-worker') {
+  if (readFileSync(join(root, 'synthetic-marker'), 'utf8') !== 'cut-b-native-v1')
+    throw new Error('fixture marker missing');
+  const factory = await loadPiUpgradeDatabaseFactory();
+  const review = reviewPiUpgradeRecovery({ userData, data }, factory);
+  if (!review.ok || !review.actions.includes('archive-dead-lock'))
+    throw new Error('dead process review failed');
+  const recovered = recoverPiUpgrade({ userData, data }, factory, {
+    maintenance: 'offline',
+    action: 'archive-dead-lock',
+    expectedReviewHash: review.reviewHash,
+  });
+  if (!recovered.ok) throw new Error('lock recovery failed');
+  const executed = await executePiUpgrade({ userData, data }, factory, baseOptions);
+  if (executed.status !== 'completed')
+    throw new Error(`hard-exit recovery failed: ${executed.code}`);
+  console.log(JSON.stringify({ recovery: 'completed', lockArchived: true }));
+  process.exit(0);
+}
+writeFileSync(join(root, 'synthetic-marker'), 'cut-b-native-v1');
 mkdirSync(join(userData, 'pi'), { recursive: true });
 mkdirSync(data);
 const { default: Database } = await import('better-sqlite3');
@@ -58,6 +107,13 @@ try {
         valueDigest: upgradeHash('"native-fixture-provider"'),
       },
     ],
+    ...(mode === 'crash-worker'
+      ? {
+          afterPhase: (phase: string) => {
+            if (phase === 'prepared') process.exit(73);
+          },
+        }
+      : {}),
   };
   const result = await executePiUpgrade({ userData, data }, factory, options);
   if (result.status !== 'completed') throw new Error(`native upgrade failed: ${result.code}`);
@@ -80,12 +136,46 @@ try {
   const repeated = await executePiUpgrade({ userData, data }, factory, options);
   if (repeated.status !== 'no-op' || !existsSync(legacyPath))
     throw new Error('native repeat failed');
+  const inPlaceUser = join(root, 'in-place', 'userData');
+  const inPlaceData = join(root, 'in-place', 'data');
+  mkdirSync(join(inPlaceUser, 'pi'), { recursive: true });
+  mkdirSync(inPlaceData);
+  const inPlaceTarget = join(inPlaceUser, 'pi', 'pi.db');
+  const origin = factory(legacyPath, true);
+  try {
+    await origin.backup(inPlaceTarget);
+  } finally {
+    origin.close();
+  }
+  const inPlaceMain = new Database(join(inPlaceData, 'urchin.db'));
+  try {
+    inPlaceMain.exec(
+      'CREATE TABLE settings (key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_at INTEGER NOT NULL)',
+    );
+    inPlaceMain
+      .prepare('INSERT INTO settings VALUES (?,?,?)')
+      .run('settings:ai.providerId', '"native-fixture-provider"', 1);
+  } finally {
+    inPlaceMain.close();
+  }
+  const inPlaceRoots = { userData: inPlaceUser, data: inPlaceData };
+  const upgraded = await executePiUpgrade(inPlaceRoots, factory, baseOptions);
+  if (upgraded.status !== 'completed') throw new Error(`native in-place failed: ${upgraded.code}`);
+  const rollback = reviewPiInPlaceRollback(inPlaceRoots, factory);
+  if (!rollback.ok) throw new Error('native rollback review failed');
+  const restored = await restorePiInPlaceUpgrade(inPlaceRoots, factory, {
+    maintenance: 'offline',
+    expectedReviewHash: rollback.reviewHash,
+  });
+  if (restored.status !== 'completed') throw new Error(`native rollback failed: ${restored.code}`);
   console.log(
     JSON.stringify({
       driver: 'better-sqlite3',
       status: result.status,
       repeat: repeated.status,
       sourcePreserved: true,
+      inPlace: upgraded.status,
+      rollback: restored.status,
     }),
   );
 } finally {

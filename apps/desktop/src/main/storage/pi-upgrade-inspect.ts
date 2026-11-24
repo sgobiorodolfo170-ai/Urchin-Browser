@@ -28,12 +28,26 @@ export const upgradeSessionSchema = z
     version: z.literal(1),
     migrationId: z.literal(PI_UPGRADE_ID),
     instanceId: id,
-    phase: z.enum(['prepared', 'snapshotted', 'validated', 'published', 'completed']),
-    source: z.enum(['legacyData', 'piLegacy']),
+    mode: z.enum(['new-target', 'in-place']).optional(),
+    phase: z.enum([
+      'prepared',
+      'snapshotted',
+      'applying',
+      'validated',
+      'published',
+      'completed',
+      'restoring',
+      'rolled-back',
+    ]),
+    source: z.enum(['legacyData', 'piLegacy', 'piTarget']),
     sourceFingerprint: digest,
     mainFingerprint: digest,
     planDigest: digest,
     stagedFingerprint: digest.optional(),
+    stageIdentity: z
+      .string()
+      .regex(/^\d+:\d+$/)
+      .optional(),
   })
   .strict();
 export type UpgradeSession = z.infer<typeof upgradeSessionSchema>;
@@ -131,7 +145,7 @@ const field = (value: unknown): unknown => {
 };
 
 /** 在调用方已建立的读事务内流式核验；逻辑指纹包含 schema 和所有表行（含WAL可见数据）。 */
-function databaseFingerprint(db: UpgradeDatabase): string {
+export function databaseFingerprint(db: UpgradeDatabase): string {
   const schema = z
     .array(z.object({ type: z.string(), name: z.string().max(128), sql: z.string().nullable() }))
     .max(100)

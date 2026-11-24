@@ -10,8 +10,10 @@ import { join, dirname, resolve, relative, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 test('CUT-B Electron原生驱动包含WAL备份且重复执行无副作用', async () => {
+  test.setTimeout(120_000);
   const appPath = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'urchin-upgrade-native-')));
+  const crashRoot = realpathSync(mkdtempSync(join(tmpdir(), 'urchin-upgrade-native-')));
   const generatedParent = join(appPath, 'tmp');
   mkdirSync(generatedParent, { recursive: true });
   const generated = realpathSync(mkdtempSync(join(generatedParent, 'cut-b-native-')));
@@ -50,10 +52,39 @@ test('CUT-B Electron原生驱动包含WAL备份且重复执行无副作用', asy
       status: 'completed',
       repeat: 'no-op',
       sourcePreserved: true,
+      inPlace: 'completed',
+      rollback: 'completed',
+    });
+    const sql = join(appPath, 'tests/fixtures/pi-upgrade/legacy-pi-v1.sql');
+    const childOptions = {
+      cwd: appPath,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: '1',
+        NODE_OPTIONS: '',
+        PLAYWRIGHT: '1',
+        URCHIN_TEST_USER_DATA: join(crashRoot, 'userData'),
+        URCHIN_TEST_DATA_DIR: join(crashRoot, 'data'),
+      },
+      windowsHide: true,
+      timeout: 30_000,
+    };
+    await expect(
+      promisify(execFile)(executable, [entry, crashRoot, sql, 'crash-worker'], childOptions),
+    ).rejects.toMatchObject({ code: 73 });
+    const recovery = await promisify(execFile)(
+      executable,
+      [entry, crashRoot, sql, 'recover-worker'],
+      childOptions,
+    );
+    expect(JSON.parse(recovery.stdout.trim())).toEqual({
+      recovery: 'completed',
+      lockArchived: true,
     });
   } finally {
     for (const [path, parent] of [
       [root, realpathSync(tmpdir())],
+      [crashRoot, realpathSync(tmpdir())],
       [generated, realpathSync(generatedParent)],
     ] as const) {
       const rel = relative(parent, realpathSync(path));

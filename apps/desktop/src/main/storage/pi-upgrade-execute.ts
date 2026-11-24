@@ -5,14 +5,18 @@ import {
   fsyncSync,
   linkSync,
   lstatSync,
-  mkdirSync,
   openSync,
   readFileSync,
-  renameSync,
   unlinkSync,
-  writeFileSync,
 } from 'node:fs';
-import { join } from 'node:path';
+import {
+  acquireUpgradeLock,
+  releaseUpgradeLock,
+  reserveUpgradeStage,
+  writeUpgradeSession,
+  type UpgradeLock,
+} from './pi-upgrade-files';
+import { executePiInPlaceUpgrade } from './pi-upgrade-in-place';
 import { planPiUpgrade } from './pi-upgrade-plan';
 import {
   checkedUpgradePath,
@@ -25,6 +29,7 @@ import {
   type UpgradeDatabaseFactory,
   type UpgradeRoots,
   type UpgradeSession,
+  type UpgradePaths,
 } from './pi-upgrade-inspect';
 
 type Phase = UpgradeSession['phase'];
@@ -40,30 +45,18 @@ export async function executePiUpgrade(
   options: {
     readonly maintenance: 'offline';
     readonly ownershipEvidence?: readonly OwnershipEvidence[];
-    readonly afterPhase?: (phase: Phase | 'linked') => void;
+    readonly afterPhase?: (phase: Phase | 'linked' | 'committed') => void;
   },
 ): Promise<UpgradeExecutionResult> {
-  let lockPath: string | undefined;
-  let lockToken: string | undefined;
-  let lockRoot: string | undefined;
+  let lock: UpgradeLock | undefined;
+  let lockPaths: UpgradePaths | undefined;
   try {
     if (options?.maintenance !== 'offline')
       return { status: 'blocked', code: 'offline-maintenance-required' };
     // 唯一例外是“发布link已成功、stage尚未unlink”的可恢复双链接，稍后严格校验。
     const paths = resolveUpgradePaths(roots, true);
-    mkdirSync(paths.stateDir, { recursive: true });
-    checkedUpgradePath(paths.userData, paths.stateDir);
-    const token = randomUUID();
-    const fd = openSync(paths.lock, 'wx', 0o600);
-    lockPath = paths.lock;
-    lockToken = token;
-    lockRoot = paths.userData;
-    try {
-      writeFileSync(fd, JSON.stringify({ token, pid: process.pid }));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
+    lock = acquireUpgradeLock(paths);
+    lockPaths = paths;
 
     const publishTarget = lstatSync(paths.piTarget, { throwIfNoEntry: false });
     const publishStage = lstatSync(paths.stage, { throwIfNoEntry: false });
@@ -96,6 +89,15 @@ export async function executePiUpgrade(
     const inspection = inspectPiUpgrade(roots, factory, options.ownershipEvidence);
     if (!inspection.ok) throw new Error('inspection-failed');
     let session = inspection.session;
+    const firstPlan = planPiUpgrade(inspection.inventory);
+    if (
+      session?.mode === 'in-place' ||
+      (!session && firstPlan.decision === 'migrate' && !firstPlan.databaseOperation)
+    ) {
+      return await executePiInPlaceUpgrade(inspection, factory, options);
+    }
+    if (session && ['applying', 'restoring', 'rolled-back'].includes(session.phase))
+      throw new Error('inspection-failed');
     const plannedInventory = { ...inspection.inventory };
     if (session && session.phase !== 'completed') {
       // 恢复不重放已发布动作；先重构原“目标缺失”的计划，再核对全部来源前置条件。
@@ -130,21 +132,7 @@ export async function executePiUpgrade(
         session.planDigest !== planDigest)
     )
       throw new Error('source-changed');
-    const save = (state: UpgradeSession) => {
-      const temp = checkedUpgradePath(
-        paths.userData,
-        join(paths.stateDir, `journal-${randomUUID()}.tmp`),
-      );
-      const f = openSync(temp, 'wx', 0o600);
-      try {
-        writeFileSync(f, JSON.stringify(state));
-        fsyncSync(f);
-      } finally {
-        closeSync(f);
-      }
-      checkedUpgradePath(paths.userData, paths.journal);
-      renameSync(temp, paths.journal);
-    };
+    const save = (state: UpgradeSession) => writeUpgradeSession(paths, state);
     const movePhase = (phase: Phase, stagedFingerprint?: string) => {
       session = { ...session!, phase, ...(stagedFingerprint ? { stagedFingerprint } : {}) };
       save(session);
@@ -168,8 +156,7 @@ export async function executePiUpgrade(
     if (session.phase === 'prepared') {
       if (lstatSync(paths.stage, { throwIfNoEntry: false }))
         throw new Error('partial-snapshot-requires-review');
-      const f = openSync(paths.stage, 'wx', 0o600);
-      closeSync(f);
+      session = reserveUpgradeStage(paths, session);
       const db = factory(paths[source], true);
       try {
         await db.backup(paths.stage);
@@ -318,12 +305,9 @@ export async function executePiUpgrade(
               : 'upgrade-interrupted',
     };
   } finally {
-    if (lockPath && lockToken && lockRoot) {
+    if (lock && lockPaths) {
       try {
-        checkedUpgradePath(lockRoot, lockPath);
-        const owner: unknown = JSON.parse(readFileSync(lockPath, 'utf8'));
-        if (owner && typeof owner === 'object' && 'token' in owner && owner.token === lockToken)
-          unlinkSync(lockPath);
+        releaseUpgradeLock(lockPaths, lock);
       } catch {
         /* 无法确认锁归属时保留，后续显式处理。 */
       }

@@ -255,6 +255,41 @@ export function useWorkspaces({
     captureWorkspaceSnapshot,
   ]);
 
+  // 窗口缩放、分隔条和任一侧栏宽度变化都会改变截图边界；内容区尺寸稳定后补采。
+  // ResizeObserver 不存在时仍保留 window resize 兜底（单测/jsdom 环境）。
+  useEffect(() => {
+    if (isWorkspacesTab || activeTabLoading) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = (): void => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        void captureWorkspaceSnapshot(activeWorkspaceId);
+      }, 300);
+    };
+    const areas = getSnapshotAreas();
+    const observer =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            schedule();
+          });
+    if (areas.focused) observer?.observe(areas.focused);
+    if (areas.other) observer?.observe(areas.other);
+    window.addEventListener('resize', schedule);
+    return () => {
+      if (timer) clearTimeout(timer);
+      observer?.disconnect();
+      window.removeEventListener('resize', schedule);
+    };
+  }, [
+    activeTabLoading,
+    activeWorkspaceId,
+    captureWorkspaceSnapshot,
+    getSnapshotAreas,
+    isWorkspacesTab,
+  ]);
+
   /** 切换工作区：有标签则激活该工作区最近激活/首个标签；空则自动新建主页标签。 */
   const switchWorkspace = useCallback(
     (workspaceId: string) => {

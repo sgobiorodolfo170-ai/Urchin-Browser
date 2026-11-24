@@ -782,7 +782,7 @@ test('右栏工作区卡片预览只包含焦点栏的网页内容', async () =>
     await once(server, 'listening');
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Fixture server has no TCP port');
-    const { window, cleanup } = await launchApp();
+    const { app, window, cleanup } = await launchApp();
     try {
       await waitForShellReady(window);
       const { windowId } = (await invokeInPage(window, 'window.getCurrent')) as {
@@ -818,29 +818,35 @@ test('右栏工作区卡片预览只包含焦点栏的网页内容', async () =>
 
       const preview = overview.locator(`[data-workspace-card-id="${workspace.id}"] img`);
       await expect(preview).toBeVisible({ timeout: 10_000 });
+      const readPreviewPixels = () =>
+        preview.evaluate(async (image) => {
+          const img = image as HTMLImageElement;
+          await img.decode();
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext('2d')!;
+          ctx.drawImage(img, 0, 0);
+          const isGreen = (red: number, green: number, blue: number) =>
+            green > 175 && red < 50 && blue < 90;
+          const left = ctx.getImageData(canvas.width * 0.25, canvas.height * 0.64, 1, 1).data;
+          const right = ctx.getImageData(canvas.width * 0.72, canvas.height * 0.64, 1, 1).data;
+          return {
+            rightPageVisible: isGreen(right[0]!, right[1]!, right[2]!),
+            leftCovered:
+              Math.max(left[0]!, left[1]!, left[2]!) - Math.min(left[0]!, left[1]!, left[2]!) < 35,
+          };
+        });
+      await expect.poll(readPreviewPixels).toEqual({ rightPageVisible: true, leftCovered: true });
+
+      const widthBeforeResize = await preview.evaluate(
+        (image) => (image as HTMLImageElement).naturalWidth,
+      );
+      await setMainWindowSize(app, { width: 900, height: 620 });
       await expect
-        .poll(() =>
-          preview.evaluate(async (image) => {
-            const img = image as HTMLImageElement;
-            await img.decode();
-            const canvas = document.createElement('canvas');
-            canvas.width = img.naturalWidth;
-            canvas.height = img.naturalHeight;
-            const ctx = canvas.getContext('2d')!;
-            ctx.drawImage(img, 0, 0);
-            const isGreen = (red: number, green: number, blue: number) =>
-              green > 175 && red < 50 && blue < 90;
-            const left = ctx.getImageData(canvas.width * 0.25, canvas.height * 0.64, 1, 1).data;
-            const right = ctx.getImageData(canvas.width * 0.72, canvas.height * 0.64, 1, 1).data;
-            return {
-              rightPageVisible: isGreen(right[0]!, right[1]!, right[2]!),
-              leftCovered:
-                Math.max(left[0]!, left[1]!, left[2]!) - Math.min(left[0]!, left[1]!, left[2]!) <
-                35,
-            };
-          }),
-        )
-        .toEqual({ rightPageVisible: true, leftCovered: true });
+        .poll(() => preview.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+        .not.toBe(widthBeforeResize);
+      await expect.poll(readPreviewPixels).toEqual({ rightPageVisible: true, leftCovered: true });
     } finally {
       await cleanup();
     }

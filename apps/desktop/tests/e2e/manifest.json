@@ -276,6 +276,20 @@
       "note": "真实 agent 开发俄罗斯方块 + 修复闭环；需 OPENCODE_API_KEY（无 key 自动 skip），耗时按保守估计"
     },
     {
+      "spec": "pi-upgrade-driver.spec.ts",
+      "area": "二丫数据升级准备",
+      "tests": 1,
+      "durationSec": 10,
+      "triggers": [
+        "apps/desktop/src/main/storage/pi-upgrade-*.ts",
+        "apps/desktop/tests/fixtures/pi-upgrade/**"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "Electron Node模式真实better-sqlite3驱动：隔离WAL备份、设置回读、重复执行及源库保留"
+    },
+    {
       "spec": "erya-cut-a.spec.ts",
       "area": "二丫切割准备",
       "tests": 1,

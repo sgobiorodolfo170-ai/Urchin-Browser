@@ -236,6 +236,20 @@ if (!existsSync(join(desktopDir, 'electron-builder.yml'))) {
   );
 }
 
+// The UI plugin is x86 because the NSIS host is x86, even for the x64 app.
+const installerUi = spawnSync(
+  'powershell.exe',
+  [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    join(repoRoot, 'scripts/build-installer-ui.ps1'),
+  ],
+  { cwd: desktopDir, stdio: 'inherit' },
+);
+if ((installerUi.status ?? 1) !== 0) process.exit(installerUi.status ?? 1);
+
 const builderArgs = [
   '--win',
   '--x64',

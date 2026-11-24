@@ -276,6 +276,23 @@
       "note": "真实 agent 开发俄罗斯方块 + 修复闭环；需 OPENCODE_API_KEY（无 key 自动 skip），耗时按保守估计"
     },
     {
+      "spec": "erya-cut-a.spec.ts",
+      "area": "二丫切割准备",
+      "tests": 1,
+      "durationSec": 30,
+      "triggers": [
+        "apps/desktop/src/main/ai/**",
+        "apps/desktop/src/main/pi-web-host/**",
+        "apps/desktop/src/main/bootstrap/handlers.ts",
+        "apps/desktop/src/renderer/host-impl.ts",
+        "apps/desktop/src/renderer/lib/use-module-openers.ts"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "CUT-A 现状特征测试：旧 handler 仍注册，Pi 入口与握手不消费旧接口；CUT-C 移除旧接口时须更新注册断言"
+    },
+    {
       "spec": "pi-web-host.spec.ts",
       "area": "pi 托管",
       "tests": 2,

@@ -1,0 +1,613 @@
+/** 二丫内存原型：可信UI与模型提议分离，不注册IPC、不操作日常档案、不接网络。 */
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import {
+  approvalDecisionSchema,
+  eryaRequestSchema,
+  eryaEventSchema,
+  grantCreateSchema,
+  taskCreateSchema,
+  resourceRefSchema,
+  type EryaResourceRef,
+  type EryaProposal,
+  type EryaErrorCode,
+  type EryaEvent,
+} from '../../shared/erya-contract';
+import { parseEryaModelPlan, toolDefinition } from './registry';
+
+const principalSchema = z
+  .object({
+    kind: z.literal('erya-ui'),
+    actorId: z.string().min(1).max(80),
+    profileId: z.string().min(1).max(80),
+    workspaceId: z.string().min(1).max(80),
+    windowId: z.string().min(1).max(80),
+  })
+  .strict();
+export type EryaPrincipal = z.infer<typeof principalSchema>;
+export interface EryaResource {
+  ref: EryaResourceRef;
+  profileId: string;
+  workspaceId: string | null;
+}
+const receiptSchema = z
+  .object({
+    operationId: z.string().uuid(),
+    resourceId: z.string().min(1).max(80),
+    beforeRevision: z.string().min(1).max(80),
+    afterRevision: z.string().min(1).max(80),
+  })
+  .strict();
+export type EryaReceipt = z.infer<typeof receiptSchema>;
+export interface EryaPrototypeDomains {
+  resolve(ref: EryaResourceRef): EryaResource | null;
+  readPage(ref: EryaResourceRef, signal: AbortSignal): Promise<unknown>;
+  /** 适配器必须在同一临界区执行CAS、业务写入及operationId回执。 */
+  createBookmark(
+    args: Extract<EryaProposal, { toolId: 'bookmark.create' }>['arguments'],
+    operationId: string,
+    signal: AbortSignal,
+  ): Promise<unknown>;
+  findBookmarkReceipt(operationId: string): Promise<unknown>;
+  verifyBookmark(
+    receipt: EryaReceipt,
+    args: Extract<EryaProposal, { toolId: 'bookmark.create' }>['arguments'],
+  ): Promise<boolean>;
+}
+export interface EryaPrototypeModel {
+  mode: 'synthetic-local';
+  plan(
+    input: { goal: string; contextRefs: EryaResourceRef[] },
+    signal: AbortSignal,
+  ): Promise<unknown>;
+}
+export class EryaFault extends Error {
+  constructor(readonly code: EryaErrorCode) {
+    super(code);
+    this.name = 'EryaFault';
+  }
+}
+function fail(code: EryaErrorCode): never {
+  throw new EryaFault(code);
+}
+const copy = <T>(value: T): T => structuredClone(value);
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value && typeof value === 'object')
+    return (
+      '{' +
+      Object.entries(value)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([key, item]) => JSON.stringify(key) + ':' + canonical(item))
+        .join(',') +
+      '}'
+    );
+  return JSON.stringify(value);
+}
+const hash = (value: unknown) => createHash('sha256').update(canonical(value)).digest('hex');
+type Grant = z.infer<typeof grantCreateSchema> & {
+  id: string;
+  owner: EryaPrincipal;
+  revision: number;
+  used: number;
+  revoked: boolean;
+};
+export interface Approval {
+  id: string;
+  revision: number;
+  decision: 'pending' | 'approved' | 'rejected';
+  expiresAt: number;
+  binding: string;
+  grantId: string;
+  grantRevision: number;
+  consumed: boolean;
+}
+export interface Step {
+  id: string;
+  proposal: EryaProposal;
+  argsHash: string;
+  state:
+    'prepared' | 'running' | 'verifying' | 'succeeded' | 'failed' | 'cancelled' | 'outcome_unknown';
+  approval?: Approval;
+  operationId?: string;
+  receipt?: EryaReceipt;
+}
+interface Task {
+  id: string;
+  owner: EryaPrincipal;
+  input: z.infer<typeof taskCreateSchema>;
+  state:
+    | 'draft'
+    | 'planning'
+    | 'awaiting_approval'
+    | 'running'
+    | 'verifying'
+    | 'paused'
+    | 'completed'
+    | 'cancelled'
+    | 'failed';
+  revision: number;
+  planRevision: number;
+  steps: Step[];
+  events: EryaEvent[];
+  calls: number;
+  modelCalls: number;
+  busy: boolean;
+  cancelled: boolean;
+  controller?: AbortController;
+}
+type Handle = object;
+
+export class EryaPrototypeRuntime {
+  readonly mode = 'test-only';
+  private readonly sessions = new WeakMap<Handle, { sender: unknown; owner: EryaPrincipal }>();
+  private readonly grants = new Map<string, Grant>();
+  private readonly tasks = new Map<string, Task>();
+  private readonly ledger = new Map<string, { hash: string; value: unknown }>();
+  constructor(
+    private readonly deps: {
+      resolveUi: (sender: unknown) => unknown;
+      domains: EryaPrototypeDomains;
+      model: EryaPrototypeModel;
+      now: () => number;
+    },
+  ) {
+    if (deps.model.mode !== 'synthetic-local') fail('MODEL_CAPABILITY_UNSUPPORTED');
+  }
+  bindUi(sender: unknown): Handle {
+    const parsed = principalSchema.safeParse(this.deps.resolveUi(sender));
+    if (!parsed.success) fail('PERMISSION_DENIED');
+    const handle = Object.freeze({});
+    this.sessions.set(handle, { sender, owner: parsed.data });
+    return handle;
+  }
+  private actor(handle: Handle): EryaPrincipal {
+    const session = this.sessions.get(handle);
+    if (!session) fail('PERMISSION_DENIED');
+    const current = principalSchema.safeParse(this.deps.resolveUi(session.sender));
+    if (!current.success || hash(current.data) !== hash(session.owner)) fail('PERMISSION_DENIED');
+    return current.data;
+  }
+  private request<T extends z.ZodTypeAny>(
+    handle: Handle,
+    raw: unknown,
+    schema: T,
+  ): { actor: EryaPrincipal; payload: z.infer<T> } {
+    const actor = this.actor(handle);
+    let checked: ReturnType<ReturnType<typeof eryaRequestSchema<T>>['safeParse']>;
+    try {
+      if (Buffer.byteLength(JSON.stringify(raw)) > 65536) fail('VALIDATION');
+      checked = eryaRequestSchema(schema).safeParse(raw);
+    } catch {
+      fail('VALIDATION');
+    }
+    if (!checked.success) fail('VALIDATION');
+    if (checked.data.workspaceId !== actor.workspaceId) fail('PERMISSION_DENIED');
+    return { actor, payload: checked.data.payload };
+  }
+  private sameOwner(a: EryaPrincipal, b: EryaPrincipal) {
+    if (hash(a) !== hash(b)) fail('PERMISSION_DENIED');
+  }
+  private resource(actor: EryaPrincipal, ref: EryaResourceRef) {
+    const current = this.deps.domains.resolve(copy(ref));
+    if (
+      current?.profileId !== actor.profileId ||
+      current.ref.resourceType !== ref.resourceType ||
+      current.ref.resourceId !== ref.resourceId ||
+      current.ref.scope !== ref.scope ||
+      (ref.scope === 'workspace'
+        ? current.workspaceId !== actor.workspaceId
+        : current.workspaceId !== null)
+    )
+      fail('PERMISSION_DENIED');
+    if (current.ref.resourceRevision !== ref.resourceRevision) fail('REVISION_CONFLICT');
+  }
+  private once<T>(
+    actor: EryaPrincipal,
+    kind: string,
+    key: string,
+    payload: unknown,
+    action: () => T,
+  ): T {
+    const ledgerKey = hash([actor, kind, key]);
+    const previous = this.ledger.get(ledgerKey);
+    const digest = hash(payload);
+    if (previous) {
+      if (previous.hash !== digest) fail('IDEMPOTENCY_CONFLICT');
+      return copy(previous.value as T);
+    }
+    if (this.ledger.size >= 1024) fail('BUDGET_EXCEEDED');
+    const value = action();
+    this.ledger.set(ledgerKey, { hash: digest, value: copy(value) });
+    return value;
+  }
+  createGrant(handle: Handle, raw: unknown) {
+    const { actor, payload } = this.request(handle, raw, grantCreateSchema);
+    return this.once(actor, 'grant', payload.idempotencyKey, payload, () => {
+      if (
+        this.grants.size >= 100 ||
+        payload.expiresAt <= this.deps.now() ||
+        payload.expiresAt > this.deps.now() + 86400000
+      )
+        fail('VALIDATION');
+      for (const ref of payload.resources) this.resource(actor, ref);
+      if (
+        payload.level === 'L1' &&
+        payload.tools.some((tool) => toolDefinition(tool).access === 'write')
+      )
+        fail('PERMISSION_DENIED');
+      const grant: Grant = {
+        ...payload,
+        id: randomUUID(),
+        owner: actor,
+        revision: 1,
+        used: 0,
+        revoked: false,
+      };
+      this.grants.set(grant.id, grant);
+      return { grantId: grant.id, revision: grant.revision };
+    });
+  }
+  createTask(handle: Handle, raw: unknown) {
+    const { actor, payload } = this.request(handle, raw, taskCreateSchema);
+    return this.once(actor, 'task', payload.idempotencyKey, payload, () => {
+      if (this.tasks.size >= 100) fail('BUDGET_EXCEEDED');
+      for (const ref of payload.contextRefs) this.resource(actor, ref);
+      for (const id of payload.grantIds) {
+        const grant = this.grants.get(id);
+        if (!grant) fail('PERMISSION_DENIED');
+        this.sameOwner(actor, grant.owner);
+        if (grant.revoked || grant.expiresAt <= this.deps.now()) fail('PERMISSION_DENIED');
+      }
+      const task: Task = {
+        id: randomUUID(),
+        owner: actor,
+        input: payload,
+        state: 'draft',
+        revision: 1,
+        planRevision: 0,
+        steps: [],
+        events: [],
+        calls: 0,
+        modelCalls: 0,
+        busy: false,
+        cancelled: false,
+      };
+      this.tasks.set(task.id, task);
+      return this.snapshot(handle, task.id);
+    });
+  }
+  private task(handle: Handle, id: string) {
+    const actor = this.actor(handle);
+    const task = this.tasks.get(id);
+    if (!task) fail('PERMISSION_DENIED');
+    this.sameOwner(actor, task.owner);
+    return task;
+  }
+  private revision(task: Task, revision: number) {
+    if (task.revision !== revision) fail('REVISION_CONFLICT');
+  }
+  private event(task: Task, type: EryaEvent['type'], step?: Step, code?: EryaErrorCode) {
+    task.revision++;
+    task.events.push(
+      eryaEventSchema.parse({
+        schemaVersion: 1,
+        taskId: task.id,
+        sequence: task.events.length + 1,
+        timestamp: this.deps.now(),
+        type,
+        state: task.state,
+        ...(step ? { stepId: step.id } : {}),
+        ...(code ? { code } : {}),
+      }),
+    );
+  }
+  snapshot(handle: Handle, id: string) {
+    const task = this.task(handle, id);
+    return copy({
+      id: task.id,
+      state: task.state,
+      revision: task.revision,
+      planRevision: task.planRevision,
+      calls: task.calls,
+      cancelRequested: task.cancelled,
+      steps: task.steps,
+      latestSequence: task.events.length,
+    });
+  }
+  events(handle: Handle, id: string, afterSequence = 0) {
+    const task = this.task(handle, id);
+    if (!Number.isInteger(afterSequence) || afterSequence < 0 || afterSequence > task.events.length)
+      fail('VALIDATION');
+    return copy(task.events.slice(afterSequence));
+  }
+  async plan(handle: Handle, id: string, revision: number) {
+    const task = this.task(handle, id);
+    this.revision(task, revision);
+    if (task.busy || task.state !== 'draft') fail('STATE');
+    if (task.modelCalls >= task.input.budget.maxModelCalls) fail('BUDGET_EXCEEDED');
+    task.modelCalls++;
+    task.busy = true;
+    task.controller = new AbortController();
+    task.state = 'planning';
+    this.event(task, 'task.state_changed');
+    try {
+      const raw = await this.deps.model.plan(
+        copy({ goal: task.input.goal, contextRefs: task.input.contextRefs }),
+        task.controller.signal,
+      );
+      this.task(handle, id);
+      if (task.cancelled) fail('CANCELLED');
+      let proposals: EryaProposal[];
+      try {
+        proposals = parseEryaModelPlan(raw);
+      } catch {
+        fail('VALIDATION');
+      }
+      if (proposals.length > task.input.budget.maxToolCalls) fail('BUDGET_EXCEEDED');
+      for (const proposal of proposals) {
+        this.resource(task.owner, proposal.arguments.resource);
+        this.grant(task, proposal);
+      }
+      task.steps = proposals.map((proposal) => ({
+        id: randomUUID(),
+        proposal,
+        argsHash: hash(proposal),
+        state: 'prepared',
+      }));
+      task.planRevision++;
+      task.state = 'running';
+      this.event(task, 'task.state_changed');
+    } catch (error) {
+      task.state = task.cancelled ? 'cancelled' : 'failed';
+      this.event(
+        task,
+        'task.state_changed',
+        undefined,
+        error instanceof EryaFault ? error.code : 'TOOL_FAILED',
+      );
+    } finally {
+      task.busy = false;
+      task.controller = undefined;
+    }
+    return this.snapshot(handle, id);
+  }
+  private grant(task: Task, proposal: EryaProposal): Grant {
+    const grant = task.input.grantIds
+      .map((id) => this.grants.get(id))
+      .find(
+        (g) =>
+          g &&
+          !g.revoked &&
+          g.expiresAt > this.deps.now() &&
+          g.used < g.maxToolCalls &&
+          g.tools.includes(proposal.toolId) &&
+          (toolDefinition(proposal.toolId).access === 'read' || g.level === 'L2') &&
+          g.resources.some((ref) => hash(ref) === hash(proposal.arguments.resource)),
+      );
+    if (!grant) fail('PERMISSION_DENIED');
+    this.sameOwner(task.owner, grant.owner);
+    return grant;
+  }
+  private binding(task: Task, step: Step, grant: Grant) {
+    return hash([
+      task.id,
+      step.id,
+      task.owner,
+      task.planRevision,
+      step.argsHash,
+      step.proposal.arguments.resource,
+      grant.id,
+      grant.revision,
+    ]);
+  }
+  decide(handle: Handle, raw: unknown) {
+    const { actor, payload } = this.request(handle, raw, approvalDecisionSchema);
+    return this.once(actor, 'approval', payload.idempotencyKey, payload, () => {
+      const task = [...this.tasks.values()].find((t) =>
+        t.steps.some((s) => s.approval?.id === payload.approvalId),
+      );
+      if (!task) fail('PERMISSION_DENIED');
+      this.sameOwner(actor, task.owner);
+      const step = task.steps.find((s) => s.approval?.id === payload.approvalId)!;
+      const approval = step.approval!;
+      if (approval.revision !== payload.expectedRevision) fail('REVISION_CONFLICT');
+      if (approval.consumed || approval.decision !== 'pending' || task.cancelled || task.busy)
+        fail('STATE');
+      if (approval.expiresAt <= this.deps.now()) fail('APPROVAL_EXPIRED');
+      const grant = this.grant(task, step.proposal);
+      this.resource(actor, step.proposal.arguments.resource);
+      if (approval.binding !== this.binding(task, step, grant)) fail('REVISION_CONFLICT');
+      approval.decision = payload.decision === 'approve' ? 'approved' : 'rejected';
+      approval.revision++;
+      if (payload.decision === 'reject') {
+        task.cancelled = true;
+        task.state = 'cancelled';
+        step.state = 'cancelled';
+      } else task.state = 'running';
+      this.event(task, 'task.state_changed', step);
+      return this.snapshot(handle, task.id);
+    });
+  }
+  async runNext(handle: Handle, id: string, revision: number) {
+    const task = this.task(handle, id);
+    this.revision(task, revision);
+    if (task.busy || task.cancelled || !['running', 'awaiting_approval'].includes(task.state))
+      fail('STATE');
+    const step = task.steps.find((s) => s.state !== 'succeeded');
+    if (!step) {
+      task.state = 'completed';
+      this.event(task, 'task.state_changed');
+      return this.snapshot(handle, id);
+    }
+    if (step.state !== 'prepared') fail('STATE');
+    this.resource(task.owner, step.proposal.arguments.resource);
+    const grant = this.grant(task, step.proposal);
+    if (task.calls >= task.input.budget.maxToolCalls) fail('BUDGET_EXCEEDED');
+    if (toolDefinition(step.proposal.toolId).access === 'write') {
+      if (!step.approval) {
+        step.approval = {
+          id: randomUUID(),
+          revision: 1,
+          decision: 'pending',
+          binding: this.binding(task, step, grant),
+          grantId: grant.id,
+          grantRevision: grant.revision,
+          expiresAt: Math.min(this.deps.now() + 600000, grant.expiresAt),
+          consumed: false,
+        };
+        task.state = 'awaiting_approval';
+        this.event(task, 'approval.required', step);
+        return this.snapshot(handle, id);
+      }
+      const approval = step.approval;
+      if (approval.expiresAt <= this.deps.now()) fail('APPROVAL_EXPIRED');
+      if (approval.decision !== 'approved' || approval.consumed) fail('APPROVAL_REQUIRED');
+      if (
+        approval.binding !== this.binding(task, step, grant) ||
+        step.argsHash !== hash(step.proposal)
+      )
+        fail('REVISION_CONFLICT');
+      approval.consumed = true;
+      approval.revision++;
+    }
+    // 同步预留跨任务共享额度和审批，才进入异步领域调用；目标写入仍须做最终CAS。
+    grant.used++;
+    task.calls++;
+    task.busy = true;
+    task.state = 'running';
+    step.state = 'running';
+    step.operationId = randomUUID();
+    task.controller = new AbortController();
+    this.event(task, 'step.started', step);
+    try {
+      if (step.proposal.toolId === 'page.read') {
+        const raw = await this.deps.domains.readPage(
+          copy(step.proposal.arguments.resource),
+          task.controller.signal,
+        );
+        if (task.cancelled) fail('CANCELLED');
+        this.task(handle, id);
+        this.resource(task.owner, step.proposal.arguments.resource);
+        this.grantStillValid(grant);
+        const result = z
+          .object({ resource: resourceRefSchema, text: z.string().max(16000) })
+          .strict()
+          .safeParse(raw);
+        if (
+          !result.success ||
+          hash(result.data.resource) !== hash(step.proposal.arguments.resource)
+        )
+          fail('TOOL_FAILED');
+      } else {
+        const raw = await this.deps.domains.createBookmark(
+          copy(step.proposal.arguments),
+          step.operationId,
+          task.controller.signal,
+        );
+        step.receipt = this.receipt(raw, step);
+        task.state = 'verifying';
+        step.state = 'verifying';
+        this.event(task, 'task.state_changed', step);
+        if (
+          (await this.deps.domains.verifyBookmark(
+            copy(step.receipt),
+            copy(step.proposal.arguments),
+          )) !== true
+        )
+          fail('OUTCOME_UNKNOWN');
+      }
+      step.state = 'succeeded';
+      task.state = task.cancelled
+        ? 'cancelled'
+        : task.steps.every((s) => s.state === 'succeeded')
+          ? 'completed'
+          : 'running';
+      this.event(task, 'step.verified', step);
+    } catch (error) {
+      if (step.proposal.toolId === 'bookmark.create') {
+        step.state = 'outcome_unknown';
+        task.state = 'paused';
+        this.event(task, 'step.outcome_unknown', step, 'OUTCOME_UNKNOWN');
+      } else {
+        step.state = task.cancelled ? 'cancelled' : 'failed';
+        task.state = task.cancelled ? 'cancelled' : 'paused';
+        this.event(
+          task,
+          'task.state_changed',
+          step,
+          error instanceof EryaFault ? error.code : 'TOOL_FAILED',
+        );
+      }
+    } finally {
+      task.busy = false;
+      task.controller = undefined;
+    }
+    return this.snapshot(handle, id);
+  }
+  private grantStillValid(grant: Grant) {
+    if (grant.revoked || grant.expiresAt <= this.deps.now()) fail('PERMISSION_DENIED');
+  }
+  private receipt(raw: unknown, step: Step) {
+    const parsed = receiptSchema.safeParse(raw);
+    if (
+      !parsed.success ||
+      parsed.data.operationId !== step.operationId ||
+      parsed.data.afterRevision === parsed.data.beforeRevision ||
+      parsed.data.beforeRevision !== step.proposal.arguments.resource.resourceRevision
+    )
+      fail('OUTCOME_UNKNOWN');
+    return parsed.data;
+  }
+  cancel(handle: Handle, id: string, revision: number) {
+    const task = this.task(handle, id);
+    this.revision(task, revision);
+    if (task.state === 'completed') fail('STATE');
+    task.cancelled = true;
+    task.controller?.abort();
+    task.state = 'cancelled';
+    this.event(task, 'task.state_changed');
+    return this.snapshot(handle, id);
+  }
+  revoke(handle: Handle, id: string, revision: number) {
+    const actor = this.actor(handle);
+    const grant = this.grants.get(id);
+    if (!grant) fail('PERMISSION_DENIED');
+    this.sameOwner(actor, grant.owner);
+    if (grant.revision !== revision) fail('REVISION_CONFLICT');
+    grant.revoked = true;
+    grant.revision++;
+    for (const task of this.tasks.values())
+      if (task.input.grantIds.includes(id)) task.controller?.abort();
+    return { grantId: id, revision: grant.revision };
+  }
+  async reconcile(handle: Handle, id: string, revision: number) {
+    const task = this.task(handle, id);
+    this.revision(task, revision);
+    if (task.busy) fail('STATE');
+    const step = task.steps.find((s) => s.state === 'outcome_unknown');
+    if (step?.proposal.toolId !== 'bookmark.create') fail('STATE');
+    task.busy = true;
+    try {
+      const raw = await this.deps.domains.findBookmarkReceipt(step.operationId!);
+      this.task(handle, id);
+      const receipt = this.receipt(raw, step);
+      if ((await this.deps.domains.verifyBookmark(receipt, copy(step.proposal.arguments))) !== true)
+        fail('OUTCOME_UNKNOWN');
+      step.receipt = receipt;
+      step.state = 'succeeded';
+      task.state = task.cancelled
+        ? 'cancelled'
+        : task.steps.every((s) => s.state === 'succeeded')
+          ? 'completed'
+          : 'running';
+      this.event(task, 'step.verified', step);
+    } catch {
+      task.state = 'paused';
+      this.event(task, 'step.outcome_unknown', step, 'OUTCOME_UNKNOWN');
+    } finally {
+      task.busy = false;
+    }
+    return this.snapshot(handle, id);
+  }
+}

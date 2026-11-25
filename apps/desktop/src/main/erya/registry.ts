@@ -1,0 +1,28 @@
+/** 原型工具清单；风险与作用域由可信代码定义，模型不能自填。 */
+import type { EryaToolId, EryaProposal } from '../../shared/erya-contract';
+import { modelPlanSchema } from '../../shared/erya-contract';
+export const ERYA_PROTOTYPE_MANIFEST = Object.freeze([
+  Object.freeze({
+    toolId: 'page.read' as const,
+    toolVersion: 1 as const,
+    access: 'read' as const,
+    scope: 'workspace' as const,
+    status: 'test-only' as const,
+  }),
+  Object.freeze({
+    toolId: 'bookmark.create' as const,
+    toolVersion: 1 as const,
+    access: 'write' as const,
+    scope: 'profile' as const,
+    status: 'test-only' as const,
+  }),
+]);
+export function toolDefinition(id: EryaToolId) {
+  return ERYA_PROTOTYPE_MANIFEST.find((tool) => tool.toolId === id)!;
+}
+/** Zod创建独立对象，随后摘要绑定该快照；不保留模型可继续修改的参数对象。 */
+export function parseEryaModelPlan(raw: unknown): EryaProposal[] {
+  if (Buffer.byteLength(JSON.stringify(raw), 'utf8') > 65536)
+    throw new Error('model-plan-too-large');
+  return modelPlanSchema.parse(raw).steps;
+}

@@ -1,4 +1,4 @@
-/** 二丫内存原型：可信UI与模型提议分离，不注册IPC、不操作日常档案、不接网络。 */
+/** 二丫受控执行核心：可信UI与模型提议分离，由宿主显式组装；默认无网络或产品入口。 */
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -15,21 +15,18 @@ import {
 } from '../../shared/erya-contract';
 import { parseEryaModelPlan, toolDefinition } from './registry';
 import { bookmarkReceiptSchema as receiptSchema } from '../bookmarks/approved-create';
+import {
+  eryaPrincipalSchema as principalSchema,
+  runtimeStateSchema,
+  type RuntimeState,
+} from './state-contract';
 
-const principalSchema = z
-  .object({
-    kind: z.literal('erya-ui'),
-    actorId: z.string().min(1).max(80),
-    profileId: z.string().min(1).max(80),
-    workspaceId: z.string().min(1).max(80),
-    windowId: z.string().min(1).max(80),
-  })
-  .strict();
 export type EryaPrincipal = z.infer<typeof principalSchema>;
 export interface EryaResource {
   ref: EryaResourceRef;
   profileId: string;
   workspaceId: string | null;
+  windowId?: string;
 }
 export type EryaReceipt = z.infer<typeof receiptSchema>;
 export interface EryaPrototypeDomains {
@@ -129,6 +126,7 @@ interface Task {
   busy: boolean;
   cancelled: boolean;
   controller?: AbortController;
+  approvalHistory?: { stepId: string; approval: Approval }[];
 }
 type Handle = object;
 
@@ -144,9 +142,108 @@ export class EryaPrototypeRuntime {
       domains: EryaPrototypeDomains;
       model: EryaPrototypeModel;
       now: () => number;
+      beforeEffect?: () => Promise<void>;
     },
   ) {
     if (deps.model.mode !== 'synthetic-local') fail('MODEL_CAPABILITY_UNSUPPORTED');
+  }
+  /** 宿主内部快照；不持久化sender、句柄、AbortController或模型对象。 */
+  exportState(): RuntimeState {
+    return runtimeStateSchema.parse({
+      version: 1,
+      grants: [...this.grants.values()],
+      tasks: [...this.tasks.values()].map((task) => {
+        const value = { ...task };
+        delete value.controller;
+        return value;
+      }),
+      ledger: [...this.ledger].map(([key, value]) => {
+        const result = value.value as { grantId?: string; id?: string };
+        return {
+          key,
+          hash: value.hash,
+          result: result.grantId
+            ? { kind: 'grant', id: result.grantId }
+            : { kind: 'task', id: result.id },
+        };
+      }),
+    });
+  }
+  restoreState(raw: unknown) {
+    if (this.tasks.size || this.grants.size || this.ledger.size) fail('STATE');
+    const state = runtimeStateSchema.parse(raw);
+    for (const grant of state.grants)
+      this.grants.set(grant.id, { ...grant, revoked: true, revision: grant.revision + 1 });
+    for (const task of state.tasks) {
+      for (const step of task.steps) {
+        if (step.argsHash !== hash(step.proposal)) fail('VALIDATION');
+        if (step.approval) {
+          step.approval.consumed = true;
+          step.approval.revision++;
+        }
+        if (['running', 'verifying'].includes(step.state))
+          step.state = step.proposal.toolId === 'bookmark.create' ? 'outcome_unknown' : 'failed';
+      }
+      task.busy = false;
+      if (!['completed', 'cancelled', 'failed'].includes(task.state)) task.state = 'paused';
+      this.tasks.set(task.id, task);
+      this.event(task, 'task.state_changed', undefined, 'STATE');
+    }
+    for (const entry of state.ledger) {
+      const value =
+        entry.result.kind === 'grant'
+          ? { grantId: entry.result.id, revision: this.grants.get(entry.result.id)!.revision }
+          : this.view(this.tasks.get(entry.result.id)!);
+      this.ledger.set(entry.key, { hash: entry.hash, value });
+    }
+  }
+  abortAll() {
+    for (const task of this.tasks.values()) {
+      task.cancelled = true;
+      task.controller?.abort();
+    }
+  }
+  resume(handle: Handle, id: string, revision: number, grantIds: string[]) {
+    const task = this.task(handle, id);
+    this.revision(task, revision);
+    if (
+      task.busy ||
+      task.cancelled ||
+      task.state !== 'paused' ||
+      task.steps.some((s) => s.state === 'outcome_unknown')
+    )
+      fail('STATE');
+    const checked = taskCreateSchema.parse({ ...task.input, grantIds });
+    const old = task.input;
+    task.input = checked;
+    try {
+      for (const grantId of checked.grantIds) {
+        const g = this.grants.get(grantId);
+        if (!g) fail('PERMISSION_DENIED');
+        this.sameOwner(task.owner, g.owner);
+        this.grantStillValid(g);
+      }
+      for (const step of task.steps)
+        if (step.state !== 'succeeded') {
+          this.resource(task.owner, step.proposal.arguments.resource);
+          this.grant(task, step.proposal);
+        }
+    } catch (error) {
+      task.input = old;
+      throw error;
+    }
+    for (const step of task.steps)
+      if (step.state !== 'succeeded') {
+        if (step.approval) {
+          task.approvalHistory ??= [];
+          task.approvalHistory.push({ stepId: step.id, approval: copy(step.approval) });
+        }
+        step.state = 'prepared';
+        step.approval = undefined;
+      }
+    task.state = task.steps.length ? 'running' : 'draft';
+    this.event(task, 'task.state_changed');
+    return this.snapshot(handle, id);
   }
   bindUi(sender: unknown): Handle {
     const parsed = principalSchema.safeParse(this.deps.resolveUi(sender));
@@ -189,6 +286,7 @@ export class EryaPrototypeRuntime {
       current.ref.resourceType !== ref.resourceType ||
       current.ref.resourceId !== ref.resourceId ||
       current.ref.scope !== ref.scope ||
+      (current.windowId !== undefined && current.windowId !== actor.windowId) ||
       (ref.scope === 'workspace'
         ? current.workspaceId !== actor.workspaceId
         : current.workspaceId !== null)
@@ -298,6 +396,9 @@ export class EryaPrototypeRuntime {
   }
   snapshot(handle: Handle, id: string) {
     const task = this.task(handle, id);
+    return this.view(task);
+  }
+  private view(task: Task) {
     return copy({
       id: task.id,
       state: task.state,
@@ -326,6 +427,9 @@ export class EryaPrototypeRuntime {
     task.state = 'planning';
     this.event(task, 'task.state_changed');
     try {
+      if (this.deps.beforeEffect) await this.deps.beforeEffect();
+      this.task(handle, id);
+      if (task.cancelled) fail('CANCELLED');
       const raw = await this.deps.model.plan(
         copy({ goal: task.input.goal, contextRefs: task.input.contextRefs }),
         task.controller.signal,
@@ -475,6 +579,11 @@ export class EryaPrototypeRuntime {
     task.controller = new AbortController();
     this.event(task, 'step.started', step);
     try {
+      if (this.deps.beforeEffect) await this.deps.beforeEffect();
+      this.task(handle, id);
+      if (task.cancelled || task.controller.signal.aborted) fail('CANCELLED');
+      this.grantStillValid(grant);
+      this.resource(task.owner, step.proposal.arguments.resource);
       if (step.proposal.toolId === 'page.read') {
         const raw = await this.deps.domains.readPage(
           copy(step.proposal.arguments.resource),

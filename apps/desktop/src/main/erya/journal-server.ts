@@ -17,7 +17,16 @@ export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
     const request = parsed.data;
     let response: JournalResponse;
     try {
-      response = { version: 1, id: request.id, ok: true, records: store.handle(request.payload) };
+      response =
+        request.payload.action === 'session.save' || request.payload.action === 'session.load'
+          ? {
+              version: 1,
+              id: request.id,
+              ok: true,
+              records: [],
+              session: store.session(request.payload),
+            }
+          : { version: 1, id: request.id, ok: true, records: store.handle(request.payload) };
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       const allowed = [
@@ -25,6 +34,7 @@ export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
         'IDEMPOTENCY_CONFLICT',
         'BUDGET_EXCEEDED',
         'VALIDATION',
+        'REVISION_CONFLICT',
       ] as const;
       response = {
         version: 1,

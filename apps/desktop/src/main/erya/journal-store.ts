@@ -1,5 +1,7 @@
-/** 只由二丫存储worker持有连接；独立库操作日志，不能替代目标模块原子回执。 */
+/** 只由二丫存储worker持有连接；独立日志及CAS任务快照，不能替代目标模块原子回执。 */
 import type { IDatabase } from '../storage/types';
+import { handleEryaSession } from './session-store';
+import type { SessionAction } from './state-contract';
 import {
   journalActionSchema,
   journalOwnerSchema,
@@ -17,7 +19,12 @@ export class EryaJournalStore {
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
       .all() as { name: string }[];
-    if (tables.some((table) => !['erya_meta', 'erya_operation_intents'].includes(table.name)))
+    if (
+      tables.some(
+        (table) =>
+          !['erya_meta', 'erya_operation_intents', 'erya_runtime_sessions'].includes(table.name),
+      )
+    )
       throw Error('PERMISSION_DENIED');
     if (
       tables.some((table) => table.name === 'erya_operation_intents') &&
@@ -36,7 +43,7 @@ export class EryaJournalStore {
       const metadata = db
         .prepare('SELECT version,profile_id FROM erya_meta WHERE singleton=1')
         .get() as { version: number; profile_id: string } | undefined;
-      if (metadata && (metadata.version !== 1 || metadata.profile_id !== profileId))
+      if (metadata && (![1, 2].includes(metadata.version) || metadata.profile_id !== profileId))
         throw Error('PERMISSION_DENIED');
       if (!metadata) {
         const size = db.prepare('SELECT COUNT(*) AS count FROM erya_operation_intents').get() as {
@@ -45,7 +52,14 @@ export class EryaJournalStore {
         if (size.count !== 0) throw Error('PERMISSION_DENIED');
         db.prepare('INSERT INTO erya_meta VALUES (1,1,?)').run(profileId);
       }
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS erya_runtime_sessions (session_id TEXT PRIMARY KEY,owner_key TEXT NOT NULL,revision INTEGER NOT NULL,state_json TEXT NOT NULL)',
+      );
+      db.prepare('UPDATE erya_meta SET version=2 WHERE singleton=1').run();
     })();
+  }
+  session(action: SessionAction) {
+    return handleEryaSession(this.db, this.profileId, action);
   }
   private get(operationId: string, owner: JournalOwner): JournalRecord | null {
     const row = this.db

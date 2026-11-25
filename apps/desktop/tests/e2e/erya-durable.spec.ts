@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, rmSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-for (const mode of ['prepare-crash', 'commit-crash'] as const) {
+for (const mode of ['prepare-crash', 'commit-crash', 'session-crash'] as const) {
   test(`二丫真实SQL与worker ${mode}后只对账不重放`, async () => {
     const appPath = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'urchin-erya-native-')));
@@ -41,15 +41,24 @@ for (const mode of ['prepare-crash', 'commit-crash'] as const) {
         );
         return JSON.parse(stdout.trim()) as unknown;
       };
-      expect(await run(mode)).toEqual({
-        phase: 'prepared',
-        bookmarks: mode === 'commit-crash' ? 1 : 0,
-      });
-      expect(await run('recover')).toEqual({
-        phase: mode === 'commit-crash' ? 'committed' : 'prepared',
-        bookmarks: mode === 'commit-crash' ? 1 : 0,
-        verified: mode === 'commit-crash',
-      });
+      if (mode === 'session-crash') {
+        expect(await run(mode)).toEqual({ phase: 'running', bookmarks: 1 });
+        expect(await run('session-recover')).toEqual({
+          phase: 'completed',
+          bookmarks: 1,
+          grantsRevoked: true,
+        });
+      } else {
+        expect(await run(mode)).toEqual({
+          phase: 'prepared',
+          bookmarks: mode === 'commit-crash' ? 1 : 0,
+        });
+        expect(await run('recover')).toEqual({
+          phase: mode === 'commit-crash' ? 'committed' : 'prepared',
+          bookmarks: mode === 'commit-crash' ? 1 : 0,
+          verified: mode === 'commit-crash',
+        });
+      }
     } finally {
       rmSync(generated, { recursive: true, force: true });
       rmSync(root, { recursive: true, force: true });

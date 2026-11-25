@@ -8,6 +8,8 @@
 
 ## 接口范围与现有代码
 
+2026-11-25 宿主增量：已有可选的 `registerEryaHostHandlers`，在隔离Electron宿主内验证真实主frame、档案/工作区/窗口、文档导航状态、版本、审批及持久化边界；包含capabilities、grants create/revoke、tasks create/get/plan/run/cancel/resume/reconcile/events和approvals decide子集。它未加入日常bootstrap、产品preload白名单或全局IPC合同表，不能据此认定下述完整公共API已交付。内部错误只回固定码，不承诺业务未执行；真实模型、记忆及跨新身份认领待做。详见21最新增量。
+
 本项目是 Electron 桌面应用，首版采用已有 preload 与类型化 IPC 模式，不新增对公网开放的 REST 服务。界面只能调用显式允许的通道；模型只能提出工具请求，不能直接调用任意 IPC。
 
 现有 `page.extract` 可供页面读取适配器复用；`settings.set` 是普通设置入口。2026-11-25已退役 `ai.agent.start` 等12个旧AI/provider RPC、旧端口及Host适配链，见[20 切割记录](./20-CUT-B历史证据与凭据规则.md)。现有接口不是二丫的新 API，也不证明已经具备细分授权。`registerHandler` 负责 zod 校验和超时包装；原型已有进程内身份、工作区、资源与审批检查，实际Electron sender绑定和公共IPC适配仍须新增并验收。

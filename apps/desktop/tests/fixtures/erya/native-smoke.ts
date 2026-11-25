@@ -13,9 +13,17 @@ import {
 } from '../../../src/main/bookmarks/sqlite-persistence';
 import { EryaJournalClient } from '../../../src/main/erya/journal-client';
 import { createEryaBookmarkDomain } from '../../../src/main/erya/bookmark-domain';
+import { EryaDurableSession } from '../../../src/main/erya/durable-session';
+import { FakeEryaModel } from '../../../src/main/erya/fake-model';
 async function run() {
   const [rootArg, workerPath, mode] = process.argv.slice(2);
-  if (!rootArg || !workerPath || !['prepare-crash', 'commit-crash', 'recover'].includes(mode ?? ''))
+  if (
+    !rootArg ||
+    !workerPath ||
+    !['prepare-crash', 'commit-crash', 'recover', 'session-crash', 'session-recover'].includes(
+      mode ?? '',
+    )
+  )
     throw Error('fixture-required');
   const root = realpathSync(rootArg);
   const within = relative(realpathSync(tmpdir()), root);
@@ -42,6 +50,121 @@ async function run() {
   };
   const journal = EryaJournalClient.open(workerPath, root, owner.profileId);
   const domain = createEryaBookmarkDomain(manager, persistence, journal, owner);
+  if (mode === 'session-crash' || mode === 'session-recover') {
+    const principal = { ...owner, kind: 'erya-ui' as const };
+    const sessionId = '00000000-0000-4000-8000-000000000001';
+    const prior = await journal.session({ action: 'session.load', owner: principal, sessionId });
+    const folder =
+      mode === 'session-crash'
+        ? manager.create({ title: 'Synthetic folder', type: 'folder' })
+        : null;
+    const proposal = prior?.state.tasks[0]?.steps[0]?.proposal;
+    const args = folder
+      ? {
+          resource: domain.resolveFolder(folder.id)!.ref,
+          title: 'Synthetic reference',
+          url: 'https://example.invalid/reference',
+        }
+      : proposal!.arguments;
+    const session = await EryaDurableSession.open(
+      journal,
+      principal,
+      {
+        resolveUi: () => principal,
+        now: () => Date.now(),
+        model: new FakeEryaModel({
+          schemaVersion: 1,
+          steps: [{ toolId: 'bookmark.create', toolVersion: 1, arguments: args }],
+        }),
+        domains: {
+          ...domain,
+          resolve: (ref) => domain.resolveFolder(ref.resourceId),
+          readPage: () => Promise.reject(Error('unused')),
+          createBookmark: async (...values) => {
+            const result = await domain.createBookmark(...values);
+            if (mode === 'session-crash') {
+              process.stdout.write(
+                JSON.stringify({
+                  phase: 'running',
+                  bookmarks: manager.search('Synthetic reference').length,
+                }) + '\n',
+              );
+              process.exit(0);
+            }
+            return result;
+          },
+        },
+      },
+      sessionId,
+    );
+    const ui = session.runtime.bindUi({});
+    const request = (payload: unknown) => ({
+      schemaVersion: 1,
+      requestId: randomUUID(),
+      workspaceId: owner.workspaceId,
+      payload,
+    });
+    if (mode === 'session-crash') {
+      const g = await session.command((r) =>
+        r.createGrant(
+          ui,
+          request({
+            level: 'L2',
+            tools: ['bookmark.create'],
+            resources: [args.resource],
+            maxToolCalls: 1,
+            expiresAt: Date.now() + 60000,
+            idempotencyKey: 'grant',
+          }),
+        ),
+      );
+      let t = await session.command((r) =>
+        r.createTask(
+          ui,
+          request({
+            goal: 'Save reference',
+            contextRefs: [args.resource],
+            grantIds: [g.grantId],
+            budget: { maxToolCalls: 1, maxModelCalls: 1 },
+            idempotencyKey: 'task',
+          }),
+        ),
+      );
+      t = await session.command((r) => r.plan(ui, t.id, t.revision));
+      t = await session.command((r) => r.runNext(ui, t.id, t.revision));
+      const approval = t.steps[0]!.approval!;
+      t = await session.command((r) =>
+        r.decide(
+          ui,
+          request({
+            approvalId: approval.id,
+            expectedRevision: approval.revision,
+            decision: 'approve',
+            idempotencyKey: 'approve',
+          }),
+        ),
+      );
+      await session.command((r) => r.runNext(ui, t.id, t.revision));
+      throw Error('fixture-did-not-exit');
+    }
+    const t = session.runtime.snapshot(ui, prior!.state.tasks[0]!.id);
+    assert.equal(t.state, 'paused');
+    assert.equal(t.steps[0]!.state, 'outcome_unknown');
+    const done = await session.command((r) => r.reconcile(ui, t.id, t.revision));
+    assert.equal(done.state, 'completed');
+    const grantsRevoked = session.runtime.exportState().grants.every((g) => g.revoked);
+    const bookmarkCount = manager.search('Synthetic reference').length;
+    await journal.close();
+    db.close();
+    process.stdout.write(
+      JSON.stringify({
+        phase: done.state,
+        bookmarks: bookmarkCount,
+        grantsRevoked,
+      }) + '\n',
+    );
+    return;
+  }
   if (mode !== 'recover') {
     const folder = manager.create({ title: 'Synthetic folder', type: 'folder' });
     const args = {

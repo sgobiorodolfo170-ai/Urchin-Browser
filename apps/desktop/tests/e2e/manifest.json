@@ -490,7 +490,7 @@
     {
       "spec": "erya-durable.spec.ts",
       "area": "二丫领域持久化",
-      "tests": 2,
+      "tests": 3,
       "durationSec": 12,
       "triggers": [
         "apps/desktop/src/main/erya/**",
@@ -502,7 +502,22 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "Electron原生SQLite与生产worker产物；操作意图/业务提交两个中断窗口，重启后只查回执不重放"
+      "note": "Electron原生SQLite与生产worker；操作意图/业务提交/完整任务快照三个中断窗口，重启后只查回执不重放"
+    },
+    {
+      "spec": "erya-host.spec.ts",
+      "area": "二丫可信宿主",
+      "tests": 1,
+      "durationSec": 8,
+      "triggers": [
+        "apps/desktop/src/main/erya/**",
+        "apps/desktop/src/shared/erya-contract.ts",
+        "apps/desktop/tests/fixtures/erya/**"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "隔离真实Electron主frame与IPC、真实DOM页面、有界读取、审批后书签事务写入和跨窗口拒绝；产品UI未启用"
     }
   ]
 }

@@ -6,14 +6,17 @@ import {
   type JournalAction,
   type JournalRecord,
   type OperationJournal,
+  type JournalResponse,
 } from './journal-contract';
+import type { SessionAction, SessionPersistence } from './state-contract';
+type Success = Extract<JournalResponse, { ok: true }>;
 /** 有界请求/超时/退出即失败关闭；写入超时不自动重发。宿主必须在退出时close。 */
-export class EryaJournalClient implements OperationJournal {
+export class EryaJournalClient implements OperationJournal, SessionPersistence {
   private failed = false;
   private readonly pending = new Map<
     string,
     {
-      resolve: (v: JournalRecord[]) => void;
+      resolve: (v: Success) => void;
       reject: (e: Error) => void;
       timer: ReturnType<typeof setTimeout>;
     }
@@ -35,7 +38,7 @@ export class EryaJournalClient implements OperationJournal {
       }
       this.pending.delete(parsed.data.id);
       clearTimeout(p.timer);
-      if (parsed.data.ok) p.resolve(parsed.data.records);
+      if (parsed.data.ok) p.resolve(parsed.data);
       else p.reject(Error(parsed.data.code));
     });
     worker.on('error', () => this.fail());
@@ -54,6 +57,20 @@ export class EryaJournalClient implements OperationJournal {
     void this.worker.terminate();
   }
   request(action: JournalAction): Promise<JournalRecord[]> {
+    return this.exchange(action).then((result) => result.records);
+  }
+  async session(action: SessionAction) {
+    const result = await this.exchange(action);
+    if (
+      result.session === undefined ||
+      (result.session !== null && result.session.sessionId !== action.sessionId)
+    ) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return result.session;
+  }
+  private exchange(action: JournalAction | SessionAction): Promise<Success> {
     if (this.failed || this.pending.size >= 16) return Promise.reject(Error('TOOL_FAILED'));
     const request = journalRequestSchema.parse({ version: 1, id: randomUUID(), payload: action });
     return new Promise((resolve, reject) => {

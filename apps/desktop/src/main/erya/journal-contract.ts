@@ -1,7 +1,8 @@
-/** worker双向合同：只持久化操作元数据，不接收正文、URL、凭据或任意SQL。 */
+/** worker双向合同：操作元数据与任务快照分离；没有页面正文、凭据或任意SQL入口。 */
 import { z } from 'zod';
 import { bookmarkReceiptSchema } from '../bookmarks/approved-create';
 import { resourceRefSchema } from '../../shared/erya-contract';
+import { sessionActionSchema, sessionRecordSchema } from './state-contract';
 const id = z.string().min(1).max(80);
 export const journalOwnerSchema = z
   .object({ profileId: id, workspaceId: id, actorId: id, windowId: id })
@@ -54,7 +55,11 @@ export const journalActionSchema = z.discriminatedUnion('action', [
 ]);
 export type JournalAction = z.infer<typeof journalActionSchema>;
 export const journalRequestSchema = z
-  .object({ version: z.literal(1), id: z.string().uuid(), payload: journalActionSchema })
+  .object({
+    version: z.literal(1),
+    id: z.string().uuid(),
+    payload: z.union([journalActionSchema, sessionActionSchema]),
+  })
   .strict();
 export const journalResponseSchema = z.discriminatedUnion('ok', [
   z
@@ -63,6 +68,7 @@ export const journalResponseSchema = z.discriminatedUnion('ok', [
       id: z.string().uuid(),
       ok: z.literal(true),
       records: z.array(journalRecordSchema).max(100),
+      session: sessionRecordSchema.nullable().optional(),
     })
     .strict(),
   z
@@ -76,6 +82,7 @@ export const journalResponseSchema = z.discriminatedUnion('ok', [
         'IDEMPOTENCY_CONFLICT',
         'BUDGET_EXCEEDED',
         'TOOL_FAILED',
+        'REVISION_CONFLICT',
       ]),
     })
     .strict(),

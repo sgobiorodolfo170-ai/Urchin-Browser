@@ -80,6 +80,36 @@
 .erya-stop {
   margin-top: 10px;
 }
+.erya-model {
+  margin-bottom: 12px;
+  font-size: 12px;
+}
+.erya-model summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.erya-model label {
+  display: block;
+  margin: 8px 0;
+}
+.erya-model input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid #b7c7e0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+}
+.erya-model pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 180px;
+  overflow: auto;
+  user-select: text;
+}
 .erya-error {
   color: #a62828;
   font-size: 12px;

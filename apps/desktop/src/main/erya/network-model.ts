@@ -44,6 +44,7 @@ export class EryaNetworkModel implements EryaPrototypeModel {
   readonly mode = 'network-json' as const;
   constructor(
     private readonly options: {
+      pageContext?: () => { title: string; url: string };
       settings: EryaModelSettingsStore;
       /** 每次调用前显式取得确认；必须在发送时再次检查该确认未被撤销/过期。 */
       confirm: (
@@ -76,7 +77,32 @@ export class EryaNetworkModel implements EryaPrototypeModel {
         model: settings.model,
         messages: [
           { role: 'system', content: rules },
-          { role: 'user', content: JSON.stringify(input) },
+          {
+            role: 'user',
+            content: JSON.stringify({
+              ...input,
+              ...(this.options.pageContext
+                ? {
+                    page: z
+                      .object({
+                        title: z.string().max(512),
+                        url: z
+                          .string()
+                          .url()
+                          .max(4096)
+                          .refine((value) => {
+                            const u = new URL(value);
+                            return (
+                              ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password
+                            );
+                          }),
+                      })
+                      .strict()
+                      .parse(this.options.pageContext()),
+                  }
+                : {}),
+            }),
+          },
         ],
         response_format: { type: 'json_object' },
         max_completion_tokens: settings.maxOutputTokens,
@@ -134,17 +160,18 @@ export class EryaNetworkModel implements EryaPrototypeModel {
       }
       const result = responseSchema.parse(JSON.parse(Buffer.concat(parts).toString('utf8')));
       const usage = result.usage;
+      if (
+        usage.completion_tokens > settings.maxOutputTokens ||
+        !Number.isSafeInteger(usage.total_tokens) ||
+        usage.total_tokens !== usage.prompt_tokens + usage.completion_tokens
+      )
+        throw Error('MODEL_LIMIT');
       this.options.recordUsage({
         revision,
         promptTokens: usage.prompt_tokens,
         completionTokens: usage.completion_tokens,
         totalTokens: usage.total_tokens,
       });
-      if (
-        usage.completion_tokens > settings.maxOutputTokens ||
-        usage.total_tokens !== usage.prompt_tokens + usage.completion_tokens
-      )
-        throw Error('MODEL_LIMIT');
       if (signal.aborted || !confirmation() || this.options.settings.read()?.revision !== revision)
         throw Error('OUTBOUND_DENIED');
       const plan: unknown = JSON.parse(result.choices[0]!.message.content);

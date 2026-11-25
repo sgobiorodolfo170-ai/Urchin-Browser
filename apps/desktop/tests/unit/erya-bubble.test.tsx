@@ -33,6 +33,21 @@ function data(): EryaPreviewData {
   };
 }
 describe('Erya distinct role bubbles', () => {
+  it('does not report a created bookmark for a completed read-only plan', async () => {
+    history.replaceState({}, '', '/?view=erya-assistant');
+    const snapshot = data();
+    snapshot.tasks[0] = {
+      ...snapshot.tasks[0]!,
+      state: 'completed',
+      bookmarkCreated: false,
+      approval: null,
+    };
+    const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+    render(<EryaBubble />);
+    await screen.findByText('任务已完成并核验');
+    expect(screen.queryByText('已创建并核验')).toBeNull();
+  });
   it('keeps user messages separate from assistant approval controls', async () => {
     history.replaceState({}, '', '/?view=erya-user');
     const invoke = vi.fn().mockResolvedValue({ ok: true, data: data() });

@@ -91,6 +91,7 @@ export const grantCreateSchema = z
   .strict();
 export const taskCreateSchema = z
   .object({
+    modelRevision: z.string().uuid().optional(),
     goal: z.string().trim().min(1).max(4096),
     contextRefs: z.array(resourceRefSchema).min(1).max(16),
     grantIds: z.array(id).min(1).max(8),

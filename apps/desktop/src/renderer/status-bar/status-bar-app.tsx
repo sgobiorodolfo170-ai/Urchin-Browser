@@ -51,6 +51,7 @@ export function StatusBarRoot() {
     [erya, setErya] = useState<EryaPreviewData | null>(null),
     [folder, setFolder] = useState(''),
     [consent, setConsent] = useState(false),
+    [useModel, setUseModel] = useState(false),
     [eryaError, setEryaError] = useState('');
   useEffect(() => {
     if (!eryaMode) return;
@@ -84,12 +85,17 @@ export function StatusBarRoot() {
   }, [erya?.workspaceId]);
   const selectedFolderRevision = erya?.folders.find((f) => f.id === folder)?.revision;
   useEffect(() => {
+    setUseModel(false);
+    setConsent(false);
+  }, [erya?.model?.revision, erya?.workspaceId]);
+  useEffect(() => {
     setConsent(false);
   }, [erya?.page?.revision, selectedFolderRevision]);
   const toggleErya = () => {
     setEryaMode((mode) => !mode);
     setEryaError('');
     setConsent(false);
+    setUseModel(false);
   };
   const sendErya = async (goal: string, key: string) => {
     if (!erya || !consent || !folder) throw Error('PERMISSION_DENIED');
@@ -105,6 +111,7 @@ export function StatusBarRoot() {
           folderRevision: erya.folders.find((f) => f.id === folder)!.revision,
           idempotencyKey: key,
           consent: true,
+          ...(useModel && erya.model ? { modelRevision: erya.model.revision } : {}),
         }),
       );
     } catch (e) {
@@ -179,7 +186,7 @@ export function StatusBarRoot() {
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
   const panelHeight = eryaMode
-    ? 132
+    ? 164
     : findOpen
       ? 44
       : state.collapsed
@@ -207,7 +214,20 @@ export function StatusBarRoot() {
     <>
       {eryaMode && (
         <section className="erya-controls" aria-label="二丫本地预览授权">
-          <p>本地收藏预览，尚未连接模型。支持“收藏当前页”，提示词不会发往搜索引擎。</p>
+          <p>本地模式支持“收藏当前页”。模型模式需逐次确认外发；指令不会发往搜索引擎。</p>
+          <label>
+            <input
+              aria-label="本次使用二丫模型"
+              type="checkbox"
+              disabled={!erya?.model}
+              checked={useModel}
+              onChange={(e) => {
+                setUseModel(e.target.checked);
+                setConsent(false);
+              }}
+            />
+            本次使用模型{erya?.model ? `：${erya.model.settings.model}` : '（在助手气泡配置）'}
+          </label>
           <label>
             目标文件夹
             <select

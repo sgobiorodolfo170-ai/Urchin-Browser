@@ -171,6 +171,25 @@ describe('Erya isolated model configuration', () => {
   });
 });
 describe('Erya bounded network planning over real HTTP', () => {
+  it('rejects page URLs containing credentials before requesting outbound confirmation', async () => {
+    const f = await fixture();
+    try {
+      const confirm = vi.fn();
+      const model = new EryaNetworkModel({
+        settings: f.settings,
+        confirm,
+        recordUsage: vi.fn(),
+        pageContext: () => ({ title: 'page', url: 'https://user:private@example.invalid/' }),
+      });
+      await expect(model.plan(input, new AbortController().signal)).rejects.toThrow(
+        'MODEL_REQUEST_FAILED',
+      );
+      expect(confirm).not.toHaveBeenCalled();
+      expect(f.requests()).toBe(0);
+    } finally {
+      await f.close();
+    }
+  });
   it('binds explicit confirmation to the exact payload, target and config, and records usage', async () => {
     let body = '';
     let auth = '';

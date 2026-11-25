@@ -1,12 +1,35 @@
-/** 本地收藏预览的单通道UI合同；不开放任意工具、SQL、模型配置或调用者身份。 */
+/** 二丫产品的单通道UI合同；模型配置限可信助手，不开放任意工具、SQL或调用者身份。 */
 import { z } from 'zod';
 import { taskStateSchema } from './erya-contract';
+import { modelSettingsSchema } from './erya-model-settings';
 const id = z.string().min(1).max(80),
   rev = z.number().int().positive();
 const scope = { workspaceId: id };
 const task = { ...scope, taskId: id, expectedRevision: rev };
 export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('context') }).strict(),
+  z
+    .object({
+      action: z.literal('model.save'),
+      ...scope,
+      expectedRevision: z.string().uuid().nullable(),
+      settings: modelSettingsSchema,
+      credential: z
+        .string()
+        .min(1)
+        .max(8192)
+        .regex(/^[\x21-\x7e]+$/),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('outbound.decide'),
+      ...scope,
+      ticketId: z.string().uuid(),
+      payloadHash: z.string().length(64),
+      approve: z.boolean(),
+    })
+    .strict(),
   z.object({ action: z.literal('show'), ...scope }).strict(),
   z.object({ action: z.literal('hide'), ...scope, role: z.enum(['user', 'assistant']) }).strict(),
   z
@@ -19,6 +42,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
       folderRevision: id,
       idempotencyKey: z.string().uuid(),
       consent: z.literal(true),
+      modelRevision: z.string().uuid().optional(),
     })
     .strict(),
   z
@@ -56,6 +80,26 @@ export const eryaPreviewDataSchema = z
   .object({
     workspaceId: id,
     mode: z.literal('local-bookmark-preview'),
+    reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    model: z
+      .object({ revision: z.string().uuid(), settings: modelSettingsSchema })
+      .strict()
+      .nullable()
+      .optional(),
+    outbound: z
+      .object({
+        ticketId: z.string().uuid(),
+        revision: z.string().uuid(),
+        bytes: z.number().int().positive().max(65536),
+        endpoint: z.string().max(2048),
+        model: z.string().max(128),
+        payloadHash: z.string().length(64),
+        body: z.string().max(65536),
+        expiresAt: z.number(),
+      })
+      .strict()
+      .nullable()
+      .optional(),
     theme: z.enum(['light', 'dark']),
     page: z
       .object({ title: z.string().max(512), url: z.string().max(4096), revision: id })
@@ -71,6 +115,7 @@ export const eryaPreviewDataSchema = z
             state: taskStateSchema,
             revision: rev,
             unknown: z.boolean(),
+            bookmarkCreated: z.boolean().optional(),
             approval: z
               .object({
                 id,

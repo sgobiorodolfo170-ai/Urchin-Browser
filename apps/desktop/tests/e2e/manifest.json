@@ -522,11 +522,12 @@
     {
       "spec": "erya-preview.spec.ts",
       "area": "二丫产品预览",
-      "tests": 2,
-      "durationSec": 18,
+      "tests": 3,
+      "durationSec": 30,
       "triggers": [
         "apps/desktop/src/main/erya/**",
         "apps/desktop/src/shared/erya-preview-contract.ts",
+        "apps/desktop/src/shared/erya-model-settings.ts",
         "apps/desktop/src/preload/index.ts",
         "apps/desktop/src/renderer/erya/**",
         "apps/desktop/src/renderer/omnibox/**",
@@ -535,7 +536,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "真实产品：独立地址/二丫草稿、显式读取授权、两个角色窗口、审批前零写入/批准回读；新进程身份认领后原回执核查；320DIP暗色布局"
+      "note": "真实产品：本地收藏/双气泡/恢复认领；独立DPAPI模型配置、逐次外发确认、拒绝零网络和分离书签审批；320DIP暗色布局"
     }
   ]
 }

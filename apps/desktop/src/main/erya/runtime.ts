@@ -48,7 +48,7 @@ export interface EryaPrototypeDomains {
 export interface EryaPrototypeModel {
   mode: 'synthetic-local' | 'network-json';
   plan(
-    input: { goal: string; contextRefs: EryaResourceRef[] },
+    input: { goal: string; contextRefs: EryaResourceRef[]; modelRevision?: string },
     signal: AbortSignal,
   ): Promise<unknown>;
 }
@@ -433,7 +433,11 @@ export class EryaPrototypeRuntime {
       this.task(handle, id);
       if (task.cancelled) fail('CANCELLED');
       const raw = await this.deps.model.plan(
-        copy({ goal: task.input.goal, contextRefs: task.input.contextRefs }),
+        copy({
+          goal: task.input.goal,
+          contextRefs: task.input.contextRefs,
+          ...(task.input.modelRevision ? { modelRevision: task.input.modelRevision } : {}),
+        }),
         task.controller.signal,
       );
       this.task(handle, id);

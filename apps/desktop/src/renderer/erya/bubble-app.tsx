@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { EryaPreviewData, EryaPreviewRequest } from '../../shared/erya-preview-contract';
 import { preview, previewError } from './preview-client';
 import './erya.css';
+import { EryaModelPanel } from './model-panel';
 const labels: Record<string, string> = {
   draft: '已接收',
   planning: '正在准备',
@@ -82,8 +83,15 @@ export function EryaBubble() {
       <div className="erya-scroll">
         {role === 'assistant' && (
           <p className="erya-muted">
-            本地收藏预览 · 尚未连接模型。仅支持“收藏当前页”，不会调用搜索或云端服务。
+            本地模式支持“收藏当前页”。模型模式须在地址栏明确选择，并逐次确认外发内容；创建书签另行批准。
           </p>
+        )}
+        {role === 'assistant' && data && (
+          <EryaModelPanel
+            key={(data.model?.revision ?? 'none') + ':' + data.workspaceId}
+            data={data}
+            onChange={setData}
+          />
         )}
         {error && (
           <p role="alert" className="erya-error">
@@ -101,7 +109,11 @@ export function EryaBubble() {
               <p>{task.goal}</p>
             ) : (
               <>
-                <strong role="status">{labels[task.state] ?? task.state}</strong>
+                <strong role="status">
+                  {task.state === 'completed' && task.bookmarkCreated === false
+                    ? '任务已完成并核验'
+                    : (labels[task.state] ?? task.state)}
+                </strong>
                 {task.approval && (
                   <div className="erya-approval">
                     <p>将在「{task.approval.folder}」创建以下书签：</p>

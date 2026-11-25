@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
 import { eryaNativeDatabase, eryaSqlStore } from '../helpers/erya-native';
 import { runMigrations, MIGRATIONS_MAIN } from '../../src/main/storage/migrations';
 import { BookmarkManager } from '../../src/main/bookmarks/bookmark-manager';
@@ -43,11 +44,13 @@ class Contents extends EventEmitter {
   }
 }
 class NativeWindow extends EventEmitter {
+  static created: NativeWindow[] = [];
   webContents = new Contents();
   bounds = { x: 0, y: 0, width: 1100, height: 850 };
   destroyed = false;
   constructor() {
     super();
+    NativeWindow.created.push(this);
   }
   static fromWebContents() {
     return h.parent;
@@ -80,6 +83,16 @@ class NativeWindow extends EventEmitter {
   }
 }
 vi.mock('electron', () => ({
+  safeStorage: {
+    isAsyncEncryptionAvailable: () => Promise.resolve(true),
+    encryptStringAsync: (text: string) =>
+      Promise.resolve(Buffer.from(Buffer.from(text).toString('base64'))),
+    decryptStringAsync: (cipher: Buffer) =>
+      Promise.resolve({
+        result: Buffer.from(cipher.toString(), 'base64').toString(),
+        shouldReEncrypt: false,
+      }),
+  },
   ipcMain: {
     handle: (name: string, handler: (event: unknown, req: unknown) => Promise<unknown>) =>
       h.handlers.set(name, handler),
@@ -178,6 +191,13 @@ async function fixture() {
     consent: true as const,
   };
   return {
+    assistant: async () => {
+      await request({ action: 'show', workspaceId: 'default' });
+      const sender = NativeWindow.created.find(
+        (w) => w.webContents.url.includes('view=erya-assistant') && !w.destroyed,
+      )!.webContents;
+      return (req: EryaPreviewRequest) => request(req, { sender, senderFrame: sender.mainFrame });
+    },
     ctx,
     manager,
     bar,
@@ -196,6 +216,185 @@ async function fixture() {
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it.each(['cancel', 'change', 'navigate'] as const)(
+    'invalidates outstanding outbound consent after %s without dispatch',
+    async (mode) => {
+      const f = await fixture();
+      try {
+        const assistant = await f.assistant();
+        const settings = {
+          endpoint: 'http://127.0.0.1:9/v1/',
+          model: 'fixture',
+          allowLoopbackHttp: true,
+          maxOutputTokens: 128,
+          timeoutMs: 1000,
+        };
+        const saved = await assistant({
+          action: 'model.save',
+          workspaceId: 'default',
+          expectedRevision: null,
+          settings,
+          credential: 'synthetic',
+        });
+        if (!saved.ok) throw Error(saved.code);
+        const pending = f.request({ ...f.input, modelRevision: saved.data.model!.revision });
+        const snapshot = await vi.waitFor(async () => {
+          const c = await assistant({ action: 'context' });
+          if (!c.ok || !c.data.outbound) throw Error('waiting');
+          return c.data;
+        });
+        if (mode === 'cancel')
+          await assistant({
+            action: 'cancel',
+            workspaceId: 'default',
+            taskId: snapshot.tasks[0]!.id,
+            expectedRevision: snapshot.tasks[0]!.revision,
+          });
+        else if (mode === 'navigate') f.page.emit('did-start-navigation', { isMainFrame: true });
+        else
+          await assistant({
+            action: 'model.save',
+            workspaceId: 'default',
+            expectedRevision: saved.data.model!.revision,
+            settings: { ...settings, model: 'new' },
+            credential: 'replacement',
+          });
+        const result = await pending;
+        expect(result.ok).toBe(true);
+        if (!result.ok) return;
+        expect(result.data.tasks[0]!.state).toBe(mode === 'cancel' ? 'cancelled' : 'failed');
+        expect(f.manager.search('Synthetic page')).toHaveLength(0);
+        expect(
+          await assistant({
+            action: 'outbound.decide',
+            workspaceId: 'default',
+            ticketId: snapshot.outbound!.ticketId,
+            payloadHash: snapshot.outbound!.payloadHash,
+            approve: true,
+          }),
+        ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+      } finally {
+        await f.cleanup();
+      }
+    },
+  );
+  it('restricts model settings to the assistant and separates outbound approval from actual writes', async () => {
+    const f = await fixture();
+    let requests = 0;
+    const server = createServer((req, res) => {
+      requests++;
+      let body = '';
+      req.on('data', (chunk: Buffer) => {
+        body += chunk.toString();
+      });
+      req.on('end', () => {
+        const p = JSON.parse(body) as { messages: { content: string }[] };
+        const content = JSON.parse(p.messages[1]!.content) as {
+          contextRefs: { resourceType: string }[];
+          page: { title: string; url: string };
+        };
+        res.setHeader('content-type', 'application/json');
+        res.end(
+          JSON.stringify({
+            choices: [
+              {
+                finish_reason: 'stop',
+                message: {
+                  content: JSON.stringify({
+                    schemaVersion: 1,
+                    steps: [
+                      {
+                        toolId: 'bookmark.create',
+                        toolVersion: 1,
+                        arguments: {
+                          resource: content.contextRefs.find(
+                            (r) => r.resourceType === 'bookmark-folder',
+                          ),
+                          title: content.page.title,
+                          url: content.page.url,
+                        },
+                      },
+                    ],
+                  }),
+                },
+              },
+            ],
+            usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const addr = server.address();
+    if (!addr || typeof addr === 'string') throw Error('server');
+    try {
+      const assistant = await f.assistant();
+      const save = {
+        action: 'model.save' as const,
+        workspaceId: 'default',
+        expectedRevision: null,
+        settings: {
+          endpoint: `http://127.0.0.1:${addr.port}/v1/`,
+          model: 'fixture',
+          allowLoopbackHttp: true,
+          maxOutputTokens: 128,
+          timeoutMs: 1000,
+        },
+        credential: 'synthetic-key',
+      };
+      expect(await f.request(save)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      const saved = await assistant(save);
+      if (!saved.ok) throw Error(saved.code);
+      expect(saved.data.model).toBeTruthy();
+      expect(requests).toBe(0);
+      const pending = f.request({
+        ...f.input,
+        goal: '请收藏此页',
+        modelRevision: saved.data.model!.revision,
+      });
+      const ticket = await vi.waitFor(async () => {
+        const c = await assistant({ action: 'context' });
+        if (!c.ok || !c.data.outbound) throw Error('waiting for outbound ticket');
+        return c.data.outbound;
+      });
+      expect(requests).toBe(0);
+      const decision = {
+        action: 'outbound.decide' as const,
+        workspaceId: 'default',
+        ticketId: ticket.ticketId,
+        payloadHash: ticket.payloadHash,
+        approve: true,
+      };
+      expect(await f.request(decision)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(await assistant({ ...decision, payloadHash: 'b'.repeat(64) })).toMatchObject({
+        ok: false,
+        code: 'REVISION_CONFLICT',
+      });
+      await assistant(decision);
+      const waiting = await pending;
+      if (!waiting.ok) throw Error(waiting.code);
+      expect(requests).toBe(1);
+      expect(waiting.data.reportedTokens).toBe(3);
+      expect(f.manager.search('Synthetic page')).toHaveLength(0);
+      const task = waiting.data.tasks[0]!;
+      expect(task.state).toBe('awaiting_approval');
+      await assistant({
+        action: 'approve',
+        workspaceId: 'default',
+        taskId: task.id,
+        expectedRevision: task.revision,
+        approvalId: task.approval!.id,
+        approvalRevision: task.approval!.revision,
+        idempotencyKey: randomUUID(),
+      });
+      expect(f.manager.search('Synthetic page')).toHaveLength(1);
+      expect(await assistant(decision)).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
+      await f.cleanup();
+    }
+  });
   it('persists preparation, requires the bound approval, writes once and hides without deletion', async () => {
     const f = await fixture();
     try {

@@ -8,6 +8,8 @@
 
 ## 接口范围与现有代码
 
+2026-11-25 产品增量：专用erya.preview新增model.save（严格配置、独立credential、expectedRevision）及outbound.decide（ticketId、payloadHash、approve）；只接受实际助手气泡主frame。发送可选modelRevision，缺省继续本地模式；响应只返回非敏感配置、已回报token及本组短期外发票据，不返回密钥。票据绑定本组身份、配置、完整正文摘要和60秒期限，旧票据不可重放；取消、配置或导航变化会取消等待/请求。版本与字节数字段已纳入双向严格响应合同。下文完整接口仍是设计；当前只实现有限JSON规划与分离书签审批。
+
 2026-11-25 宿主增量：已有可选的 `registerEryaHostHandlers`，在隔离Electron宿主内验证真实主frame、档案/工作区/窗口、文档导航状态、版本、审批及持久化边界；包含capabilities、grants create/revoke、tasks create/get/plan/run/cancel/resume/reconcile/events和approvals decide子集。这组低层handler仍未加入日常bootstrap或通用IPC表；产品另走上述专用高层入口，不能据此认定下述完整公共API已交付。内部错误只回固定码，不承诺业务未执行；跨新身份显式认领已接入，真实模型与记忆待做。详见21最新增量。
 
 本项目是 Electron 桌面应用，首版采用已有 preload 与类型化 IPC 模式，不新增对公网开放的 REST 服务。界面只能调用显式允许的通道；模型只能提出工具请求，不能直接调用任意 IPC。

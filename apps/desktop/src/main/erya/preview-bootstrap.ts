@@ -24,7 +24,14 @@ import { SqliteBookmarkPersistence } from '../bookmarks/sqlite-persistence';
 import { createEryaBookmarkDomain } from './bookmark-domain';
 import { EryaPreviewWindows } from './preview-windows';
 import type { EryaPrincipal } from './runtime';
+import { EryaModelSettingsStore } from './model-settings';
+import { EryaNetworkModel } from './network-model';
+import { EryaOutboundGate } from './outbound-gate';
+import { SecretStoreImpl } from '../storage/secret-store';
+import { ElectronSafeStorage } from '../storage/electron-safe-storage';
 interface Group {
+  gate: EryaOutboundGate;
+  planningLive?: () => boolean;
   opening?: Promise<EryaDurableSession>;
   actorId: string;
   session?: EryaDurableSession;
@@ -41,12 +48,17 @@ export function installEryaPreview(
     for (const [key, g] of groups)
       if (key.startsWith(String(id) + ':')) {
         g.session?.runtime.abortAll();
+        g.gate.invalidate();
         groups.delete(key);
       }
   };
   ctx.windowManager.on('window-closed', closeOwner);
   const rootDirectory = ctx.currentDataDir,
     storage = ctx.storageLayer;
+  const models = new EryaModelSettingsStore(
+    storage!.mainStore,
+    new SecretStoreImpl(rootDirectory, new ElectronSafeStorage()),
+  );
   const epochs = new WeakMap<WebContents, { id: string }>();
   let closed = false;
   let journal: Promise<EryaJournalClient> | undefined;
@@ -96,7 +108,7 @@ export function installEryaPreview(
       key = parentId + ':' + workspaceId;
     let group = groups.get(key);
     if (!group) {
-      group = { actorId: randomUUID(), workspaceId };
+      group = { actorId: randomUUID(), workspaceId, gate: new EryaOutboundGate() };
       groups.set(key, group);
     }
     return {
@@ -193,8 +205,68 @@ export function installEryaPreview(
           readPage: (ref, signal) => pages.readPage(ref, signal),
         },
         model: {
-          mode: 'synthetic-local',
-          plan: (input) => {
+          mode: 'network-json',
+          plan: async (input, signal) => {
+            if (input.modelRevision) {
+              const live = () => {
+                try {
+                  return (
+                    !!b.group.planningLive?.() &&
+                    models.read()?.revision === input.modelRevision &&
+                    input.contextRefs.every((ref) => {
+                      const actual =
+                        ref.resourceType === 'tab'
+                          ? pages.resource(ref.resourceId)
+                          : domain.resolveFolder(ref.resourceId);
+                      return actual?.ref.resourceRevision === ref.resourceRevision;
+                    })
+                  );
+                } catch {
+                  return false;
+                }
+              };
+              if (!live()) throw Error('REVISION_CONFLICT');
+              const abort = new AbortController();
+              const stop = () => abort.abort();
+              signal.addEventListener('abort', stop, { once: true });
+              if (signal.aborted) stop();
+              const timer = setInterval(() => {
+                if (!live()) stop();
+              }, 200);
+              try {
+                return await new EryaNetworkModel({
+                  settings: models,
+                  pageContext: () => {
+                    const ref = input.contextRefs.find((r) => r.resourceType === 'tab');
+                    const wc = ref
+                      ? (ctx.tabManager.getTab(Number(ref.resourceId))?.webContents as
+                          WebContents | undefined)
+                      : undefined;
+                    if (!wc || !live()) throw Error('REVISION_CONFLICT');
+                    return {
+                      title: (wc.getTitle() || wc.getURL()).slice(0, 512),
+                      url: wc.getURL(),
+                    };
+                  },
+                  confirm: (request, s) => b.group.gate.confirm(request, s, live),
+                  recordUsage: (usage) => {
+                    const prior = storage!.mainStore.get<unknown>('erya.reportedModelTokens');
+                    if (
+                      prior !== null &&
+                      (typeof prior !== 'number' || !Number.isSafeInteger(prior) || prior < 0)
+                    )
+                      throw Error('STATE');
+                    const total = (typeof prior === 'number' ? prior : 0) + usage.totalTokens;
+                    if (!Number.isSafeInteger(total)) throw Error('BUDGET_EXCEEDED');
+                    storage!.mainStore.set('erya.reportedModelTokens', total);
+                  },
+                }).plan({ goal: input.goal, contextRefs: input.contextRefs }, abort.signal);
+              } finally {
+                clearInterval(timer);
+                signal.removeEventListener('abort', stop);
+                b.group.gate.invalidate();
+              }
+            }
             const pageRef = input.contextRefs.find((r) => r.resourceType === 'tab'),
               folderRef = input.contextRefs.find((r) => r.resourceType === 'bookmark-folder');
             const page = pageRef ? pages.resource(pageRef.resourceId) : null,
@@ -239,6 +311,9 @@ export function installEryaPreview(
     return {
       workspaceId: b.owner.workspaceId,
       mode: 'local-bookmark-preview',
+      reportedTokens: storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0,
+      model: models.read(),
+      outbound: b.group.gate.pending,
       theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
       page:
         page && tab
@@ -267,6 +342,9 @@ export function installEryaPreview(
           state: t.state,
           revision: t.revision,
           unknown: t.steps.some((s) => s.state === 'outcome_unknown'),
+          bookmarkCreated: t.steps.some(
+            (s) => s.proposal.toolId === 'bookmark.create' && s.state === 'succeeded',
+          ),
           approval:
             step?.proposal.toolId === 'bookmark.create'
               ? {
@@ -295,6 +373,16 @@ export function installEryaPreview(
         b = bind(event);
       if ('workspaceId' in req && req.workspaceId !== b.owner.workspaceId)
         throw Error('PERMISSION_DENIED');
+      if (req.action === 'model.save' || req.action === 'outbound.decide') {
+        if (windows.owner(b.sender)?.role !== 'assistant') throw Error('PERMISSION_DENIED');
+        if (req.action === 'outbound.decide')
+          b.group.gate.decide(req.ticketId, req.payloadHash, req.approve);
+        else {
+          for (const g of groups.values()) g.gate.invalidate();
+          await models.save(req.settings, req.credential, req.expectedRevision, () => !!resolve(b));
+          if (!resolve(b)) throw Error('PERMISSION_DENIED');
+        }
+      }
       if (req.action === 'hide') windows.hide(b.parentId, req.role);
       if (req.action === 'show') await windows.show(b.parentId);
       if (req.action === 'claim') {
@@ -319,17 +407,21 @@ export function installEryaPreview(
         await windows.show(b.parentId);
       }
       if (req.action === 'send') {
-        if (!supportedGoal(req.goal)) throw Error('UNSUPPORTED_GOAL');
+        if (!req.modelRevision && !supportedGoal(req.goal)) throw Error('UNSUPPORTED_GOAL');
+        if (req.modelRevision && models.read()?.revision !== req.modelRevision)
+          throw Error('REVISION_CONFLICT');
         b.group.session ??= await (b.group.opening ??= openSession(b));
         const s = b.group.session,
           ui = s.runtime.bindUi(b);
         await s.command(async (r) => {
+          b.group.planningLive = () => !!resolve(b);
           const existing = r
             .exportState()
             .tasks.find((t) => t.input.idempotencyKey === req.idempotencyKey);
           if (existing) {
             if (
               existing.input.goal !== req.goal ||
+              existing.input.modelRevision !== req.modelRevision ||
               !existing.input.contextRefs.some(
                 (ref) => ref.resourceType === 'tab' && ref.resourceRevision === req.pageRevision,
               ) ||
@@ -379,12 +471,14 @@ export function installEryaPreview(
             ui,
             envelope({
               goal: req.goal,
+              ...(req.modelRevision ? { modelRevision: req.modelRevision } : {}),
               contextRefs: [page.ref, folder],
               grantIds: [g.grantId],
               budget: { maxToolCalls: 4, maxModelCalls: 2 },
               idempotencyKey: req.idempotencyKey,
             }),
           );
+          await windows.show(b.parentId);
           task = await r.plan(ui, task.id, task.revision);
           if (task.state !== 'running') return;
           task = await r.runNext(ui, task.id, task.revision);
@@ -435,7 +529,9 @@ export function installEryaPreview(
             if (req.action === 'resume') {
               const task = r.exportState().tasks.find((t) => t.id === req.taskId);
               if (!task) throw Error('PERMISSION_DENIED');
-              if (!supportedGoal(task.input.goal)) throw Error('UNSUPPORTED_GOAL');
+              if (!task.input.modelRevision && !supportedGoal(task.input.goal))
+                throw Error('UNSUPPORTED_GOAL');
+              b.group.planningLive = () => !!resolve(b);
               const refs = task.steps
                 .filter((s) => s.state !== 'succeeded')
                 .map((s) => s.proposal.arguments.resource);
@@ -472,7 +568,10 @@ export function installEryaPreview(
     closed = true;
     ctx.windowManager.off('window-closed', closeOwner);
     ipcMain.removeHandler('erya.preview');
-    for (const g of groups.values()) g.session?.runtime.abortAll();
+    for (const g of groups.values()) {
+      g.session?.runtime.abortAll();
+      g.gate.invalidate();
+    }
     windows.dispose();
     if (journal) await (await journal).close();
   };

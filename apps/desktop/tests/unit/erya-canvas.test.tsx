@@ -11,6 +11,41 @@ import type { EryaPreviewData } from '../../src/shared/erya-preview-contract';
 type Approval = NonNullable<EryaPreviewData['tasks'][number]['approval']>;
 const geometry = { x: 10, y: 20, width: 240, height: 180, color: 'amber' as const };
 describe('Erya strict canvas and preview', () => {
+  it('shows each approved summary source without treating it as overwritten content', () => {
+    const sources = ['first', 'second'].map((id) => ({
+      resource: {
+        resourceType: 'sticky' as const,
+        scope: 'profile' as const,
+        resourceId: id,
+        resourceRevision: 'a'.repeat(64),
+      },
+      notebookId: 'nb',
+      snapshotRevision: 'b'.repeat(64),
+      text: 'source ' + id,
+      geometry,
+    }));
+    render(
+      <CanvasChangePreview
+        approval={{
+          id: 'approval',
+          revision: 1,
+          title: 'summary',
+          folder: 'work',
+          url: '',
+          kind: 'sticky-summary',
+          valid: true,
+          sources,
+          content: 'summary text',
+          afterGeometry: { ...geometry, x: 600 },
+        }}
+      />,
+    );
+    expect(screen.getByLabelText('总结来源便签')).toBeInTheDocument();
+    expect(screen.getByText('source first')).toBeInTheDocument();
+    expect(screen.getByText('source second')).toBeInTheDocument();
+    expect(screen.getByText('将新建一张总结便签，以下来源保持不变：')).toBeInTheDocument();
+    expect(screen.queryByText('原便签文本：')).toBeNull();
+  });
   it('rejects paths, nonfinite/out-of-range geometry and combined text/movement changes', () => {
     const resource = {
       resourceType: 'canvas',

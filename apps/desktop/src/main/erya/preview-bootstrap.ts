@@ -26,7 +26,8 @@ import { createEryaNoteDomain } from './note-domain';
 import { NotebookDomain } from '../settings/notebook-domain';
 import { createEryaTaskDomain } from './task-domain';
 import { createEryaCanvasDomain } from './canvas-domain';
-import { stickyGeometrySchema } from '../../shared/erya-contract';
+import { readCanvasSelection } from './canvas-selection';
+import { stickyGeometrySchema, selectedStickyListContextSchema } from '../../shared/erya-contract';
 import { EryaPreviewWindows } from './preview-windows';
 import type { EryaPrincipal } from './runtime';
 import { EryaModelSettingsStore } from './model-settings';
@@ -367,38 +368,56 @@ export function installEryaPreview(
               try {
                 return await new EryaNetworkModel({
                   settings: models,
-                  ...(input.contextRefs.some((ref) => ref.resourceType === 'sticky')
+                  ...(input.contextRefs.filter((ref) => ref.resourceType === 'sticky').length > 1
                     ? {
-                        stickyContext: () => {
-                          const resource = input.contextRefs.find(
-                              (ref) => ref.resourceType === 'sticky',
-                            )!,
-                            parent = input.contextRefs.find((ref) => ref.resourceType === 'canvas');
+                        stickySelectionContext: () => {
+                          const parent = input.contextRefs.find(
+                            (ref) => ref.resourceType === 'canvas',
+                          );
                           if (!parent || !notebookService || !live())
                             throw Error('REVISION_CONFLICT');
-                          const selected = notebookService.collaboration.readSelection(
-                              parent.resourceId,
-                              [],
-                              [resource.resourceId],
-                              live,
-                            ),
-                            item = selected.stickies[0]!;
-                          if (
-                            item.media ||
-                            selected.snapshotRevision !== parent.resourceRevision ||
-                            item.revision !== resource.resourceRevision
-                          )
-                            throw Error('REVISION_CONFLICT');
-                          return {
-                            resource,
-                            notebookId: parent.resourceId,
-                            snapshotRevision: selected.snapshotRevision,
-                            text: item.text,
-                            geometry: geometryOf(item),
-                          };
+                          return readCanvasSelection(
+                            notebookService,
+                            parent,
+                            input.contextRefs.filter((ref) => ref.resourceType === 'sticky'),
+                            live,
+                          );
                         },
                       }
-                    : {}),
+                    : input.contextRefs.some((ref) => ref.resourceType === 'sticky')
+                      ? {
+                          stickyContext: () => {
+                            const resource = input.contextRefs.find(
+                                (ref) => ref.resourceType === 'sticky',
+                              )!,
+                              parent = input.contextRefs.find(
+                                (ref) => ref.resourceType === 'canvas',
+                              );
+                            if (!parent || !notebookService || !live())
+                              throw Error('REVISION_CONFLICT');
+                            const selected = notebookService.collaboration.readSelection(
+                                parent.resourceId,
+                                [],
+                                [resource.resourceId],
+                                live,
+                              ),
+                              item = selected.stickies[0]!;
+                            if (
+                              item.media ||
+                              selected.snapshotRevision !== parent.resourceRevision ||
+                              item.revision !== resource.resourceRevision
+                            )
+                              throw Error('REVISION_CONFLICT');
+                            return {
+                              resource,
+                              notebookId: parent.resourceId,
+                              snapshotRevision: selected.snapshotRevision,
+                              text: item.text,
+                              geometry: geometryOf(item),
+                            };
+                          },
+                        }
+                      : {}),
                   ...(input.contextRefs.some((ref) => ref.resourceType === 'task-item')
                     ? {
                         taskContext: () => {
@@ -696,6 +715,11 @@ export function installEryaPreview(
                     args = proposal.arguments;
                   const parentId =
                     'notebookId' in args ? args.notebookId : args.resource.resourceId;
+                  const sourceRefs = t.input.contextRefs.filter(
+                    (ref) => ref.resourceType === 'sticky',
+                  );
+                  const summary = proposal.toolId === 'sticky.create' && sourceRefs.length > 1;
+                  let sources: z.infer<typeof selectedStickyListContextSchema> | undefined;
                   let text = '',
                     valid = false,
                     beforeGeometry: z.infer<typeof stickyGeometrySchema> = {
@@ -734,6 +758,20 @@ export function installEryaPreview(
                           ))
                       )
                         throw Error('PERMISSION_DENIED');
+                      if (
+                        summary &&
+                        (!grant.tools.includes('sticky.read') ||
+                          !sourceRefs.every((source) =>
+                            grant.resources.some(
+                              (ref) =>
+                                ref.resourceType === source.resourceType &&
+                                ref.resourceId === source.resourceId &&
+                                ref.scope === source.scope &&
+                                ref.resourceRevision === source.resourceRevision,
+                            ),
+                          ))
+                      )
+                        throw Error('PERMISSION_DENIED');
                       return true;
                     };
                     if (proposal.toolId === 'sticky.create') {
@@ -742,6 +780,13 @@ export function installEryaPreview(
                         (item) =>
                           item.id === parentId && item.revision === args.resource.resourceRevision,
                       );
+                      if (valid && summary)
+                        sources = readCanvasSelection(
+                          notebookService!,
+                          args.resource,
+                          sourceRefs,
+                          permitted,
+                        );
                     } else if ('notebookId' in args) {
                       const selected = notebookService!.collaboration.readSelection(
                           parentId,
@@ -761,6 +806,8 @@ export function installEryaPreview(
                     }
                   } catch {
                     /* 失效时不返回旧文本或坐标。 */
+                    valid = false;
+                    sources = undefined;
                   }
                   const afterGeometry =
                     proposal.toolId === 'sticky.create'
@@ -773,13 +820,17 @@ export function installEryaPreview(
                     revision: step.approval!.revision,
                     kind:
                       proposal.toolId === 'sticky.create'
-                        ? ('sticky-create' as const)
+                        ? summary
+                          ? ('sticky-summary' as const)
+                          : ('sticky-create' as const)
                         : proposal.toolId === 'sticky.move'
                           ? ('sticky-move' as const)
                           : ('sticky-update' as const),
                     title:
                       proposal.toolId === 'sticky.create'
-                        ? '新增文字便签'
+                        ? summary
+                          ? '新建总结便签（保留全部来源）'
+                          : '新增文字便签'
                         : proposal.toolId === 'sticky.move'
                           ? '移动文字便签'
                           : '修改文字便签',
@@ -788,6 +839,7 @@ export function installEryaPreview(
                     beforeGeometry,
                     afterGeometry,
                     valid,
+                    ...(summary && valid && sources ? { sources } : {}),
                     folder: notebooks.find((item) => item.id === parentId)?.title ?? '笔记本已变化',
                     url: '',
                   };
@@ -1085,6 +1137,9 @@ export function installEryaPreview(
         await windows.show(b.parentId);
       }
       if (req.action === 'send') {
+        if (req.targetKind === 'canvas-summary' && (!req.stickyConsent || !req.stickySelection))
+          throw Error('PERMISSION_DENIED');
+        if (req.targetKind !== 'canvas-summary' && req.stickySelection) throw Error('VALIDATION');
         if (
           req.targetKind === 'sticky' &&
           (!req.stickyConsent || !req.notebookId || !req.noteSnapshotRevision)
@@ -1104,7 +1159,7 @@ export function installEryaPreview(
         const targetType =
           req.targetKind === 'sticky'
             ? 'sticky'
-            : req.targetKind === 'canvas'
+            : req.targetKind === 'canvas' || req.targetKind === 'canvas-summary'
               ? 'canvas'
               : req.targetKind === 'task-item'
                 ? 'task-item'
@@ -1127,6 +1182,15 @@ export function installEryaPreview(
             .exportState()
             .tasks.find((t) => t.input.idempotencyKey === req.idempotencyKey);
           if (existing) {
+            const priorSources = existing.input.contextRefs.filter(
+              (ref) => ref.resourceType === 'sticky',
+            );
+            if (
+              req.targetKind === 'canvas-summary'
+                ? JSON.stringify(priorSources) !== JSON.stringify(req.stickySelection)
+                : req.targetKind === 'canvas' && priorSources.length > 0
+            )
+              throw Error('IDEMPOTENCY_CONFLICT');
             if (
               existing.input.goal !== req.goal ||
               existing.input.modelRevision !== req.modelRevision ||
@@ -1187,11 +1251,24 @@ export function installEryaPreview(
                       )?.revision
                     : req.targetKind === 'notebook' ||
                         req.targetKind === 'tasks' ||
-                        req.targetKind === 'canvas'
+                        req.targetKind === 'canvas' ||
+                        req.targetKind === 'canvas-summary'
                       ? availableNotebooks().find((item) => item.id === req.folderId)?.revision
                       : persistence.folderRevision(req.folderId);
           if (!page) throw Error('NO_PAGE');
           if (!revision) throw Error('NO_FOLDER');
+          if (req.targetKind === 'canvas-summary')
+            readCanvasSelection(
+              notebookService!,
+              {
+                resourceType: 'canvas',
+                scope: 'profile',
+                resourceId: req.folderId,
+                resourceRevision: req.folderRevision,
+              },
+              req.stickySelection!,
+              () => !!resolve(b),
+            );
           if (page.ref.resourceRevision !== req.pageRevision || revision !== req.folderRevision)
             throw Error('REVISION_CONFLICT');
           const folder = {
@@ -1219,7 +1296,11 @@ export function installEryaPreview(
                     resourceRevision: req.noteSnapshotRevision!,
                   },
                 ]
-              : [page.ref, folder];
+              : [
+                  page.ref,
+                  folder,
+                  ...(req.targetKind === 'canvas-summary' ? req.stickySelection! : []),
+                ];
           const envelope = (payload: unknown) => ({
             schemaVersion: 1,
             requestId: randomUUID(),
@@ -1231,24 +1312,26 @@ export function installEryaPreview(
             envelope({
               level: 'L2',
               tools:
-                req.targetKind === 'sticky'
-                  ? ['page.read', 'sticky.read', 'sticky.update', 'sticky.move']
-                  : req.targetKind === 'canvas'
-                    ? ['page.read', 'sticky.create']
-                    : req.targetKind === 'task-item'
-                      ? ['page.read', 'task.read', 'task.update', 'task.complete']
-                      : req.targetKind === 'note'
-                        ? ['page.read', 'note.read', 'note.update']
-                        : [
-                            'page.read',
-                            req.targetKind === 'tasks'
-                              ? 'task.create'
-                              : req.targetKind === 'notebook'
-                                ? 'note.create'
-                                : 'bookmark.create',
-                          ],
+                req.targetKind === 'canvas-summary'
+                  ? ['page.read', 'sticky.read', 'sticky.create']
+                  : req.targetKind === 'sticky'
+                    ? ['page.read', 'sticky.read', 'sticky.update', 'sticky.move']
+                    : req.targetKind === 'canvas'
+                      ? ['page.read', 'sticky.create']
+                      : req.targetKind === 'task-item'
+                        ? ['page.read', 'task.read', 'task.update', 'task.complete']
+                        : req.targetKind === 'note'
+                          ? ['page.read', 'note.read', 'note.update']
+                          : [
+                              'page.read',
+                              req.targetKind === 'tasks'
+                                ? 'task.create'
+                                : req.targetKind === 'notebook'
+                                  ? 'note.create'
+                                  : 'bookmark.create',
+                            ],
               resources,
-              maxToolCalls: 4,
+              maxToolCalls: req.targetKind === 'canvas-summary' ? 6 : 4,
               expiresAt: Date.now() + 600000,
               idempotencyKey: req.idempotencyKey + '-grant',
             }),
@@ -1260,7 +1343,10 @@ export function installEryaPreview(
               ...(req.modelRevision ? { modelRevision: req.modelRevision } : {}),
               contextRefs: resources,
               grantIds: [g.grantId],
-              budget: { maxToolCalls: 4, maxModelCalls: 2 },
+              budget: {
+                maxToolCalls: req.targetKind === 'canvas-summary' ? 6 : 4,
+                maxModelCalls: 2,
+              },
               idempotencyKey: req.idempotencyKey,
             }),
           );
@@ -1322,26 +1408,31 @@ export function installEryaPreview(
                 workspaceId: b.owner.workspaceId,
                 payload: {
                   level: 'L2',
-                  tools: task.input.contextRefs.some((ref) => ref.resourceType === 'sticky')
-                    ? ['page.read', 'sticky.read', 'sticky.update', 'sticky.move']
-                    : task.input.contextRefs.some((ref) => ref.resourceType === 'canvas')
-                      ? ['page.read', 'sticky.create']
-                      : task.input.contextRefs.some((ref) => ref.resourceType === 'task-item')
-                        ? ['page.read', 'task.read', 'task.update', 'task.complete']
-                        : task.input.contextRefs.some((ref) => ref.resourceType === 'note')
-                          ? ['page.read', 'note.read', 'note.update']
-                          : [
-                              'page.read',
-                              task.input.contextRefs.some((ref) => ref.resourceType === 'task-list')
-                                ? 'task.create'
-                                : task.input.contextRefs.some(
-                                      (ref) => ref.resourceType === 'notebook',
-                                    )
-                                  ? 'note.create'
-                                  : 'bookmark.create',
-                            ],
+                  tools:
+                    task.input.contextRefs.filter((ref) => ref.resourceType === 'sticky').length > 1
+                      ? ['page.read', 'sticky.read', 'sticky.create']
+                      : task.input.contextRefs.some((ref) => ref.resourceType === 'sticky')
+                        ? ['page.read', 'sticky.read', 'sticky.update', 'sticky.move']
+                        : task.input.contextRefs.some((ref) => ref.resourceType === 'canvas')
+                          ? ['page.read', 'sticky.create']
+                          : task.input.contextRefs.some((ref) => ref.resourceType === 'task-item')
+                            ? ['page.read', 'task.read', 'task.update', 'task.complete']
+                            : task.input.contextRefs.some((ref) => ref.resourceType === 'note')
+                              ? ['page.read', 'note.read', 'note.update']
+                              : [
+                                  'page.read',
+                                  task.input.contextRefs.some(
+                                    (ref) => ref.resourceType === 'task-list',
+                                  )
+                                    ? 'task.create'
+                                    : task.input.contextRefs.some(
+                                          (ref) => ref.resourceType === 'notebook',
+                                        )
+                                      ? 'note.create'
+                                      : 'bookmark.create',
+                                ],
                   resources: task.input.contextRefs,
-                  maxToolCalls: 4,
+                  maxToolCalls: task.input.budget.maxToolCalls,
                   expiresAt: Date.now() + 600000,
                   idempotencyKey: randomUUID(),
                 },

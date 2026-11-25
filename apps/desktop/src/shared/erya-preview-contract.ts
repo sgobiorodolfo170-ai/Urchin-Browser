@@ -1,6 +1,11 @@
 /** 二丫产品的单通道UI合同；模型配置限可信助手，不开放任意工具、SQL或调用者身份。 */
 import { z } from 'zod';
-import { taskStateSchema, stickyGeometrySchema } from './erya-contract';
+import {
+  taskStateSchema,
+  stickyGeometrySchema,
+  canvasSelectionRefsSchema,
+  selectedStickyListContextSchema,
+} from './erya-contract';
 import { modelSettingsSchema } from './erya-model-settings';
 import {
   memorySnapshotSchema,
@@ -92,7 +97,10 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('send'),
-      targetKind: z.enum(['notebook', 'note', 'tasks', 'task-item', 'canvas', 'sticky']).optional(),
+      targetKind: z
+        .enum(['notebook', 'note', 'tasks', 'task-item', 'canvas', 'sticky', 'canvas-summary'])
+        .optional(),
+      stickySelection: canvasSelectionRefsSchema.optional(),
       stickyConsent: z.literal(true).optional(),
       taskConsent: z.literal(true).optional(),
       notebookId: id.optional(),
@@ -279,10 +287,12 @@ export const eryaPreviewDataSchema = z
                     'sticky-create',
                     'sticky-update',
                     'sticky-move',
+                    'sticky-summary',
                   ])
                   .optional(),
                 beforeDone: z.boolean().optional(),
                 beforeGeometry: stickyGeometrySchema.optional(),
+                sources: selectedStickyListContextSchema.optional(),
                 afterGeometry: stickyGeometrySchema.optional(),
                 afterDone: z.boolean().optional(),
                 content: z.string().max(16000).optional(),
@@ -297,8 +307,15 @@ export const eryaPreviewDataSchema = z
                   (approval.afterGeometry !== undefined &&
                     approval.valid !== undefined &&
                     (approval.kind === 'sticky-create' ||
+                      approval.kind === 'sticky-summary' ||
                       (approval.beforeContent !== undefined &&
                         approval.beforeGeometry !== undefined))),
+              )
+              .refine(
+                (approval) =>
+                  approval.kind !== 'sticky-summary' ||
+                  !approval.valid ||
+                  approval.sources !== undefined,
               )
               .refine(
                 (approval) =>
@@ -353,6 +370,7 @@ export const eryaPreviewResultSchema = z.discriminatedUnion('ok', [
         'UNSUPPORTED_GOAL',
         'NO_PAGE',
         'NO_FOLDER',
+        'SOURCE_LIMIT',
       ]),
     })
     .strict(),

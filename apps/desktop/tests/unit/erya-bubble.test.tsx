@@ -33,6 +33,44 @@ function data(): EryaPreviewData {
   };
 }
 describe('Erya distinct role bubbles', () => {
+  it('requires explicit summary creation approval while showing the bound source group', async () => {
+    history.replaceState({}, '', '/?view=erya-assistant');
+    const snapshot = data();
+    const geometry = { x: 10, y: 20, width: 240, height: 180, color: 'amber' as const };
+    snapshot.tasks[0]!.approval = {
+      ...snapshot.tasks[0]!.approval!,
+      kind: 'sticky-summary',
+      valid: true,
+      content: 'summary text',
+      afterGeometry: geometry,
+      sources: ['first', 'second'].map((id) => ({
+        resource: {
+          resourceType: 'sticky',
+          scope: 'profile',
+          resourceId: id,
+          resourceRevision: 'a'.repeat(64),
+        },
+        notebookId: 'nb',
+        snapshotRevision: 'b'.repeat(64),
+        text: 'source ' + id,
+        geometry,
+      })),
+    };
+    const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+    render(<EryaBubble />);
+    const approve = await screen.findByRole('button', { name: '确认创建总结便签' });
+    expect(screen.getByText('请核对来源并创建总结便签')).toBeInTheDocument();
+    expect(screen.getByText('source first')).toBeInTheDocument();
+    expect(screen.getByText('summary text')).toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'approve' }));
+    fireEvent.click(approve);
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'approve', approvalId: 'approval' }),
+      ),
+    );
+  });
   it.each(['sticky-create', 'sticky-update', 'sticky-move'] as const)(
     'requires independent approval for %s',
     async (kind) => {
@@ -52,6 +90,7 @@ describe('Erya distinct role bubbles', () => {
       Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
       render(<EryaBubble />);
       const approve = await screen.findByRole('button', { name: '确认提交便签改动' });
+      expect(screen.getByText('请核对文字便签改动')).toBeInTheDocument();
       expect(screen.getByRole('table')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
       fireEvent.click(approve);

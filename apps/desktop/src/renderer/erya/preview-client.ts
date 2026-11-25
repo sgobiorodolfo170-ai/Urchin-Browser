@@ -13,6 +13,7 @@ export function previewError(error: unknown): string {
     UNSUPPORTED_GOAL: '本地模式仅支持“收藏当前页”；其他指令请配置模型并明确选择本次使用。',
     NO_PAGE: '请选择当前工作区的网页后重试。',
     NO_FOLDER: '请选择有效的书签文件夹、笔记本或已有笔记后重试。',
+    SOURCE_LIMIT: '所选便签正文合计超过16000字符，请减少来源或缩短正文后重新确认；内容不会被截断。',
     REVISION_CONFLICT: '页面、文件夹或任务已变化，请刷新并重新确认。',
     PERMISSION_DENIED: '窗口或工作区已变化，请重新打开二丫。',
     OUTCOME_UNKNOWN:

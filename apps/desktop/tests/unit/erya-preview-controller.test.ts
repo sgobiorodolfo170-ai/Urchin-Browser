@@ -220,6 +220,402 @@ async function fixture() {
 }
 describe('Erya product controller with real SQL and execution', () => {
   it.each([
+    'approved',
+    'four-sources',
+    'oversized',
+    'rejected',
+    'outbound-denied',
+    'read-only',
+    'forbidden-update',
+    'outbound-stale',
+    'stale',
+    'prepare-race',
+    'ack-lost',
+    'summary-after-commit',
+    'source-after-commit',
+  ] as const)(
+    'summarizes only the exact selected canvas group into one independently approved sticky: %s',
+    async (mode) => {
+      const f = await fixture();
+      let requests = 0,
+        undo: (() => void) | undefined;
+      const geometry = { x: 10, y: 20, width: 240, height: 180, color: 'amber' },
+        summaryGeometry = { ...geometry, x: 600, y: 80, color: 'sky' };
+      const sourceIds =
+        mode === 'four-sources'
+          ? ['source-a', 'source-b', 'source-c', 'source-d']
+          : ['source-a', 'source-b'];
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk: Buffer) => {
+          body += chunk.toString();
+        });
+        req.on('end', () => {
+          requests++;
+          expect(body).not.toMatch(/UNSELECTED_SECRET|secret.png|secret.mp4|PRIVATE_TASK/);
+          const input = JSON.parse(
+            (JSON.parse(body) as { messages: { content: string }[] }).messages[1]!.content,
+          ) as {
+            contextRefs: { resourceType: string }[];
+            selectedSticky?: unknown;
+            selectedStickies: {
+              resource: { resourceId: string };
+              notebookId: string;
+              snapshotRevision: string;
+              text: string;
+              geometry: object;
+            }[];
+          };
+          expect(input.selectedSticky).toBeUndefined();
+          expect(input.selectedStickies.map((item) => item.resource.resourceId)).toEqual(sourceIds);
+          input.selectedStickies.forEach((item, index) => {
+            expect(item.text).toBe('SOURCE_BODY_' + sourceIds[index]);
+            expect(item.geometry).toEqual(geometry);
+          });
+          const reads = input.selectedStickies.map((item) => ({
+            toolId: 'sticky.read',
+            toolVersion: 1,
+            arguments: { resource: item.resource, notebookId: 'nb' },
+          }));
+          const write =
+            mode === 'forbidden-update'
+              ? {
+                  toolId: 'sticky.update',
+                  toolVersion: 1,
+                  arguments: {
+                    resource: input.selectedStickies[0]!.resource,
+                    notebookId: 'nb',
+                    expectedSnapshotRevision: input.selectedStickies[0]!.snapshotRevision,
+                    text: 'Forbidden source replacement',
+                  },
+                }
+              : {
+                  toolId: 'sticky.create',
+                  toolVersion: 1,
+                  arguments: {
+                    resource: input.contextRefs.find((ref) => ref.resourceType === 'canvas'),
+                    text: 'Source facts: approved summary\nSuggestions: optional next step',
+                    ...summaryGeometry,
+                  },
+                };
+          res.setHeader('content-type', 'application/json');
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'stop',
+                  message: {
+                    content: JSON.stringify({
+                      schemaVersion: 1,
+                      steps: [...reads, ...(mode === 'read-only' ? [] : [write])],
+                    }),
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error('server');
+      try {
+        const settings = f.ctx.settingsManager;
+        const sources = ['source-a', 'source-b', 'source-c', 'source-d'].map((id) => ({
+          id,
+          notebookId: 'nb',
+          text:
+            mode === 'oversized' && (id === 'source-a' || id === 'source-b')
+              ? 'x'.repeat(9000)
+              : 'SOURCE_BODY_' + id,
+          ...geometry,
+          fontSize: 14,
+          createdAt: 1,
+          updatedAt: 1,
+        }));
+        const initial = {
+          version: 1,
+          notebooks: [
+            { id: 'nb', name: 'Selected notebook', createdAt: 1 },
+            { id: 'other', name: 'other', createdAt: 1 },
+          ],
+          notes: [],
+          tasks: [
+            { id: 'task', notebookId: 'nb', text: 'PRIVATE_TASK', done: false, createdAt: 1 },
+          ],
+          stickies: [
+            ...sources,
+            { ...sources[0]!, id: 'outside', text: 'UNSELECTED_SECRET' },
+            { ...sources[0]!, id: 'foreign', notebookId: 'other', text: 'UNSELECTED_SECRET' },
+            {
+              ...sources[0]!,
+              id: 'media',
+              text: 'UNSELECTED_SECRET',
+              imagePath: 'C:\\private\\secret.png',
+            },
+          ],
+          images: [{ id: 'image', filePath: 'C:\\private\\secret.mp4' }],
+          viewports: { nb: { panX: 12, panY: 13, zoom: 0.5 } },
+        };
+        settings.set('notebook.state', initial);
+        const read = () => settings.get('notebook.state') as typeof initial;
+        const assistant = await f.assistant(),
+          config = await assistant({
+            action: 'model.save',
+            workspaceId: 'default',
+            expectedRevision: null,
+            credential: 'synthetic',
+            settings: {
+              endpoint: `http://127.0.0.1:${address.port}/v1/`,
+              model: 'fixture',
+              allowLoopbackHttp: true,
+              maxOutputTokens: 128,
+              timeoutMs: 1000,
+            },
+          });
+        if (!config.ok) throw Error(config.code);
+        const parent = config.data.notebooks!.find((item) => item.id === 'nb')!;
+        const refs = sourceIds.map((id) => {
+          const item = config.data.stickies!.find((item) => item.id === id)!;
+          return {
+            resourceType: 'sticky' as const,
+            scope: 'profile' as const,
+            resourceId: id,
+            resourceRevision: item.revision,
+          };
+        });
+        const input = {
+          ...f.input,
+          targetKind: 'canvas-summary' as const,
+          folderId: parent.id,
+          folderRevision: parent.revision,
+          modelRevision: config.data.model!.revision,
+          goal: 'Summarize only the explicitly selected text stickies, preserve all sources',
+          stickyConsent: true as const,
+          stickySelection: refs,
+        };
+        expect(await f.request({ ...input, stickyConsent: undefined })).toMatchObject({
+          ok: false,
+          code: 'PERMISSION_DENIED',
+        });
+        expect((await f.request({ ...input, stickySelection: [refs[0]!, refs[0]!] })).ok).toBe(
+          false,
+        );
+        expect(
+          (
+            await f.request({
+              ...input,
+              stickySelection: [refs[0]!, { ...refs[1]!, resourceId: 'foreign' }],
+              idempotencyKey: randomUUID(),
+            })
+          ).ok,
+        ).toBe(false);
+        expect(
+          (
+            await f.request({
+              ...input,
+              stickySelection: [refs[0]!, { ...refs[1]!, resourceId: 'media' }],
+              idempotencyKey: randomUUID(),
+            })
+          ).ok,
+        ).toBe(false);
+        expect(requests).toBe(0);
+        if (mode === 'oversized') {
+          expect(await f.request(input)).toMatchObject({ ok: false, code: 'SOURCE_LIMIT' });
+          expect(requests).toBe(0);
+          expect(read().stickies).toEqual(initial.stickies);
+          return;
+        }
+        const pending = f.request(input),
+          ticket = await vi.waitFor(async () => {
+            const current = await assistant({ action: 'context' });
+            if (!current.ok || !current.data.outbound) throw Error('waiting');
+            return current.data.outbound;
+          });
+        expect(requests).toBe(0);
+        expect(read().stickies).toEqual(initial.stickies);
+        if (mode === 'outbound-stale')
+          settings.set('notebook.state', {
+            ...read(),
+            stickies: read().stickies.map((item) =>
+              item.id === 'source-b' ? { ...item, text: 'source changed before dispatch' } : item,
+            ),
+          });
+        await assistant({
+          action: 'outbound.decide',
+          workspaceId: 'default',
+          ticketId: ticket.ticketId,
+          payloadHash: ticket.payloadHash,
+          approve: mode !== 'outbound-denied',
+        });
+        const prepared = await pending;
+        if (!prepared.ok) throw Error(prepared.code);
+        if (mode === 'outbound-stale' || mode === 'outbound-denied') {
+          expect(requests).toBe(0);
+          expect(read().stickies).toHaveLength(initial.stickies.length);
+          return;
+        }
+        expect(requests).toBe(1);
+        expect(read().stickies).toEqual(initial.stickies);
+        if (mode === 'read-only' || mode === 'forbidden-update') {
+          expect(prepared.data.tasks[0]).toMatchObject({
+            state: mode === 'read-only' ? 'completed' : 'failed',
+            approval: null,
+          });
+          return;
+        }
+        expect(prepared.data.tasks[0]!.approval).toBeNull();
+        const current = await assistant({ action: 'context' });
+        if (!current.ok) throw Error(current.code);
+        const task = current.data.tasks[0]!;
+        if (mode === 'rejected') {
+          expect(
+            await assistant({
+              action: 'reject',
+              workspaceId: 'default',
+              taskId: task.id,
+              expectedRevision: task.revision,
+              approvalId: task.approval!.id,
+              approvalRevision: task.approval!.revision,
+              idempotencyKey: randomUUID(),
+            }),
+          ).toMatchObject({ ok: true, data: { tasks: [{ state: 'cancelled' }] } });
+          expect(read().stickies).toEqual(initial.stickies);
+          return;
+        }
+        expect(task.approval).toMatchObject({
+          kind: 'sticky-summary',
+          valid: true,
+          afterGeometry: summaryGeometry,
+        });
+        expect(task.approval!.sources!.map((item) => item.resource.resourceId)).toEqual(sourceIds);
+        if (mode === 'stale') {
+          settings.set('notebook.state', {
+            ...read(),
+            stickies: read().stickies.map((item) =>
+              item.id === 'source-b' ? { ...item, x: 500 } : item,
+            ),
+          });
+          const invalid = await assistant({ action: 'context' });
+          if (!invalid.ok) throw Error(invalid.code);
+          expect(invalid.data.tasks[0]!.approval).toMatchObject({ valid: false });
+          expect(invalid.data.tasks[0]!.approval!.sources).toBeUndefined();
+        }
+        if (
+          mode === 'prepare-race' ||
+          mode === 'ack-lost' ||
+          mode === 'summary-after-commit' ||
+          mode === 'source-after-commit'
+        ) {
+          const handle = h.journal!.handle.bind(h.journal!);
+          let interrupt = true;
+          const spy = vi.spyOn(h.journal!, 'handle').mockImplementation((action) => {
+            if (action.action === 'commit' && interrupt && mode !== 'prepare-race') {
+              interrupt = false;
+              throw Error('ACK_LOST');
+            }
+            const result = handle(action);
+            if (action.action === 'prepare' && mode === 'prepare-race')
+              settings.set('notebook.state', { ...read(), marker: 'concurrent source snapshot' });
+            return result;
+          });
+          undo = () => spy.mockRestore();
+        }
+        const approved = await assistant({
+          action: 'approve',
+          workspaceId: 'default',
+          taskId: task.id,
+          expectedRevision: task.revision,
+          approvalId: task.approval!.id,
+          approvalRevision: task.approval!.revision,
+          idempotencyKey: randomUUID(),
+        });
+        if (mode === 'stale') {
+          expect(approved).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+          expect(read().stickies).toHaveLength(initial.stickies.length);
+          return;
+        }
+        if (!approved.ok) throw Error(approved.code);
+        if (
+          mode === 'prepare-race' ||
+          mode === 'ack-lost' ||
+          mode === 'summary-after-commit' ||
+          mode === 'source-after-commit'
+        ) {
+          expect(approved.data.tasks[0]).toMatchObject({ state: 'paused', unknown: true });
+          undo!();
+          undo = undefined;
+          if (mode === 'summary-after-commit' || mode === 'source-after-commit')
+            settings.set('notebook.state', {
+              ...read(),
+              stickies: read().stickies.map((item, index) =>
+                (
+                  mode === 'summary-after-commit'
+                    ? index === initial.stickies.length
+                    : item.id === 'source-a'
+                )
+                  ? { ...item, text: 'later user edit' }
+                  : item,
+              ),
+            });
+          const reconciled = await assistant({
+            action: 'reconcile',
+            workspaceId: 'default',
+            taskId: task.id,
+            expectedRevision: approved.data.tasks[0]!.revision,
+          });
+          expect(reconciled).toMatchObject({
+            ok: true,
+            data: {
+              tasks: [
+                {
+                  state:
+                    mode === 'ack-lost' || mode === 'source-after-commit' ? 'completed' : 'paused',
+                },
+              ],
+            },
+          });
+        } else
+          expect(approved.data.tasks[0]).toMatchObject({
+            state: 'completed',
+            stickyResult: { action: 'sticky.create' },
+          });
+        expect(read().stickies).toHaveLength(
+          initial.stickies.length + (mode === 'prepare-race' ? 0 : 1),
+        );
+        expect(read().stickies.slice(0, initial.stickies.length)).toEqual(
+          mode === 'source-after-commit'
+            ? initial.stickies.map((item) =>
+                item.id === 'source-a' ? { ...item, text: 'later user edit' } : item,
+              )
+            : initial.stickies,
+        );
+        expect(read().images).toEqual(initial.images);
+        expect(read().tasks).toEqual(initial.tasks);
+        expect(read().viewports).toEqual(initial.viewports);
+        if (mode === 'approved') {
+          expect(await f.request(input)).toMatchObject({
+            ok: true,
+            data: { tasks: [{ state: 'completed' }] },
+          });
+          expect(requests).toBe(1);
+          expect(await f.request({ ...input, stickySelection: [...refs].reverse() })).toMatchObject(
+            { ok: false, code: 'IDEMPOTENCY_CONFLICT' },
+          );
+          expect(
+            await f.request({ ...input, targetKind: 'canvas', stickySelection: undefined }),
+          ).toMatchObject({ ok: false, code: 'IDEMPOTENCY_CONFLICT' });
+        }
+      } finally {
+        undo?.();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await f.cleanup();
+      }
+    },
+  );
+  it.each([
     'create',
     'update',
     'move',

@@ -196,6 +196,27 @@ export const selectedStickyContextSchema = stickyReadArgsSchema
     geometry: stickyGeometrySchema,
   })
   .strict();
+export const canvasSelectionRefsSchema = z
+  .array(
+    resourceRefSchema.refine((ref) => ref.resourceType === 'sticky' && ref.scope === 'profile'),
+  )
+  .min(2)
+  .max(4)
+  .refine((refs) => new Set(refs.map((ref) => ref.resourceId)).size === refs.length);
+export const selectedStickyListContextSchema = z
+  .array(selectedStickyContextSchema)
+  .min(2)
+  .max(4)
+  .refine(
+    (items) =>
+      new Set(items.map((item) => item.resource.resourceId)).size === items.length &&
+      items.every(
+        (item) =>
+          item.notebookId === items[0]!.notebookId &&
+          item.snapshotRevision === items[0]!.snapshotRevision,
+      ) &&
+      items.reduce((sum, item) => sum + item.text.length, 0) <= 16000,
+  );
 export const proposalSchema = z.discriminatedUnion('toolId', [
   z
     .object({

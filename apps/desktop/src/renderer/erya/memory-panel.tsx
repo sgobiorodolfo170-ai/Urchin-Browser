@@ -11,6 +11,12 @@ export function EryaMemoryPanel({
   const [content, setContent] = useState('');
   const [confirmed, setConfirmed] = useState(false);
   const [deleting, setDeleting] = useState('');
+  const [editing, setEditing] = useState<{
+    id: string;
+    revision: number;
+    expiresAt: number | null;
+  } | null>(null);
+  const [duration, setDuration] = useState('never');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [picked, setPicked] = useState<{ revision: number; ids: string[] }>({
@@ -20,6 +26,9 @@ export function EryaMemoryPanel({
   const memory = data.memory;
   if (!memory) return null;
   const ids = picked.revision === memory.revision ? picked.ids : [];
+  const usableIds = ids.filter((id) =>
+    memory.items.some((item) => item.id === id && !item.expired),
+  );
   const select = async () => {
     setBusy(true);
     setError('');
@@ -28,7 +37,7 @@ export function EryaMemoryPanel({
         await preview({
           action: 'memory.select',
           workspaceId: data.workspaceId,
-          selection: { revision: memory.revision, ids },
+          selection: { revision: memory.revision, ids: usableIds },
           confirmed: true,
         }),
       );
@@ -52,18 +61,38 @@ export function EryaMemoryPanel({
                 memoryId: id,
                 confirmed: true,
               }
-            : {
-                action: 'memory.save',
-                workspaceId: data.workspaceId,
-                expectedRevision: memory.revision,
-                content,
-                confirmed: true,
-              },
+            : editing
+              ? {
+                  action: 'memory.correct',
+                  workspaceId: data.workspaceId,
+                  expectedRevision: editing.revision,
+                  memoryId: editing.id,
+                  content,
+                  expiresAt:
+                    duration === 'keep'
+                      ? editing.expiresAt
+                      : duration === 'never'
+                        ? null
+                        : Date.now() + Number(duration) * 86400000,
+                  confirmed: true,
+                }
+              : {
+                  action: 'memory.save',
+                  workspaceId: data.workspaceId,
+                  expectedRevision: memory.revision,
+                  content,
+                  ...(duration !== 'never'
+                    ? { expiresAt: Date.now() + Number(duration) * 86400000 }
+                    : {}),
+                  confirmed: true,
+                },
         ),
       );
       setContent('');
       setConfirmed(false);
       setDeleting('');
+      setEditing(null);
+      setDuration('never');
     } catch (e) {
       setError(previewError(e));
     } finally {
@@ -90,6 +119,23 @@ export function EryaMemoryPanel({
         />
       </label>
       <label>
+        记忆有效期
+        <select
+          aria-label="记忆有效期"
+          value={duration}
+          disabled={busy}
+          onChange={(e) => {
+            setDuration(e.target.value);
+            setConfirmed(false);
+          }}
+        >
+          {editing && <option value="keep">保持原有效期</option>}
+          <option value="never">长期保留</option>
+          <option value="7">7天</option>
+          <option value="30">30天</option>
+        </select>
+      </label>
+      <label>
         <input
           type="checkbox"
           checked={confirmed}
@@ -99,19 +145,34 @@ export function EryaMemoryPanel({
         确认将上述内容保存为本地记忆
       </label>
       <button
-        disabled={busy || !confirmed || !content.trim() || memory.items.length >= 50}
+        disabled={busy || !confirmed || !content.trim() || (!editing && memory.items.length >= 50)}
         onClick={() => void change()}
       >
-        保存确认记忆
+        {editing ? '确认纠正记忆' : '保存确认记忆'}
       </button>
+      {editing && (
+        <button
+          disabled={busy}
+          onClick={() => {
+            setEditing(null);
+            setContent('');
+            setConfirmed(false);
+            setDuration('never');
+          }}
+        >
+          取消纠正
+        </button>
+      )}
       {memory.items.map((item) => (
         <article className="erya-message" key={item.id}>
           <label>
             <input
               type="checkbox"
               aria-label={'本次使用记忆：' + item.content}
-              checked={ids.includes(item.id)}
-              disabled={busy || (!ids.includes(item.id) && ids.length >= 8)}
+              checked={usableIds.includes(item.id)}
+              disabled={
+                busy || (item.expired ?? false) || (!ids.includes(item.id) && usableIds.length >= 8)
+              }
               onChange={(e) =>
                 setPicked({
                   revision: memory.revision,
@@ -123,6 +184,29 @@ export function EryaMemoryPanel({
           </label>
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.content}</p>
           <small>用户确认 · {new Date(item.confirmedAt).toLocaleString()}</small>
+          <p>
+            {item.expired
+              ? '已过期，不会用于模型'
+              : item.expiresAt
+                ? '有效至 ' + new Date(item.expiresAt).toLocaleString()
+                : '长期保留'}
+            {item.supersedesId ? ' · 已纠正' : ''}
+          </p>
+          <button
+            disabled={busy}
+            onClick={() => {
+              setEditing({
+                id: item.id,
+                revision: memory.revision,
+                expiresAt: item.expiresAt ?? null,
+              });
+              setContent(item.content);
+              setDuration('keep');
+              setConfirmed(false);
+            }}
+          >
+            纠正记忆
+          </button>
           {deleting === item.id ? (
             <div>
               <p>删除后本地列表立即移除；备份和磁盘残留不在本次清理范围。</p>
@@ -141,7 +225,10 @@ export function EryaMemoryPanel({
         </article>
       ))}
       <p>
-        已授权下一次使用：{data.memorySelection?.ids.length ?? 0}
+        已授权下一次使用：
+        {data.memorySelection?.ids.filter((id) =>
+          memory.items.some((item) => item.id === id && !item.expired),
+        ).length ?? 0}
         条。仅当前窗口会话有效，使用一次即失效，重启不恢复。
       </p>
       <button disabled={busy} onClick={() => void select()}>

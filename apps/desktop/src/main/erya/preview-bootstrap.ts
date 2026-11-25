@@ -225,7 +225,7 @@ export function installEryaPreview(
                     models.read()?.revision === input.modelRevision &&
                     b.group.memoryEpoch === memoryEpoch &&
                     (!selection ||
-                      memories.read(b.owner.workspaceId).revision === selection.revision) &&
+                      memories.select(b.owner.workspaceId, selection).length === selected.length) &&
                     input.contextRefs.every((ref) => {
                       const actual =
                         ref.resourceType === 'tab'
@@ -408,13 +408,23 @@ export function installEryaPreview(
         b.group.memorySelection = req.selection.ids.length ? req.selection : undefined;
         b.group.memoryEpoch = (b.group.memoryEpoch ?? 0) + 1;
       }
-      if (req.action === 'memory.save' || req.action === 'memory.delete') {
+      if (
+        req.action === 'memory.save' ||
+        req.action === 'memory.delete' ||
+        req.action === 'memory.correct'
+      ) {
         if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
           throw Error('PERMISSION_DENIED');
         memories.change(
           b.owner.workspaceId,
           req.expectedRevision,
-          req.action === 'memory.save' ? { content: req.content } : { id: req.memoryId },
+          req.action === 'memory.delete'
+            ? { id: req.memoryId }
+            : {
+                content: req.content,
+                expiresAt: req.expiresAt,
+                ...(req.action === 'memory.correct' ? { id: req.memoryId } : {}),
+              },
         );
         for (const g of groups.values())
           if (g.workspaceId === b.owner.workspaceId) {

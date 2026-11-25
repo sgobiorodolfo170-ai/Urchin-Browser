@@ -258,7 +258,15 @@ describe('Erya product controller with real SQL and execution', () => {
       await f.cleanup();
     }
   });
-  it.each(['cancel', 'change', 'navigate', 'memory-delete', 'memory-revoke'] as const)(
+  it.each([
+    'cancel',
+    'change',
+    'navigate',
+    'memory-delete',
+    'memory-revoke',
+    'memory-correct',
+    'memory-expire',
+  ] as const)(
     'invalidates outstanding outbound consent after %s without dispatch',
     async (mode) => {
       const f = await fixture();
@@ -284,6 +292,7 @@ describe('Erya product controller with real SQL and execution', () => {
           workspaceId: 'default',
           expectedRevision: 0,
           content: 'selected-preference',
+          expiresAt: Date.now() + 10000,
           confirmed: true,
         });
         if (!mem.ok) throw Error(mem.code);
@@ -305,7 +314,20 @@ describe('Erya product controller with real SQL and execution', () => {
           ok: true,
           data: { outbound: null },
         });
-        if (mode === 'memory-delete')
+        if (mode === 'memory-expire') {
+          const later = Date.now() + 20000;
+          vi.spyOn(Date, 'now').mockReturnValue(later);
+        } else if (mode === 'memory-correct')
+          await assistant({
+            action: 'memory.correct',
+            workspaceId: 'default',
+            expectedRevision: 1,
+            memoryId,
+            content: 'corrected-preference',
+            expiresAt: null,
+            confirmed: true,
+          });
+        else if (mode === 'memory-delete')
           await assistant({
             action: 'memory.delete',
             workspaceId: 'default',
@@ -351,6 +373,7 @@ describe('Erya product controller with real SQL and execution', () => {
           }),
         ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
       } finally {
+        vi.restoreAllMocks();
         await f.cleanup();
       }
     },

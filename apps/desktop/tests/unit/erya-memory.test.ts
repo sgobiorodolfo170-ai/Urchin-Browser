@@ -13,6 +13,39 @@ function fixture() {
   return { store: new EryaMemoryStore(db), db, values };
 }
 describe('explicit local Erya memory', () => {
+  it('corrects by replacement, invalidates old IDs and preserves no obsolete content', () => {
+    const { store, db } = fixture();
+    const first = store.change('a', 0, { content: 'obsolete' });
+    const oldId = first.items[0]!.id;
+    const next = store.change('a', 1, { id: oldId, content: 'corrected', expiresAt: null });
+    expect(next.items).toHaveLength(1);
+    expect(next.items[0]).toMatchObject({ content: 'corrected', supersedesId: oldId });
+    expect(next.items[0]!.id).not.toBe(oldId);
+    expect(JSON.stringify(new EryaMemoryStore(db).read('a'))).not.toContain('obsolete');
+    expect(() => store.select('a', { revision: 2, ids: [oldId] })).toThrow('REVISION_CONFLICT');
+    expect(() => store.change('a', 1, { id: oldId, content: 'late' })).toThrow('REVISION_CONFLICT');
+  });
+  it('rejects expiry on selection even when the snapshot version is unchanged, including after reopening', () => {
+    const { db } = fixture();
+    let now = 1000;
+    const store = new EryaMemoryStore(db, () => now);
+    expect(() => store.change('a', 0, { content: 'invalid', expiresAt: now })).toThrow('STATE');
+    const first = store.change('a', 0, { content: 'temporary', expiresAt: 2000 });
+    const selection = { revision: 1, ids: [first.items[0]!.id] };
+    expect(store.select('a', selection)).toHaveLength(1);
+    now = 2000;
+    expect(store.read('a').items[0]!.expired).toBe(true);
+    expect(() => store.select('a', selection)).toThrow('REVISION_CONFLICT');
+    expect(() => new EryaMemoryStore(db, () => now).select('a', selection)).toThrow(
+      'REVISION_CONFLICT',
+    );
+    const renewed = store.change('a', 1, {
+      id: selection.ids[0]!,
+      content: 'renewed',
+      expiresAt: 3000,
+    });
+    expect(store.select('a', { revision: 2, ids: [renewed.items[0]!.id] })).toHaveLength(1);
+  });
   it('selects exact ids at the current version and rejects unknown, repeated or stale selections', () => {
     const { store } = fixture();
     const s = store.change('a', 0, { content: 'selected' });
@@ -52,6 +85,10 @@ describe('explicit local Erya memory', () => {
     for (let i = 1; i < 50; i++) store.change('a', i, { content: String(i) });
     expect(() => store.change('a', 50, { content: 'overflow' })).toThrow('BUDGET_EXCEEDED');
     expect(store.read('a').items).toHaveLength(50);
+    const old = store.read('a').items[0]!.id;
+    const corrected = store.change('a', 50, { id: old, content: 'replacement', expiresAt: null });
+    expect(corrected.items).toHaveLength(50);
+    expect(corrected.items.some((item) => item.id === old)).toBe(false);
   });
   it('fails closed on damaged records and requires explicit confirmation in IPC', () => {
     const { store, values } = fixture();

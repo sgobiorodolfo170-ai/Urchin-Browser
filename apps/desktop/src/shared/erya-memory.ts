@@ -20,6 +20,15 @@ export const memorySnapshotSchema = z
             content: memoryTextSchema,
             confirmedAt: z.number().int().nonnegative(),
             source: z.literal('user-confirmed'),
+            expiresAt: z
+              .number()
+              .int()
+              .nonnegative()
+              .max(Number.MAX_SAFE_INTEGER)
+              .nullable()
+              .optional(),
+            supersedesId: z.string().uuid().optional(),
+            expired: z.boolean().optional(),
           })
           .strict(),
       )

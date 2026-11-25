@@ -3,6 +3,44 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { EryaMemoryPanel } from '../../src/renderer/erya/memory-panel';
 import type { EryaPreviewData } from '../../src/shared/erya-preview-contract';
 afterEach(cleanup);
+it('requires fresh confirmation for corrections and cannot select expired memories', async () => {
+  const invoke = vi.fn().mockResolvedValue({ ok: true, data });
+  Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+  const item = {
+    id: '00000000-0000-4000-8000-000000000001',
+    content: '旧内容',
+    confirmedAt: 1,
+    source: 'user-confirmed' as const,
+    expiresAt: 1,
+    expired: true,
+  };
+  render(
+    <EryaMemoryPanel
+      data={{ ...data, memory: { revision: 4, items: [item] } }}
+      onChange={vi.fn()}
+    />,
+  );
+  fireEvent.click(screen.getByText(/本地确认记忆/));
+  expect(screen.getByLabelText('本次使用记忆：旧内容')).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '纠正记忆' }));
+  expect(screen.getByLabelText('记忆内容')).toHaveValue('旧内容');
+  expect(screen.getByRole('button', { name: '确认纠正记忆' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('记忆内容'), { target: { value: '纠正内容' } });
+  fireEvent.change(screen.getByLabelText('记忆有效期'), { target: { value: 'never' } });
+  fireEvent.click(screen.getByLabelText('确认将上述内容保存为本地记忆'));
+  fireEvent.click(screen.getByRole('button', { name: '确认纠正记忆' }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith({
+      action: 'memory.correct',
+      workspaceId: 'a',
+      expectedRevision: 4,
+      memoryId: item.id,
+      content: '纠正内容',
+      expiresAt: null,
+      confirmed: true,
+    }),
+  );
+});
 it('starts with no memory selected, explicitly authorizes next use, and resets on revision changes', async () => {
   const invoke = vi.fn().mockResolvedValue({ ok: true, data });
   Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });

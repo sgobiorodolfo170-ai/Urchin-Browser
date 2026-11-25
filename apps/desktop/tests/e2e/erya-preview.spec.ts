@@ -359,6 +359,12 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     await assistant.getByLabel('确认将上述内容保存为本地记忆').check();
     await assistant.getByRole('button', { name: '保存确认记忆' }).click();
     await expect(assistant.getByText('USER_CONFIRMED_MEMORY', { exact: true })).toBeVisible();
+    await assistant.getByRole('button', { name: '纠正记忆', exact: true }).click();
+    await expect(assistant.getByRole('button', { name: '确认纠正记忆' })).toBeDisabled();
+    await assistant.getByLabel('记忆有效期').selectOption('7');
+    await assistant.getByLabel('确认将上述内容保存为本地记忆').check();
+    await assistant.getByRole('button', { name: '确认纠正记忆' }).click();
+    await expect(assistant.getByText(/有效至 .*已纠正/)).toBeVisible();
     await expect(assistant.getByLabel('本次使用记忆：USER_CONFIRMED_MEMORY')).not.toBeChecked();
     await assistant.getByLabel('本次使用记忆：USER_CONFIRMED_MEMORY').check();
     await assistant.getByRole('button', { name: '确认下一次使用所选1条记忆' }).click();

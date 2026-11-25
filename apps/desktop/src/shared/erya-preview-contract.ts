@@ -10,6 +10,17 @@ const task = { ...scope, taskId: id, expectedRevision: rev };
 export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
+      action: z.literal('memory.correct'),
+      ...scope,
+      expectedRevision: z.number().int().nonnegative(),
+      memoryId: z.string().uuid(),
+      content: memoryTextSchema,
+      expiresAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable(),
+      confirmed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('memory.select'),
       ...scope,
       selection: memorySelectionSchema,
@@ -22,6 +33,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
       ...scope,
       expectedRevision: z.number().int().nonnegative(),
       content: memoryTextSchema,
+      expiresAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional(),
       confirmed: z.literal(true),
     })
     .strict(),

@@ -28,6 +28,7 @@ import { EryaModelSettingsStore } from './model-settings';
 import { EryaNetworkModel } from './network-model';
 import { EryaOutboundGate } from './outbound-gate';
 import { EryaMemoryStore } from './memory-store';
+import { FileEryaMemoryLedger } from './memory-ledger';
 import type { z } from 'zod';
 import type { memorySelectionSchema } from '../../shared/erya-memory';
 import { SecretStoreImpl } from '../storage/secret-store';
@@ -65,7 +66,11 @@ export function installEryaPreview(
     new SecretStoreImpl(rootDirectory, new ElectronSafeStorage()),
   );
   const epochs = new WeakMap<WebContents, { id: string }>();
-  const memories = new EryaMemoryStore(storage!.mainStore);
+  const memories = new EryaMemoryStore(
+    storage!.mainStore,
+    () => Date.now(),
+    new FileEryaMemoryLedger(join(rootDirectory, 'erya', 'memory-deletions'), () => profile()),
+  );
   let closed = false;
   let journal: Promise<EryaJournalClient> | undefined;
   const base = () =>
@@ -322,6 +327,15 @@ export function installEryaPreview(
     );
   };
   const data = async (b: ReturnType<typeof bind>): Promise<EryaPreviewData> => {
+    let memory: EryaPreviewData['memory'],
+      memoryGuardBlocked = false;
+    if (windows.owner(b.sender)?.role === 'assistant') {
+      try {
+        memory = memories.read(b.owner.workspaceId);
+      } catch {
+        memoryGuardBlocked = true;
+      }
+    }
     const tab = active(b.parentId),
       page = tab ? pages.resource(String(tab.id)) : null;
     const state = b.group.session?.read((r) => r.exportState());
@@ -329,15 +343,14 @@ export function installEryaPreview(
       journal || existsSync(join(ctx.currentDataDir, 'erya', 'erya.db'))
         ? (await (await worker()).recovery({ action: 'recovery.list', owner: b.owner })).candidates
         : [];
+    if (!resolve(b)) throw Error('PERMISSION_DENIED');
     return {
       workspaceId: b.owner.workspaceId,
       mode: 'local-bookmark-preview',
       reportedTokens: storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0,
       model: models.read(),
-      memory:
-        windows.owner(b.sender)?.role === 'assistant'
-          ? memories.read(b.owner.workspaceId)
-          : undefined,
+      memory,
+      memoryGuardBlocked,
       memorySelection:
         windows.owner(b.sender)?.role === 'assistant' ? b.group.memorySelection : undefined,
       outbound: windows.owner(b.sender)?.role === 'assistant' ? b.group.gate.pending : null,
@@ -393,13 +406,40 @@ export function installEryaPreview(
   };
   ipcMain.handle('erya.preview', async (event, raw: unknown) => {
     try {
-      if (Buffer.byteLength(JSON.stringify(raw)) > 65536) throw Error('VALIDATION');
+      if (Buffer.byteLength(JSON.stringify(raw)) > 1048576) throw Error('VALIDATION');
       const checkedRequest = eryaPreviewRequestSchema.safeParse(raw);
       if (!checkedRequest.success) throw Error('VALIDATION');
       const req = checkedRequest.data,
         b = bind(event);
+      if (req.action !== 'memory.restore' && Buffer.byteLength(JSON.stringify(raw)) > 65536)
+        throw Error('VALIDATION');
       if ('workspaceId' in req && req.workspaceId !== b.owner.workspaceId)
         throw Error('PERMISSION_DENIED');
+      if (
+        req.action === 'memory.export' ||
+        req.action === 'memory.restore' ||
+        req.action === 'memory.startFresh'
+      ) {
+        if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
+          throw Error('PERMISSION_DENIED');
+        if (req.action === 'memory.export')
+          return eryaPreviewResultSchema.parse({
+            ok: true,
+            data: {
+              ...(await data(b)),
+              memoryBackup: memories.backup(b.owner.workspaceId, profile()),
+            },
+          });
+        if (req.action === 'memory.restore')
+          memories.restore(b.owner.workspaceId, req.expectedRevision, req.backup, profile());
+        else memories.startFresh(b.owner.workspaceId);
+        for (const g of groups.values())
+          if (g.workspaceId === b.owner.workspaceId) {
+            g.memorySelection = undefined;
+            g.memoryEpoch = (g.memoryEpoch ?? 0) + 1;
+            g.gate.invalidate();
+          }
+      }
       if (req.action === 'memory.select') {
         if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
           throw Error('PERMISSION_DENIED');

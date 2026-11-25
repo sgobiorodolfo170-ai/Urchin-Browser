@@ -2,12 +2,30 @@
 import { z } from 'zod';
 import { taskStateSchema } from './erya-contract';
 import { modelSettingsSchema } from './erya-model-settings';
-import { memorySnapshotSchema, memoryTextSchema, memorySelectionSchema } from './erya-memory';
+import {
+  memorySnapshotSchema,
+  memoryTextSchema,
+  memorySelectionSchema,
+  memoryBackupSchema,
+} from './erya-memory';
 const id = z.string().min(1).max(80),
   rev = z.number().int().positive();
 const scope = { workspaceId: id };
 const task = { ...scope, taskId: id, expectedRevision: rev };
 export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('memory.export'), ...scope }).strict(),
+  z
+    .object({
+      action: z.literal('memory.restore'),
+      ...scope,
+      expectedRevision: z.number().int().nonnegative(),
+      backup: memoryBackupSchema,
+      confirmed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({ action: z.literal('memory.startFresh'), ...scope, confirmed: z.literal(true) })
+    .strict(),
   z
     .object({
       action: z.literal('memory.correct'),
@@ -119,6 +137,8 @@ export const eryaPreviewDataSchema = z
   .object({
     workspaceId: id,
     memory: memorySnapshotSchema.optional(),
+    memoryGuardBlocked: z.boolean().optional(),
+    memoryBackup: memoryBackupSchema.optional(),
     memorySelection: memorySelectionSchema.optional(),
     mode: z.literal('local-bookmark-preview'),
     reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),

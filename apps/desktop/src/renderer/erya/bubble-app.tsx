@@ -4,6 +4,7 @@ import { preview, previewError } from './preview-client';
 import './erya.css';
 import { EryaModelPanel } from './model-panel';
 import { EryaMemoryPanel } from './memory-panel';
+import { EryaMemoryRecoveryPanel } from './memory-recovery-panel';
 const labels: Record<string, string> = {
   draft: '已接收',
   planning: '正在准备',
@@ -96,6 +97,9 @@ export function EryaBubble() {
         )}
         {role === 'assistant' && data && (
           <EryaMemoryPanel key={data.workspaceId} data={data} onChange={setData} />
+        )}
+        {role === 'assistant' && data && (
+          <EryaMemoryRecoveryPanel key={data.workspaceId} data={data} onChange={setData} />
         )}
         {error && (
           <p role="alert" className="erya-error">

@@ -36,3 +36,13 @@ export const memorySnapshotSchema = z
   })
   .strict();
 export type EryaMemorySnapshot = z.infer<typeof memorySnapshotSchema>;
+export const memoryBackupSchema = z
+  .object({
+    version: z.literal(1),
+    profileId: z.string().uuid(),
+    workspaceId: z.string().min(1).max(80),
+    generation: z.string().uuid(),
+    createdAt: z.number().int().nonnegative(),
+    snapshot: memorySnapshotSchema,
+  })
+  .strict();

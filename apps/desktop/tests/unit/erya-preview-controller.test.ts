@@ -216,6 +216,77 @@ async function fixture() {
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it('exports and restores only through the assistant and excludes deleted IDs from old backups', async () => {
+    const f = await fixture();
+    try {
+      const assistant = await f.assistant();
+      expect(await f.request({ action: 'memory.export', workspaceId: 'default' })).toMatchObject({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+      });
+      const saved = await assistant({
+        action: 'memory.save',
+        workspaceId: 'default',
+        expectedRevision: 0,
+        content: 'forget this',
+        confirmed: true,
+      });
+      if (!saved.ok) throw Error(saved.code);
+      const exported = await assistant({ action: 'memory.export', workspaceId: 'default' });
+      if (!exported.ok) throw Error(exported.code);
+      const backup = exported.data.memoryBackup!;
+      await assistant({
+        action: 'memory.delete',
+        workspaceId: 'default',
+        expectedRevision: 1,
+        memoryId: saved.data.memory!.items[0]!.id,
+        confirmed: true,
+      });
+      expect(
+        await assistant({
+          action: 'memory.restore',
+          workspaceId: 'default',
+          expectedRevision: 2,
+          backup,
+          confirmed: true,
+        }),
+      ).toMatchObject({ ok: true, data: { memory: { revision: 3, items: [] } } });
+    } finally {
+      await f.cleanup();
+    }
+  });
+  it('quarantines legacy unprotected memory until explicit discard, then starts a new protected generation', async () => {
+    const f = await fixture();
+    try {
+      f.ctx.storageLayer!.mainStore.set('erya.memory.v1.default', {
+        revision: 1,
+        items: [
+          {
+            id: randomUUID(),
+            content: 'untrusted old record',
+            confirmedAt: 1,
+            source: 'user-confirmed',
+          },
+        ],
+      });
+      const assistant = await f.assistant();
+      expect(await assistant({ action: 'context' })).toMatchObject({
+        ok: true,
+        data: { memoryGuardBlocked: true },
+      });
+      expect(
+        await f.request({ action: 'memory.startFresh', workspaceId: 'default', confirmed: true }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(
+        await assistant({ action: 'memory.startFresh', workspaceId: 'default', confirmed: true }),
+      ).toMatchObject({
+        ok: true,
+        data: { memoryGuardBlocked: false, memory: { revision: 2, items: [] } },
+      });
+    } finally {
+      await f.cleanup();
+    }
+  });
   it('restricts confirmed memory to trusted assistant and workspace with stale-write protection', async () => {
     const f = await fixture();
     try {

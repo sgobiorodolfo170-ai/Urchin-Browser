@@ -512,7 +512,14 @@ export function installEryaPreview(
                     if (!Number.isSafeInteger(total)) throw Error('BUDGET_EXCEEDED');
                     storage!.mainStore.set('erya.reportedModelTokens', total);
                   },
-                }).plan({ goal: input.goal, contextRefs: input.contextRefs }, abort.signal);
+                }).plan(
+                  {
+                    goal: input.goal,
+                    contextRefs: input.contextRefs,
+                    ...(input.canvasMode ? { canvasMode: input.canvasMode } : {}),
+                  },
+                  abort.signal,
+                );
               } finally {
                 clearInterval(timer);
                 signal.removeEventListener('abort', stop);
@@ -667,6 +674,20 @@ export function installEryaPreview(
           ...(noteResult ? { noteResult } : {}),
           ...(taskItemResult ? { taskItemResult } : {}),
           ...(() => {
+            const layout = t.steps.find(
+              (s) => s.proposal.toolId === 'sticky.layout' && s.state === 'succeeded',
+            );
+            return layout?.proposal.toolId === 'sticky.layout'
+              ? {
+                  layoutResult: {
+                    stickyIds: layout.proposal.arguments.items.map(
+                      (item) => item.resource.resourceId,
+                    ),
+                  },
+                }
+              : {};
+          })(),
+          ...(() => {
             const step = t.steps.find(
               (s) =>
                 ['sticky.create', 'sticky.update', 'sticky.move'].includes(s.proposal.toolId) &&
@@ -706,152 +727,82 @@ export function installEryaPreview(
               : {};
           })(),
           approval:
-            step?.proposal.toolId === 'sticky.create' ||
-            step?.proposal.toolId === 'sticky.update' ||
-            step?.proposal.toolId === 'sticky.move'
+            step?.proposal.toolId === 'sticky.layout'
               ? (() => {
                   if (windows.owner(b.sender)?.role !== 'assistant') return null;
-                  const proposal = step.proposal,
-                    args = proposal.arguments;
-                  const parentId =
-                    'notebookId' in args ? args.notebookId : args.resource.resourceId;
-                  const sourceRefs = t.input.contextRefs.filter(
-                    (ref) => ref.resourceType === 'sticky',
-                  );
-                  const summary = proposal.toolId === 'sticky.create' && sourceRefs.length > 1;
-                  let sources: z.infer<typeof selectedStickyListContextSchema> | undefined;
-                  let text = '',
-                    valid = false,
-                    beforeGeometry: z.infer<typeof stickyGeometrySchema> = {
-                      x: 0,
-                      y: 0,
-                      width: 120,
-                      height: 80,
-                      color: 'amber',
-                    };
+                  const args = step.proposal.arguments,
+                    refs = t.input.contextRefs.filter((ref) => ref.resourceType === 'sticky');
+                  let sources: z.infer<typeof selectedStickyListContextSchema> | undefined,
+                    valid = false;
                   try {
                     const grant = state?.grants.find((g) => g.id === step.approval!.grantId);
                     const permitted = () => {
                       if (
                         !resolve(b) ||
+                        t.input.canvasMode !== 'layout' ||
                         !grant ||
                         grant.revoked ||
                         grant.expiresAt <= Date.now() ||
                         grant.revision !== step.approval!.grantRevision ||
-                        !grant.tools.includes(proposal.toolId) ||
+                        !grant.tools.includes('sticky.read') ||
+                        !grant.tools.includes('sticky.layout') ||
                         !grant.resources.some(
-                          (ref) =>
-                            ref.resourceType === args.resource.resourceType &&
-                            ref.resourceId === args.resource.resourceId &&
-                            ref.resourceRevision === args.resource.resourceRevision,
-                        )
-                      )
-                        throw Error('PERMISSION_DENIED');
-                      if (
-                        'notebookId' in args &&
-                        (!grant.tools.includes('sticky.read') ||
-                          !grant.resources.some(
-                            (ref) =>
-                              ref.resourceType === 'canvas' &&
-                              ref.resourceId === parentId &&
-                              ref.resourceRevision === args.expectedSnapshotRevision,
-                          ))
-                      )
-                        throw Error('PERMISSION_DENIED');
-                      if (
-                        summary &&
-                        (!grant.tools.includes('sticky.read') ||
-                          !sourceRefs.every((source) =>
-                            grant.resources.some(
-                              (ref) =>
-                                ref.resourceType === source.resourceType &&
-                                ref.resourceId === source.resourceId &&
-                                ref.scope === source.scope &&
-                                ref.resourceRevision === source.resourceRevision,
-                            ),
-                          ))
+                          (ref) => JSON.stringify(ref) === JSON.stringify(args.resource),
+                        ) ||
+                        !refs.every((source) =>
+                          grant.resources.some(
+                            (ref) => JSON.stringify(ref) === JSON.stringify(source),
+                          ),
+                        ) ||
+                        JSON.stringify(args.items.map((item) => item.resource)) !==
+                          JSON.stringify(refs)
                       )
                         throw Error('PERMISSION_DENIED');
                       return true;
                     };
-                    if (proposal.toolId === 'sticky.create') {
-                      permitted();
-                      valid = notebooks.some(
-                        (item) =>
-                          item.id === parentId && item.revision === args.resource.resourceRevision,
-                      );
-                      if (valid && summary)
-                        sources = readCanvasSelection(
-                          notebookService!,
-                          args.resource,
-                          sourceRefs,
-                          permitted,
-                        );
-                    } else if ('notebookId' in args) {
-                      const selected = notebookService!.collaboration.readSelection(
-                          parentId,
-                          [],
-                          [args.resource.resourceId],
-                          permitted,
-                        ),
-                        item = selected.stickies[0]!;
-                      valid =
-                        !item.media &&
-                        selected.snapshotRevision === args.expectedSnapshotRevision &&
-                        item.revision === args.resource.resourceRevision;
-                      if (valid) {
-                        text = item.text;
-                        beforeGeometry = geometryOf(item);
-                      }
-                    }
+                    sources = readCanvasSelection(notebookService!, args.resource, refs, permitted);
+                    valid = true;
                   } catch {
-                    /* 失效时不返回旧文本或坐标。 */
-                    valid = false;
                     sources = undefined;
                   }
-                  const afterGeometry =
-                    proposal.toolId === 'sticky.create'
-                      ? geometryOf(proposal.arguments)
-                      : proposal.toolId === 'sticky.move'
-                        ? { ...beforeGeometry, x: proposal.arguments.x, y: proposal.arguments.y }
-                        : beforeGeometry;
                   return {
                     id: step.approval!.id,
                     revision: step.approval!.revision,
-                    kind:
-                      proposal.toolId === 'sticky.create'
-                        ? summary
-                          ? ('sticky-summary' as const)
-                          : ('sticky-create' as const)
-                        : proposal.toolId === 'sticky.move'
-                          ? ('sticky-move' as const)
-                          : ('sticky-update' as const),
-                    title:
-                      proposal.toolId === 'sticky.create'
-                        ? summary
-                          ? '新建总结便签（保留全部来源）'
-                          : '新增文字便签'
-                        : proposal.toolId === 'sticky.move'
-                          ? '移动文字便签'
-                          : '修改文字便签',
-                    content: 'text' in args ? args.text : text,
-                    beforeContent: text,
-                    beforeGeometry,
-                    afterGeometry,
-                    valid,
-                    ...(summary && valid && sources ? { sources } : {}),
-                    folder: notebooks.find((item) => item.id === parentId)?.title ?? '笔记本已变化',
+                    kind: 'canvas-layout' as const,
+                    title: '批量移动所选文字便签（正文与尺寸不变）',
+                    folder:
+                      notebooks.find((item) => item.id === args.resource.resourceId)?.title ??
+                      '笔记本已变化',
                     url: '',
+                    content: '',
+                    placements: args.items,
+                    valid,
+                    ...(sources ? { sources } : {}),
                   };
                 })()
-              : step?.proposal.toolId === 'task.update' || step?.proposal.toolId === 'task.complete'
+              : step?.proposal.toolId === 'sticky.create' ||
+                  step?.proposal.toolId === 'sticky.update' ||
+                  step?.proposal.toolId === 'sticky.move'
                 ? (() => {
                     if (windows.owner(b.sender)?.role !== 'assistant') return null;
                     const proposal = step.proposal,
                       args = proposal.arguments;
+                    const parentId =
+                      'notebookId' in args ? args.notebookId : args.resource.resourceId;
+                    const sourceRefs = t.input.contextRefs.filter(
+                      (ref) => ref.resourceType === 'sticky',
+                    );
+                    const summary = proposal.toolId === 'sticky.create' && sourceRefs.length > 1;
+                    let sources: z.infer<typeof selectedStickyListContextSchema> | undefined;
                     let text = '',
-                      done = false,
-                      valid = false;
+                      valid = false,
+                      beforeGeometry: z.infer<typeof stickyGeometrySchema> = {
+                        x: 0,
+                        y: 0,
+                        width: 120,
+                        height: 80,
+                        color: 'amber',
+                      };
                     try {
                       const grant = state?.grants.find((g) => g.id === step.approval!.grantId);
                       const permitted = () => {
@@ -861,174 +812,301 @@ export function installEryaPreview(
                           grant.revoked ||
                           grant.expiresAt <= Date.now() ||
                           grant.revision !== step.approval!.grantRevision ||
-                          !grant.tools.includes('task.read') ||
                           !grant.tools.includes(proposal.toolId) ||
                           !grant.resources.some(
                             (ref) =>
-                              ref.resourceType === 'task-item' &&
+                              ref.resourceType === args.resource.resourceType &&
                               ref.resourceId === args.resource.resourceId &&
                               ref.resourceRevision === args.resource.resourceRevision,
-                          ) ||
-                          !grant.resources.some(
-                            (ref) =>
-                              ref.resourceType === 'task-list' &&
-                              ref.resourceId === args.notebookId &&
-                              ref.resourceRevision === args.expectedSnapshotRevision,
                           )
+                        )
+                          throw Error('PERMISSION_DENIED');
+                        if (
+                          'notebookId' in args &&
+                          (!grant.tools.includes('sticky.read') ||
+                            !grant.resources.some(
+                              (ref) =>
+                                ref.resourceType === 'canvas' &&
+                                ref.resourceId === parentId &&
+                                ref.resourceRevision === args.expectedSnapshotRevision,
+                            ))
+                        )
+                          throw Error('PERMISSION_DENIED');
+                        if (
+                          summary &&
+                          (!grant.tools.includes('sticky.read') ||
+                            !sourceRefs.every((source) =>
+                              grant.resources.some(
+                                (ref) =>
+                                  ref.resourceType === source.resourceType &&
+                                  ref.resourceId === source.resourceId &&
+                                  ref.scope === source.scope &&
+                                  ref.resourceRevision === source.resourceRevision,
+                              ),
+                            ))
                         )
                           throw Error('PERMISSION_DENIED');
                         return true;
                       };
-                      const selected = notebookService!.collaboration.readSelection(
-                          args.notebookId,
-                          [args.resource.resourceId],
-                          [],
-                          permitted,
-                        ),
-                        item = selected.tasks[0]!;
-                      valid =
-                        selected.snapshotRevision === args.expectedSnapshotRevision &&
-                        item.revision === args.resource.resourceRevision;
-                      if (valid) {
-                        text = item.text;
-                        done = item.done;
+                      if (proposal.toolId === 'sticky.create') {
+                        permitted();
+                        valid = notebooks.some(
+                          (item) =>
+                            item.id === parentId &&
+                            item.revision === args.resource.resourceRevision,
+                        );
+                        if (valid && summary)
+                          sources = readCanvasSelection(
+                            notebookService!,
+                            args.resource,
+                            sourceRefs,
+                            permitted,
+                          );
+                      } else if ('notebookId' in args) {
+                        const selected = notebookService!.collaboration.readSelection(
+                            parentId,
+                            [],
+                            [args.resource.resourceId],
+                            permitted,
+                          ),
+                          item = selected.stickies[0]!;
+                        valid =
+                          !item.media &&
+                          selected.snapshotRevision === args.expectedSnapshotRevision &&
+                          item.revision === args.resource.resourceRevision;
+                        if (valid) {
+                          text = item.text;
+                          beforeGeometry = geometryOf(item);
+                        }
                       }
                     } catch {
-                      /* 失效时不返回原文。 */
+                      /* 失效时不返回旧文本或坐标。 */
+                      valid = false;
+                      sources = undefined;
                     }
+                    const afterGeometry =
+                      proposal.toolId === 'sticky.create'
+                        ? geometryOf(proposal.arguments)
+                        : proposal.toolId === 'sticky.move'
+                          ? { ...beforeGeometry, x: proposal.arguments.x, y: proposal.arguments.y }
+                          : beforeGeometry;
                     return {
                       id: step.approval!.id,
                       revision: step.approval!.revision,
                       kind:
-                        proposal.toolId === 'task.update'
-                          ? ('task-update' as const)
-                          : ('task-complete' as const),
+                        proposal.toolId === 'sticky.create'
+                          ? summary
+                            ? ('sticky-summary' as const)
+                            : ('sticky-create' as const)
+                          : proposal.toolId === 'sticky.move'
+                            ? ('sticky-move' as const)
+                            : ('sticky-update' as const),
                       title:
-                        proposal.toolId === 'task.update' ? '修改任务文本' : '切换任务完成状态',
+                        proposal.toolId === 'sticky.create'
+                          ? summary
+                            ? '新建总结便签（保留全部来源）'
+                            : '新增文字便签'
+                          : proposal.toolId === 'sticky.move'
+                            ? '移动文字便签'
+                            : '修改文字便签',
                       content: 'text' in args ? args.text : text,
-                      beforeTitle: '原任务',
                       beforeContent: text,
-                      beforeDone: done,
-                      afterDone: 'done' in args ? args.done : done,
+                      beforeGeometry,
+                      afterGeometry,
                       valid,
+                      ...(summary && valid && sources ? { sources } : {}),
                       folder:
-                        notebooks.find((item) => item.id === args.notebookId)?.title ??
-                        '笔记本已变化',
+                        notebooks.find((item) => item.id === parentId)?.title ?? '笔记本已变化',
                       url: '',
                     };
                   })()
-                : step?.proposal.toolId === 'task.create'
-                  ? {
-                      id: step.approval!.id,
-                      revision: step.approval!.revision,
-                      kind: 'task' as const,
-                      title: '新增任务（未完成）',
-                      content: step.proposal.arguments.text,
-                      url: '',
-                      folder:
-                        notebooks.find(
-                          (item) => item.id === step.proposal.arguments.resource.resourceId,
-                        )?.title ?? '笔记本已变化',
-                      valid: notebooks.some(
-                        (item) =>
-                          item.id === step.proposal.arguments.resource.resourceId &&
-                          item.revision === step.proposal.arguments.resource.resourceRevision,
-                      ),
-                    }
-                  : step?.proposal.toolId === 'note.update'
-                    ? (() => {
-                        const proposal = step.proposal;
-                        if (windows.owner(b.sender)?.role !== 'assistant') return null;
-                        let beforeTitle = '',
-                          beforeContent = '',
-                          valid = false;
-                        try {
-                          const grant = state?.grants.find(
-                            (grant) => grant.id === step.approval!.grantId,
-                          );
+                : step?.proposal.toolId === 'task.update' ||
+                    step?.proposal.toolId === 'task.complete'
+                  ? (() => {
+                      if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                      const proposal = step.proposal,
+                        args = proposal.arguments;
+                      let text = '',
+                        done = false,
+                        valid = false;
+                      try {
+                        const grant = state?.grants.find((g) => g.id === step.approval!.grantId);
+                        const permitted = () => {
                           if (
+                            !resolve(b) ||
                             !grant ||
                             grant.revoked ||
                             grant.expiresAt <= Date.now() ||
                             grant.revision !== step.approval!.grantRevision ||
-                            !grant.tools.includes('note.read') ||
+                            !grant.tools.includes('task.read') ||
+                            !grant.tools.includes(proposal.toolId) ||
                             !grant.resources.some(
                               (ref) =>
-                                ref.resourceType === 'note' &&
-                                ref.resourceId === proposal.arguments.resource.resourceId &&
-                                ref.resourceRevision ===
-                                  proposal.arguments.resource.resourceRevision,
+                                ref.resourceType === 'task-item' &&
+                                ref.resourceId === args.resource.resourceId &&
+                                ref.resourceRevision === args.resource.resourceRevision,
+                            ) ||
+                            !grant.resources.some(
+                              (ref) =>
+                                ref.resourceType === 'task-list' &&
+                                ref.resourceId === args.notebookId &&
+                                ref.resourceRevision === args.expectedSnapshotRevision,
                             )
                           )
                             throw Error('PERMISSION_DENIED');
-                          if (
-                            !notes.some(
-                              (item) =>
-                                item.id === proposal.arguments.resource.resourceId &&
-                                item.revision === proposal.arguments.resource.resourceRevision &&
-                                item.snapshotRevision ===
-                                  proposal.arguments.expectedSnapshotRevision,
-                            )
-                          )
-                            throw Error('REVISION_CONFLICT');
-                          const before = notebookService!.readNote(
-                            proposal.arguments.notebookId,
-                            proposal.arguments.resource.resourceId,
-                            () => !!resolve(b),
-                          );
-                          valid =
-                            before.revision === proposal.arguments.resource.resourceRevision &&
-                            notes.find((item) => item.id === proposal.arguments.resource.resourceId)
-                              ?.snapshotRevision === proposal.arguments.expectedSnapshotRevision &&
-                            before.note.content.length <= 16000;
-                          if (valid) {
-                            beforeTitle = before.note.title;
-                            beforeContent = before.note.content;
-                          }
-                        } catch {
-                          /* 原版本不可用时只允许拒绝或停止。 */
-                        }
-                        return {
-                          id: step.approval!.id,
-                          revision: step.approval!.revision,
-                          kind: 'note-update' as const,
-                          title: proposal.arguments.title,
-                          content: proposal.arguments.content,
-                          url: '',
-                          folder:
-                            notebooks.find((item) => item.id === proposal.arguments.notebookId)
-                              ?.title ?? '笔记本已变化',
-                          beforeTitle,
-                          beforeContent,
-                          valid,
+                          return true;
                         };
-                      })()
-                    : step?.proposal.toolId === 'note.create'
-                      ? {
-                          id: step.approval!.id,
-                          revision: step.approval!.revision,
-                          kind: 'note' as const,
-                          title: step.proposal.arguments.title,
-                          content: step.proposal.arguments.content,
-                          url: '',
-                          folder:
-                            notebooks.find(
-                              (item) => item.id === step.proposal.arguments.resource.resourceId,
-                            )?.title ?? '笔记本已变化',
+                        const selected = notebookService!.collaboration.readSelection(
+                            args.notebookId,
+                            [args.resource.resourceId],
+                            [],
+                            permitted,
+                          ),
+                          item = selected.tasks[0]!;
+                        valid =
+                          selected.snapshotRevision === args.expectedSnapshotRevision &&
+                          item.revision === args.resource.resourceRevision;
+                        if (valid) {
+                          text = item.text;
+                          done = item.done;
                         }
-                      : step?.proposal.toolId === 'bookmark.create'
+                      } catch {
+                        /* 失效时不返回原文。 */
+                      }
+                      return {
+                        id: step.approval!.id,
+                        revision: step.approval!.revision,
+                        kind:
+                          proposal.toolId === 'task.update'
+                            ? ('task-update' as const)
+                            : ('task-complete' as const),
+                        title:
+                          proposal.toolId === 'task.update' ? '修改任务文本' : '切换任务完成状态',
+                        content: 'text' in args ? args.text : text,
+                        beforeTitle: '原任务',
+                        beforeContent: text,
+                        beforeDone: done,
+                        afterDone: 'done' in args ? args.done : done,
+                        valid,
+                        folder:
+                          notebooks.find((item) => item.id === args.notebookId)?.title ??
+                          '笔记本已变化',
+                        url: '',
+                      };
+                    })()
+                  : step?.proposal.toolId === 'task.create'
+                    ? {
+                        id: step.approval!.id,
+                        revision: step.approval!.revision,
+                        kind: 'task' as const,
+                        title: '新增任务（未完成）',
+                        content: step.proposal.arguments.text,
+                        url: '',
+                        folder:
+                          notebooks.find(
+                            (item) => item.id === step.proposal.arguments.resource.resourceId,
+                          )?.title ?? '笔记本已变化',
+                        valid: notebooks.some(
+                          (item) =>
+                            item.id === step.proposal.arguments.resource.resourceId &&
+                            item.revision === step.proposal.arguments.resource.resourceRevision,
+                        ),
+                      }
+                    : step?.proposal.toolId === 'note.update'
+                      ? (() => {
+                          const proposal = step.proposal;
+                          if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                          let beforeTitle = '',
+                            beforeContent = '',
+                            valid = false;
+                          try {
+                            const grant = state?.grants.find(
+                              (grant) => grant.id === step.approval!.grantId,
+                            );
+                            if (
+                              !grant ||
+                              grant.revoked ||
+                              grant.expiresAt <= Date.now() ||
+                              grant.revision !== step.approval!.grantRevision ||
+                              !grant.tools.includes('note.read') ||
+                              !grant.resources.some(
+                                (ref) =>
+                                  ref.resourceType === 'note' &&
+                                  ref.resourceId === proposal.arguments.resource.resourceId &&
+                                  ref.resourceRevision ===
+                                    proposal.arguments.resource.resourceRevision,
+                              )
+                            )
+                              throw Error('PERMISSION_DENIED');
+                            if (
+                              !notes.some(
+                                (item) =>
+                                  item.id === proposal.arguments.resource.resourceId &&
+                                  item.revision === proposal.arguments.resource.resourceRevision &&
+                                  item.snapshotRevision ===
+                                    proposal.arguments.expectedSnapshotRevision,
+                              )
+                            )
+                              throw Error('REVISION_CONFLICT');
+                            const before = notebookService!.readNote(
+                              proposal.arguments.notebookId,
+                              proposal.arguments.resource.resourceId,
+                              () => !!resolve(b),
+                            );
+                            valid =
+                              before.revision === proposal.arguments.resource.resourceRevision &&
+                              notes.find(
+                                (item) => item.id === proposal.arguments.resource.resourceId,
+                              )?.snapshotRevision === proposal.arguments.expectedSnapshotRevision &&
+                              before.note.content.length <= 16000;
+                            if (valid) {
+                              beforeTitle = before.note.title;
+                              beforeContent = before.note.content;
+                            }
+                          } catch {
+                            /* 原版本不可用时只允许拒绝或停止。 */
+                          }
+                          return {
+                            id: step.approval!.id,
+                            revision: step.approval!.revision,
+                            kind: 'note-update' as const,
+                            title: proposal.arguments.title,
+                            content: proposal.arguments.content,
+                            url: '',
+                            folder:
+                              notebooks.find((item) => item.id === proposal.arguments.notebookId)
+                                ?.title ?? '笔记本已变化',
+                            beforeTitle,
+                            beforeContent,
+                            valid,
+                          };
+                        })()
+                      : step?.proposal.toolId === 'note.create'
                         ? {
                             id: step.approval!.id,
                             revision: step.approval!.revision,
+                            kind: 'note' as const,
                             title: step.proposal.arguments.title,
-                            url: step.proposal.arguments.url,
+                            content: step.proposal.arguments.content,
+                            url: '',
                             folder:
-                              ctx.bookmarkManager
-                                .list()
-                                .find((f) => f.id === step.proposal.arguments.resource.resourceId)
-                                ?.title.slice(0, 512) ?? '文件夹已变化',
+                              notebooks.find(
+                                (item) => item.id === step.proposal.arguments.resource.resourceId,
+                              )?.title ?? '笔记本已变化',
                           }
-                        : null,
+                        : step?.proposal.toolId === 'bookmark.create'
+                          ? {
+                              id: step.approval!.id,
+                              revision: step.approval!.revision,
+                              title: step.proposal.arguments.title,
+                              url: step.proposal.arguments.url,
+                              folder:
+                                ctx.bookmarkManager
+                                  .list()
+                                  .find((f) => f.id === step.proposal.arguments.resource.resourceId)
+                                  ?.title.slice(0, 512) ?? '文件夹已变化',
+                            }
+                          : null,
         };
       }),
       recoverable,
@@ -1137,9 +1215,17 @@ export function installEryaPreview(
         await windows.show(b.parentId);
       }
       if (req.action === 'send') {
-        if (req.targetKind === 'canvas-summary' && (!req.stickyConsent || !req.stickySelection))
+        if (
+          (req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout') &&
+          (!req.stickyConsent || !req.stickySelection)
+        )
           throw Error('PERMISSION_DENIED');
-        if (req.targetKind !== 'canvas-summary' && req.stickySelection) throw Error('VALIDATION');
+        if (
+          req.targetKind !== 'canvas-summary' &&
+          req.targetKind !== 'canvas-layout' &&
+          req.stickySelection
+        )
+          throw Error('VALIDATION');
         if (
           req.targetKind === 'sticky' &&
           (!req.stickyConsent || !req.notebookId || !req.noteSnapshotRevision)
@@ -1159,7 +1245,9 @@ export function installEryaPreview(
         const targetType =
           req.targetKind === 'sticky'
             ? 'sticky'
-            : req.targetKind === 'canvas' || req.targetKind === 'canvas-summary'
+            : req.targetKind === 'canvas' ||
+                req.targetKind === 'canvas-summary' ||
+                req.targetKind === 'canvas-layout'
               ? 'canvas'
               : req.targetKind === 'task-item'
                 ? 'task-item'
@@ -1182,11 +1270,21 @@ export function installEryaPreview(
             .exportState()
             .tasks.find((t) => t.input.idempotencyKey === req.idempotencyKey);
           if (existing) {
+            const priorMode =
+              existing.input.canvasMode ??
+              (existing.input.contextRefs.filter((ref) => ref.resourceType === 'sticky').length > 1
+                ? 'summary'
+                : undefined);
+            if (
+              (req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout') &&
+              priorMode !== (req.targetKind === 'canvas-layout' ? 'layout' : 'summary')
+            )
+              throw Error('IDEMPOTENCY_CONFLICT');
             const priorSources = existing.input.contextRefs.filter(
               (ref) => ref.resourceType === 'sticky',
             );
             if (
-              req.targetKind === 'canvas-summary'
+              req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout'
                 ? JSON.stringify(priorSources) !== JSON.stringify(req.stickySelection)
                 : req.targetKind === 'canvas' && priorSources.length > 0
             )
@@ -1252,12 +1350,13 @@ export function installEryaPreview(
                     : req.targetKind === 'notebook' ||
                         req.targetKind === 'tasks' ||
                         req.targetKind === 'canvas' ||
-                        req.targetKind === 'canvas-summary'
+                        req.targetKind === 'canvas-summary' ||
+                        req.targetKind === 'canvas-layout'
                       ? availableNotebooks().find((item) => item.id === req.folderId)?.revision
                       : persistence.folderRevision(req.folderId);
           if (!page) throw Error('NO_PAGE');
           if (!revision) throw Error('NO_FOLDER');
-          if (req.targetKind === 'canvas-summary')
+          if (req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout')
             readCanvasSelection(
               notebookService!,
               {
@@ -1299,7 +1398,9 @@ export function installEryaPreview(
               : [
                   page.ref,
                   folder,
-                  ...(req.targetKind === 'canvas-summary' ? req.stickySelection! : []),
+                  ...(req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout'
+                    ? req.stickySelection!
+                    : []),
                 ];
           const envelope = (payload: unknown) => ({
             schemaVersion: 1,
@@ -1312,8 +1413,12 @@ export function installEryaPreview(
             envelope({
               level: 'L2',
               tools:
-                req.targetKind === 'canvas-summary'
-                  ? ['page.read', 'sticky.read', 'sticky.create']
+                req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout'
+                  ? [
+                      'page.read',
+                      'sticky.read',
+                      req.targetKind === 'canvas-layout' ? 'sticky.layout' : 'sticky.create',
+                    ]
                   : req.targetKind === 'sticky'
                     ? ['page.read', 'sticky.read', 'sticky.update', 'sticky.move']
                     : req.targetKind === 'canvas'
@@ -1331,7 +1436,8 @@ export function installEryaPreview(
                                   : 'bookmark.create',
                             ],
               resources,
-              maxToolCalls: req.targetKind === 'canvas-summary' ? 6 : 4,
+              maxToolCalls:
+                req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout' ? 6 : 4,
               expiresAt: Date.now() + 600000,
               idempotencyKey: req.idempotencyKey + '-grant',
             }),
@@ -1340,11 +1446,15 @@ export function installEryaPreview(
             ui,
             envelope({
               goal: req.goal,
+              ...(req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout'
+                ? { canvasMode: req.targetKind === 'canvas-layout' ? 'layout' : 'summary' }
+                : {}),
               ...(req.modelRevision ? { modelRevision: req.modelRevision } : {}),
               contextRefs: resources,
               grantIds: [g.grantId],
               budget: {
-                maxToolCalls: req.targetKind === 'canvas-summary' ? 6 : 4,
+                maxToolCalls:
+                  req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout' ? 6 : 4,
                 maxModelCalls: 2,
               },
               idempotencyKey: req.idempotencyKey,
@@ -1410,7 +1520,11 @@ export function installEryaPreview(
                   level: 'L2',
                   tools:
                     task.input.contextRefs.filter((ref) => ref.resourceType === 'sticky').length > 1
-                      ? ['page.read', 'sticky.read', 'sticky.create']
+                      ? [
+                          'page.read',
+                          'sticky.read',
+                          task.input.canvasMode === 'layout' ? 'sticky.layout' : 'sticky.create',
+                        ]
                       : task.input.contextRefs.some((ref) => ref.resourceType === 'sticky')
                         ? ['page.read', 'sticky.read', 'sticky.update', 'sticky.move']
                         : task.input.contextRefs.some((ref) => ref.resourceType === 'canvas')

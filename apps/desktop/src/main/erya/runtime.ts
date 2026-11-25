@@ -32,10 +32,10 @@ export interface EryaResource {
 export type EryaReceipt = z.infer<typeof receiptSchema>;
 type CanvasWrite = Extract<
   EryaProposal,
-  { toolId: 'sticky.create' | 'sticky.update' | 'sticky.move' }
+  { toolId: 'sticky.create' | 'sticky.update' | 'sticky.move' | 'sticky.layout' }
 >;
 const isCanvasWrite = (p: EryaProposal): p is CanvasWrite =>
-  ['sticky.create', 'sticky.update', 'sticky.move'].includes(p.toolId);
+  ['sticky.create', 'sticky.update', 'sticky.move', 'sticky.layout'].includes(p.toolId);
 export interface EryaPrototypeDomains {
   readSticky?(
     args: Extract<EryaProposal, { toolId: 'sticky.read' }>['arguments'],
@@ -112,7 +112,12 @@ export interface EryaPrototypeDomains {
 export interface EryaPrototypeModel {
   mode: 'synthetic-local' | 'network-json';
   plan(
-    input: { goal: string; contextRefs: EryaResourceRef[]; modelRevision?: string },
+    input: {
+      goal: string;
+      contextRefs: EryaResourceRef[];
+      modelRevision?: string;
+      canvasMode?: 'summary' | 'layout';
+    },
     signal: AbortSignal,
     authorize?: () => void,
   ): Promise<unknown>;
@@ -501,6 +506,7 @@ export class EryaPrototypeRuntime {
         copy({
           goal: task.input.goal,
           contextRefs: task.input.contextRefs,
+          ...(task.input.canvasMode ? { canvasMode: task.input.canvasMode } : {}),
           ...(task.input.modelRevision ? { modelRevision: task.input.modelRevision } : {}),
         }),
         task.controller.signal,
@@ -552,6 +558,14 @@ export class EryaPrototypeRuntime {
     return this.snapshot(handle, id);
   }
   private grant(task: Task, proposal: EryaProposal): Grant {
+    if (proposal.toolId === 'sticky.layout') {
+      const selected = task.input.contextRefs.filter((ref) => ref.resourceType === 'sticky');
+      if (
+        task.input.canvasMode !== 'layout' ||
+        hash(proposal.arguments.items.map((item) => item.resource)) !== hash(selected)
+      )
+        fail('PERMISSION_DENIED');
+    }
     const grant = task.input.grantIds
       .map((id) => this.grants.get(id))
       .find(
@@ -562,7 +576,11 @@ export class EryaPrototypeRuntime {
           g.used < g.maxToolCalls &&
           g.tools.includes(proposal.toolId) &&
           (toolDefinition(proposal.toolId).access === 'read' || g.level === 'L2') &&
-          g.resources.some((ref) => hash(ref) === hash(proposal.arguments.resource)),
+          g.resources.some((ref) => hash(ref) === hash(proposal.arguments.resource)) &&
+          (proposal.toolId !== 'sticky.layout' ||
+            proposal.arguments.items.every((item) =>
+              g.resources.some((ref) => hash(ref) === hash(item.resource)),
+            )),
       );
     if (!grant) fail('PERMISSION_DENIED');
     this.sameOwner(task.owner, grant.owner);

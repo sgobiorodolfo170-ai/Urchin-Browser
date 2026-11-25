@@ -33,6 +33,54 @@ function data(): EryaPreviewData {
   };
 }
 describe('Erya distinct role bubbles', () => {
+  it.each([true, false])(
+    'requires independent batch layout approval and disables stale cards: %s',
+    async (valid) => {
+      history.replaceState({}, '', '/?view=erya-assistant');
+      const snapshot = data();
+      const refs = ['a', 'b'].map((id) => ({
+        resourceType: 'sticky' as const,
+        scope: 'profile' as const,
+        resourceId: id,
+        resourceRevision: 'a'.repeat(64),
+      }));
+      snapshot.tasks[0]!.approval = {
+        ...snapshot.tasks[0]!.approval!,
+        kind: 'canvas-layout',
+        content: '',
+        valid,
+        placements: refs.map((resource, index) => ({ resource, x: 400 + index * 300, y: 80 })),
+        ...(valid
+          ? {
+              sources: refs.map((resource) => ({
+                resource,
+                notebookId: 'nb',
+                snapshotRevision: 'b'.repeat(64),
+                text: 'original ' + resource.resourceId,
+                geometry: { x: 10, y: 20, width: 240, height: 180, color: 'amber' as const },
+              })),
+            }
+          : {}),
+      };
+      const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+      Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+      render(<EryaBubble />);
+      const approve = await screen.findByRole('button', { name: '确认批量移动所选便签' });
+      expect(screen.getByText('请核对所选便签布局')).toBeInTheDocument();
+      if (!valid) {
+        expect(approve).toBeDisabled();
+        expect(screen.queryByRole('table')).toBeNull();
+      } else {
+        expect(screen.getByRole('table')).toBeInTheDocument();
+        fireEvent.click(approve);
+        await waitFor(() =>
+          expect(invoke).toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'approve', approvalId: 'approval' }),
+          ),
+        );
+      }
+    },
+  );
   it('requires explicit summary creation approval while showing the bound source group', async () => {
     history.replaceState({}, '', '/?view=erya-assistant');
     const snapshot = data();

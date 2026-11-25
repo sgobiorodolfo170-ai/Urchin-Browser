@@ -5,6 +5,7 @@ import {
   stickyUpdateArgsSchema,
   stickyMoveArgsSchema,
   stickyReadArgsSchema,
+  stickyLayoutArgsSchema,
   type EryaProposal,
 } from '../../shared/erya-contract';
 import type { NotebookDomain } from '../settings/notebook-domain';
@@ -12,9 +13,14 @@ import { journalOwnerSchema, type JournalOwner, type OperationJournal } from './
 import type { EryaReceipt } from './runtime';
 type Args = Extract<
   EryaProposal,
-  { toolId: 'sticky.create' | 'sticky.update' | 'sticky.move' }
+  { toolId: 'sticky.create' | 'sticky.update' | 'sticky.move' | 'sticky.layout' }
 >['arguments'];
-const writeArgs = z.union([stickyCreateArgsSchema, stickyUpdateArgsSchema, stickyMoveArgsSchema]);
+const writeArgs = z.union([
+  stickyCreateArgsSchema,
+  stickyUpdateArgsSchema,
+  stickyMoveArgsSchema,
+  stickyLayoutArgsSchema,
+]);
 /** 文字画布领域适配器：不读取媒体路径，未知结果只核查原回执。 */
 export function createEryaCanvasDomain(
   notebooks: NotebookDomain,
@@ -26,28 +32,41 @@ export function createEryaCanvasDomain(
   const parentId = (args: Args) =>
     'notebookId' in args ? args.notebookId : args.resource.resourceId;
   const command = (args: Args, operationId: string) =>
-    'notebookId' in args
+    'items' in args
       ? {
-          action: 'text' in args ? ('sticky.update' as const) : ('sticky.move' as const),
-          operationId,
-          notebookId: args.notebookId,
-          resourceId: args.resource.resourceId,
-          expectedSnapshotRevision: args.expectedSnapshotRevision,
-          expectedResourceRevision: args.resource.resourceRevision,
-          ...('text' in args ? { text: args.text } : { x: args.x, y: args.y }),
-        }
-      : {
-          action: 'sticky.create' as const,
+          action: 'sticky.layout' as const,
           operationId,
           notebookId: args.resource.resourceId,
           expectedSnapshotRevision: args.resource.resourceRevision,
-          text: args.text,
-          x: args.x,
-          y: args.y,
-          width: args.width,
-          height: args.height,
-          color: args.color,
-        };
+          items: args.items.map((item) => ({
+            resourceId: item.resource.resourceId,
+            expectedResourceRevision: item.resource.resourceRevision,
+            x: item.x,
+            y: item.y,
+          })),
+        }
+      : 'notebookId' in args
+        ? {
+            action: 'text' in args ? ('sticky.update' as const) : ('sticky.move' as const),
+            operationId,
+            notebookId: args.notebookId,
+            resourceId: args.resource.resourceId,
+            expectedSnapshotRevision: args.expectedSnapshotRevision,
+            expectedResourceRevision: args.resource.resourceRevision,
+            ...('text' in args ? { text: args.text } : { x: args.x, y: args.y }),
+          }
+        : {
+            action: 'sticky.create' as const,
+            operationId,
+            notebookId: args.resource.resourceId,
+            expectedSnapshotRevision: args.resource.resourceRevision,
+            text: args.text,
+            x: args.x,
+            y: args.y,
+            width: args.width,
+            height: args.height,
+            color: args.color,
+          };
   const digest = (args: Args) =>
     createHash('sha256')
       .update(

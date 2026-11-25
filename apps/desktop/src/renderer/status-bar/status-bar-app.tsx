@@ -54,8 +54,8 @@ export function StatusBarRoot() {
     [noteConsent, setNoteConsent] = useState(false),
     [taskConsent, setTaskConsent] = useState(false),
     [stickyConsent, setStickyConsent] = useState(false),
-    [summaryIds, setSummaryIds] = useState<string[]>([]),
-    [summaryConsent, setSummaryConsent] = useState(false),
+    [groupIds, setGroupIds] = useState<string[]>([]),
+    [groupConsent, setGroupConsent] = useState(false),
     [useModel, setUseModel] = useState(false),
     [eryaError, setEryaError] = useState('');
   useEffect(() => {
@@ -93,42 +93,45 @@ export function StatusBarRoot() {
   const existingNoteTarget = folder.startsWith('note:');
   const existingTaskTarget = folder.startsWith('task:');
   const canvasTarget = folder.startsWith('canvas:');
-  const summaryTarget = folder.startsWith('summary:');
+  const layoutTarget = folder.startsWith('layout:');
+  const groupTarget = folder.startsWith('summary:') || layoutTarget;
   const stickyTarget = folder.startsWith('sticky:');
   const selectedSticky = stickyTarget
     ? erya?.stickies?.find((item) => item.id === folder.slice(7))
     : undefined;
-  const selectedTargetId = summaryTarget
-    ? folder.slice(8)
-    : stickyTarget || canvasTarget
-      ? folder.slice(7)
-      : existingNoteTarget || existingTaskTarget
-        ? folder.slice(5)
-        : taskTarget
-          ? folder.slice(6)
-          : noteTarget
-            ? folder.slice(9)
-            : folder;
+  const selectedTargetId = layoutTarget
+    ? folder.slice(7)
+    : groupTarget
+      ? folder.slice(8)
+      : stickyTarget || canvasTarget
+        ? folder.slice(7)
+        : existingNoteTarget || existingTaskTarget
+          ? folder.slice(5)
+          : taskTarget
+            ? folder.slice(6)
+            : noteTarget
+              ? folder.slice(9)
+              : folder;
   const selectedNote = existingNoteTarget
     ? erya?.notes?.find((note) => note.id === selectedTargetId)
     : undefined;
   const selectedTaskItem = existingTaskTarget
     ? erya?.taskItems?.find((item) => item.id === selectedTargetId)
     : undefined;
-  const summarySources = summaryIds
+  const groupSources = groupIds
     .map((id) =>
       erya?.stickies?.find(
         (item) => item.id === id && item.notebookId === selectedTargetId && !item.media,
       ),
     )
     .filter((item) => item !== undefined);
-  const summarySourceRevision = JSON.stringify(
-    summarySources.map((item) => [item.id, item.revision, item.snapshotRevision]),
+  const groupSourceRevision = JSON.stringify(
+    groupSources.map((item) => [item.id, item.revision, item.snapshotRevision]),
   );
   const selectedFolderRevision = (
     stickyTarget
       ? erya?.stickies
-      : canvasTarget || summaryTarget
+      : canvasTarget || groupTarget
         ? erya?.notebooks
         : existingTaskTarget
           ? erya?.taskItems
@@ -138,13 +141,13 @@ export function StatusBarRoot() {
               ? erya?.notebooks
               : erya?.folders
   )?.find((f) => f.id === selectedTargetId)?.revision;
-  const summaryReady =
-    summaryIds.length >= 2 &&
-    summaryIds.length <= 4 &&
-    summarySources.length === summaryIds.length &&
-    summarySources.every((item) => item.snapshotRevision === selectedFolderRevision);
+  const groupReady =
+    groupIds.length >= 2 &&
+    groupIds.length <= 4 &&
+    groupSources.length === groupIds.length &&
+    groupSources.every((item) => item.snapshotRevision === selectedFolderRevision);
   useEffect(() => {
-    setSummaryIds([]);
+    setGroupIds([]);
   }, [folder, erya?.workspaceId]);
   useEffect(() => {
     setUseModel(false);
@@ -155,14 +158,14 @@ export function StatusBarRoot() {
     setNoteConsent(false);
     setTaskConsent(false);
     setStickyConsent(false);
-    setSummaryConsent(false);
+    setGroupConsent(false);
   }, [
     erya?.page?.revision,
     selectedFolderRevision,
     selectedNote?.snapshotRevision,
     selectedTaskItem?.snapshotRevision,
     selectedSticky?.snapshotRevision,
-    summarySourceRevision,
+    groupSourceRevision,
     erya?.model?.revision,
     erya?.workspaceId,
     folder,
@@ -179,7 +182,7 @@ export function StatusBarRoot() {
     if (existingNoteTarget && (!noteConsent || !selectedNote)) throw Error('PERMISSION_DENIED');
     if (existingTaskTarget && (!taskConsent || !selectedTaskItem)) throw Error('PERMISSION_DENIED');
     if (stickyTarget && (!stickyConsent || !selectedSticky)) throw Error('PERMISSION_DENIED');
-    if (summaryTarget && (!summaryConsent || !summaryReady)) throw Error('PERMISSION_DENIED');
+    if (groupTarget && (!groupConsent || !groupReady)) throw Error('PERMISSION_DENIED');
     setEryaError('');
     try {
       setErya(
@@ -191,11 +194,11 @@ export function StatusBarRoot() {
           ...(noteTarget ? { targetKind: 'notebook' as const } : {}),
           ...(taskTarget ? { targetKind: 'tasks' as const } : {}),
           ...(canvasTarget ? { targetKind: 'canvas' as const } : {}),
-          ...(summaryTarget
+          ...(groupTarget
             ? {
-                targetKind: 'canvas-summary' as const,
+                targetKind: layoutTarget ? ('canvas-layout' as const) : ('canvas-summary' as const),
                 stickyConsent: true as const,
-                stickySelection: summarySources.map((item) => ({
+                stickySelection: groupSources.map((item) => ({
                   resourceType: 'sticky' as const,
                   scope: 'profile' as const,
                   resourceId: item.id,
@@ -237,7 +240,7 @@ export function StatusBarRoot() {
       if (existingNoteTarget) setNoteConsent(false);
       if (existingTaskTarget) setTaskConsent(false);
       if (stickyTarget) setStickyConsent(false);
-      if (summaryTarget) setSummaryConsent(false);
+      if (groupTarget) setGroupConsent(false);
     } catch (e) {
       setEryaError(previewError(e));
       throw e;
@@ -310,7 +313,7 @@ export function StatusBarRoot() {
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
   const panelHeight = eryaMode
-    ? summaryTarget
+    ? groupTarget
       ? 420
       : existingNoteTarget || existingTaskTarget || stickyTarget
         ? 208
@@ -368,6 +371,11 @@ export function StatusBarRoot() {
             >
               <option value="">请选择目标</option>
               {erya?.notebooks?.map((n) => (
+                <option key={'layout:' + n.id} value={'layout:' + n.id}>
+                  画布布局[{n.id.slice(0, 8)}]：{n.title}
+                </option>
+              ))}
+              {erya?.notebooks?.map((n) => (
                 <option key={'summary:' + n.id} value={'summary:' + n.id}>
                   画布归纳[{n.id.slice(0, 8)}]：{n.title}
                 </option>
@@ -421,8 +429,10 @@ export function StatusBarRoot() {
               onChange={(e) => setConsent(e.target.checked)}
             />
             允许本次读取当前页并准备
-            {summaryTarget
-              ? '新总结便签（需使用模型）'
+            {groupTarget
+              ? layoutTarget
+                ? '文字便签批量布局（需使用模型）'
+                : '新总结便签（需使用模型）'
               : stickyTarget
                 ? '文字便签修改（需使用模型）'
                 : canvasTarget
@@ -471,7 +481,7 @@ export function StatusBarRoot() {
               允许本次读取所选文字便签和布局；发送给模型仍另行确认
             </label>
           )}
-          {summaryTarget && (
+          {groupTarget && (
             <fieldset style={{ margin: 0, padding: 4 }}>
               <legend>选择2–4张文字便签，总正文最多16000字符</legend>
               <div style={{ maxHeight: 112, overflow: 'auto' }}>
@@ -482,13 +492,13 @@ export function StatusBarRoot() {
                       <input
                         type="checkbox"
                         aria-label={'选择来源便签[' + item.id + ']'}
-                        checked={summaryIds.includes(item.id)}
-                        disabled={!summaryIds.includes(item.id) && summaryIds.length >= 4}
+                        checked={groupIds.includes(item.id)}
+                        disabled={!groupIds.includes(item.id) && groupIds.length >= 4}
                         onChange={(e) => {
                           const checked = e.target.checked;
-                          setSummaryConsent(false);
+                          setGroupConsent(false);
                           setConsent(false);
-                          setSummaryIds((ids) =>
+                          setGroupIds((ids) =>
                             checked ? [...ids, item.id] : ids.filter((id) => id !== item.id),
                           );
                         }}
@@ -501,11 +511,12 @@ export function StatusBarRoot() {
                 <input
                   type="checkbox"
                   aria-label="允许本次读取所选便签组"
-                  checked={summaryConsent}
-                  disabled={!summaryReady}
-                  onChange={(e) => setSummaryConsent(e.target.checked)}
+                  checked={groupConsent}
+                  disabled={!groupReady}
+                  onChange={(e) => setGroupConsent(e.target.checked)}
                 />
-                允许本次读取这{summaryIds.length}张便签的正文与布局；外发和创建总结仍另行确认
+                允许本次读取这{groupIds.length}张便签的正文与布局；外发和
+                {layoutTarget ? '批量移动' : '创建总结'}仍另行确认
               </label>
             </fieldset>
           )}
@@ -602,13 +613,13 @@ export function StatusBarRoot() {
               existingTaskTarget ||
               canvasTarget ||
               stickyTarget ||
-              summaryTarget
+              groupTarget
             ) ||
               useModel) &&
             (!existingNoteTarget || noteConsent) &&
             (!existingTaskTarget || taskConsent) &&
             (!stickyTarget || stickyConsent) &&
-            (!summaryTarget || (summaryConsent && summaryReady)),
+            (!groupTarget || (groupConsent && groupReady)),
           onToggle: toggleErya,
           onSend: sendErya,
         }}

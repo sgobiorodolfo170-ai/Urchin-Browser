@@ -53,6 +53,7 @@ export const toolIdSchema = z.enum([
   'sticky.create',
   'sticky.update',
   'sticky.move',
+  'sticky.layout',
 ]);
 export const isEryaWriteTool = (id: string) =>
   !['page.read', 'note.read', 'task.read', 'sticky.read'].includes(id);
@@ -189,6 +190,30 @@ export const stickyCreateArgsSchema = z
     color: stickyGeometrySchema.shape.color,
   })
   .strict();
+export const stickyLayoutArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'canvas' && ref.scope === 'profile',
+    ),
+    items: z
+      .array(
+        z
+          .object({
+            resource: resourceRefSchema.refine(
+              (ref) => ref.resourceType === 'sticky' && ref.scope === 'profile',
+            ),
+            x: coordinate,
+            y: coordinate,
+          })
+          .strict(),
+      )
+      .min(2)
+      .max(4)
+      .refine(
+        (items) => new Set(items.map((item) => item.resource.resourceId)).size === items.length,
+      ),
+  })
+  .strict();
 export const selectedStickyContextSchema = stickyReadArgsSchema
   .extend({
     snapshotRevision: z.string().regex(/^[a-f0-9]{64}$/),
@@ -218,6 +243,13 @@ export const selectedStickyListContextSchema = z
       items.reduce((sum, item) => sum + item.text.length, 0) <= 16000,
   );
 export const proposalSchema = z.discriminatedUnion('toolId', [
+  z
+    .object({
+      toolId: z.literal('sticky.layout'),
+      toolVersion: z.literal(1),
+      arguments: stickyLayoutArgsSchema,
+    })
+    .strict(),
   z
     .object({
       toolId: z.literal('sticky.read'),
@@ -321,6 +353,7 @@ export const validNoteSequence = (steps: { toolId: string }[]) => {
       'sticky.create',
       'sticky.update',
       'sticky.move',
+      'sticky.layout',
     ].includes(step.toolId),
   );
   return (
@@ -335,6 +368,7 @@ export const validNoteSequence = (steps: { toolId: string }[]) => {
         'sticky.create',
         'sticky.update',
         'sticky.move',
+        'sticky.layout',
       ].includes(steps.at(-1)!.toolId))
   );
 };
@@ -357,6 +391,7 @@ export const grantCreateSchema = z
   .strict();
 export const taskCreateSchema = z
   .object({
+    canvasMode: z.enum(['summary', 'layout']).optional(),
     modelRevision: z.string().uuid().optional(),
     goal: z.string().trim().min(1).max(4096),
     contextRefs: z.array(resourceRefSchema).min(1).max(16),

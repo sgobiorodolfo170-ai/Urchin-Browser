@@ -2,7 +2,9 @@
 import type { EryaToolId, EryaProposal } from '../../shared/erya-contract';
 import { modelPlanSchema } from '../../shared/erya-contract';
 export const ERYA_PROTOTYPE_MANIFEST = Object.freeze([
-  ...(['sticky.read', 'sticky.create', 'sticky.update', 'sticky.move'] as const).map((toolId) =>
+  ...(
+    ['sticky.read', 'sticky.create', 'sticky.update', 'sticky.move', 'sticky.layout'] as const
+  ).map((toolId) =>
     Object.freeze({
       toolId,
       toolVersion: 1 as const,

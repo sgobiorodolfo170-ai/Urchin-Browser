@@ -10,8 +10,28 @@ const color = z.enum(['amber', 'pink', 'sky', 'emerald', 'violet']);
 const common = { operationId: z.string().uuid(), expectedSnapshotRevision: revision };
 const parent = { ...common, notebookId: id };
 const existing = { ...parent, resourceId: id, expectedResourceRevision: revision };
-/** 内部命令合同；只支持单对象动作，不接受整树、媒体路径或虚构任务排期字段。 */
+/** 内部命令合同；单对象动作或有限坐标批次，不接受整树、媒体路径或虚构排期。 */
 export const collaborationCommandSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      ...parent,
+      action: z.literal('sticky.layout'),
+      items: z
+        .array(
+          z
+            .object({
+              resourceId: id,
+              expectedResourceRevision: revision,
+              x: coordinate,
+              y: coordinate,
+            })
+            .strict(),
+        )
+        .min(2)
+        .max(4)
+        .refine((items) => new Set(items.map((item) => item.resourceId)).size === items.length),
+    })
+    .strict(),
   z.object({ ...common, action: z.literal('notebook.create'), name }).strict(),
   z.object({ ...existing, action: z.literal('notebook.rename'), name }).strict(),
   z.object({ ...parent, action: z.literal('task.create'), text: text.trim().min(1) }).strict(),
@@ -77,12 +97,25 @@ const receiptSchema = z
       'sticky.create',
       'sticky.update',
       'sticky.move',
+      'sticky.layout',
     ]),
     notebookId: id,
     resourceId: id,
     resourceRevision: revision,
+    items: z
+      .array(z.object({ resourceId: id, resourceRevision: revision }).strict())
+      .min(2)
+      .max(4)
+      .optional(),
   })
-  .strict();
+  .strict()
+  .refine((receipt) =>
+    receipt.action === 'sticky.layout'
+      ? !!receipt.items &&
+        receipt.resourceId === receipt.notebookId &&
+        new Set(receipt.items.map((item) => item.resourceId)).size === receipt.items.length
+      : receipt.items === undefined,
+  );
 const metadataSchema = z
   .object({
     version: z.literal(1),
@@ -212,6 +245,7 @@ export class NotebookCollaboration {
     }));
   }
   private prepare(command: Command, loaded = this.load()) {
+    if (command.action === 'sticky.layout') return this.prepareLayout(command, loaded);
     const { raw, state } = loaded;
     if (hash(raw) !== command.expectedSnapshotRevision) throw Error('NOTEBOOK_REVISION_CONFLICT');
     const kind = command.action.split('.')[0] as 'notebook' | 'task' | 'sticky';
@@ -310,6 +344,44 @@ export class NotebookCollaboration {
       }),
     };
   }
+  private prepareLayout(
+    command: Extract<Command, { action: 'sticky.layout' }>,
+    { raw, state }: ReturnType<NotebookCollaboration['load']>,
+  ) {
+    if (hash(raw) !== command.expectedSnapshotRevision) throw Error('NOTEBOOK_REVISION_CONFLICT');
+    if (!state.notebooks.some((item) => item.id === command.notebookId))
+      throw Error('NOTEBOOK_NOT_FOUND');
+    const byId = new Map(state.stickies.map((item, index) => [item.id, { item, index }]));
+    const changes = command.items.map((target) => {
+      const found = byId.get(target.resourceId);
+      if (found?.item.notebookId !== command.notebookId) throw Error('NOTEBOOK_NOT_FOUND');
+      if (found.item.imagePath) throw Error('NOTEBOOK_MEDIA_UNSUPPORTED');
+      if (hash(found.item) !== target.expectedResourceRevision)
+        throw Error('NOTEBOOK_REVISION_CONFLICT');
+      text.parse(found.item.text);
+      return {
+        index: found.index,
+        before: found.item,
+        after: { ...found.item, x: target.x, y: target.y, updatedAt: this.nextTime(found.item) },
+      };
+    });
+    // 所有对象验证完后仅改克隆；execute最终CAS后一次发布同一索引和批次回执。
+    for (const change of changes) state.stickies[change.index] = change.after;
+    const after = changes.map((change) => change.after);
+    return {
+      state,
+      before: changes.map((change) => sticky.parse(change.before)),
+      after: after.map((item) => sticky.parse(item)),
+      receipt: receiptSchema.parse({
+        operationId: command.operationId,
+        action: command.action,
+        notebookId: command.notebookId,
+        resourceId: command.notebookId,
+        resourceRevision: hash(after),
+        items: after.map((item) => ({ resourceId: item.id, resourceRevision: hash(item) })),
+      }),
+    };
+  }
   private nextTime(previous: Resource) {
     const time =
       'updatedAt' in previous && typeof previous.updatedAt === 'number' ? previous.updatedAt : 0;
@@ -388,6 +460,22 @@ export class NotebookCollaboration {
     if (!receipt) return { receipt: null, verified: false };
     const { raw, state } = this.load();
     const kind = receipt.action.split('.')[0];
+    if (receipt.action === 'sticky.layout') {
+      const byId = new Map(state.stickies.map((item) => [item.id, item]));
+      const items = receipt.items!.map((item) => byId.get(item.resourceId));
+      if (!authorized()) throw Error('PERMISSION_DENIED');
+      if (hash(this.store.get(key)) !== hash(raw)) throw Error('NOTEBOOK_REVISION_CONFLICT');
+      return {
+        receipt,
+        verified:
+          items.every(
+            (item, index) =>
+              !!item &&
+              item.notebookId === notebookId &&
+              hash(item) === receipt.items![index]!.resourceRevision,
+          ) && hash(items) === receipt.resourceRevision,
+      };
+    }
     const collection =
       kind === 'notebook' ? state.notebooks : kind === 'task' ? state.tasks : state.stickies;
     const current = collection.find(

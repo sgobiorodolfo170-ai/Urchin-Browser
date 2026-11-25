@@ -5,6 +5,7 @@ import {
   stickyGeometrySchema,
   canvasSelectionRefsSchema,
   selectedStickyListContextSchema,
+  stickyLayoutArgsSchema,
 } from './erya-contract';
 import { modelSettingsSchema } from './erya-model-settings';
 import {
@@ -98,7 +99,16 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('send'),
       targetKind: z
-        .enum(['notebook', 'note', 'tasks', 'task-item', 'canvas', 'sticky', 'canvas-summary'])
+        .enum([
+          'notebook',
+          'note',
+          'tasks',
+          'task-item',
+          'canvas',
+          'sticky',
+          'canvas-summary',
+          'canvas-layout',
+        ])
         .optional(),
       stickySelection: canvasSelectionRefsSchema.optional(),
       stickyConsent: z.literal(true).optional(),
@@ -247,6 +257,10 @@ export const eryaPreviewDataSchema = z
             bookmarkCreated: z.boolean().optional(),
             noteCreated: z.boolean().optional(),
             noteUpdated: z.boolean().optional(),
+            layoutResult: z
+              .object({ stickyIds: z.array(id).min(2).max(4) })
+              .strict()
+              .optional(),
             stickyResult: z
               .object({
                 stickyId: id,
@@ -288,11 +302,13 @@ export const eryaPreviewDataSchema = z
                     'sticky-update',
                     'sticky-move',
                     'sticky-summary',
+                    'canvas-layout',
                   ])
                   .optional(),
                 beforeDone: z.boolean().optional(),
                 beforeGeometry: stickyGeometrySchema.optional(),
                 sources: selectedStickyListContextSchema.optional(),
+                placements: stickyLayoutArgsSchema.shape.items.optional(),
                 afterGeometry: stickyGeometrySchema.optional(),
                 afterDone: z.boolean().optional(),
                 content: z.string().max(16000).optional(),
@@ -301,6 +317,16 @@ export const eryaPreviewDataSchema = z
                 valid: z.boolean().optional(),
               })
               .strict()
+              .refine(
+                (approval) =>
+                  approval.kind !== 'canvas-layout' ||
+                  (approval.valid !== undefined &&
+                    approval.placements !== undefined &&
+                    (!approval.valid ||
+                      (approval.sources !== undefined &&
+                        JSON.stringify(approval.sources.map((source) => source.resource)) ===
+                          JSON.stringify(approval.placements.map((item) => item.resource))))),
+              )
               .refine(
                 (approval) =>
                   !approval.kind?.startsWith('sticky-') ||

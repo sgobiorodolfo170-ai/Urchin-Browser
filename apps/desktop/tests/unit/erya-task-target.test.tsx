@@ -26,10 +26,10 @@ vi.mock('../../src/renderer/status-bar/status-bar', () => ({
   ),
 }));
 describe('Erya task-list target control', () => {
-  it.each(['tasks', 'task-item', 'canvas', 'sticky', 'canvas-summary'] as const)(
+  it.each(['tasks', 'task-item', 'canvas', 'sticky', 'canvas-summary', 'canvas-layout'] as const)(
     'requires model and distinct read consent for the selected target: existing=%s',
     async (kind) => {
-      const summary = kind === 'canvas-summary';
+      const summary = kind === 'canvas-summary' || kind === 'canvas-layout';
       const existing = kind === 'task-item' || kind === 'sticky',
         sticky = kind === 'sticky';
       const readLabel = summary
@@ -112,7 +112,9 @@ describe('Erya task-list target control', () => {
       fireEvent.change(screen.getByLabelText('二丫写入目标'), {
         target: {
           value: summary
-            ? 'summary:nb'
+            ? kind === 'canvas-layout'
+              ? 'layout:nb'
+              : 'summary:nb'
             : sticky
               ? 'sticky:chosen'
               : kind === 'canvas'

@@ -171,6 +171,20 @@ describe('Erya isolated model configuration', () => {
   });
 });
 describe('Erya bounded network planning over real HTTP', () => {
+  it('rechecks host authorization after confirmation and refuses dispatch if it was revoked', async () => {
+    const f = await fixture();
+    try {
+      let checks = 0;
+      await expect(
+        f.model.plan(input, new AbortController().signal, () => {
+          if (++checks > 1) throw Error('REVOKED');
+        }),
+      ).rejects.toThrow('MODEL_REQUEST_FAILED');
+      expect(f.requests()).toBe(0);
+    } finally {
+      await f.close();
+    }
+  });
   it('rejects page URLs containing credentials before requesting outbound confirmation', async () => {
     const f = await fixture();
     try {

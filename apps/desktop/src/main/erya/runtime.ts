@@ -8,6 +8,7 @@ import {
   grantCreateSchema,
   taskCreateSchema,
   resourceRefSchema,
+  isEryaWriteTool,
   type EryaResourceRef,
   type EryaProposal,
   type EryaErrorCode,
@@ -30,19 +31,23 @@ export interface EryaResource {
 }
 export type EryaReceipt = z.infer<typeof receiptSchema>;
 export interface EryaPrototypeDomains {
+  readNote?(
+    args: Extract<EryaProposal, { toolId: 'note.read' }>['arguments'],
+    signal: AbortSignal,
+  ): Promise<unknown>;
   createNote?(
-    args: Extract<EryaProposal, { toolId: 'note.create' }>['arguments'],
+    args: Extract<EryaProposal, { toolId: 'note.create' | 'note.update' }>['arguments'],
     operationId: string,
     signal: AbortSignal,
     authorize: () => void,
   ): Promise<unknown>;
   findNoteReceipt?(
     operationId: string,
-    args: Extract<EryaProposal, { toolId: 'note.create' }>['arguments'],
+    args: Extract<EryaProposal, { toolId: 'note.create' | 'note.update' }>['arguments'],
   ): Promise<unknown>;
   verifyNote?(
     receipt: EryaReceipt,
-    args: Extract<EryaProposal, { toolId: 'note.create' }>['arguments'],
+    args: Extract<EryaProposal, { toolId: 'note.create' | 'note.update' }>['arguments'],
   ): Promise<boolean>;
   resolve(ref: EryaResourceRef): EryaResource | null;
   readPage(ref: EryaResourceRef, signal: AbortSignal): Promise<unknown>;
@@ -64,6 +69,7 @@ export interface EryaPrototypeModel {
   plan(
     input: { goal: string; contextRefs: EryaResourceRef[]; modelRevision?: string },
     signal: AbortSignal,
+    authorize?: () => void,
   ): Promise<unknown>;
 }
 export class EryaFault extends Error {
@@ -197,7 +203,7 @@ export class EryaPrototypeRuntime {
           step.approval.revision++;
         }
         if (['running', 'verifying'].includes(step.state))
-          step.state = step.proposal.toolId !== 'page.read' ? 'outcome_unknown' : 'failed';
+          step.state = isEryaWriteTool(step.proposal.toolId) ? 'outcome_unknown' : 'failed';
       }
       task.busy = false;
       if (!['completed', 'cancelled', 'failed'].includes(task.state)) task.state = 'paused';
@@ -453,6 +459,16 @@ export class EryaPrototypeRuntime {
           ...(task.input.modelRevision ? { modelRevision: task.input.modelRevision } : {}),
         }),
         task.controller.signal,
+        () => {
+          this.task(handle, id);
+          if (task.cancelled || task.controller?.signal.aborted) fail('CANCELLED');
+          for (const grantId of task.input.grantIds) {
+            const current = this.grants.get(grantId);
+            if (!current) fail('PERMISSION_DENIED');
+            this.grantStillValid(current);
+          }
+          for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
+        },
       );
       this.task(handle, id);
       if (task.cancelled) fail('CANCELLED');
@@ -607,11 +623,17 @@ export class EryaPrototypeRuntime {
       if (task.cancelled || task.controller.signal.aborted) fail('CANCELLED');
       this.grantStillValid(grant);
       this.resource(task.owner, step.proposal.arguments.resource);
-      if (step.proposal.toolId === 'page.read') {
-        const raw = await this.deps.domains.readPage(
-          copy(step.proposal.arguments.resource),
-          task.controller.signal,
-        );
+      if (step.proposal.toolId === 'page.read' || step.proposal.toolId === 'note.read') {
+        const raw =
+          step.proposal.toolId === 'page.read'
+            ? await this.deps.domains.readPage(
+                copy(step.proposal.arguments.resource),
+                task.controller.signal,
+              )
+            : await this.deps.domains.readNote?.(
+                copy(step.proposal.arguments),
+                task.controller.signal,
+              );
         if (task.cancelled) fail('CANCELLED');
         this.task(handle, id);
         this.resource(task.owner, step.proposal.arguments.resource);
@@ -662,7 +684,7 @@ export class EryaPrototypeRuntime {
           : 'running';
       this.event(task, 'step.verified', step);
     } catch (error) {
-      if (step.proposal.toolId !== 'page.read') {
+      if (isEryaWriteTool(step.proposal.toolId)) {
         step.state = 'outcome_unknown';
         task.state = 'paused';
         this.event(task, 'step.outcome_unknown', step, 'OUTCOME_UNKNOWN');
@@ -699,7 +721,7 @@ export class EryaPrototypeRuntime {
   private verifyWrite(step: Step, receipt: EryaReceipt) {
     if (step.proposal.toolId === 'bookmark.create')
       return this.deps.domains.verifyBookmark(receipt, copy(step.proposal.arguments));
-    if (step.proposal.toolId === 'note.create')
+    if (step.proposal.toolId === 'note.create' || step.proposal.toolId === 'note.update')
       return (
         this.deps.domains.verifyNote?.(receipt, copy(step.proposal.arguments)) ??
         Promise.resolve(false)
@@ -733,7 +755,8 @@ export class EryaPrototypeRuntime {
     this.revision(task, revision);
     if (task.busy) fail('STATE');
     const step = task.steps.find((s) => s.state === 'outcome_unknown');
-    if (!step || step.proposal.toolId === 'page.read') fail('STATE');
+    if (!step || step.proposal.toolId === 'page.read' || step.proposal.toolId === 'note.read')
+      fail('STATE');
     task.busy = true;
     try {
       const raw =

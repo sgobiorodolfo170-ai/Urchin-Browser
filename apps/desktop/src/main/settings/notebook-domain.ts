@@ -110,6 +110,27 @@ export class NotebookDomain {
       revision,
     }));
   }
+  listNotes(authorized: () => boolean) {
+    if (!authorized()) throw Error('PERMISSION_DENIED');
+    const raw = this.store.get(key);
+    if (raw == null) return [];
+    const state = this.state(raw),
+      snapshotRevision = notebookRevision(raw);
+    const names = new Map(
+      state.notebooks.map((notebook) => [
+        notebook.id,
+        typeof notebook.name === 'string' ? notebook.name.slice(0, 512) : notebook.id,
+      ]),
+    );
+    return state.notes.map((note) => ({
+      id: note.id,
+      notebookId: note.notebookId,
+      notebookTitle: names.get(note.notebookId) ?? note.notebookId,
+      title: note.title.slice(0, 512),
+      revision: notebookRevision(note),
+      snapshotRevision,
+    }));
+  }
   lookup(
     operationId: string,
     notebookId: string,
@@ -170,7 +191,18 @@ export class NotebookDomain {
       if (!previous) throw Error('NOTEBOOK_NOT_FOUND');
       if (notebookRevision(previous) !== command.expectedNoteRevision)
         throw Error('NOTEBOOK_REVISION_CONFLICT');
-      note = { ...previous, title: command.title, content: command.content, updatedAt: Date.now() };
+      const previousTime =
+        typeof previous.updatedAt === 'number' &&
+        Number.isSafeInteger(previous.updatedAt) &&
+        previous.updatedAt < Number.MAX_SAFE_INTEGER
+          ? previous.updatedAt
+          : 0;
+      note = {
+        ...previous,
+        title: command.title,
+        content: command.content,
+        updatedAt: Math.max(Date.now(), previousTime + 1),
+      };
       state.notes[index] = note;
     }
     const receipt = receiptSchema.parse({

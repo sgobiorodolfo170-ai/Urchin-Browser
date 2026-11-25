@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { SettingsManager } from '../../src/main/settings/settings-manager';
 import { NotebookDomain, notebookRevision } from '../../src/main/settings/notebook-domain';
 const roots: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
   roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true }));
 });
 function fixture() {
@@ -44,6 +45,27 @@ function create(f: ReturnType<typeof fixture>) {
   };
 }
 describe('notebook trusted domain using real file persistence', () => {
+  it('gives an explicitly approved identical-content update a new version even within the same clock tick', () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1000);
+    const f = fixture(),
+      first = f.domain.execute(create(f), allowed);
+    const current = f.domain.readNote('nb', first.noteId, allowed);
+    const result = f.domain.execute(
+      {
+        action: 'note.update',
+        operationId: randomUUID(),
+        notebookId: 'nb',
+        noteId: first.noteId,
+        expectedSnapshotRevision: notebookRevision(f.store.get('notebook.state')),
+        expectedNoteRevision: current.revision,
+        title: current.note.title,
+        content: current.note.content,
+      },
+      allowed,
+    );
+    expect(result.noteRevision).not.toBe(first.noteRevision);
+    expect(f.domain.readNote('nb', first.noteId, allowed).note.content).toBe(current.note.content);
+  });
   it('refreshes external Markdown changes before CAS and keeps committed receipts when archiving is deferred', () => {
     const f = fixture(),
       command = create(f),

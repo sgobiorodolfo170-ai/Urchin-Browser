@@ -92,7 +92,13 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('send'),
-      targetKind: z.literal('notebook').optional(),
+      targetKind: z.enum(['notebook', 'note']).optional(),
+      notebookId: id.optional(),
+      noteSnapshotRevision: z
+        .string()
+        .regex(/^[a-f0-9]{64}$/)
+        .optional(),
+      noteConsent: z.literal(true).optional(),
       ...scope,
       goal: z.string().trim().min(1).max(4096),
       folderId: id,
@@ -172,6 +178,21 @@ export const eryaPreviewDataSchema = z
       .array(z.object({ id, title: z.string().max(512), revision: id }).strict())
       .max(100)
       .optional(),
+    notes: z
+      .array(
+        z
+          .object({
+            id,
+            notebookId: id,
+            notebookTitle: z.string().max(512).optional(),
+            title: z.string().max(512),
+            revision: id,
+            snapshotRevision: id,
+          })
+          .strict(),
+      )
+      .max(100)
+      .optional(),
     tasks: z
       .array(
         z
@@ -183,6 +204,7 @@ export const eryaPreviewDataSchema = z
             unknown: z.boolean(),
             bookmarkCreated: z.boolean().optional(),
             noteCreated: z.boolean().optional(),
+            noteUpdated: z.boolean().optional(),
             noteResult: z
               .object({ noteId: id, title: z.string().max(512), notebook: z.string().max(512) })
               .strict()
@@ -194,11 +216,22 @@ export const eryaPreviewDataSchema = z
                 title: z.string().max(512),
                 url: z.string().max(4096),
                 folder: z.string().max(512),
-                kind: z.literal('note').optional(),
+                kind: z.enum(['note', 'note-update']).optional(),
                 content: z.string().max(16000).optional(),
+                beforeTitle: z.string().max(512).optional(),
+                beforeContent: z.string().max(16000).optional(),
+                valid: z.boolean().optional(),
               })
               .strict()
-              .refine((approval) => approval.kind !== 'note' || approval.content !== undefined)
+              .refine(
+                (approval) =>
+                  !approval.kind ||
+                  (approval.content !== undefined &&
+                    (approval.kind !== 'note-update' ||
+                      (approval.beforeTitle !== undefined &&
+                        approval.beforeContent !== undefined &&
+                        approval.valid !== undefined))),
+              )
               .nullable(),
           })
           .strict(),

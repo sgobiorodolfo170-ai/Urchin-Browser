@@ -33,6 +33,47 @@ function data(): EryaPreviewData {
   };
 }
 describe('Erya distinct role bubbles', () => {
+  it.each([true, false])(
+    'shows before/after note content and permits modification only for a valid source: %s',
+    async (valid) => {
+      history.replaceState({}, '', '/?view=erya-assistant');
+      const snapshot = data();
+      snapshot.tasks[0]!.approval = {
+        ...snapshot.tasks[0]!.approval!,
+        kind: 'note-update',
+        beforeTitle: valid ? 'Original title' : '',
+        beforeContent: valid ? 'header\nold\nfooter' : '',
+        title: 'Revised title',
+        content: 'header\nnew\nfooter',
+        url: '',
+        valid,
+      };
+      const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+      Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+      render(<EryaBubble />);
+      const approve = await screen.findByRole('button', { name: '确认修改笔记' });
+      if (valid) {
+        expect(screen.getByText('Original title')).toBeInTheDocument();
+        expect(
+          screen.getByText('header\nold\nfooter', { exact: true, normalizer: (value) => value }),
+        ).toBeInTheDocument();
+        fireEvent.click(approve);
+        await waitFor(() =>
+          expect(invoke).toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'approve', taskId: 'task' }),
+          ),
+        );
+      } else {
+        expect(approve).toBeDisabled();
+        fireEvent.click(screen.getByRole('button', { name: '停止任务' }));
+        await waitFor(() =>
+          expect(invoke).toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'cancel', taskId: 'task' }),
+          ),
+        );
+      }
+    },
+  );
   it('shows the complete note proposal and sends a separate explicit write approval', async () => {
     history.replaceState({}, '', '/?view=erya-assistant');
     const snapshot = data();

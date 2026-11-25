@@ -8,6 +8,7 @@ import {
   stepStateSchema,
   eryaEventSchema,
   validNoteSequence,
+  isEryaWriteTool,
 } from '../../shared/erya-contract';
 import { bookmarkReceiptSchema } from '../bookmarks/approved-create';
 const id = z.string().min(1).max(80);
@@ -121,7 +122,7 @@ export const runtimeStateSchema = z
               s.receipt.beforeRevision === s.proposal.arguments.resource.resourceRevision &&
               s.receipt.afterRevision !== s.receipt.beforeRevision),
         );
-        check(s.proposal.toolId === 'page.read' || s.state !== 'succeeded' || !!s.receipt);
+        check(!isEryaWriteTool(s.proposal.toolId) || s.state !== 'succeeded' || !!s.receipt);
       }
     }
     for (const e of state.ledger)

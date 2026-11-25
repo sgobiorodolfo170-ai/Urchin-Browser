@@ -51,6 +51,7 @@ export function StatusBarRoot() {
     [erya, setErya] = useState<EryaPreviewData | null>(null),
     [folder, setFolder] = useState(''),
     [consent, setConsent] = useState(false),
+    [noteConsent, setNoteConsent] = useState(false),
     [useModel, setUseModel] = useState(false),
     [eryaError, setEryaError] = useState('');
   useEffect(() => {
@@ -84,17 +85,32 @@ export function StatusBarRoot() {
     setFolder('');
   }, [erya?.workspaceId]);
   const noteTarget = folder.startsWith('notebook:');
-  const selectedTargetId = noteTarget ? folder.slice(9) : folder;
-  const selectedFolderRevision = (noteTarget ? erya?.notebooks : erya?.folders)?.find(
-    (f) => f.id === selectedTargetId,
-  )?.revision;
+  const existingNoteTarget = folder.startsWith('note:');
+  const selectedTargetId = existingNoteTarget
+    ? folder.slice(5)
+    : noteTarget
+      ? folder.slice(9)
+      : folder;
+  const selectedNote = existingNoteTarget
+    ? erya?.notes?.find((note) => note.id === selectedTargetId)
+    : undefined;
+  const selectedFolderRevision = (
+    existingNoteTarget ? erya?.notes : noteTarget ? erya?.notebooks : erya?.folders
+  )?.find((f) => f.id === selectedTargetId)?.revision;
   useEffect(() => {
     setUseModel(false);
     setConsent(false);
   }, [erya?.model?.revision, erya?.workspaceId]);
   useEffect(() => {
     setConsent(false);
-  }, [erya?.page?.revision, selectedFolderRevision]);
+    setNoteConsent(false);
+  }, [
+    erya?.page?.revision,
+    selectedFolderRevision,
+    selectedNote?.snapshotRevision,
+    folder,
+    eryaMode,
+  ]);
   const toggleErya = () => {
     setEryaMode((mode) => !mode);
     setEryaError('');
@@ -103,6 +119,7 @@ export function StatusBarRoot() {
   };
   const sendErya = async (goal: string, key: string) => {
     if (!erya || !consent || !folder) throw Error('PERMISSION_DENIED');
+    if (existingNoteTarget && (!noteConsent || !selectedNote)) throw Error('PERMISSION_DENIED');
     setEryaError('');
     try {
       setErya(
@@ -112,6 +129,14 @@ export function StatusBarRoot() {
           goal,
           folderId: selectedTargetId,
           ...(noteTarget ? { targetKind: 'notebook' as const } : {}),
+          ...(existingNoteTarget
+            ? {
+                targetKind: 'note' as const,
+                notebookId: selectedNote!.notebookId,
+                noteSnapshotRevision: selectedNote!.snapshotRevision,
+                noteConsent: true as const,
+              }
+            : {}),
           pageRevision: erya.page!.revision,
           folderRevision: selectedFolderRevision!,
           idempotencyKey: key,
@@ -119,6 +144,7 @@ export function StatusBarRoot() {
           ...(useModel && erya.model ? { modelRevision: erya.model.revision } : {}),
         }),
       );
+      if (existingNoteTarget) setNoteConsent(false);
     } catch (e) {
       setEryaError(previewError(e));
       throw e;
@@ -191,7 +217,9 @@ export function StatusBarRoot() {
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
   const panelHeight = eryaMode
-    ? 164
+    ? existingNoteTarget
+      ? 208
+      : 164
     : findOpen
       ? 44
       : state.collapsed
@@ -249,6 +277,12 @@ export function StatusBarRoot() {
                   笔记本：{n.title}
                 </option>
               ))}
+              {erya?.notes?.map((note) => (
+                <option key={'note:' + note.id} value={'note:' + note.id}>
+                  笔记[{note.id.slice(0, 8)}]：{note.notebookTitle ?? note.notebookId} /{' '}
+                  {note.title}
+                </option>
+              ))}
               {erya?.folders.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.title}
@@ -263,8 +297,25 @@ export function StatusBarRoot() {
               checked={consent}
               onChange={(e) => setConsent(e.target.checked)}
             />
-            允许本次读取当前页并准备{noteTarget ? '笔记（需使用模型）' : '书签'}；写入另行确认
+            允许本次读取当前页并准备
+            {existingNoteTarget
+              ? '笔记修改（需使用模型）'
+              : noteTarget
+                ? '笔记（需使用模型）'
+                : '书签'}
+            ；写入另行确认
           </label>
+          {existingNoteTarget && (
+            <label>
+              <input
+                type="checkbox"
+                aria-label="允许本次读取所选笔记"
+                checked={noteConsent}
+                onChange={(e) => setNoteConsent(e.target.checked)}
+              />
+              允许本次读取所选笔记全文（最多16000字符）；模型外发另行确认
+            </label>
+          )}
           <div className="erya-actions">
             <button
               disabled={!erya}
@@ -347,7 +398,12 @@ export function StatusBarRoot() {
         erya={{
           active: eryaMode,
           scope: erya?.workspaceId ?? 'pending',
-          canSend: !!erya?.page && !!selectedFolderRevision && consent && (!noteTarget || useModel),
+          canSend:
+            !!erya?.page &&
+            !!selectedFolderRevision &&
+            consent &&
+            (!(noteTarget || existingNoteTarget) || useModel) &&
+            (!existingNoteTarget || noteConsent),
           onToggle: toggleErya,
           onSend: sendErya,
         }}

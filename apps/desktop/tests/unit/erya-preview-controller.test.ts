@@ -219,6 +219,256 @@ async function fixture() {
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it.each([
+    'update',
+    'read-only',
+    'stale',
+    'ack-lost',
+    'prepare-race',
+    'changed-after-commit',
+  ] as const)(
+    'reads only a consented note and guards the exact approved update: %s',
+    async (mode) => {
+      const f = await fixture();
+      let requests = 0,
+        undo: (() => void) | undefined;
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk: Buffer) => {
+          body += chunk.toString();
+        });
+        req.on('end', () => {
+          requests++;
+          expect(body).toContain('EXPLICIT_SELECTED_BODY');
+          expect(body).not.toContain('UNSELECTED_PRIVATE_BODY');
+          const input = JSON.parse(
+            (JSON.parse(body) as { messages: { content: string }[] }).messages[1]!.content,
+          ) as {
+            contextRefs: { resourceType: string }[];
+            selectedNote: { resource: unknown; notebookId: string; snapshotRevision: string };
+          };
+          const selected = input.selectedNote;
+          const read = {
+            toolId: 'note.read',
+            toolVersion: 1,
+            arguments: { resource: selected.resource, notebookId: selected.notebookId },
+          };
+          const update = {
+            toolId: 'note.update',
+            toolVersion: 1,
+            arguments: {
+              resource: selected.resource,
+              notebookId: selected.notebookId,
+              expectedSnapshotRevision: selected.snapshotRevision,
+              title: 'Revised title',
+              content: 'Approved revised body',
+            },
+          };
+          const page = {
+            toolId: 'page.read',
+            toolVersion: 1,
+            arguments: { resource: input.contextRefs.find((ref) => ref.resourceType === 'tab') },
+          };
+          res.setHeader('content-type', 'application/json');
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'stop',
+                  message: {
+                    content: JSON.stringify({
+                      schemaVersion: 1,
+                      steps: mode === 'read-only' ? [read] : [page, read, update],
+                    }),
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error('server');
+      try {
+        const settings = f.ctx.settingsManager;
+        settings.set('notebook.state', {
+          version: 1,
+          notebooks: [{ id: 'nb', name: 'Chosen notebook' }],
+          notes: [
+            {
+              id: 'selected',
+              notebookId: 'nb',
+              title: 'Original title',
+              content: 'EXPLICIT_SELECTED_BODY',
+              updatedAt: 1,
+            },
+            {
+              id: 'unselected',
+              notebookId: 'nb',
+              title: 'Other title',
+              content: 'UNSELECTED_PRIVATE_BODY',
+              updatedAt: 1,
+            },
+          ],
+          tasks: [],
+          stickies: [],
+          images: [],
+        });
+        const current = () =>
+          settings.get('notebook.state') as { notes: { id: string; content: string }[] };
+        const selectedBody = () => current().notes.find((note) => note.id === 'selected')!.content;
+        const assistant = await f.assistant();
+        const config = await assistant({
+          action: 'model.save',
+          workspaceId: 'default',
+          expectedRevision: null,
+          settings: {
+            endpoint: `http://127.0.0.1:${address.port}/v1/`,
+            model: 'fixture',
+            allowLoopbackHttp: true,
+            maxOutputTokens: 128,
+            timeoutMs: 1000,
+          },
+          credential: 'synthetic',
+        });
+        if (!config.ok) throw Error(config.code);
+        const target = config.data.notes!.find((note) => note.id === 'selected')!;
+        const send = {
+          ...f.input,
+          targetKind: 'note' as const,
+          folderId: target.id,
+          folderRevision: target.revision,
+          notebookId: target.notebookId,
+          noteSnapshotRevision: target.snapshotRevision,
+          noteConsent: true as const,
+          modelRevision: config.data.model!.revision,
+          goal: 'Revise only the explicitly selected note',
+        };
+        expect(await f.request({ ...send, noteConsent: undefined })).toMatchObject({
+          ok: false,
+          code: 'PERMISSION_DENIED',
+        });
+        expect(requests).toBe(0);
+        const pending = f.request(send);
+        const ticket = await vi.waitFor(async () => {
+          const response = await assistant({ action: 'context' });
+          if (!response.ok || !response.data.outbound) throw Error('waiting');
+          return response.data.outbound;
+        });
+        expect(ticket.body).toContain('EXPLICIT_SELECTED_BODY');
+        expect(ticket.body).not.toContain('UNSELECTED_PRIVATE_BODY');
+        expect(requests).toBe(0);
+        expect(selectedBody()).toBe('EXPLICIT_SELECTED_BODY');
+        await assistant({
+          action: 'outbound.decide',
+          workspaceId: 'default',
+          ticketId: ticket.ticketId,
+          payloadHash: ticket.payloadHash,
+          approve: true,
+        });
+        const planned = await pending;
+        expect(JSON.stringify(planned)).not.toContain('EXPLICIT_SELECTED_BODY');
+        const ready = await assistant({ action: 'context' });
+        if (!ready.ok) throw Error(ready.code);
+        const task = ready.data.tasks[0]!;
+        if (mode === 'read-only') {
+          expect(task.state).toBe('completed');
+          expect(selectedBody()).toBe('EXPLICIT_SELECTED_BODY');
+          return;
+        }
+        expect(task.approval).toMatchObject({
+          kind: 'note-update',
+          beforeTitle: 'Original title',
+          beforeContent: 'EXPLICIT_SELECTED_BODY',
+          title: 'Revised title',
+          content: 'Approved revised body',
+          valid: true,
+        });
+        expect(selectedBody()).toBe('EXPLICIT_SELECTED_BODY');
+        const change = (content: string) =>
+          settings.set('notebook.state', {
+            ...current(),
+            notes: current().notes.map((note) =>
+              note.id === 'selected' ? { ...note, content } : note,
+            ),
+          });
+        if (mode === 'stale') {
+          change('Concurrent user edit');
+          const invalid = await assistant({ action: 'context' });
+          expect(invalid).toMatchObject({
+            ok: true,
+            data: { tasks: [{ approval: { valid: false, beforeContent: '' } }] },
+          });
+        }
+        if (['ack-lost', 'changed-after-commit', 'prepare-race'].includes(mode)) {
+          const original = h.journal!.handle.bind(h.journal!);
+          let interrupted = false;
+          const spy = vi.spyOn(h.journal!, 'handle').mockImplementation((action) => {
+            if (action.action === 'commit' && mode !== 'prepare-race' && !interrupted) {
+              interrupted = true;
+              throw Error('ACK_LOST');
+            }
+            const result = original(action);
+            if (action.action === 'prepare' && mode === 'prepare-race')
+              settings.set('notebook.state', { ...current(), marker: 'new snapshot' });
+            return result;
+          });
+          undo = () => spy.mockRestore();
+        }
+        const approved = await assistant({
+          action: 'approve',
+          workspaceId: 'default',
+          taskId: task.id,
+          expectedRevision: task.revision,
+          approvalId: task.approval!.id,
+          approvalRevision: task.approval!.revision,
+          idempotencyKey: randomUUID(),
+        });
+        if (mode === 'stale') {
+          expect(approved).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+          expect(selectedBody()).toBe('Concurrent user edit');
+          return;
+        }
+        if (!approved.ok) throw Error(approved.code);
+        if (mode === 'update')
+          expect(approved.data.tasks[0]).toMatchObject({ state: 'completed', noteUpdated: true });
+        else {
+          expect(approved.data.tasks[0]).toMatchObject({ state: 'paused', unknown: true });
+          undo!();
+          undo = undefined;
+          if (mode === 'changed-after-commit') change('Later user edit');
+          const checked = await assistant({
+            action: 'reconcile',
+            workspaceId: 'default',
+            taskId: task.id,
+            expectedRevision: approved.data.tasks[0]!.revision,
+          });
+          expect(checked).toMatchObject({
+            ok: true,
+            data: { tasks: [{ state: mode === 'ack-lost' ? 'completed' : 'paused' }] },
+          });
+        }
+        expect(selectedBody()).toBe(
+          mode === 'prepare-race'
+            ? 'EXPLICIT_SELECTED_BODY'
+            : mode === 'changed-after-commit'
+              ? 'Later user edit'
+              : 'Approved revised body',
+        );
+        expect(current().notes).toHaveLength(2);
+        expect(current().notes.find((note) => note.id === 'unselected')!.content).toBe(
+          'UNSELECTED_PRIVATE_BODY',
+        );
+      } finally {
+        undo?.();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await f.cleanup();
+      }
+    },
+  );
   it.each(['approved', 'stale', 'journal-interrupted', 'prepare-race'] as const)(
     'creates notes only after independent approval and reconciles without replay: %s',
     async (mode) => {

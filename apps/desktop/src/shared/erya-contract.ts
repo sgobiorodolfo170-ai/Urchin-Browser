@@ -3,7 +3,7 @@ import { z } from 'zod';
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 export const resourceRefSchema = z
   .object({
-    resourceType: z.enum(['tab', 'bookmark-folder', 'notebook']),
+    resourceType: z.enum(['tab', 'bookmark-folder', 'notebook', 'note']),
     resourceId: id,
     scope: z.enum(['workspace', 'profile']),
     resourceRevision: id,
@@ -30,7 +30,14 @@ export const stepStateSchema = z.enum([
   'cancelled',
   'outcome_unknown',
 ]);
-export const toolIdSchema = z.enum(['page.read', 'bookmark.create', 'note.create']);
+export const toolIdSchema = z.enum([
+  'page.read',
+  'bookmark.create',
+  'note.create',
+  'note.read',
+  'note.update',
+]);
+export const isEryaWriteTool = (id: string) => !['page.read', 'note.read'].includes(id);
 export type EryaToolId = z.infer<typeof toolIdSchema>;
 export const pageReadArgsSchema = z
   .object({
@@ -68,7 +75,47 @@ export const noteCreateArgsSchema = z
     content: z.string().max(16000),
   })
   .strict();
+export const noteReadArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'note' && ref.scope === 'profile',
+    ),
+    notebookId: id,
+  })
+  .strict();
+export const noteUpdateArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'note' && ref.scope === 'profile',
+    ),
+    notebookId: id,
+    expectedSnapshotRevision: z.string().regex(/^[a-f0-9]{64}$/),
+    title: z.string().trim().min(1).max(512),
+    content: z.string().max(16000),
+  })
+  .strict();
+export const selectedNoteContextSchema = noteReadArgsSchema
+  .extend({
+    title: z.string().max(512),
+    content: z.string().max(16000),
+    snapshotRevision: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
 export const proposalSchema = z.discriminatedUnion('toolId', [
+  z
+    .object({
+      toolId: z.literal('note.read'),
+      toolVersion: z.literal(1),
+      arguments: noteReadArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('note.update'),
+      toolVersion: z.literal(1),
+      arguments: noteUpdateArgsSchema,
+    })
+    .strict(),
   z
     .object({
       toolId: z.literal('note.create'),
@@ -92,8 +139,11 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
     .strict(),
 ]);
 export const validNoteSequence = (steps: { toolId: string }[]) => {
-  const notes = steps.filter((step) => step.toolId === 'note.create');
-  return notes.length === 0 || (notes.length === 1 && steps.at(-1)?.toolId === 'note.create');
+  const notes = steps.filter((step) => ['note.create', 'note.update'].includes(step.toolId));
+  return (
+    notes.length === 0 ||
+    (notes.length === 1 && ['note.create', 'note.update'].includes(steps.at(-1)!.toolId))
+  );
 };
 export const modelPlanSchema = z
   .object({
@@ -105,7 +155,7 @@ export type EryaProposal = z.infer<typeof proposalSchema>;
 export const grantCreateSchema = z
   .object({
     level: z.enum(['L1', 'L2']),
-    tools: z.array(toolIdSchema).min(1).max(2),
+    tools: z.array(toolIdSchema).min(1).max(3),
     resources: z.array(resourceRefSchema).min(1).max(16),
     maxToolCalls: z.number().int().min(1).max(32),
     expiresAt: z.number().int().nonnegative(),

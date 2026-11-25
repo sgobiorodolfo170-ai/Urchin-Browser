@@ -1,5 +1,6 @@
 /** 仅允许认领worker启动时已有的退休会话；本次运行产生/打开的会话永不跨窗口接管。 */
 import type { IDatabase } from '../storage/types';
+import { isEryaWriteTool } from '../../shared/erya-contract';
 import { eryaPrincipalSchema, runtimeStateSchema } from './state-contract';
 import { journalRecordSchema } from './journal-contract';
 import {
@@ -91,7 +92,7 @@ export function recoverEryaSession(
             step.approval.revision++;
           }
           if (['running', 'verifying'].includes(step.state))
-            step.state = step.proposal.toolId !== 'page.read' ? 'outcome_unknown' : 'failed';
+            step.state = isEryaWriteTool(step.proposal.toolId) ? 'outcome_unknown' : 'failed';
           if (!step.operationId) continue;
           const op = db
             .prepare('SELECT record_json FROM erya_operation_intents WHERE operation_id=?')

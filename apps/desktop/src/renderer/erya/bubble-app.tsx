@@ -5,6 +5,7 @@ import './erya.css';
 import { EryaModelPanel } from './model-panel';
 import { EryaMemoryPanel } from './memory-panel';
 import { EryaMemoryRecoveryPanel } from './memory-recovery-panel';
+import { NoteChangePreview } from './note-diff';
 const labels: Record<string, string> = {
   draft: '已接收',
   planning: '正在准备',
@@ -118,13 +119,17 @@ export function EryaBubble() {
             ) : (
               <>
                 <strong role="status">
-                  {task.state === 'completed' && task.noteCreated
-                    ? '已创建笔记并核验'
-                    : task.state === 'awaiting_approval' && task.approval?.kind === 'note'
-                      ? '请确认创建笔记'
-                      : task.state === 'completed' && task.bookmarkCreated === false
-                        ? '任务已完成并核验'
-                        : (labels[task.state] ?? task.state)}
+                  {task.state === 'completed' && task.noteUpdated
+                    ? '已修改笔记并核验'
+                    : task.state === 'completed' && task.noteCreated
+                      ? '已创建笔记并核验'
+                      : task.state === 'awaiting_approval' && task.approval?.kind === 'note-update'
+                        ? '请核对笔记修改'
+                        : task.state === 'awaiting_approval' && task.approval?.kind === 'note'
+                          ? '请确认创建笔记'
+                          : task.state === 'completed' && task.bookmarkCreated === false
+                            ? '任务已完成并核验'
+                            : (labels[task.state] ?? task.state)}
                 </strong>
                 {task.noteResult && (
                   <p>
@@ -135,12 +140,49 @@ export function EryaBubble() {
                 {task.approval && (
                   <div className="erya-approval">
                     <p>
-                      将在「{task.approval.folder}」创建以下
-                      {task.approval.kind === 'note' ? '笔记' : '书签'}：
+                      将在「{task.approval.folder}」
+                      {task.approval.kind === 'note-update'
+                        ? '修改以下笔记'
+                        : task.approval.kind === 'note'
+                          ? '创建以下笔记'
+                          : '创建以下书签'}
+                      ：
                     </p>
+                    {task.approval.kind === 'note-update' && <p>修改后标题：</p>}
                     <b>{task.approval.title}</b>
                     <p className="erya-url">{task.approval.url}</p>
-                    {task.approval.kind === 'note' && (
+                    {task.approval.kind === 'note-update' && (
+                      <>
+                        {task.approval.valid && (
+                          <NoteChangePreview
+                            before={task.approval.beforeContent!}
+                            after={task.approval.content!}
+                          />
+                        )}
+                        {task.approval.valid === false ? (
+                          <p role="alert">
+                            原版本或读取授权已失效，不能继续批准。请停止并重新发起。
+                          </p>
+                        ) : (
+                          <details open>
+                            <summary>原标题与原文</summary>
+                            <b>{task.approval.beforeTitle}</b>
+                            <pre
+                              style={{
+                                whiteSpace: 'pre-wrap',
+                                overflowWrap: 'anywhere',
+                                maxHeight: 180,
+                                overflow: 'auto',
+                              }}
+                            >
+                              {task.approval.beforeContent}
+                            </pre>
+                          </details>
+                        )}
+                        <p>修改后的完整正文：</p>
+                      </>
+                    )}
+                    {task.approval.kind && (
                       <pre
                         style={{
                           whiteSpace: 'pre-wrap',
@@ -154,7 +196,7 @@ export function EryaBubble() {
                     )}
                     <div className="erya-actions">
                       <button
-                        disabled={busy}
+                        disabled={busy || task.approval.valid === false}
                         onClick={() =>
                           void act({
                             action: 'approve',
@@ -167,7 +209,11 @@ export function EryaBubble() {
                           })
                         }
                       >
-                        {task.approval.kind === 'note' ? '确认创建笔记' : '确认创建书签'}
+                        {task.approval.kind === 'note-update'
+                          ? '确认修改笔记'
+                          : task.approval.kind === 'note'
+                            ? '确认创建笔记'
+                            : '确认创建书签'}
                       </button>
                       <button
                         disabled={busy}
@@ -214,7 +260,7 @@ export function EryaBubble() {
                         checked={consent}
                         onChange={(e) => setConsent(e.target.checked)}
                       />
-                      重新授权本次剩余页面读取和书签流程，写入仍需确认
+                      重新授权本任务绑定的剩余网页、所选笔记读取及操作，模型外发和写入仍需另行确认
                     </label>
                     <button
                       disabled={busy || !consent}

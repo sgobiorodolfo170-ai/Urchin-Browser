@@ -15,7 +15,8 @@ export const operationIntentSchema = z
     owner: journalOwnerSchema,
     requestHash: z.string().regex(/^[a-f0-9]{64}$/),
     resource: resourceRefSchema.refine(
-      (r) => ['bookmark-folder', 'notebook'].includes(r.resourceType) && r.scope === 'profile',
+      (r) =>
+        ['bookmark-folder', 'notebook', 'note'].includes(r.resourceType) && r.scope === 'profile',
     ),
   })
   .strict();

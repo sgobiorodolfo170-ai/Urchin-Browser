@@ -17,6 +17,7 @@
  * 普通模式保持 URL 输入；二丫本地预览使用独立草稿与显式发送回调，不复用 Pi。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { importEryaText } from '../erya/text-import';
 import {
   Lock,
   Globe,
@@ -121,6 +122,19 @@ export function Omnibox({
   erya,
 }: OmniboxProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [importError, setImportError] = useState('');
+  const [importing, setImporting] = useState(false);
+  const importInFlight = useRef(false);
+  const textFileRef = useRef<HTMLInputElement>(null);
+  const latestDrafts = useRef(drafts);
+  latestDrafts.current = drafts;
+  const importEpoch = useRef(0);
+  const importScope = useRef('');
+  const currentImportScope = erya?.active ? erya.scope : '';
+  if (importScope.current !== currentImportScope) {
+    importScope.current = currentImportScope;
+    importEpoch.current++;
+  }
   const [sending, setSending] = useState(false);
   const latestErya = useRef(erya);
   latestErya.current = erya;
@@ -137,7 +151,14 @@ export function Omnibox({
     if (erya?.active) inputRef.current?.focus();
   }, [erya?.active]);
   const sendErya = useCallback(() => {
-    if (!erya?.active || !erya.canSend || !aiDraft.trim() || sendingRef.current) return;
+    if (
+      !erya?.active ||
+      !erya.canSend ||
+      !aiDraft.trim() ||
+      sendingRef.current ||
+      importInFlight.current
+    )
+      return;
     const scope = erya.scope,
       text = aiDraft;
     if (messageKey.current?.text !== text || messageKey.current.scope !== scope)
@@ -174,6 +195,7 @@ export function Omnibox({
   const handleInputChange = useCallback(
     (value: string) => {
       if (erya?.active) {
+        importEpoch.current++;
         if (messageKey.current && messageKey.current.text !== value) messageKey.current = null;
         setDrafts((previous) => ({ ...previous, [erya.scope]: value }));
         return;
@@ -316,11 +338,63 @@ export function Omnibox({
         />
         {erya?.active && (
           <>
+            <input
+              ref={textFileRef}
+              type="file"
+              accept=".txt,.md"
+              className="hidden"
+              aria-label="二丫文本附件"
+              onChange={(e) => {
+                void (async () => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file || importInFlight.current || sendingRef.current) return;
+                  importInFlight.current = true;
+                  const scope = erya.scope,
+                    original = aiDraft;
+                  const epoch = importEpoch.current;
+                  setImporting(true);
+                  setImportError('');
+                  try {
+                    const next = await importEryaText(file, original);
+                    if (
+                      !latestErya.current?.active ||
+                      epoch !== importEpoch.current ||
+                      latestErya.current.scope !== scope ||
+                      (latestDrafts.current[scope] ?? '') !== original ||
+                      sendingRef.current
+                    )
+                      throw Error('草稿或工作区已变化，请重新选择文件。');
+                    messageKey.current = null;
+                    setDrafts((previous) => ({ ...previous, [scope]: next }));
+                  } catch (error) {
+                    setImportError(error instanceof Error ? error.message : '无法读取UTF-8文本。');
+                  } finally {
+                    importInFlight.current = false;
+                    setImporting(false);
+                  }
+                })();
+              }}
+            />
+            <button
+              type="button"
+              aria-label="添加文本附件到草稿"
+              title="＋ 导入TXT/Markdown到草稿（最多4096字符，不会自动外发）"
+              disabled={importing || sending}
+              onClick={() => textFileRef.current?.click()}
+            >
+              ＋
+            </button>
+            {importError && (
+              <span role="alert" className="max-w-40 truncate text-xs" title={importError}>
+                {importError}
+              </span>
+            )}
             <span className="shrink-0 text-xs text-primary">二丫</span>
             <button
               type="button"
               aria-label="发送给二丫"
-              disabled={sending || !erya.canSend || !aiDraft.trim()}
+              disabled={sending || importing || !erya.canSend || !aiDraft.trim()}
               onClick={sendErya}
               className="shrink-0 rounded px-2 py-1 text-primary disabled:opacity-40"
             >

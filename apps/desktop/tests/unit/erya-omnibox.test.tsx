@@ -10,6 +10,51 @@ const props = {
   onSuggestionQuery: vi.fn(),
 };
 describe('Erya separate address-bar drafts', () => {
+  it('imports selected text without sending and rejects a late import after scope switching', async () => {
+    const send = vi.fn(),
+      erya = { active: true, scope: 'one', canSend: true, onToggle: vi.fn(), onSend: send };
+    const { rerender } = render(<Omnibox {...props} erya={erya} />);
+    const bytes = new TextEncoder().encode('selected text');
+    fireEvent.change(screen.getByLabelText('二丫文本附件'), {
+      target: {
+        files: [
+          {
+            name: 'note.txt',
+            size: bytes.byteLength,
+            arrayBuffer: () => Promise.resolve(bytes.buffer),
+          },
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(screen.getByLabelText('给二丫下达指令')).toHaveValue('selected text'),
+    );
+    expect(send).not.toHaveBeenCalled();
+    let finish!: (value: ArrayBuffer) => void;
+    fireEvent.change(screen.getByLabelText('二丫文本附件'), {
+      target: {
+        files: [
+          {
+            name: 'late.md',
+            size: bytes.byteLength,
+            arrayBuffer: () =>
+              new Promise<ArrayBuffer>((resolve) => {
+                finish = resolve;
+              }),
+          },
+        ],
+      },
+    });
+    fireEvent.keyDown(screen.getByLabelText('给二丫下达指令'), { key: 'Enter' });
+    expect(send).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('发送给二丫')).toBeDisabled();
+    rerender(<Omnibox {...props} erya={{ ...erya, scope: 'two' }} />);
+    finish(bytes.buffer);
+    await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
+    expect(screen.getByLabelText('给二丫下达指令')).toHaveValue('');
+    rerender(<Omnibox {...props} erya={erya} />);
+    expect(screen.getByLabelText('给二丫下达指令')).toHaveValue('selected text');
+  });
   it('does not navigate or search for assistant input, respects IME and preserves scope drafts', async () => {
     const send = vi.fn().mockResolvedValue(undefined),
       toggle = vi.fn(),

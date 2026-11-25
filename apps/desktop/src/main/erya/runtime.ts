@@ -46,7 +46,7 @@ export interface EryaPrototypeDomains {
   ): Promise<boolean>;
 }
 export interface EryaPrototypeModel {
-  mode: 'synthetic-local';
+  mode: 'synthetic-local' | 'network-json';
   plan(
     input: { goal: string; contextRefs: EryaResourceRef[] },
     signal: AbortSignal,
@@ -145,7 +145,8 @@ export class EryaPrototypeRuntime {
       beforeEffect?: () => Promise<void>;
     },
   ) {
-    if (deps.model.mode !== 'synthetic-local') fail('MODEL_CAPABILITY_UNSUPPORTED');
+    if (!['synthetic-local', 'network-json'].includes(deps.model.mode))
+      fail('MODEL_CAPABILITY_UNSUPPORTED');
   }
   /** 宿主内部快照；不持久化sender、句柄、AbortController或模型对象。 */
   exportState(): RuntimeState {

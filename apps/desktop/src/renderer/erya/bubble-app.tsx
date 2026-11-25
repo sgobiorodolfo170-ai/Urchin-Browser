@@ -6,6 +6,7 @@ import { EryaModelPanel } from './model-panel';
 import { EryaMemoryPanel } from './memory-panel';
 import { EryaMemoryRecoveryPanel } from './memory-recovery-panel';
 import { NoteChangePreview } from './note-diff';
+import { CanvasChangePreview } from './canvas-preview';
 const labels: Record<string, string> = {
   draft: '已接收',
   planning: '正在准备',
@@ -119,26 +120,29 @@ export function EryaBubble() {
             ) : (
               <>
                 <strong role="status">
-                  {task.state === 'completed' && task.taskItemChanged
-                    ? task.taskItemChanged.action === 'task.update'
-                      ? '已修改任务并核验'
-                      : '已更新任务完成状态并核验'
-                    : task.state === 'completed' && task.taskItemResult
-                      ? '已创建任务并核验'
-                      : task.state === 'awaiting_approval' && task.approval?.kind === 'task'
-                        ? '请确认创建任务'
-                        : task.state === 'completed' && task.noteUpdated
-                          ? '已修改笔记并核验'
-                          : task.state === 'completed' && task.noteCreated
-                            ? '已创建笔记并核验'
-                            : task.state === 'awaiting_approval' &&
-                                task.approval?.kind === 'note-update'
-                              ? '请核对笔记修改'
-                              : task.state === 'awaiting_approval' && task.approval?.kind === 'note'
-                                ? '请确认创建笔记'
-                                : task.state === 'completed' && task.bookmarkCreated === false
-                                  ? '任务已完成并核验'
-                                  : (labels[task.state] ?? task.state)}
+                  {task.state === 'completed' && task.stickyResult
+                    ? '已保存文字便签并核验'
+                    : task.state === 'completed' && task.taskItemChanged
+                      ? task.taskItemChanged.action === 'task.update'
+                        ? '已修改任务并核验'
+                        : '已更新任务完成状态并核验'
+                      : task.state === 'completed' && task.taskItemResult
+                        ? '已创建任务并核验'
+                        : task.state === 'awaiting_approval' && task.approval?.kind === 'task'
+                          ? '请确认创建任务'
+                          : task.state === 'completed' && task.noteUpdated
+                            ? '已修改笔记并核验'
+                            : task.state === 'completed' && task.noteCreated
+                              ? '已创建笔记并核验'
+                              : task.state === 'awaiting_approval' &&
+                                  task.approval?.kind === 'note-update'
+                                ? '请核对笔记修改'
+                                : task.state === 'awaiting_approval' &&
+                                    task.approval?.kind === 'note'
+                                  ? '请确认创建笔记'
+                                  : task.state === 'completed' && task.bookmarkCreated === false
+                                    ? '任务已完成并核验'
+                                    : (labels[task.state] ?? task.state)}
                 </strong>
                 {task.noteResult && (
                   <p>
@@ -158,26 +162,37 @@ export function EryaBubble() {
                     。重新打开速记可查看；已有未保存编辑请先保留。
                   </p>
                 )}
+                {task.stickyResult && (
+                  <p>
+                    便签ID：{task.stickyResult.stickyId}
+                    。重新打开速记可查看；已有未保存编辑请先保留。
+                  </p>
+                )}
                 {task.approval && (
                   <div className="erya-approval">
                     <p>
                       将在「{task.approval.folder}」
-                      {task.approval.kind === 'task-update'
-                        ? '修改以下任务文本'
-                        : task.approval.kind === 'task-complete'
-                          ? '切换以下任务完成状态'
-                          : task.approval.kind === 'task'
-                            ? '创建以下任务'
-                            : task.approval.kind === 'note-update'
-                              ? '修改以下笔记'
-                              : task.approval.kind === 'note'
-                                ? '创建以下笔记'
-                                : '创建以下书签'}
+                      {task.approval.kind?.startsWith('sticky-')
+                        ? '提交以下文字便签改动'
+                        : task.approval.kind === 'task-update'
+                          ? '修改以下任务文本'
+                          : task.approval.kind === 'task-complete'
+                            ? '切换以下任务完成状态'
+                            : task.approval.kind === 'task'
+                              ? '创建以下任务'
+                              : task.approval.kind === 'note-update'
+                                ? '修改以下笔记'
+                                : task.approval.kind === 'note'
+                                  ? '创建以下笔记'
+                                  : '创建以下书签'}
                       ：
                     </p>
                     {task.approval.kind === 'note-update' && <p>修改后标题：</p>}
                     <b>{task.approval.title}</b>
                     <p className="erya-url">{task.approval.url}</p>
+                    {task.approval.kind?.startsWith('sticky-') && (
+                      <CanvasChangePreview approval={task.approval} />
+                    )}
                     {(task.approval.kind === 'task-update' ||
                       task.approval.kind === 'task-complete') && (
                       <>
@@ -265,17 +280,19 @@ export function EryaBubble() {
                           })
                         }
                       >
-                        {task.approval.kind === 'task-update'
-                          ? '确认修改任务文本'
-                          : task.approval.kind === 'task-complete'
-                            ? '确认切换完成状态'
-                            : task.approval.kind === 'task'
-                              ? '确认创建任务'
-                              : task.approval.kind === 'note-update'
-                                ? '确认修改笔记'
-                                : task.approval.kind === 'note'
-                                  ? '确认创建笔记'
-                                  : '确认创建书签'}
+                        {task.approval.kind?.startsWith('sticky-')
+                          ? '确认提交便签改动'
+                          : task.approval.kind === 'task-update'
+                            ? '确认修改任务文本'
+                            : task.approval.kind === 'task-complete'
+                              ? '确认切换完成状态'
+                              : task.approval.kind === 'task'
+                                ? '确认创建任务'
+                                : task.approval.kind === 'note-update'
+                                  ? '确认修改笔记'
+                                  : task.approval.kind === 'note'
+                                    ? '确认创建笔记'
+                                    : '确认创建书签'}
                       </button>
                       <button
                         disabled={busy}

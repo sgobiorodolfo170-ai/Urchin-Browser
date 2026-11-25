@@ -53,6 +53,7 @@ export function StatusBarRoot() {
     [consent, setConsent] = useState(false),
     [noteConsent, setNoteConsent] = useState(false),
     [taskConsent, setTaskConsent] = useState(false),
+    [stickyConsent, setStickyConsent] = useState(false),
     [useModel, setUseModel] = useState(false),
     [eryaError, setEryaError] = useState('');
   useEffect(() => {
@@ -89,14 +90,21 @@ export function StatusBarRoot() {
   const taskTarget = folder.startsWith('tasks:');
   const existingNoteTarget = folder.startsWith('note:');
   const existingTaskTarget = folder.startsWith('task:');
+  const canvasTarget = folder.startsWith('canvas:');
+  const stickyTarget = folder.startsWith('sticky:');
+  const selectedSticky = stickyTarget
+    ? erya?.stickies?.find((item) => item.id === folder.slice(7))
+    : undefined;
   const selectedTargetId =
-    existingNoteTarget || existingTaskTarget
-      ? folder.slice(5)
-      : taskTarget
-        ? folder.slice(6)
-        : noteTarget
-          ? folder.slice(9)
-          : folder;
+    stickyTarget || canvasTarget
+      ? folder.slice(7)
+      : existingNoteTarget || existingTaskTarget
+        ? folder.slice(5)
+        : taskTarget
+          ? folder.slice(6)
+          : noteTarget
+            ? folder.slice(9)
+            : folder;
   const selectedNote = existingNoteTarget
     ? erya?.notes?.find((note) => note.id === selectedTargetId)
     : undefined;
@@ -104,13 +112,17 @@ export function StatusBarRoot() {
     ? erya?.taskItems?.find((item) => item.id === selectedTargetId)
     : undefined;
   const selectedFolderRevision = (
-    existingTaskTarget
-      ? erya?.taskItems
-      : existingNoteTarget
-        ? erya?.notes
-        : noteTarget || taskTarget
-          ? erya?.notebooks
-          : erya?.folders
+    stickyTarget
+      ? erya?.stickies
+      : canvasTarget
+        ? erya?.notebooks
+        : existingTaskTarget
+          ? erya?.taskItems
+          : existingNoteTarget
+            ? erya?.notes
+            : noteTarget || taskTarget
+              ? erya?.notebooks
+              : erya?.folders
   )?.find((f) => f.id === selectedTargetId)?.revision;
   useEffect(() => {
     setUseModel(false);
@@ -120,11 +132,15 @@ export function StatusBarRoot() {
     setConsent(false);
     setNoteConsent(false);
     setTaskConsent(false);
+    setStickyConsent(false);
   }, [
     erya?.page?.revision,
     selectedFolderRevision,
     selectedNote?.snapshotRevision,
     selectedTaskItem?.snapshotRevision,
+    selectedSticky?.snapshotRevision,
+    erya?.model?.revision,
+    erya?.workspaceId,
     folder,
     eryaMode,
   ]);
@@ -138,6 +154,7 @@ export function StatusBarRoot() {
     if (!erya || !consent || !folder) throw Error('PERMISSION_DENIED');
     if (existingNoteTarget && (!noteConsent || !selectedNote)) throw Error('PERMISSION_DENIED');
     if (existingTaskTarget && (!taskConsent || !selectedTaskItem)) throw Error('PERMISSION_DENIED');
+    if (stickyTarget && (!stickyConsent || !selectedSticky)) throw Error('PERMISSION_DENIED');
     setEryaError('');
     try {
       setErya(
@@ -148,6 +165,15 @@ export function StatusBarRoot() {
           folderId: selectedTargetId,
           ...(noteTarget ? { targetKind: 'notebook' as const } : {}),
           ...(taskTarget ? { targetKind: 'tasks' as const } : {}),
+          ...(canvasTarget ? { targetKind: 'canvas' as const } : {}),
+          ...(stickyTarget
+            ? {
+                targetKind: 'sticky' as const,
+                notebookId: selectedSticky!.notebookId,
+                noteSnapshotRevision: selectedSticky!.snapshotRevision,
+                stickyConsent: true as const,
+              }
+            : {}),
           ...(existingTaskTarget
             ? {
                 targetKind: 'task-item' as const,
@@ -173,6 +199,7 @@ export function StatusBarRoot() {
       );
       if (existingNoteTarget) setNoteConsent(false);
       if (existingTaskTarget) setTaskConsent(false);
+      if (stickyTarget) setStickyConsent(false);
     } catch (e) {
       setEryaError(previewError(e));
       throw e;
@@ -245,7 +272,7 @@ export function StatusBarRoot() {
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
   const panelHeight = eryaMode
-    ? existingNoteTarget || existingTaskTarget
+    ? existingNoteTarget || existingTaskTarget || stickyTarget
       ? 208
       : 164
     : findOpen
@@ -300,6 +327,18 @@ export function StatusBarRoot() {
               }}
             >
               <option value="">请选择目标</option>
+              {erya?.notebooks?.map((n) => (
+                <option key={'canvas:' + n.id} value={'canvas:' + n.id}>
+                  画布[{n.id.slice(0, 8)}]：{n.title}
+                </option>
+              ))}
+              {erya?.stickies
+                ?.filter((item) => !item.media)
+                .map((item) => (
+                  <option key={'sticky:' + item.id} value={'sticky:' + item.id}>
+                    便签[{item.id.slice(0, 8)}]：{item.notebookTitle} / {item.label}
+                  </option>
+                ))}
               {erya?.taskItems?.map((item) => (
                 <option key={'task:' + item.id} value={'task:' + item.id}>
                   任务[{item.id.slice(0, 8)}]：{item.notebookTitle} /{' '}
@@ -337,15 +376,19 @@ export function StatusBarRoot() {
               onChange={(e) => setConsent(e.target.checked)}
             />
             允许本次读取当前页并准备
-            {existingTaskTarget
-              ? '任务修改（需使用模型）'
-              : existingNoteTarget
-                ? '笔记修改（需使用模型）'
-                : taskTarget
-                  ? '单条任务（需使用模型）'
-                  : noteTarget
-                    ? '笔记（需使用模型）'
-                    : '书签'}
+            {stickyTarget
+              ? '文字便签修改（需使用模型）'
+              : canvasTarget
+                ? '新文字便签（需使用模型）'
+                : existingTaskTarget
+                  ? '任务修改（需使用模型）'
+                  : existingNoteTarget
+                    ? '笔记修改（需使用模型）'
+                    : taskTarget
+                      ? '单条任务（需使用模型）'
+                      : noteTarget
+                        ? '笔记（需使用模型）'
+                        : '书签'}
             ；写入另行确认
           </label>
           {existingNoteTarget && (
@@ -368,6 +411,17 @@ export function StatusBarRoot() {
                 onChange={(e) => setTaskConsent(e.target.checked)}
               />
               允许本次读取所选任务文本和完成状态；发送给模型仍另行确认
+            </label>
+          )}
+          {stickyTarget && (
+            <label>
+              <input
+                type="checkbox"
+                aria-label="允许本次读取所选便签"
+                checked={stickyConsent}
+                onChange={(e) => setStickyConsent(e.target.checked)}
+              />
+              允许本次读取所选文字便签和布局；发送给模型仍另行确认
             </label>
           )}
           <div className="erya-actions">
@@ -456,9 +510,18 @@ export function StatusBarRoot() {
             !!erya?.page &&
             !!selectedFolderRevision &&
             consent &&
-            (!(noteTarget || existingNoteTarget || taskTarget || existingTaskTarget) || useModel) &&
+            (!(
+              noteTarget ||
+              existingNoteTarget ||
+              taskTarget ||
+              existingTaskTarget ||
+              canvasTarget ||
+              stickyTarget
+            ) ||
+              useModel) &&
             (!existingNoteTarget || noteConsent) &&
-            (!existingTaskTarget || taskConsent),
+            (!existingTaskTarget || taskConsent) &&
+            (!stickyTarget || stickyConsent),
           onToggle: toggleErya,
           onSend: sendErya,
         }}

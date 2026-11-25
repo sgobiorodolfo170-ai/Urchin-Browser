@@ -220,6 +220,327 @@ async function fixture() {
 }
 describe('Erya product controller with real SQL and execution', () => {
   it.each([
+    'create',
+    'update',
+    'move',
+    'read-only',
+    'stale',
+    'prepare-race',
+    'ack-lost',
+    'changed-after-commit',
+  ] as const)(
+    'controls selected text canvas objects and previews layout without outside writes: %s',
+    async (mode) => {
+      const f = await fixture();
+      let requests = 0,
+        undo: (() => void) | undefined;
+      const geometry = { x: 10, y: 20, width: 240, height: 180, color: 'amber' },
+        targetGeometry = { ...geometry, x: -50, y: 80 };
+      const action =
+        mode === 'create' ? 'sticky.create' : mode === 'move' ? 'sticky.move' : 'sticky.update';
+      const originalText = 'SELECTED_STICKY_TEXT';
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk: Buffer) => {
+          body += chunk.toString();
+        });
+        req.on('end', () => {
+          requests++;
+          expect(body).not.toMatch(/UNSELECTED_STICKY_SECRET|secret.png|secret.mp4|PRIVATE_TASK/);
+          const input = JSON.parse(
+            (JSON.parse(body) as { messages: { content: string }[] }).messages[1]!.content,
+          ) as {
+            contextRefs: { resourceType: string }[];
+            selectedSticky?: {
+              resource: object;
+              notebookId: string;
+              snapshotRevision: string;
+              text: string;
+              geometry: object;
+            };
+          };
+          if (mode === 'create') expect(input.selectedSticky).toBeUndefined();
+          else {
+            expect(input.selectedSticky!.text).toBe(originalText);
+            expect(input.selectedSticky!.geometry).toEqual(geometry);
+          }
+          const resource =
+            mode === 'create'
+              ? input.contextRefs.find((ref) => ref.resourceType === 'canvas')
+              : input.selectedSticky!.resource;
+          const readArgs = { resource, notebookId: 'nb' };
+          const writeArgs =
+            mode === 'create'
+              ? { resource, text: 'Approved sticky', ...targetGeometry }
+              : {
+                  ...readArgs,
+                  expectedSnapshotRevision: input.selectedSticky!.snapshotRevision,
+                  ...(mode === 'move' ? { x: -50, y: 80 } : { text: 'Approved sticky' }),
+                };
+          res.setHeader('content-type', 'application/json');
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'stop',
+                  message: {
+                    content: JSON.stringify({
+                      schemaVersion: 1,
+                      steps: [
+                        ...(mode === 'create'
+                          ? []
+                          : [{ toolId: 'sticky.read', toolVersion: 1, arguments: readArgs }]),
+                        ...(mode === 'read-only'
+                          ? []
+                          : [{ toolId: action, toolVersion: 1, arguments: writeArgs }]),
+                      ],
+                    }),
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error('server');
+      try {
+        const settings = f.ctx.settingsManager;
+        const outside = {
+          id: 'outside',
+          notebookId: 'nb',
+          text: 'UNSELECTED_STICKY_SECRET',
+          ...geometry,
+          fontSize: 14,
+          createdAt: 1,
+          updatedAt: 1,
+        };
+        const media = { ...outside, id: 'media', imagePath: 'C:\\private\\secret.png' };
+        const initial = {
+          version: 1,
+          notebooks: [
+            { id: 'nb', name: 'Selected notebook', createdAt: 1 },
+            { id: 'other', name: 'other', createdAt: 1 },
+          ],
+          notes: [],
+          tasks: [
+            {
+              id: 'private-task',
+              notebookId: 'nb',
+              text: 'PRIVATE_TASK',
+              done: false,
+              createdAt: 1,
+            },
+          ],
+          stickies: [
+            {
+              id: 'chosen',
+              notebookId: 'nb',
+              text: originalText,
+              ...geometry,
+              fontSize: 14,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+            outside,
+            media,
+          ],
+          images: [{ id: 'image', filePath: 'C:\\private\\secret.mp4' }],
+          viewports: { nb: { panX: 10, panY: 20, zoom: 0.5 } },
+        };
+        settings.set('notebook.state', initial);
+        const read = () => settings.get('notebook.state') as typeof initial;
+        const assistant = await f.assistant(),
+          config = await assistant({
+            action: 'model.save',
+            workspaceId: 'default',
+            expectedRevision: null,
+            settings: {
+              endpoint: `http://127.0.0.1:${address.port}/v1/`,
+              model: 'fixture',
+              allowLoopbackHttp: true,
+              maxOutputTokens: 128,
+              timeoutMs: 1000,
+            },
+            credential: 'synthetic',
+          });
+        if (!config.ok) throw Error(config.code);
+        expect(config.data.stickies!.some((item) => item.id === 'media')).toBe(false);
+        const selected = config.data.stickies!.find((item) => item.id === 'chosen')!,
+          parent = config.data.notebooks!.find((item) => item.id === 'nb')!;
+        const input = {
+          ...f.input,
+          targetKind: mode === 'create' ? ('canvas' as const) : ('sticky' as const),
+          folderId: mode === 'create' ? parent.id : selected.id,
+          folderRevision: mode === 'create' ? parent.revision : selected.revision,
+          ...(mode === 'create'
+            ? {}
+            : {
+                notebookId: 'nb',
+                noteSnapshotRevision: selected.snapshotRevision,
+                stickyConsent: true as const,
+              }),
+          modelRevision: config.data.model!.revision,
+          goal: 'Apply only the selected text sticky operation',
+        };
+        if (mode !== 'create') {
+          expect(await f.request({ ...input, stickyConsent: undefined })).toMatchObject({
+            ok: false,
+            code: 'PERMISSION_DENIED',
+          });
+          expect(
+            await f.request({ ...input, folderId: 'media', idempotencyKey: randomUUID() }),
+          ).toMatchObject({ ok: false, code: 'NO_FOLDER' });
+          expect(
+            await f.request({ ...input, notebookId: 'other', idempotencyKey: randomUUID() }),
+          ).toMatchObject({ ok: false, code: 'NO_FOLDER' });
+        }
+        const pending = f.request(input),
+          ticket = await vi.waitFor(async () => {
+            const current = await assistant({ action: 'context' });
+            if (!current.ok || !current.data.outbound) throw Error('waiting');
+            return current.data.outbound;
+          });
+        expect(requests).toBe(0);
+        expect(read().stickies).toEqual(initial.stickies);
+        await assistant({
+          action: 'outbound.decide',
+          workspaceId: 'default',
+          ticketId: ticket.ticketId,
+          payloadHash: ticket.payloadHash,
+          approve: true,
+        });
+        const prepared = await pending;
+        if (!prepared.ok) throw Error(prepared.code);
+        expect(requests).toBe(1);
+        expect(read().stickies).toEqual(initial.stickies);
+        if (mode === 'read-only') {
+          expect(prepared.data.tasks[0]).toMatchObject({ state: 'completed', approval: null });
+          return;
+        }
+        expect(prepared.data.tasks[0]!.approval).toBeNull();
+        const current = await assistant({ action: 'context' });
+        if (!current.ok) throw Error(current.code);
+        const task = current.data.tasks[0]!;
+        expect(task.approval).toMatchObject({
+          kind:
+            mode === 'create' ? 'sticky-create' : mode === 'move' ? 'sticky-move' : 'sticky-update',
+          valid: true,
+          content: mode === 'move' ? originalText : 'Approved sticky',
+          afterGeometry: mode === 'move' || mode === 'create' ? targetGeometry : geometry,
+        });
+        if (mode !== 'create')
+          expect(task.approval).toMatchObject({
+            beforeContent: originalText,
+            beforeGeometry: geometry,
+          });
+        if (mode === 'stale') {
+          settings.set('notebook.state', {
+            ...read(),
+            stickies: read().stickies.map((item) =>
+              item.id === 'chosen' ? { ...item, x: 500 } : item,
+            ),
+          });
+          expect(await assistant({ action: 'context' })).toMatchObject({
+            ok: true,
+            data: { tasks: [{ approval: { valid: false, beforeContent: '' } }] },
+          });
+        }
+        if (mode === 'prepare-race' || mode === 'ack-lost' || mode === 'changed-after-commit') {
+          const handle = h.journal!.handle.bind(h.journal!);
+          let interrupt = true;
+          const spy = vi.spyOn(h.journal!, 'handle').mockImplementation((action) => {
+            if (action.action === 'commit' && interrupt && mode !== 'prepare-race') {
+              interrupt = false;
+              throw Error('ACK_LOST');
+            }
+            const result = handle(action);
+            if (action.action === 'prepare' && mode === 'prepare-race')
+              settings.set('notebook.state', { ...read(), marker: 'during prepare' });
+            return result;
+          });
+          undo = () => spy.mockRestore();
+        }
+        const approved = await assistant({
+          action: 'approve',
+          workspaceId: 'default',
+          taskId: task.id,
+          expectedRevision: task.revision,
+          approvalId: task.approval!.id,
+          approvalRevision: task.approval!.revision,
+          idempotencyKey: randomUUID(),
+        });
+        if (mode === 'stale') {
+          expect(approved).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+          expect(read().stickies[0]).toMatchObject({ text: originalText, x: 500 });
+          return;
+        }
+        if (!approved.ok) throw Error(approved.code);
+        if (mode === 'prepare-race' || mode === 'ack-lost' || mode === 'changed-after-commit') {
+          expect(approved.data.tasks[0]).toMatchObject({ state: 'paused', unknown: true });
+          undo!();
+          undo = undefined;
+          if (mode === 'changed-after-commit')
+            settings.set('notebook.state', {
+              ...read(),
+              stickies: read().stickies.map((item) =>
+                item.id === 'chosen' ? { ...item, text: 'later user edit' } : item,
+              ),
+            });
+          const reconciled = await assistant({
+            action: 'reconcile',
+            workspaceId: 'default',
+            taskId: task.id,
+            expectedRevision: approved.data.tasks[0]!.revision,
+          });
+          expect(reconciled).toMatchObject({
+            ok: true,
+            data: { tasks: [{ state: mode === 'ack-lost' ? 'completed' : 'paused' }] },
+          });
+        } else
+          expect(approved.data.tasks[0]).toMatchObject({
+            state: 'completed',
+            stickyResult: { action },
+          });
+        expect(read().stickies.slice(1, 3)).toEqual([outside, media]);
+        expect(read().images).toEqual(initial.images);
+        expect(read().tasks).toEqual(initial.tasks);
+        expect(read().viewports).toEqual(initial.viewports);
+        if (mode === 'create') {
+          expect(read().stickies).toHaveLength(4);
+          expect(read().stickies[3]).toMatchObject({
+            text: 'Approved sticky',
+            ...targetGeometry,
+            fontSize: 14,
+          });
+          expect(await f.request(input)).toMatchObject({
+            ok: true,
+            data: { tasks: [{ state: 'completed' }] },
+          });
+          expect(read().stickies).toHaveLength(4);
+        } else {
+          expect(read().stickies).toHaveLength(3);
+          expect(read().stickies[0]).toMatchObject({
+            ...(mode === 'move' ? targetGeometry : geometry),
+            text:
+              mode === 'changed-after-commit'
+                ? 'later user edit'
+                : mode === 'move' || mode === 'prepare-race'
+                  ? originalText
+                  : 'Approved sticky',
+          });
+        }
+      } finally {
+        undo?.();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await f.cleanup();
+      }
+    },
+  );
+  it.each([
     'update',
     'complete',
     'reopen',

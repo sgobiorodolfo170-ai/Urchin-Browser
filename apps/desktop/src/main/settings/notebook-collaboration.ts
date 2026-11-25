@@ -196,6 +196,21 @@ export class NotebookCollaboration {
       stickies,
     };
   }
+  listStickies(authorized: () => boolean) {
+    if (!authorized()) throw Error('PERMISSION_DENIED');
+    const { raw, state } = this.load(),
+      snapshotRevision = hash(raw);
+    const names = new Map(state.notebooks.map((item) => [item.id, item.name]));
+    return state.stickies.map((item) => ({
+      id: item.id,
+      notebookId: item.notebookId,
+      notebookTitle: names.get(item.notebookId)!,
+      label: item.imagePath ? '' : item.text.slice(0, 120),
+      media: !!item.imagePath,
+      revision: hash(item),
+      snapshotRevision,
+    }));
+  }
   private prepare(command: Command, loaded = this.load()) {
     const { raw, state } = loaded;
     if (hash(raw) !== command.expectedSnapshotRevision) throw Error('NOTEBOOK_REVISION_CONFLICT');
@@ -259,6 +274,7 @@ export class NotebookCollaboration {
           width: command.width,
           height: command.height,
           color: command.color,
+          fontSize: 14,
           createdAt: now,
           updatedAt: now,
         };

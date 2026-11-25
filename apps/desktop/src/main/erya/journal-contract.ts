@@ -16,9 +16,15 @@ export const operationIntentSchema = z
     requestHash: z.string().regex(/^[a-f0-9]{64}$/),
     resource: resourceRefSchema.refine(
       (r) =>
-        ['bookmark-folder', 'notebook', 'note', 'task-list', 'task-item'].includes(
-          r.resourceType,
-        ) && r.scope === 'profile',
+        [
+          'bookmark-folder',
+          'notebook',
+          'note',
+          'task-list',
+          'task-item',
+          'canvas',
+          'sticky',
+        ].includes(r.resourceType) && r.scope === 'profile',
     ),
   })
   .strict();

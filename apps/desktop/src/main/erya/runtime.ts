@@ -30,7 +30,25 @@ export interface EryaResource {
   windowId?: string;
 }
 export type EryaReceipt = z.infer<typeof receiptSchema>;
+type CanvasWrite = Extract<
+  EryaProposal,
+  { toolId: 'sticky.create' | 'sticky.update' | 'sticky.move' }
+>;
+const isCanvasWrite = (p: EryaProposal): p is CanvasWrite =>
+  ['sticky.create', 'sticky.update', 'sticky.move'].includes(p.toolId);
 export interface EryaPrototypeDomains {
+  readSticky?(
+    args: Extract<EryaProposal, { toolId: 'sticky.read' }>['arguments'],
+    signal: AbortSignal,
+  ): Promise<unknown>;
+  writeSticky?(
+    args: CanvasWrite['arguments'],
+    operationId: string,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<unknown>;
+  findStickyReceipt?(operationId: string, args: CanvasWrite['arguments']): Promise<unknown>;
+  verifySticky?(receipt: EryaReceipt, args: CanvasWrite['arguments']): Promise<boolean>;
   createTaskItem?(
     args: Extract<
       EryaProposal,
@@ -653,7 +671,8 @@ export class EryaPrototypeRuntime {
       if (
         step.proposal.toolId === 'page.read' ||
         step.proposal.toolId === 'note.read' ||
-        step.proposal.toolId === 'task.read'
+        step.proposal.toolId === 'task.read' ||
+        step.proposal.toolId === 'sticky.read'
       ) {
         const raw =
           step.proposal.toolId === 'page.read'
@@ -661,15 +680,20 @@ export class EryaPrototypeRuntime {
                 copy(step.proposal.arguments.resource),
                 task.controller.signal,
               )
-            : step.proposal.toolId === 'task.read'
-              ? await this.deps.domains.readTaskItem?.(
+            : step.proposal.toolId === 'sticky.read'
+              ? await this.deps.domains.readSticky?.(
                   copy(step.proposal.arguments),
                   task.controller.signal,
                 )
-              : await this.deps.domains.readNote?.(
-                  copy(step.proposal.arguments),
-                  task.controller.signal,
-                );
+              : step.proposal.toolId === 'task.read'
+                ? await this.deps.domains.readTaskItem?.(
+                    copy(step.proposal.arguments),
+                    task.controller.signal,
+                  )
+                : await this.deps.domains.readNote?.(
+                    copy(step.proposal.arguments),
+                    task.controller.signal,
+                  );
         if (task.cancelled) fail('CANCELLED');
         this.task(handle, id);
         this.resource(task.owner, step.proposal.arguments.resource);
@@ -693,8 +717,14 @@ export class EryaPrototypeRuntime {
           this.resource(task.owner, step.proposal.arguments.resource);
           for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
         };
-        const raw =
-          step.proposal.toolId === 'bookmark.create'
+        const raw = isCanvasWrite(step.proposal)
+          ? await this.deps.domains.writeSticky?.(
+              copy(step.proposal.arguments),
+              step.operationId,
+              task.controller.signal,
+              authorize,
+            )
+          : step.proposal.toolId === 'bookmark.create'
             ? await this.deps.domains.createBookmark(
                 copy(step.proposal.arguments),
                 step.operationId,
@@ -765,6 +795,11 @@ export class EryaPrototypeRuntime {
     return parsed.data;
   }
   private verifyWrite(step: Step, receipt: EryaReceipt) {
+    if (isCanvasWrite(step.proposal))
+      return (
+        this.deps.domains.verifySticky?.(receipt, copy(step.proposal.arguments)) ??
+        Promise.resolve(false)
+      );
     if (
       step.proposal.toolId === 'task.create' ||
       step.proposal.toolId === 'task.update' ||
@@ -814,13 +849,18 @@ export class EryaPrototypeRuntime {
       !step ||
       step.proposal.toolId === 'page.read' ||
       step.proposal.toolId === 'note.read' ||
-      step.proposal.toolId === 'task.read'
+      step.proposal.toolId === 'task.read' ||
+      step.proposal.toolId === 'sticky.read'
     )
       fail('STATE');
     task.busy = true;
     try {
-      const raw =
-        step.proposal.toolId === 'bookmark.create'
+      const raw = isCanvasWrite(step.proposal)
+        ? await this.deps.domains.findStickyReceipt?.(
+            step.operationId!,
+            copy(step.proposal.arguments),
+          )
+        : step.proposal.toolId === 'bookmark.create'
           ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
           : step.proposal.toolId === 'task.create' ||
               step.proposal.toolId === 'task.update' ||

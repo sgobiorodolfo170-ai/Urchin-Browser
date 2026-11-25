@@ -1,6 +1,6 @@
 /** 二丫产品的单通道UI合同；模型配置限可信助手，不开放任意工具、SQL或调用者身份。 */
 import { z } from 'zod';
-import { taskStateSchema } from './erya-contract';
+import { taskStateSchema, stickyGeometrySchema } from './erya-contract';
 import { modelSettingsSchema } from './erya-model-settings';
 import {
   memorySnapshotSchema,
@@ -92,7 +92,8 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('send'),
-      targetKind: z.enum(['notebook', 'note', 'tasks', 'task-item']).optional(),
+      targetKind: z.enum(['notebook', 'note', 'tasks', 'task-item', 'canvas', 'sticky']).optional(),
+      stickyConsent: z.literal(true).optional(),
       taskConsent: z.literal(true).optional(),
       notebookId: id.optional(),
       noteSnapshotRevision: z
@@ -194,6 +195,22 @@ export const eryaPreviewDataSchema = z
       )
       .max(100)
       .optional(),
+    stickies: z
+      .array(
+        z
+          .object({
+            id,
+            notebookId: id,
+            notebookTitle: z.string().max(512),
+            label: z.string().max(120),
+            media: z.boolean(),
+            revision: id,
+            snapshotRevision: id,
+          })
+          .strict(),
+      )
+      .max(100)
+      .optional(),
     taskItems: z
       .array(
         z
@@ -222,6 +239,13 @@ export const eryaPreviewDataSchema = z
             bookmarkCreated: z.boolean().optional(),
             noteCreated: z.boolean().optional(),
             noteUpdated: z.boolean().optional(),
+            stickyResult: z
+              .object({
+                stickyId: id,
+                action: z.enum(['sticky.create', 'sticky.update', 'sticky.move']),
+              })
+              .strict()
+              .optional(),
             taskItemChanged: z
               .object({
                 taskId: id,
@@ -246,9 +270,20 @@ export const eryaPreviewDataSchema = z
                 url: z.string().max(4096),
                 folder: z.string().max(512),
                 kind: z
-                  .enum(['note', 'note-update', 'task', 'task-update', 'task-complete'])
+                  .enum([
+                    'note',
+                    'note-update',
+                    'task',
+                    'task-update',
+                    'task-complete',
+                    'sticky-create',
+                    'sticky-update',
+                    'sticky-move',
+                  ])
                   .optional(),
                 beforeDone: z.boolean().optional(),
+                beforeGeometry: stickyGeometrySchema.optional(),
+                afterGeometry: stickyGeometrySchema.optional(),
                 afterDone: z.boolean().optional(),
                 content: z.string().max(16000).optional(),
                 beforeTitle: z.string().max(512).optional(),
@@ -256,6 +291,15 @@ export const eryaPreviewDataSchema = z
                 valid: z.boolean().optional(),
               })
               .strict()
+              .refine(
+                (approval) =>
+                  !approval.kind?.startsWith('sticky-') ||
+                  (approval.afterGeometry !== undefined &&
+                    approval.valid !== undefined &&
+                    (approval.kind === 'sticky-create' ||
+                      (approval.beforeContent !== undefined &&
+                        approval.beforeGeometry !== undefined))),
+              )
               .refine(
                 (approval) =>
                   !['task-update', 'task-complete'].includes(approval.kind ?? '') ||

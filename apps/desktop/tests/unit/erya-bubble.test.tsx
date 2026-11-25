@@ -33,6 +33,35 @@ function data(): EryaPreviewData {
   };
 }
 describe('Erya distinct role bubbles', () => {
+  it.each(['sticky-create', 'sticky-update', 'sticky-move'] as const)(
+    'requires independent approval for %s',
+    async (kind) => {
+      history.replaceState({}, '', '/?view=erya-assistant');
+      const snapshot = data(),
+        geometry = { x: 10, y: 20, width: 240, height: 180, color: 'amber' as const };
+      snapshot.tasks[0]!.approval = {
+        ...snapshot.tasks[0]!.approval!,
+        kind,
+        valid: true,
+        beforeContent: 'old sticky',
+        content: kind === 'sticky-move' ? 'old sticky' : 'new sticky',
+        beforeGeometry: geometry,
+        afterGeometry: kind === 'sticky-update' ? geometry : { ...geometry, x: -50, y: 80 },
+      };
+      const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+      Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+      render(<EryaBubble />);
+      const approve = await screen.findByRole('button', { name: '确认提交便签改动' });
+      expect(screen.getByRole('table')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
+      fireEvent.click(approve);
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          expect.objectContaining({ action: 'approve', approvalId: 'approval' }),
+        ),
+      );
+    },
+  );
   it.each(['task-update', 'task-complete'] as const)(
     'shows exact before/after text and completion state for %s',
     async (kind) => {

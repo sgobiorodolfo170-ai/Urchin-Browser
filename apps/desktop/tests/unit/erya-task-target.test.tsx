@@ -26,9 +26,12 @@ vi.mock('../../src/renderer/status-bar/status-bar', () => ({
   ),
 }));
 describe('Erya task-list target control', () => {
-  it.each([false, true])(
+  it.each(['tasks', 'task-item', 'canvas', 'sticky'] as const)(
     'requires model and distinct read consent for the selected target: existing=%s',
-    async (existing) => {
+    async (kind) => {
+      const existing = kind === 'task-item' || kind === 'sticky',
+        sticky = kind === 'sticky';
+      const readLabel = sticky ? '允许本次读取所选便签' : '允许本次读取所选任务';
       const data: EryaPreviewData = {
         workspaceId: 'default',
         mode: 'local-bookmark-preview',
@@ -37,6 +40,26 @@ describe('Erya task-list target control', () => {
         folders: [],
         notes: [],
         notebooks: [{ id: 'nb', title: 'work', revision: 'a'.repeat(64) }],
+        stickies: [
+          {
+            id: 'chosen',
+            notebookId: 'nb',
+            notebookTitle: 'work',
+            label: 'selected sticky',
+            media: false,
+            revision: 'b'.repeat(64),
+            snapshotRevision: 'a'.repeat(64),
+          },
+          {
+            id: 'media',
+            notebookId: 'nb',
+            notebookTitle: 'work',
+            label: 'SECRET IMAGE',
+            media: true,
+            revision: 'c'.repeat(64),
+            snapshotRevision: 'a'.repeat(64),
+          },
+        ],
         taskItems: [
           {
             id: 'chosen',
@@ -73,7 +96,15 @@ describe('Erya task-list target control', () => {
       fireEvent.click(screen.getByText('toggle'));
       await screen.findByRole('option', { name: '任务清单[nb]：work' });
       fireEvent.change(screen.getByLabelText('二丫写入目标'), {
-        target: { value: existing ? 'task:chosen' : 'tasks:nb' },
+        target: {
+          value: sticky
+            ? 'sticky:chosen'
+            : kind === 'canvas'
+              ? 'canvas:nb'
+              : existing
+                ? 'task:chosen'
+                : 'tasks:nb',
+        },
       });
       expect(screen.getByText('send task')).toBeDisabled();
       fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
@@ -84,7 +115,7 @@ describe('Erya task-list target control', () => {
       fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
       if (existing) {
         expect(screen.getByText('send task')).toBeDisabled();
-        fireEvent.click(screen.getByLabelText('允许本次读取所选任务'));
+        fireEvent.click(screen.getByLabelText(readLabel));
       }
       await waitFor(() => expect(screen.getByText('send task')).not.toBeDisabled());
       fireEvent.click(screen.getByText('send task'));
@@ -92,11 +123,15 @@ describe('Erya task-list target control', () => {
         expect(h.preview).toHaveBeenCalledWith(
           expect.objectContaining({
             action: 'send',
-            targetKind: existing ? 'task-item' : 'tasks',
+            targetKind: kind,
             folderId: existing ? 'chosen' : 'nb',
             folderRevision: (existing ? 'b' : 'a').repeat(64),
             ...(existing
-              ? { notebookId: 'nb', noteSnapshotRevision: 'a'.repeat(64), taskConsent: true }
+              ? {
+                  notebookId: 'nb',
+                  noteSnapshotRevision: 'a'.repeat(64),
+                  [sticky ? 'stickyConsent' : 'taskConsent']: true,
+                }
               : {}),
             modelRevision: data.model!.revision,
             consent: true,
@@ -104,11 +139,9 @@ describe('Erya task-list target control', () => {
           }),
         ),
       );
-      if (existing)
-        await waitFor(() =>
-          expect(screen.getByLabelText('允许本次读取所选任务')).not.toBeChecked(),
-        );
+      if (existing) await waitFor(() => expect(screen.getByLabelText(readLabel)).not.toBeChecked());
       expect(screen.queryByLabelText('允许本次读取所选笔记')).toBeNull();
+      expect(screen.queryByText('SECRET IMAGE')).toBeNull();
       fireEvent.change(screen.getByLabelText('二丫写入目标'), { target: { value: 'notebook:nb' } });
       await waitFor(() => expect(screen.getByText('send task')).toBeDisabled());
       expect(screen.getByLabelText('允许本次读取当前页')).not.toBeChecked();

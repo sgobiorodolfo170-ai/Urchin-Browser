@@ -3,7 +3,16 @@ import { z } from 'zod';
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 export const resourceRefSchema = z
   .object({
-    resourceType: z.enum(['tab', 'bookmark-folder', 'notebook', 'note', 'task-list', 'task-item']),
+    resourceType: z.enum([
+      'tab',
+      'bookmark-folder',
+      'notebook',
+      'note',
+      'task-list',
+      'task-item',
+      'canvas',
+      'sticky',
+    ]),
     resourceId: id,
     scope: z.enum(['workspace', 'profile']),
     resourceRevision: id,
@@ -40,9 +49,13 @@ export const toolIdSchema = z.enum([
   'task.read',
   'task.update',
   'task.complete',
+  'sticky.read',
+  'sticky.create',
+  'sticky.update',
+  'sticky.move',
 ]);
 export const isEryaWriteTool = (id: string) =>
-  !['page.read', 'note.read', 'task.read'].includes(id);
+  !['page.read', 'note.read', 'task.read', 'sticky.read'].includes(id);
 export type EryaToolId = z.infer<typeof toolIdSchema>;
 export const pageReadArgsSchema = z
   .object({
@@ -136,7 +149,82 @@ export const selectedNoteContextSchema = noteReadArgsSchema
     snapshotRevision: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .strict();
+export const stickyGeometrySchema = z
+  .object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    width: z.number().finite().positive(),
+    height: z.number().finite().positive(),
+    color: z.enum(['amber', 'pink', 'sky', 'emerald', 'violet']),
+  })
+  .strict();
+const coordinate = z.number().finite().min(-1000000).max(1000000);
+export const stickyReadArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'sticky' && ref.scope === 'profile',
+    ),
+    notebookId: id,
+  })
+  .strict();
+const stickyExisting = stickyReadArgsSchema.extend({
+  expectedSnapshotRevision: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const stickyUpdateArgsSchema = stickyExisting
+  .extend({ text: z.string().max(16000) })
+  .strict();
+export const stickyMoveArgsSchema = stickyExisting
+  .extend({ x: coordinate, y: coordinate })
+  .strict();
+export const stickyCreateArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'canvas' && ref.scope === 'profile',
+    ),
+    text: z.string().max(16000),
+    x: coordinate,
+    y: coordinate,
+    width: z.number().finite().min(120).max(1200),
+    height: z.number().finite().min(80).max(1200),
+    color: stickyGeometrySchema.shape.color,
+  })
+  .strict();
+export const selectedStickyContextSchema = stickyReadArgsSchema
+  .extend({
+    snapshotRevision: z.string().regex(/^[a-f0-9]{64}$/),
+    text: z.string().max(16000),
+    geometry: stickyGeometrySchema,
+  })
+  .strict();
 export const proposalSchema = z.discriminatedUnion('toolId', [
+  z
+    .object({
+      toolId: z.literal('sticky.read'),
+      toolVersion: z.literal(1),
+      arguments: stickyReadArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('sticky.create'),
+      toolVersion: z.literal(1),
+      arguments: stickyCreateArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('sticky.update'),
+      toolVersion: z.literal(1),
+      arguments: stickyUpdateArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('sticky.move'),
+      toolVersion: z.literal(1),
+      arguments: stickyMoveArgsSchema,
+    })
+    .strict(),
   z
     .object({
       toolId: z.literal('task.read'),
@@ -203,16 +291,30 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
 ]);
 export const validNoteSequence = (steps: { toolId: string }[]) => {
   const notes = steps.filter((step) =>
-    ['note.create', 'note.update', 'task.create', 'task.update', 'task.complete'].includes(
-      step.toolId,
-    ),
+    [
+      'note.create',
+      'note.update',
+      'task.create',
+      'task.update',
+      'task.complete',
+      'sticky.create',
+      'sticky.update',
+      'sticky.move',
+    ].includes(step.toolId),
   );
   return (
     notes.length === 0 ||
     (notes.length === 1 &&
-      ['note.create', 'note.update', 'task.create', 'task.update', 'task.complete'].includes(
-        steps.at(-1)!.toolId,
-      ))
+      [
+        'note.create',
+        'note.update',
+        'task.create',
+        'task.update',
+        'task.complete',
+        'sticky.create',
+        'sticky.update',
+        'sticky.move',
+      ].includes(steps.at(-1)!.toolId))
   );
 };
 export const modelPlanSchema = z

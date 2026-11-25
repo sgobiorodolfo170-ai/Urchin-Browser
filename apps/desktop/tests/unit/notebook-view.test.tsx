@@ -15,7 +15,13 @@ function installUrchin(invoke: Invoke): void {
   Object.defineProperty(window, 'urchin', {
     configurable: true,
     value: {
-      invoke,
+      invoke: async (channel: string, request: unknown) => {
+        const result = await invoke(channel, request);
+        return (channel === 'settings.get' || channel === 'settings.set') &&
+          (request as { key?: string }).key === NOTEBOOK_STATE_KEY
+          ? { ...(result as object), revision: 'a'.repeat(64) }
+          : result;
+      },
       on: () => () => undefined,
       onMessagePort: () => () => undefined,
       platform: 'win32',

@@ -640,17 +640,20 @@ export type SettingsGetReq = z.infer<typeof settingsGetReqSchema>;
 
 export const settingsGetResSchema = z.object({
   value: settingValueSchema.nullable(),
+  revision: z.string().length(64).optional(),
 });
 export type SettingsGetRes = z.infer<typeof settingsGetResSchema>;
 
 export const settingsSetReqSchema = z.object({
   key: settingKeySchema,
   value: settingValueSchema,
+  expectedRevision: z.string().length(64).optional(),
 });
 export type SettingsSetReq = z.infer<typeof settingsSetReqSchema>;
 
 export const settingsSetResSchema = z.object({
   ok: z.literal(true),
+  revision: z.string().length(64).optional(),
 });
 export type SettingsSetRes = z.infer<typeof settingsSetResSchema>;
 

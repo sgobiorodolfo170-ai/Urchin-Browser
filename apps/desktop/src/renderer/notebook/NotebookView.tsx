@@ -35,7 +35,7 @@ interface DragState {
 }
 
 export function NotebookView() {
-  const { state, update } = useNotebookStore();
+  const { state, update, saveError } = useNotebookStore();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(1000);
   const [liveLayout, setLiveLayout] = useState<NotebookLayout | null>(null);
@@ -136,6 +136,14 @@ export function NotebookView() {
         gridTemplateColumns: `${widths.left}px ${SPLITTER_WIDTH}px ${widths.middle}px ${SPLITTER_WIDTH}px ${widths.right}px`,
       }}
     >
+      {saveError && (
+        <div
+          role="alert"
+          className="fixed left-4 right-4 top-4 z-50 rounded bg-warning p-3 text-sm"
+        >
+          速记保存失败或发生版本冲突，已暂停自动保存。当前编辑仍保留，请先复制未保存内容，再重新打开速记。
+        </div>
+      )}
       <NotebookNav state={state} update={update} />
 
       <div

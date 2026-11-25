@@ -28,6 +28,7 @@ describe('useNotebookStore', () => {
     invoke = vi.fn((channel: string) => {
       if (channel === 'settings.get') {
         return Promise.resolve({
+          revision: 'a'.repeat(64),
           value: {
             notebooks: [{ id: 'nb-1', name: '已保存笔记本', createdAt: 1 }],
             activeNotebookId: 'nb-1',
@@ -35,7 +36,8 @@ describe('useNotebookStore', () => {
           },
         });
       }
-      if (channel === 'settings.set') return Promise.resolve({ ok: true });
+      if (channel === 'settings.set')
+        return Promise.resolve({ ok: true, revision: 'b'.repeat(64) });
       return Promise.resolve({});
     });
     installUrchin(invoke as Invoke);
@@ -61,6 +63,7 @@ describe('useNotebookStore', () => {
       () => {
         expect(invoke).toHaveBeenCalledWith('settings.set', {
           key: NOTEBOOK_STATE_KEY,
+          expectedRevision: 'a'.repeat(64),
           value: expect.objectContaining({ middleMode: 'notes' }) as unknown,
         });
       },
@@ -79,6 +82,7 @@ describe('useNotebookStore', () => {
 
     expect(invoke).toHaveBeenCalledWith('settings.set', {
       key: NOTEBOOK_STATE_KEY,
+      expectedRevision: 'a'.repeat(64),
       value: expect.objectContaining({ middleMode: 'notes' }) as unknown,
     });
   });
@@ -90,5 +94,23 @@ describe('useNotebookStore', () => {
     await waitFor(() => expect(result.current.state).not.toBeNull());
     expect(result.current.state?.notebooks).toHaveLength(1);
     expect(result.current.state?.notebooks[0]?.name).toBe('我的笔记本');
+    act(() => result.current.update((prev) => ({ ...prev, middleMode: 'notes' })));
+    expect(result.current.saveError).toBe(true);
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'settings.set')).toHaveLength(0);
+  });
+  it('keeps local changes and stops saving after a rejected revision', async () => {
+    invoke.mockImplementation((channel: string) =>
+      channel === 'settings.get'
+        ? Promise.resolve({ value: null, revision: 'a'.repeat(64) })
+        : Promise.reject(Error('NOTEBOOK_REVISION_CONFLICT')),
+    );
+    const { result, unmount } = renderHook(() => useNotebookStore());
+    await waitFor(() => expect(result.current.state).not.toBeNull());
+    act(() => result.current.update((prev) => ({ ...prev, middleMode: 'notes' })));
+    await waitFor(() => expect(result.current.saveError).toBe(true));
+    expect(result.current.state?.middleMode).toBe('notes');
+    act(() => result.current.update((prev) => ({ ...prev, middleMode: 'tasks' })));
+    unmount();
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'settings.set')).toHaveLength(1);
   });
 });

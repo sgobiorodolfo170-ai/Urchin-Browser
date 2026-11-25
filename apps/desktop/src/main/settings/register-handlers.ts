@@ -13,6 +13,11 @@ import type { IpcMain } from 'electron';
 import { registerHandler } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import type { SettingsManager } from './settings-manager';
+import { createHash } from 'node:crypto';
+const notebookRevision = (value: unknown) =>
+  createHash('sha256')
+    .update(JSON.stringify(value ?? null))
+    .digest('hex');
 
 const log = createLogger('settings-ipc');
 
@@ -30,16 +35,29 @@ export function registerSettingsHandlers(ipcMain: IpcMain, settingsManager: Sett
     const value = settingsManager.get(req.key);
 
     // 键不存在时返回 null（与 settingsGetResSchema 的 nullable 一致）
-    return { value: value === undefined ? null : value };
+    return {
+      value: value === undefined ? null : value,
+      ...(req.key === 'notebook.state' ? { revision: notebookRevision(value) } : {}),
+    };
   });
 
   // settings.set：设置指定键的值
   registerHandler(ipcMain, 'settings.set', (req) => {
     log.info('settings.set', { key: req.key });
 
+    if (
+      req.key === 'notebook.state' &&
+      req.expectedRevision !== notebookRevision(settingsManager.get(req.key))
+    )
+      throw Error('NOTEBOOK_REVISION_CONFLICT');
     settingsManager.set(req.key, req.value);
 
-    return { ok: true as const };
+    return {
+      ok: true as const,
+      ...(req.key === 'notebook.state'
+        ? { revision: notebookRevision(settingsManager.get(req.key)) }
+        : {}),
+    };
   });
 
   // settings.getAll：获取全部设置条目

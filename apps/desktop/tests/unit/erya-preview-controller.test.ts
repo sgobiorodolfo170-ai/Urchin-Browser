@@ -469,18 +469,33 @@ describe('Erya product controller with real SQL and execution', () => {
       }
     },
   );
-  it.each(['approved', 'stale', 'journal-interrupted', 'prepare-race'] as const)(
-    'creates notes only after independent approval and reconciles without replay: %s',
-    async (mode) => {
+  it.each([
+    'approved',
+    'stale',
+    'journal-interrupted',
+    'prepare-race',
+    'task-approved',
+    'task-stale',
+    'task-journal-interrupted',
+    'task-prepare-race',
+    'task-changed-after-commit',
+  ] as const)(
+    'creates a note or task only after independent approval and reconciles without replay: %s',
+    async (variant) => {
+      const taskCreation = variant.startsWith('task-'),
+        mode = variant.replace('task-', '');
       const f = await fixture();
+      let requests = 0;
       let undo: (() => void) | undefined;
       const server = createServer((req, res) => {
+        requests++;
         let body = '';
         req.on('data', (chunk: Buffer) => {
           body += chunk.toString();
         });
         req.on('end', () => {
           expect(body).not.toContain('PRIVATE_EXISTING_NOTE');
+          expect(body).not.toContain('PRIVATE_EXISTING_TASK');
           const input = JSON.parse(
             (JSON.parse(body) as { messages: { content: string }[] }).messages[1]!.content,
           ) as { contextRefs: { resourceType: string }[] };
@@ -495,14 +510,16 @@ describe('Erya product controller with real SQL and execution', () => {
                       schemaVersion: 1,
                       steps: [
                         {
-                          toolId: 'note.create',
+                          toolId: taskCreation ? 'task.create' : 'note.create',
                           toolVersion: 1,
                           arguments: {
                             resource: input.contextRefs.find(
-                              (ref) => ref.resourceType === 'notebook',
+                              (ref) =>
+                                ref.resourceType === (taskCreation ? 'task-list' : 'notebook'),
                             ),
-                            title: 'Approved note',
-                            content: 'Explicit user content',
+                            ...(taskCreation
+                              ? { text: 'Explicit task content' }
+                              : { title: 'Approved note', content: 'Explicit user content' }),
                           },
                         },
                       ],
@@ -522,15 +539,28 @@ describe('Erya product controller with real SQL and execution', () => {
         const settings = f.ctx.settingsManager;
         settings.set('notebook.state', {
           version: 1,
-          notebooks: [{ id: 'nb', name: 'Selected notebook' }],
+          notebooks: [{ id: 'nb', name: 'Selected notebook', createdAt: 1 }],
           notes: [
             { id: 'existing', notebookId: 'nb', title: 'old', content: 'PRIVATE_EXISTING_NOTE' },
           ],
-          tasks: [],
+          tasks: taskCreation
+            ? [
+                {
+                  id: 'old-task',
+                  notebookId: 'nb',
+                  text: 'PRIVATE_EXISTING_TASK',
+                  done: false,
+                  createdAt: 1,
+                },
+              ]
+            : [],
           stickies: [],
           images: [],
         });
-        const count = () => (settings.get('notebook.state') as { notes: unknown[] }).notes.length;
+        const count = () =>
+          (settings.get('notebook.state') as { notes: unknown[]; tasks: unknown[] })[
+            taskCreation ? 'tasks' : 'notes'
+          ].length;
         const assistant = await f.assistant();
         const config = await assistant({
           action: 'model.save',
@@ -547,20 +577,29 @@ describe('Erya product controller with real SQL and execution', () => {
         });
         if (!config.ok) throw Error(config.code);
         const target = config.data.notebooks![0]!;
-        const pending = f.request({
+        const sendInput = {
           ...f.input,
-          targetKind: 'notebook',
+          targetKind: taskCreation ? ('tasks' as const) : ('notebook' as const),
           folderId: target.id,
           folderRevision: target.revision,
           modelRevision: config.data.model!.revision,
-          goal: 'Create a note from explicit user content',
-        });
+          goal: taskCreation
+            ? 'Create one task with explicit task content'
+            : 'Create a note from explicit user content',
+        };
+        if (taskCreation)
+          expect(await f.request({ ...sendInput, modelRevision: undefined })).toMatchObject({
+            ok: false,
+            code: 'UNSUPPORTED_GOAL',
+          });
+        const pending = f.request(sendInput);
         const ticket = await vi.waitFor(async () => {
           const current = await assistant({ action: 'context' });
           if (!current.ok || !current.data.outbound) throw Error('waiting');
           return current.data.outbound;
         });
         expect(count()).toBe(1);
+        expect(requests).toBe(0);
         await assistant({
           action: 'outbound.decide',
           workspaceId: 'default',
@@ -569,12 +608,13 @@ describe('Erya product controller with real SQL and execution', () => {
           approve: true,
         });
         const prepared = await pending;
+        expect(requests).toBe(1);
         if (!prepared.ok) throw Error(prepared.code);
         const task = prepared.data.tasks[0]!;
         expect(task.approval).toMatchObject({
-          kind: 'note',
-          title: 'Approved note',
-          content: 'Explicit user content',
+          kind: taskCreation ? 'task' : 'note',
+          title: taskCreation ? '新增任务（未完成）' : 'Approved note',
+          content: taskCreation ? 'Explicit task content' : 'Explicit user content',
           folder: 'Selected notebook',
         });
         expect(count()).toBe(1);
@@ -583,6 +623,13 @@ describe('Erya product controller with real SQL and execution', () => {
             ...(settings.get('notebook.state') as object),
             marker: 'another UI save',
           });
+        if (taskCreation && mode === 'stale') {
+          const current = await assistant({ action: 'context' });
+          expect(current).toMatchObject({
+            ok: true,
+            data: { tasks: [{ approval: { valid: false } }] },
+          });
+        }
         if (mode === 'prepare-race') {
           const original = h.journal!.handle.bind(h.journal!);
           const spy = vi.spyOn(h.journal!, 'handle').mockImplementation((action) => {
@@ -596,7 +643,7 @@ describe('Erya product controller with real SQL and execution', () => {
           });
           undo = () => spy.mockRestore();
         }
-        if (mode === 'journal-interrupted') {
+        if (mode === 'journal-interrupted' || mode === 'changed-after-commit') {
           const original = h.journal!.handle.bind(h.journal!);
           let interrupt = true;
           const spy = vi.spyOn(h.journal!, 'handle').mockImplementation((action) => {
@@ -640,7 +687,27 @@ describe('Erya product controller with real SQL and execution', () => {
           return;
         }
         expect(count()).toBe(2);
-        if (mode === 'journal-interrupted') {
+        if (taskCreation) {
+          const state = settings.get('notebook.state') as {
+            tasks: { id: string; text: string; done: boolean }[];
+            notes: { content: string }[];
+          };
+          expect(state.tasks[0]).toMatchObject({
+            id: 'old-task',
+            text: 'PRIVATE_EXISTING_TASK',
+            done: false,
+          });
+          expect(state.tasks[1]).toMatchObject({ text: 'Explicit task content', done: false });
+          expect(state.notes[0]!.content).toBe('PRIVATE_EXISTING_NOTE');
+          if (mode === 'changed-after-commit')
+            settings.set('notebook.state', {
+              ...state,
+              tasks: state.tasks.map((item) =>
+                item.id === 'old-task' ? item : { ...item, text: 'later user edit' },
+              ),
+            });
+        }
+        if (mode === 'journal-interrupted' || mode === 'changed-after-commit') {
           expect(approved.data.tasks[0]).toMatchObject({ state: 'paused', unknown: true });
           undo!();
           undo = undefined;
@@ -652,11 +719,43 @@ describe('Erya product controller with real SQL and execution', () => {
           });
           expect(reconciled).toMatchObject({
             ok: true,
-            data: { tasks: [{ state: 'completed', noteCreated: true }] },
+            data: {
+              tasks: [
+                {
+                  ...(mode === 'changed-after-commit'
+                    ? { state: 'paused', unknown: true }
+                    : {
+                        state: 'completed',
+                        ...(taskCreation
+                          ? { taskItemResult: { text: 'Explicit task content' } }
+                          : { noteCreated: true }),
+                      }),
+                },
+              ],
+            },
           });
           expect(count()).toBe(2);
+          if (mode === 'changed-after-commit')
+            expect(
+              (settings.get('notebook.state') as { tasks: { text: string }[] }).tasks[1]!.text,
+            ).toBe('later user edit');
         } else
-          expect(approved.data.tasks[0]).toMatchObject({ state: 'completed', noteCreated: true });
+          expect(approved.data.tasks[0]).toMatchObject({
+            state: 'completed',
+            ...(taskCreation
+              ? { taskItemResult: { text: 'Explicit task content', notebook: 'Selected notebook' } }
+              : { noteCreated: true }),
+          });
+        if (taskCreation && mode === 'approved') {
+          const repeated = await f.request(sendInput);
+          expect(repeated).toMatchObject({ ok: true, data: { tasks: [{ state: 'completed' }] } });
+          expect(count()).toBe(2);
+          expect(requests).toBe(1);
+          expect(await f.request({ ...sendInput, targetKind: 'notebook' })).toMatchObject({
+            ok: false,
+            code: 'IDEMPOTENCY_CONFLICT',
+          });
+        }
       } finally {
         undo?.();
         server.closeAllConnections();

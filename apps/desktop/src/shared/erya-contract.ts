@@ -3,7 +3,7 @@ import { z } from 'zod';
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 export const resourceRefSchema = z
   .object({
-    resourceType: z.enum(['tab', 'bookmark-folder', 'notebook', 'note']),
+    resourceType: z.enum(['tab', 'bookmark-folder', 'notebook', 'note', 'task-list']),
     resourceId: id,
     scope: z.enum(['workspace', 'profile']),
     resourceRevision: id,
@@ -36,6 +36,7 @@ export const toolIdSchema = z.enum([
   'note.create',
   'note.read',
   'note.update',
+  'task.create',
 ]);
 export const isEryaWriteTool = (id: string) => !['page.read', 'note.read'].includes(id);
 export type EryaToolId = z.infer<typeof toolIdSchema>;
@@ -75,6 +76,14 @@ export const noteCreateArgsSchema = z
     content: z.string().max(16000),
   })
   .strict();
+export const taskItemCreateArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'task-list' && ref.scope === 'profile',
+    ),
+    text: z.string().trim().min(1).max(16000),
+  })
+  .strict();
 export const noteReadArgsSchema = z
   .object({
     resource: resourceRefSchema.refine(
@@ -102,6 +111,13 @@ export const selectedNoteContextSchema = noteReadArgsSchema
   })
   .strict();
 export const proposalSchema = z.discriminatedUnion('toolId', [
+  z
+    .object({
+      toolId: z.literal('task.create'),
+      toolVersion: z.literal(1),
+      arguments: taskItemCreateArgsSchema,
+    })
+    .strict(),
   z
     .object({
       toolId: z.literal('note.read'),
@@ -139,10 +155,13 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
     .strict(),
 ]);
 export const validNoteSequence = (steps: { toolId: string }[]) => {
-  const notes = steps.filter((step) => ['note.create', 'note.update'].includes(step.toolId));
+  const notes = steps.filter((step) =>
+    ['note.create', 'note.update', 'task.create'].includes(step.toolId),
+  );
   return (
     notes.length === 0 ||
-    (notes.length === 1 && ['note.create', 'note.update'].includes(steps.at(-1)!.toolId))
+    (notes.length === 1 &&
+      ['note.create', 'note.update', 'task.create'].includes(steps.at(-1)!.toolId))
   );
 };
 export const modelPlanSchema = z

@@ -24,6 +24,7 @@ import { SqliteBookmarkPersistence } from '../bookmarks/sqlite-persistence';
 import { createEryaBookmarkDomain } from './bookmark-domain';
 import { createEryaNoteDomain } from './note-domain';
 import { NotebookDomain } from '../settings/notebook-domain';
+import { createEryaTaskDomain } from './task-domain';
 import { EryaPreviewWindows } from './preview-windows';
 import type { EryaPrincipal } from './runtime';
 import { EryaModelSettingsStore } from './model-settings';
@@ -240,12 +241,22 @@ export function installEryaPreview(
           windowId: owner.windowId,
         })
       : undefined;
+    const taskDomain = notebookService
+      ? createEryaTaskDomain(notebookService, log, {
+          profileId: owner.profileId,
+          workspaceId: owner.workspaceId,
+          actorId: owner.actorId,
+          windowId: owner.windowId,
+        })
+      : undefined;
     const target = (ref: { resourceType: string; resourceId: string }) =>
-      ref.resourceType === 'note'
-        ? (noteDomain?.resolveNote(ref.resourceId) ?? null)
-        : ref.resourceType === 'notebook'
-          ? (noteDomain?.resolveNotebook(ref.resourceId) ?? null)
-          : domain.resolveFolder(ref.resourceId);
+      ref.resourceType === 'task-list'
+        ? (taskDomain?.resolveTaskList(ref.resourceId) ?? null)
+        : ref.resourceType === 'note'
+          ? (noteDomain?.resolveNote(ref.resourceId) ?? null)
+          : ref.resourceType === 'notebook'
+            ? (noteDomain?.resolveNotebook(ref.resourceId) ?? null)
+            : domain.resolveFolder(ref.resourceId);
     return EryaDurableSession.open(
       log,
       owner,
@@ -255,6 +266,7 @@ export function installEryaPreview(
         domains: {
           ...domain,
           ...noteDomain,
+          ...taskDomain,
           resolve: (ref) =>
             ref.resourceType === 'tab' ? pages.resource(ref.resourceId) : target(ref),
           readPage: (ref, signal) => pages.readPage(ref, signal),
@@ -462,6 +474,20 @@ export function installEryaPreview(
             s.state === 'succeeded' &&
             s.receipt,
         );
+        const taskItem = t.steps.find(
+          (s) => s.proposal.toolId === 'task.create' && s.state === 'succeeded' && s.receipt,
+        );
+        const taskItemResult =
+          taskItem?.proposal.toolId === 'task.create' && taskItem.receipt
+            ? {
+                taskId: taskItem.receipt.resourceId,
+                text: taskItem.proposal.arguments.text,
+                notebook:
+                  notebooks.find(
+                    (item) => item.id === taskItem.proposal.arguments.resource.resourceId,
+                  )?.title ?? '笔记本已变化',
+              }
+            : undefined;
         const noteResult =
           note &&
           (note.proposal.toolId === 'note.create' || note.proposal.toolId === 'note.update') &&
@@ -495,99 +521,118 @@ export function installEryaPreview(
             (s) => s.proposal.toolId === 'note.update' && s.state === 'succeeded',
           ),
           ...(noteResult ? { noteResult } : {}),
+          ...(taskItemResult ? { taskItemResult } : {}),
           approval:
-            step?.proposal.toolId === 'note.update'
-              ? (() => {
-                  const proposal = step.proposal;
-                  if (windows.owner(b.sender)?.role !== 'assistant') return null;
-                  let beforeTitle = '',
-                    beforeContent = '',
-                    valid = false;
-                  try {
-                    const grant = state?.grants.find(
-                      (grant) => grant.id === step.approval!.grantId,
-                    );
-                    if (
-                      !grant ||
-                      grant.revoked ||
-                      grant.expiresAt <= Date.now() ||
-                      grant.revision !== step.approval!.grantRevision ||
-                      !grant.tools.includes('note.read') ||
-                      !grant.resources.some(
-                        (ref) =>
-                          ref.resourceType === 'note' &&
-                          ref.resourceId === proposal.arguments.resource.resourceId &&
-                          ref.resourceRevision === proposal.arguments.resource.resourceRevision,
+            step?.proposal.toolId === 'task.create'
+              ? {
+                  id: step.approval!.id,
+                  revision: step.approval!.revision,
+                  kind: 'task' as const,
+                  title: '新增任务（未完成）',
+                  content: step.proposal.arguments.text,
+                  url: '',
+                  folder:
+                    notebooks.find(
+                      (item) => item.id === step.proposal.arguments.resource.resourceId,
+                    )?.title ?? '笔记本已变化',
+                  valid: notebooks.some(
+                    (item) =>
+                      item.id === step.proposal.arguments.resource.resourceId &&
+                      item.revision === step.proposal.arguments.resource.resourceRevision,
+                  ),
+                }
+              : step?.proposal.toolId === 'note.update'
+                ? (() => {
+                    const proposal = step.proposal;
+                    if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                    let beforeTitle = '',
+                      beforeContent = '',
+                      valid = false;
+                    try {
+                      const grant = state?.grants.find(
+                        (grant) => grant.id === step.approval!.grantId,
+                      );
+                      if (
+                        !grant ||
+                        grant.revoked ||
+                        grant.expiresAt <= Date.now() ||
+                        grant.revision !== step.approval!.grantRevision ||
+                        !grant.tools.includes('note.read') ||
+                        !grant.resources.some(
+                          (ref) =>
+                            ref.resourceType === 'note' &&
+                            ref.resourceId === proposal.arguments.resource.resourceId &&
+                            ref.resourceRevision === proposal.arguments.resource.resourceRevision,
+                        )
                       )
-                    )
-                      throw Error('PERMISSION_DENIED');
-                    if (
-                      !notes.some(
-                        (item) =>
-                          item.id === proposal.arguments.resource.resourceId &&
-                          item.revision === proposal.arguments.resource.resourceRevision &&
-                          item.snapshotRevision === proposal.arguments.expectedSnapshotRevision,
+                        throw Error('PERMISSION_DENIED');
+                      if (
+                        !notes.some(
+                          (item) =>
+                            item.id === proposal.arguments.resource.resourceId &&
+                            item.revision === proposal.arguments.resource.resourceRevision &&
+                            item.snapshotRevision === proposal.arguments.expectedSnapshotRevision,
+                        )
                       )
-                    )
-                      throw Error('REVISION_CONFLICT');
-                    const before = notebookService!.readNote(
-                      proposal.arguments.notebookId,
-                      proposal.arguments.resource.resourceId,
-                      () => !!resolve(b),
-                    );
-                    valid =
-                      before.revision === proposal.arguments.resource.resourceRevision &&
-                      notes.find((item) => item.id === proposal.arguments.resource.resourceId)
-                        ?.snapshotRevision === proposal.arguments.expectedSnapshotRevision &&
-                      before.note.content.length <= 16000;
-                    if (valid) {
-                      beforeTitle = before.note.title;
-                      beforeContent = before.note.content;
+                        throw Error('REVISION_CONFLICT');
+                      const before = notebookService!.readNote(
+                        proposal.arguments.notebookId,
+                        proposal.arguments.resource.resourceId,
+                        () => !!resolve(b),
+                      );
+                      valid =
+                        before.revision === proposal.arguments.resource.resourceRevision &&
+                        notes.find((item) => item.id === proposal.arguments.resource.resourceId)
+                          ?.snapshotRevision === proposal.arguments.expectedSnapshotRevision &&
+                        before.note.content.length <= 16000;
+                      if (valid) {
+                        beforeTitle = before.note.title;
+                        beforeContent = before.note.content;
+                      }
+                    } catch {
+                      /* 原版本不可用时只允许拒绝或停止。 */
                     }
-                  } catch {
-                    /* 原版本不可用时只允许拒绝或停止。 */
-                  }
-                  return {
-                    id: step.approval!.id,
-                    revision: step.approval!.revision,
-                    kind: 'note-update' as const,
-                    title: proposal.arguments.title,
-                    content: proposal.arguments.content,
-                    url: '',
-                    folder:
-                      notebooks.find((item) => item.id === proposal.arguments.notebookId)?.title ??
-                      '笔记本已变化',
-                    beforeTitle,
-                    beforeContent,
-                    valid,
-                  };
-                })()
-              : step?.proposal.toolId === 'note.create'
-                ? {
-                    id: step.approval!.id,
-                    revision: step.approval!.revision,
-                    kind: 'note' as const,
-                    title: step.proposal.arguments.title,
-                    content: step.proposal.arguments.content,
-                    url: '',
-                    folder:
-                      notebooks.find(
-                        (item) => item.id === step.proposal.arguments.resource.resourceId,
-                      )?.title ?? '笔记本已变化',
-                  }
-                : step?.proposal.toolId === 'bookmark.create'
+                    return {
+                      id: step.approval!.id,
+                      revision: step.approval!.revision,
+                      kind: 'note-update' as const,
+                      title: proposal.arguments.title,
+                      content: proposal.arguments.content,
+                      url: '',
+                      folder:
+                        notebooks.find((item) => item.id === proposal.arguments.notebookId)
+                          ?.title ?? '笔记本已变化',
+                      beforeTitle,
+                      beforeContent,
+                      valid,
+                    };
+                  })()
+                : step?.proposal.toolId === 'note.create'
                   ? {
                       id: step.approval!.id,
                       revision: step.approval!.revision,
+                      kind: 'note' as const,
                       title: step.proposal.arguments.title,
-                      url: step.proposal.arguments.url,
+                      content: step.proposal.arguments.content,
+                      url: '',
                       folder:
-                        ctx.bookmarkManager
-                          .list()
-                          .find((f) => f.id === step.proposal.arguments.resource.resourceId)
-                          ?.title.slice(0, 512) ?? '文件夹已变化',
+                        notebooks.find(
+                          (item) => item.id === step.proposal.arguments.resource.resourceId,
+                        )?.title ?? '笔记本已变化',
                     }
-                  : null,
+                  : step?.proposal.toolId === 'bookmark.create'
+                    ? {
+                        id: step.approval!.id,
+                        revision: step.approval!.revision,
+                        title: step.proposal.arguments.title,
+                        url: step.proposal.arguments.url,
+                        folder:
+                          ctx.bookmarkManager
+                            .list()
+                            .find((f) => f.id === step.proposal.arguments.resource.resourceId)
+                            ?.title.slice(0, 512) ?? '文件夹已变化',
+                      }
+                    : null,
         };
       }),
       recoverable,
@@ -703,11 +748,13 @@ export function installEryaPreview(
         )
           throw Error('PERMISSION_DENIED');
         const targetType =
-          req.targetKind === 'note'
-            ? 'note'
-            : req.targetKind === 'notebook'
-              ? 'notebook'
-              : 'bookmark-folder';
+          req.targetKind === 'tasks'
+            ? 'task-list'
+            : req.targetKind === 'note'
+              ? 'note'
+              : req.targetKind === 'notebook'
+                ? 'notebook'
+                : 'bookmark-folder';
         if (!req.modelRevision && !supportedGoal(req.goal)) throw Error('UNSUPPORTED_GOAL');
         if (req.modelRevision && models.read()?.revision !== req.modelRevision)
           throw Error('REVISION_CONFLICT');
@@ -757,7 +804,7 @@ export function installEryaPreview(
                       item.notebookId === req.notebookId &&
                       item.snapshotRevision === req.noteSnapshotRevision,
                   )?.revision
-                : req.targetKind === 'notebook'
+                : req.targetKind === 'notebook' || req.targetKind === 'tasks'
                   ? availableNotebooks().find((item) => item.id === req.folderId)?.revision
                   : persistence.folderRevision(req.folderId);
           if (!page) throw Error('NO_PAGE');
@@ -798,7 +845,11 @@ export function installEryaPreview(
                   ? ['page.read', 'note.read', 'note.update']
                   : [
                       'page.read',
-                      req.targetKind === 'notebook' ? 'note.create' : 'bookmark.create',
+                      req.targetKind === 'tasks'
+                        ? 'task.create'
+                        : req.targetKind === 'notebook'
+                          ? 'note.create'
+                          : 'bookmark.create',
                     ],
               resources,
               maxToolCalls: 4,
@@ -882,9 +933,11 @@ export function installEryaPreview(
                     ? ['page.read', 'note.read', 'note.update']
                     : [
                         'page.read',
-                        task.input.contextRefs.some((ref) => ref.resourceType === 'notebook')
-                          ? 'note.create'
-                          : 'bookmark.create',
+                        task.input.contextRefs.some((ref) => ref.resourceType === 'task-list')
+                          ? 'task.create'
+                          : task.input.contextRefs.some((ref) => ref.resourceType === 'notebook')
+                            ? 'note.create'
+                            : 'bookmark.create',
                       ],
                   resources: refs.length ? refs : task.input.contextRefs,
                   maxToolCalls: 4,

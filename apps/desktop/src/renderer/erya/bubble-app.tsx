@@ -119,17 +119,22 @@ export function EryaBubble() {
             ) : (
               <>
                 <strong role="status">
-                  {task.state === 'completed' && task.noteUpdated
-                    ? '已修改笔记并核验'
-                    : task.state === 'completed' && task.noteCreated
-                      ? '已创建笔记并核验'
-                      : task.state === 'awaiting_approval' && task.approval?.kind === 'note-update'
-                        ? '请核对笔记修改'
-                        : task.state === 'awaiting_approval' && task.approval?.kind === 'note'
-                          ? '请确认创建笔记'
-                          : task.state === 'completed' && task.bookmarkCreated === false
-                            ? '任务已完成并核验'
-                            : (labels[task.state] ?? task.state)}
+                  {task.state === 'completed' && task.taskItemResult
+                    ? '已创建任务并核验'
+                    : task.state === 'awaiting_approval' && task.approval?.kind === 'task'
+                      ? '请确认创建任务'
+                      : task.state === 'completed' && task.noteUpdated
+                        ? '已修改笔记并核验'
+                        : task.state === 'completed' && task.noteCreated
+                          ? '已创建笔记并核验'
+                          : task.state === 'awaiting_approval' &&
+                              task.approval?.kind === 'note-update'
+                            ? '请核对笔记修改'
+                            : task.state === 'awaiting_approval' && task.approval?.kind === 'note'
+                              ? '请确认创建笔记'
+                              : task.state === 'completed' && task.bookmarkCreated === false
+                                ? '任务已完成并核验'
+                                : (labels[task.state] ?? task.state)}
                 </strong>
                 {task.noteResult && (
                   <p>
@@ -137,20 +142,31 @@ export function EryaBubble() {
                     」。重新打开速记可查看；已有未保存编辑请先保留。
                   </p>
                 )}
+                {task.taskItemResult && (
+                  <p>
+                    已在「{task.taskItemResult.notebook}」创建未完成任务「{task.taskItemResult.text}
+                    」。重新打开速记可查看；已有未保存编辑请先保留。
+                  </p>
+                )}
                 {task.approval && (
                   <div className="erya-approval">
                     <p>
                       将在「{task.approval.folder}」
-                      {task.approval.kind === 'note-update'
-                        ? '修改以下笔记'
-                        : task.approval.kind === 'note'
-                          ? '创建以下笔记'
-                          : '创建以下书签'}
+                      {task.approval.kind === 'task'
+                        ? '创建以下任务'
+                        : task.approval.kind === 'note-update'
+                          ? '修改以下笔记'
+                          : task.approval.kind === 'note'
+                            ? '创建以下笔记'
+                            : '创建以下书签'}
                       ：
                     </p>
                     {task.approval.kind === 'note-update' && <p>修改后标题：</p>}
                     <b>{task.approval.title}</b>
                     <p className="erya-url">{task.approval.url}</p>
+                    {task.approval.kind === 'task' && task.approval.valid === false && (
+                      <p role="alert">目标笔记本版本已变化，不能继续批准。请停止并重新发起。</p>
+                    )}
                     {task.approval.kind === 'note-update' && (
                       <>
                         {task.approval.valid && (
@@ -209,11 +225,13 @@ export function EryaBubble() {
                           })
                         }
                       >
-                        {task.approval.kind === 'note-update'
-                          ? '确认修改笔记'
-                          : task.approval.kind === 'note'
-                            ? '确认创建笔记'
-                            : '确认创建书签'}
+                        {task.approval.kind === 'task'
+                          ? '确认创建任务'
+                          : task.approval.kind === 'note-update'
+                            ? '确认修改笔记'
+                            : task.approval.kind === 'note'
+                              ? '确认创建笔记'
+                              : '确认创建书签'}
                       </button>
                       <button
                         disabled={busy}

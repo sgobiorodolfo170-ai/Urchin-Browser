@@ -85,17 +85,20 @@ export function StatusBarRoot() {
     setFolder('');
   }, [erya?.workspaceId]);
   const noteTarget = folder.startsWith('notebook:');
+  const taskTarget = folder.startsWith('tasks:');
   const existingNoteTarget = folder.startsWith('note:');
   const selectedTargetId = existingNoteTarget
     ? folder.slice(5)
-    : noteTarget
-      ? folder.slice(9)
-      : folder;
+    : taskTarget
+      ? folder.slice(6)
+      : noteTarget
+        ? folder.slice(9)
+        : folder;
   const selectedNote = existingNoteTarget
     ? erya?.notes?.find((note) => note.id === selectedTargetId)
     : undefined;
   const selectedFolderRevision = (
-    existingNoteTarget ? erya?.notes : noteTarget ? erya?.notebooks : erya?.folders
+    existingNoteTarget ? erya?.notes : noteTarget || taskTarget ? erya?.notebooks : erya?.folders
   )?.find((f) => f.id === selectedTargetId)?.revision;
   useEffect(() => {
     setUseModel(false);
@@ -129,6 +132,7 @@ export function StatusBarRoot() {
           goal,
           folderId: selectedTargetId,
           ...(noteTarget ? { targetKind: 'notebook' as const } : {}),
+          ...(taskTarget ? { targetKind: 'tasks' as const } : {}),
           ...(existingNoteTarget
             ? {
                 targetKind: 'note' as const,
@@ -273,6 +277,11 @@ export function StatusBarRoot() {
             >
               <option value="">请选择目标</option>
               {erya?.notebooks?.map((n) => (
+                <option key={'tasks:' + n.id} value={'tasks:' + n.id}>
+                  任务清单[{n.id.slice(0, 8)}]：{n.title}
+                </option>
+              ))}
+              {erya?.notebooks?.map((n) => (
                 <option key={'notebook:' + n.id} value={'notebook:' + n.id}>
                   笔记本：{n.title}
                 </option>
@@ -300,9 +309,11 @@ export function StatusBarRoot() {
             允许本次读取当前页并准备
             {existingNoteTarget
               ? '笔记修改（需使用模型）'
-              : noteTarget
-                ? '笔记（需使用模型）'
-                : '书签'}
+              : taskTarget
+                ? '单条任务（需使用模型）'
+                : noteTarget
+                  ? '笔记（需使用模型）'
+                  : '书签'}
             ；写入另行确认
           </label>
           {existingNoteTarget && (
@@ -402,7 +413,7 @@ export function StatusBarRoot() {
             !!erya?.page &&
             !!selectedFolderRevision &&
             consent &&
-            (!(noteTarget || existingNoteTarget) || useModel) &&
+            (!(noteTarget || existingNoteTarget || taskTarget) || useModel) &&
             (!existingNoteTarget || noteConsent),
           onToggle: toggleErya,
           onSend: sendErya,

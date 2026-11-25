@@ -31,6 +31,20 @@ export interface EryaResource {
 }
 export type EryaReceipt = z.infer<typeof receiptSchema>;
 export interface EryaPrototypeDomains {
+  createTaskItem?(
+    args: Extract<EryaProposal, { toolId: 'task.create' }>['arguments'],
+    operationId: string,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<unknown>;
+  findTaskItemReceipt?(
+    operationId: string,
+    args: Extract<EryaProposal, { toolId: 'task.create' }>['arguments'],
+  ): Promise<unknown>;
+  verifyTaskItem?(
+    receipt: EryaReceipt,
+    args: Extract<EryaProposal, { toolId: 'task.create' }>['arguments'],
+  ): Promise<boolean>;
   readNote?(
     args: Extract<EryaProposal, { toolId: 'note.read' }>['arguments'],
     signal: AbortSignal,
@@ -664,12 +678,19 @@ export class EryaPrototypeRuntime {
                 task.controller.signal,
                 authorize,
               )
-            : await this.deps.domains.createNote?.(
-                copy(step.proposal.arguments),
-                step.operationId,
-                task.controller.signal,
-                authorize,
-              );
+            : step.proposal.toolId === 'task.create'
+              ? await this.deps.domains.createTaskItem?.(
+                  copy(step.proposal.arguments),
+                  step.operationId,
+                  task.controller.signal,
+                  authorize,
+                )
+              : await this.deps.domains.createNote?.(
+                  copy(step.proposal.arguments),
+                  step.operationId,
+                  task.controller.signal,
+                  authorize,
+                );
         step.receipt = this.receipt(raw, step);
         task.state = 'verifying';
         step.state = 'verifying';
@@ -719,6 +740,11 @@ export class EryaPrototypeRuntime {
     return parsed.data;
   }
   private verifyWrite(step: Step, receipt: EryaReceipt) {
+    if (step.proposal.toolId === 'task.create')
+      return (
+        this.deps.domains.verifyTaskItem?.(receipt, copy(step.proposal.arguments)) ??
+        Promise.resolve(false)
+      );
     if (step.proposal.toolId === 'bookmark.create')
       return this.deps.domains.verifyBookmark(receipt, copy(step.proposal.arguments));
     if (step.proposal.toolId === 'note.create' || step.proposal.toolId === 'note.update')
@@ -762,10 +788,15 @@ export class EryaPrototypeRuntime {
       const raw =
         step.proposal.toolId === 'bookmark.create'
           ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
-          : await this.deps.domains.findNoteReceipt?.(
-              step.operationId!,
-              copy(step.proposal.arguments),
-            );
+          : step.proposal.toolId === 'task.create'
+            ? await this.deps.domains.findTaskItemReceipt?.(
+                step.operationId!,
+                copy(step.proposal.arguments),
+              )
+            : await this.deps.domains.findNoteReceipt?.(
+                step.operationId!,
+                copy(step.proposal.arguments),
+              );
       this.task(handle, id);
       const receipt = this.receipt(raw, step);
       if ((await this.verifyWrite(step, receipt)) !== true) fail('OUTCOME_UNKNOWN');

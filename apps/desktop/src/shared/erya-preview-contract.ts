@@ -92,7 +92,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('send'),
-      targetKind: z.enum(['notebook', 'note']).optional(),
+      targetKind: z.enum(['notebook', 'note', 'tasks']).optional(),
       notebookId: id.optional(),
       noteSnapshotRevision: z
         .string()
@@ -205,6 +205,10 @@ export const eryaPreviewDataSchema = z
             bookmarkCreated: z.boolean().optional(),
             noteCreated: z.boolean().optional(),
             noteUpdated: z.boolean().optional(),
+            taskItemResult: z
+              .object({ taskId: id, text: z.string().max(16000), notebook: z.string().max(512) })
+              .strict()
+              .optional(),
             noteResult: z
               .object({ noteId: id, title: z.string().max(512), notebook: z.string().max(512) })
               .strict()
@@ -216,7 +220,7 @@ export const eryaPreviewDataSchema = z
                 title: z.string().max(512),
                 url: z.string().max(4096),
                 folder: z.string().max(512),
-                kind: z.enum(['note', 'note-update']).optional(),
+                kind: z.enum(['note', 'note-update', 'task']).optional(),
                 content: z.string().max(16000).optional(),
                 beforeTitle: z.string().max(512).optional(),
                 beforeContent: z.string().max(16000).optional(),

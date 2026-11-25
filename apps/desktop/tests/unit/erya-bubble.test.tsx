@@ -34,6 +34,37 @@ function data(): EryaPreviewData {
 }
 describe('Erya distinct role bubbles', () => {
   it.each([true, false])(
+    'requires a separate task approval and blocks invalid previews: %s',
+    async (valid) => {
+      history.replaceState({}, '', '/?view=erya-assistant');
+      const snapshot = data();
+      snapshot.tasks[0]!.approval = {
+        ...snapshot.tasks[0]!.approval!,
+        kind: 'task',
+        title: '新增任务（未完成）',
+        content: 'Full proposed task text',
+        url: '',
+        folder: 'Selected notebook',
+        valid,
+      };
+      const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+      Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+      render(<EryaBubble />);
+      const approve = await screen.findByRole('button', { name: '确认创建任务' });
+      expect(screen.getByText('Full proposed task text')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
+      if (!valid) expect(approve).toBeDisabled();
+      else {
+        fireEvent.click(approve);
+        await waitFor(() =>
+          expect(invoke).toHaveBeenCalledWith(
+            expect.objectContaining({ action: 'approve', approvalId: 'approval' }),
+          ),
+        );
+      }
+    },
+  );
+  it.each([true, false])(
     'shows before/after note content and permits modification only for a valid source: %s',
     async (valid) => {
       history.replaceState({}, '', '/?view=erya-assistant');

@@ -299,6 +299,10 @@ export class SettingsManager {
    * @returns 值；键不存在时返回 undefined
    */
   get(key: string): unknown {
+    if (key === 'notebook.state' && this.persistence) {
+      const value = this.persistence.get<unknown>('settings:notebook.state');
+      this.entries.set(key, value ?? null);
+    }
     return this.entries.get(key);
   }
 

@@ -4,6 +4,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import type { SettingsPersistence } from './settings-manager';
+import { createLogger } from '@urchin/logger';
+const log = createLogger('suji-persistence');
 
 const KEY = 'settings:notebook.state';
 const noteSchema = z
@@ -107,14 +109,23 @@ export class SujiPersistence implements SettingsPersistence {
       folders.set(notebook.id, name);
       mkdirSync(join(this.root, 'nootbook', name), { recursive: true });
     }
+    const previousNotes = new Map(previous?.notes.map((note) => [note.id, note]));
     const notes = state.notes.map(({ content, ...note }) => {
       const folder = folders.get(note.notebookId);
       if (!folder) throw new Error('Unknown suji notebook');
-      const file = join(
-        'nootbook',
-        folder,
-        `${safeName(note.title, '无标题笔记')}--${suffix(note.id)}.md`,
-      );
+      const old = previousNotes.get(note.id);
+      const reusable =
+        old &&
+        dirname(old.file) === join('nootbook', folder) &&
+        old.title === note.title &&
+        readFileSync(this.notePath(old.file), 'utf8') === content;
+      const file = reusable
+        ? old.file
+        : join(
+            'nootbook',
+            folder,
+            `${safeName(note.title, '无标题笔记')}--${suffix(note.id)}--${randomUUID()}.md`,
+          );
       const path = this.notePath(file);
       if (!existsSync(path) || readFileSync(path, 'utf8') !== content) atomicWrite(path, content);
       return { ...note, file };
@@ -127,8 +138,12 @@ export class SujiPersistence implements SettingsPersistence {
       const path = this.notePath(old.file);
       if (existsSync(path)) {
         const archive = join(this.root, '.trash', `${randomUUID()}.md`);
-        mkdirSync(dirname(archive), { recursive: true });
-        renameSync(path, archive);
+        try {
+          mkdirSync(dirname(archive), { recursive: true });
+          renameSync(path, archive);
+        } catch {
+          log.warn('suji archive deferred after index commit');
+        }
       }
     }
   }

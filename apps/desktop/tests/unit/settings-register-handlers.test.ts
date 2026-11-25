@@ -55,7 +55,7 @@ describe('registerSettingsHandlers', () => {
   it('rejects missing and stale notebook revisions before invoking the writer', async () => {
     const ipcMain = createMockIpcMain(),
       manager = createMockSettingsManager();
-    let value: unknown = { version: 1, notes: [] };
+    let value: unknown = { version: 1, notebooks: [], notes: [] };
     manager.get.mockImplementation(() => value);
     manager.set.mockImplementation((_key, next: unknown) => {
       value = next;
@@ -69,13 +69,13 @@ describe('registerSettingsHandlers', () => {
     ).rejects.toThrow('NOTEBOOK_REVISION_CONFLICT');
     await ipcMain.invoke('settings.set', {
       key: 'notebook.state',
-      value: { notes: ['new'] },
+      value: { notebooks: [], notes: [], marker: 'new' },
       expectedRevision: first.revision,
     });
     await expect(
       ipcMain.invoke('settings.set', {
         key: 'notebook.state',
-        value: { notes: ['old'] },
+        value: { notebooks: [], notes: [], marker: 'old' },
         expectedRevision: first.revision,
       }),
     ).rejects.toThrow('NOTEBOOK_REVISION_CONFLICT');

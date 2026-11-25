@@ -13,11 +13,7 @@ import type { IpcMain } from 'electron';
 import { registerHandler } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import type { SettingsManager } from './settings-manager';
-import { createHash } from 'node:crypto';
-const notebookRevision = (value: unknown) =>
-  createHash('sha256')
-    .update(JSON.stringify(value ?? null))
-    .digest('hex');
+import { NotebookDomain, notebookRevision } from './notebook-domain';
 
 const log = createLogger('settings-ipc');
 
@@ -28,6 +24,7 @@ const log = createLogger('settings-ipc');
  * @param settingsManager SettingsManager 实例
  */
 export function registerSettingsHandlers(ipcMain: IpcMain, settingsManager: SettingsManager): void {
+  const notebooks = new NotebookDomain(settingsManager);
   // settings.get：获取指定键的值
   registerHandler(ipcMain, 'settings.get', (req) => {
     log.info('settings.get', { key: req.key });
@@ -45,18 +42,14 @@ export function registerSettingsHandlers(ipcMain: IpcMain, settingsManager: Sett
   registerHandler(ipcMain, 'settings.set', (req) => {
     log.info('settings.set', { key: req.key });
 
-    if (
-      req.key === 'notebook.state' &&
-      req.expectedRevision !== notebookRevision(settingsManager.get(req.key))
-    )
-      throw Error('NOTEBOOK_REVISION_CONFLICT');
-    settingsManager.set(req.key, req.value);
+    let savedRevision: string | undefined;
+    if (req.key === 'notebook.state')
+      savedRevision = notebooks.saveUi(req.value, req.expectedRevision);
+    else settingsManager.set(req.key, req.value);
 
     return {
       ok: true as const,
-      ...(req.key === 'notebook.state'
-        ? { revision: notebookRevision(settingsManager.get(req.key)) }
-        : {}),
+      ...(savedRevision ? { revision: savedRevision } : {}),
     };
   });
 

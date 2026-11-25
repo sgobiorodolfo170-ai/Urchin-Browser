@@ -3,13 +3,13 @@
  *
  * 依据：契约 H §2 / §5 / ST1-ST3 + ST8 决策
  * 职责：
- * 1. 管理主库（urchin.db）与 AI 库（ai.db），WAL 模式
+ * 1. 管理主库（urchin.db）与 Pi 库（pi.db），WAL 模式
  * 2. 运行 schema 迁移
- * 3. 提供 mainStore / aiStore KV facade（基于 settings 表）
+ * 3. 提供 mainStore / piStore KV facade（基于 settings 表）
  * 4. 管理 per-provider / per-extension 命名空间 db（LRU 连接池，ST8 决策）
  * 5. 提供 secrets SecretStore
  *
- * ST1 决策：主库与 AI 库分离（独立 db 文件）。
+ * ST1 决策：主库与 Pi 库分离（独立 db 文件）。
  * ST2 决策：per-ext/provider 独立 db（drop 简单）。
  * ST3 决策：journal_mode = WAL（并发读写）。
  * ST8 决策：连接数上限 50，LRU 关闭最旧。
@@ -18,7 +18,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { createLogger } from '@urchin/logger';
-import { runMigrations, MIGRATIONS_MAIN, MIGRATIONS_AI } from './migrations';
+import { runMigrations, MIGRATIONS_MAIN, MIGRATIONS_PI } from './migrations';
 import { SecretStoreImpl } from './secret-store';
 import type {
   IDatabase,
@@ -91,7 +91,7 @@ export class StorageLayer {
   /** pi 目录根（固定 userData/pi，不随数据目录）：迁移前旧密码密文所在 */
   readonly piDataDir: string;
   private readonly main: IDatabase;
-  private readonly ai: IDatabase;
+  private readonly piDatabase: IDatabase;
   private readonly connectionPool = new Map<string, IDatabase>();
   private readonly maxConnections: number;
   private readonly dbFactory: DatabaseFactory;
@@ -110,7 +110,7 @@ export class StorageLayer {
     piDataDir: string,
     safeStorage: ISafeStorage,
     dbFactory: DatabaseFactory,
-    options?: { readonly maxNamespaceConnections?: number },
+    options?: { readonly maxNamespaceConnections?: number; readonly piDatabasePath?: string },
   ) {
     this.dataDir = dataDir;
     this.piDataDir = piDataDir;
@@ -120,15 +120,15 @@ export class StorageLayer {
     mkdirSync(dataDir, { recursive: true });
     mkdirSync(piDataDir, { recursive: true });
 
-    // 主库（书签/历史/非 pi 设置）在用户数据目录；AI 库（pi 对话/pi 设置）在 pi 目录。
+    // 主库（书签/历史/非 pi 设置）在用户数据目录；Pi 库（pi 对话/pi 设置）在 pi 目录。
     // DD1 决策：pi 数据与用户个人数据隔离，pi 目录固定 userData/pi，不随数据目录配置变动。
     this.main = this.dbFactory(join(dataDir, 'urchin.db'));
-    this.ai = this.dbFactory(join(piDataDir, 'ai.db'));
+    this.piDatabase = this.dbFactory(options?.piDatabasePath ?? join(piDataDir, 'pi.db'));
     this.main.pragma('journal_mode = WAL');
-    this.ai.pragma('journal_mode = WAL');
+    this.piDatabase.pragma('journal_mode = WAL');
 
     runMigrations(this.main, MIGRATIONS_MAIN);
-    runMigrations(this.ai, MIGRATIONS_AI);
+    runMigrations(this.piDatabase, MIGRATIONS_PI);
 
     // 密钥（pi.apiKey 等）属 pi 敏感数据，加密落盘到 pi 目录
     this.secrets = new SecretStoreImpl(piDataDir, safeStorage);
@@ -163,10 +163,10 @@ export class StorageLayer {
     },
   };
 
-  /** AI 库 facade（settings 表 KV） */
-  readonly aiStore = {
+  /** Pi 库 facade（settings 表 KV） */
+  readonly piStore = {
     get: <T>(key: string): T | null => {
-      const row = this.ai.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+      const row = this.piDatabase.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
         { value: string } | undefined;
       if (!row) return null;
       return JSON.parse(row.value) as T;
@@ -174,16 +174,16 @@ export class StorageLayer {
     set: <T>(key: string, value: T): void => {
       const json = JSON.stringify(value);
       const now = Date.now();
-      this.ai
+      this.piDatabase
         .prepare(
           'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
         )
         .run(key, json, now);
     },
     query: <T>(sql: string, ...params: readonly unknown[]): readonly T[] =>
-      this.ai.prepare(sql).all(...params) as T[],
+      this.piDatabase.prepare(sql).all(...params) as T[],
     run: (sql: string, ...params: readonly unknown[]): void => {
-      this.ai.prepare(sql).run(...params);
+      this.piDatabase.prepare(sql).run(...params);
     },
   };
 
@@ -216,10 +216,10 @@ export class StorageLayer {
       log.error('main db close failed', { error: String(e) });
     }
     try {
-      this.ai.close();
+      this.piDatabase.close();
     } catch (e) {
       errors++;
-      log.error('ai db close failed', { error: String(e) });
+      log.error('pi db close failed', { error: String(e) });
     }
     log.info('storage layer closed', { errors });
   }

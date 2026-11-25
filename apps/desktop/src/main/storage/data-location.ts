@@ -5,12 +5,11 @@
  * 1. 维护数据目录指针文件 data-location.json（位于 userData 根，独立于任何
  *    SQLite 库——避免「设置存在库里、库存在数据目录里」的循环依赖）
  * 2. 启动时按指针解析生效数据目录；指针带 migrateFrom 时整体复制迁移后清标记
- * 3. 升级迁移（一次性）：将旧布局（data/ai.db、data/secrets、data/providers、
- *    userData/summaries）整理进「数据目录 + userData/pi 隔离」新布局
+ * 3. 保留旧Pi布局原像，不在日常启动通配搬运或删除Pi文件
  *
  * 目录架构（DD1 决策）：
  *   userData/data    —— 用户个人数据（可配置，书签/历史/设置/摘要/截图/下载/网页保存）
- *   userData/pi      —— pi(AI) 数据与设置（固定不可配置：ai.db / secrets / providers）
+ *   userData/pi      —— Pi 数据与设置（pi.db / secrets / providers；旧布局由维护入口兼容）
  *
  * 设计理由（AGENTS.md §七.2 + §六 项目特化审查点）：
  * - 指针文件用 JSON 落盘 userData 根：数据目录变更只需写一次文件、重启生效，
@@ -18,7 +17,7 @@
  * - 复制而非移动：迁移失败可回退（旧目录保留到迁移成功后清理）
  */
 import { existsSync, readFileSync, writeFileSync, mkdirSync, cpSync, rmSync } from 'node:fs';
-import { join, dirname, resolve, isAbsolute } from 'node:path';
+import { join, dirname, resolve, isAbsolute, relative, sep } from 'node:path';
 import { createLogger } from '@urchin/logger';
 
 const log = createLogger('data-location');
@@ -83,6 +82,40 @@ function writePointer(userDataPath: string, file: DataLocationFile): void {
   writeFileSync(target, JSON.stringify(file, null, 2), 'utf8');
 }
 
+/** 显式Pi维护只读解析；挂起的用户目录迁移须先按原流程完成，不在复核中执行。 */
+export function inspectDataLocation(userDataPath: string, defaultRoot: string): string {
+  const pointer = readPointer(userDataPath);
+  if (!pointer && existsSync(join(userDataPath, POINTER_FILE)))
+    throw new Error('data-location-invalid');
+  if (pointer?.migrateFrom) throw new Error('data-location-migration-pending');
+  return pointer ? resolve(pointer.path) : resolve(join(defaultRoot, DEFAULT_DATA_DIR_NAME));
+}
+
+function copyUserDataPreservingPi(from: string, to: string, userDataPath: string): void {
+  const legacy =
+    resolve(from) === resolve(join(userDataPath, DEFAULT_DATA_DIR_NAME)) &&
+    ['', '-wal', '-shm', '-journal'].some((suffix) => existsSync(join(from, `ai.db${suffix}`)));
+  if (!legacy) {
+    cpSync(from, to, { recursive: true });
+    rmSync(from, { recursive: true, force: true });
+    return;
+  }
+  const excluded = new Set([
+    'ai.db',
+    'ai.db-wal',
+    'ai.db-shm',
+    'ai.db-journal',
+    'secrets',
+    'providers',
+  ]);
+  cpSync(from, to, {
+    recursive: true,
+    filter: (source) => !excluded.has(relative(from, source).split(sep)[0]!),
+  });
+  // 整个原目录保留，避免清理用户数据时顺带删除旧库WAL、秘密或命名空间。
+  log.info('legacy pi archive retained for explicit maintenance');
+}
+
 /**
  * 解析生效的数据目录绝对路径。
  *
@@ -92,8 +125,7 @@ function writePointer(userDataPath: string, file: DataLocationFile): void {
  *   成功后清除 migrateFrom 标记——下次启动不再迁移
  * - 确保目录存在后返回
  *
- * 注意：调用前应先执行 migrateLegacyPiData，把旧 userData/data 中的
- * ai.db/secrets/providers 挪入 userData/pi，避免被整体迁移带进新默认目录。
+ * 旧Pi库及其副文件/秘密/命名空间由显式维护处理；迁移用户数据时保留该原像。
  */
 export function resolveDataLocation(userDataPath: string, defaultRoot: string): string {
   const pointer = readPointer(userDataPath);
@@ -104,9 +136,7 @@ export function resolveDataLocation(userDataPath: string, defaultRoot: string): 
       if (from !== target && existsSync(from) && !existsSync(target)) {
         log.info('migrating data directory', { from, to: target });
         mkdirSync(dirname(target), { recursive: true });
-        cpSync(from, target, { recursive: true });
-        // 迁移成功后清理旧目录 + 清标记（避免下次启动重复迁移）
-        rmSync(from, { recursive: true, force: true });
+        copyUserDataPreservingPi(from, target, userDataPath);
         writePointer(userDataPath, { path: target });
         log.info('data directory migration completed');
       } else {
@@ -124,8 +154,7 @@ export function resolveDataLocation(userDataPath: string, defaultRoot: string): 
   if (legacy !== def && existsSync(legacy) && !existsSync(def)) {
     log.info('migrating legacy default data directory', { from: legacy, to: def });
     mkdirSync(dirname(def), { recursive: true });
-    cpSync(legacy, def, { recursive: true });
-    rmSync(legacy, { recursive: true, force: true });
+    copyUserDataPreservingPi(legacy, def, userDataPath);
   }
   ensureDataDir(def);
   return def;
@@ -157,46 +186,4 @@ export function setDataLocation(userDataPath: string, currentDir: string, newPat
     from: resolve(currentDir),
     to: target,
   });
-}
-
-/**
- * 升级迁移（一次性，仅当目标不存在时执行）——pi 数据部分：
- * 旧布局 userData/data 中的 pi 数据 → userData/pi：
- *   userData/data/ai.db      → userData/pi/ai.db
- *   userData/data/secrets/   → userData/pi/secrets/
- *   userData/data/providers/ → userData/pi/providers/
- *
- * 必须在 resolveDataLocation 之前调用：旧 userData/data 会被整体迁移到新默认
- * 数据目录，先挪走 pi 内容可避免 ai.db 被带进用户数据目录（DD1 隔离）。
- * 幂等：源不存在或目标已存在时跳过对应项。
- */
-export function migrateLegacyPiData(userDataPath: string): void {
-  const piDir = join(userDataPath, PI_DIR_NAME);
-  const moves: readonly { readonly from: string; readonly to: string }[] = [
-    { from: join(userDataPath, DEFAULT_DATA_DIR_NAME, 'ai.db'), to: join(piDir, 'ai.db') },
-    {
-      from: join(userDataPath, DEFAULT_DATA_DIR_NAME, 'secrets'),
-      to: join(piDir, 'secrets'),
-    },
-    {
-      from: join(userDataPath, DEFAULT_DATA_DIR_NAME, 'providers'),
-      to: join(piDir, 'providers'),
-    },
-  ];
-
-  for (const { from, to } of moves) {
-    if (!existsSync(from) || existsSync(to)) continue;
-    try {
-      mkdirSync(dirname(to), { recursive: true });
-      cpSync(from, to, { recursive: true });
-      rmSync(from, { recursive: true, force: true });
-      log.info('legacy pi data migrated', { from, to });
-    } catch (err) {
-      log.error('legacy pi data migration failed', {
-        from,
-        to,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
 }

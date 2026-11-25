@@ -1,0 +1,2402 @@
+{
+  "schemaVersion": 1,
+  "baselineCommit": "b9907202a68b4fb548169352aceb18ce25c79f9e",
+  "sourceState": "working-tree",
+  "scope": "Git tracked apps/packages/scripts/docs text; excludes erya design folder, scanner itself, vendor, generated and user data",
+  "limitations": [
+    "Lexical matches include comments and unrelated domain names; each needs semantic review",
+    "Dynamic concatenation and reachability require manual review",
+    "RPC delta does not enumerate parameter branches or prove UI coverage"
+  ],
+  "scannedFiles": 1705,
+  "findingCount": 257,
+  "findings": [
+    {
+      "path": "apps/desktop/src/main/genoffice/integration.ts",
+      "line": 173,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:*"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/genoffice/loader.ts",
+      "line": 31,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:*"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/index.ts",
+      "line": 1216,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/screenshots/register-handlers.ts",
+      "line": 10,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.screenshot"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/screenshots/register-handlers.ts",
+      "line": 11,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.screenshot"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 97,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 97,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 104,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 104,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 105,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 105,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 106,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 106,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 107,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/data-location.ts",
+      "line": 107,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-in-place.ts",
+      "line": 307,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model",
+        "ai.providerId",
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-inspect.ts",
+      "line": 107,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-inspect.ts",
+      "line": 107,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-inspect.ts",
+      "line": 108,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-inspect.ts",
+      "line": 108,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-inspect.ts",
+      "line": 272,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model",
+        "ai.providerId",
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-inspect.ts",
+      "line": 379,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model",
+        "ai.providerId",
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-plan.ts",
+      "line": 107,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-plan.ts",
+      "line": 109,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-plan.ts",
+      "line": 111,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-plan.ts",
+      "line": 215,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-provenance.ts",
+      "line": 44,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-secret-execute.ts",
+      "line": 53,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-secret-execute.ts",
+      "line": 58,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-secret-plan.ts",
+      "line": 23,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/main/storage/pi-upgrade-secret-plan.ts",
+      "line": 42,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 87,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:*"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 95,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:get-settings"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 96,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:set-settings"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 97,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:chat"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 98,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:search-test"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 99,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:media-test"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 100,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:codex-models"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 101,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:gsk-status"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 119,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:*"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 269,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:get-settings"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 270,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:set-settings"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 283,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:codex-models"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 286,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:chat"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 297,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:search-test"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/preload/index.ts",
+      "line": 298,
+      "area": "source-or-config",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:media-test"
+      ]
+    },
+    {
+      "path": "apps/desktop/src/renderer/home/site-directory.ts",
+      "line": 15,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.com",
+        "ai.cn"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 72,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.agent.start"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 73,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.agent.abort"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 74,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 75,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.abort"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 76,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.screenshot"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 77,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.uploadFile"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 78,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.setWorkdir"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 88,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/erya-cut-a.spec.ts",
+      "line": 88,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/pi-upgrade-driver.spec.ts",
+      "line": 172,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/pi-upgrade-driver.spec.ts",
+      "line": 293,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/e2e/pi-upgrade-driver.spec.ts",
+      "line": 299,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/history-evidence.json",
+      "line": 10,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey",
+        "ai.model",
+        "ai.providerId",
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/history-evidence.json",
+      "line": 18,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId",
+        "ai.apiKey",
+        "ai.baseUrl",
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/history-evidence.json",
+      "line": 26,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db",
+        "ai.chat.start",
+        "ai.agent.start",
+        "ai.apiKey",
+        "ai.baseUrl",
+        "ai.model",
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/history-evidence.json",
+      "line": 26,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db",
+        "aiStore"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/history-evidence.json",
+      "line": 34,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db",
+        "ai.model",
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/history-evidence.json",
+      "line": 34,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/history-evidence.json",
+      "line": 42,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db",
+        "ai.chat.start",
+        "ai.agent.start"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/history-evidence.json",
+      "line": 42,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db",
+        "aiStore"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/maintenance-smoke.ts",
+      "line": 46,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/maintenance-smoke.ts",
+      "line": 46,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/maintenance-smoke.ts",
+      "line": 54,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/maintenance-smoke.ts",
+      "line": 61,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/maintenance-smoke.ts",
+      "line": 97,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/native-driver-smoke.ts",
+      "line": 49,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/native-driver-smoke.ts",
+      "line": 79,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/native-driver-smoke.ts",
+      "line": 79,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/native-driver-smoke.ts",
+      "line": 87,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/native-driver-smoke.ts",
+      "line": 105,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/fixtures/pi-upgrade/native-driver-smoke.ts",
+      "line": 157,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/helpers/pi-upgrade-fixture.ts",
+      "line": 31,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/helpers/pi-upgrade-fixture.ts",
+      "line": 31,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/helpers/pi-upgrade-fixture.ts",
+      "line": 68,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/helpers/pi-upgrade-fixture.ts",
+      "line": 69,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/helpers/pi-upgrade-fixture.ts",
+      "line": 95,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.unowned"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/helpers/pi-upgrade-fixture.ts",
+      "line": 96,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.corrupt"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 9,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 9,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 128,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 128,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 129,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 129,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 130,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 130,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 138,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 138,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 139,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 139,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 140,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 140,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 143,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/data-location.test.ts",
+      "line": 143,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/new-tab-page.test.tsx",
+      "line": 444,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.com",
+        "ai.cn"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-config-conversion.test.ts",
+      "line": 27,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-config-conversion.test.ts",
+      "line": 30,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-config-conversion.test.ts",
+      "line": 33,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-execute.test.ts",
+      "line": 74,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-execute.test.ts",
+      "line": 74,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-execute.test.ts",
+      "line": 225,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-execute.test.ts",
+      "line": 309,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-fixture.test.ts",
+      "line": 30,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-fixture.test.ts",
+      "line": 48,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.unowned"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-fixture.test.ts",
+      "line": 54,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.corrupt"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 25,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 26,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 45,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 50,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 101,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 101,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 172,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 175,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.customToken"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 177,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-inspect.test.ts",
+      "line": 183,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 33,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 178,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.unowned"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 179,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 191,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 214,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 263,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 265,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 267,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-plan.test.ts",
+      "line": 279,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.unknown"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-provenance.test.ts",
+      "line": 49,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-provenance.test.ts",
+      "line": 51,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-provenance.test.ts",
+      "line": 104,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-provenance.test.ts",
+      "line": 107,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-provenance.test.ts",
+      "line": 128,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-provenance.test.ts",
+      "line": 129,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-secret-plan.test.ts",
+      "line": 19,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_apiKey"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-startup.test.ts",
+      "line": 291,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/pi-upgrade-startup.test.ts",
+      "line": 291,
+      "area": "test",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/settings-manager-pi.test.ts",
+      "line": 36,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/settings-manager-pi.test.ts",
+      "line": 94,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/settings-manager-pi.test.ts",
+      "line": 103,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 35,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.com",
+        "ai.cn"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 36,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.cn"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 38,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.com"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 40,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.com"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 61,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.com"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 62,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.org"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 63,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.com"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 64,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.com.evil.test"
+      ]
+    },
+    {
+      "path": "apps/desktop/tests/unit/site-groups.test.ts",
+      "line": 69,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.cn"
+      ]
+    },
+    {
+      "path": "apps/pi-web/tests/unit/workspace-file-url.test.ts",
+      "line": 24,
+      "area": "test",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.example.com"
+      ]
+    },
+    {
+      "path": "docs/02-架构设计.md",
+      "line": 77,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.abort"
+      ]
+    },
+    {
+      "path": "docs/02-架构设计.md",
+      "line": 81,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.abort"
+      ]
+    },
+    {
+      "path": "docs/03-技术栈.md",
+      "line": 113,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "ai-extension"
+      ]
+    },
+    {
+      "path": "docs/03-技术栈.md",
+      "line": 118,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "summary-agent"
+      ]
+    },
+    {
+      "path": "docs/07-立项准备.md",
+      "line": 26,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "ai-extension"
+      ]
+    },
+    {
+      "path": "docs/07-立项准备.md",
+      "line": 31,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "summary-agent"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 12,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId",
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 13,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 13,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 16,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "ai-extension"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 40,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "summary-agent"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 41,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "ai-extension"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 48,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "summary-agent",
+        "@urchin/ai-extension"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 49,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "@urchin/ai-extension"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 55,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey",
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 57,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model",
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 58,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 59,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 60,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 61,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 62,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 64,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 66,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 84,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 123,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 139,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.model"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 140,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 141,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerId"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 142,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.baseUrl"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 144,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 150,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_apiKey"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 152,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "settings/ai_providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 168,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.apiKey",
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 180,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 180,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 181,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.agent.start",
+        "ai.chat.start",
+        "ai.screenshot"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 212,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "ai-extension"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 214,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "ai-extension"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 265,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 265,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 274,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.newFeature"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 290,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "ai-extension"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 291,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "summary-agent"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 294,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.providerProfiles"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 306,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.agent.",
+        "ai.screenshot",
+        "ai.uploadFile",
+        "ai.setWorkdir"
+      ]
+    },
+    {
+      "path": "docs/AI助手与pi切割整改报告.md",
+      "line": 316,
+      "area": "documentation",
+      "kind": "removed-module",
+      "symbols": [
+        "summary-agent",
+        "ai-extension"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 3,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat",
+        "ai.chat.port"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 108,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 114,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.abort"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 147,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 268,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 272,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.port"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 279,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 281,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.port"
+      ]
+    },
+    {
+      "path": "docs/contracts/B-进程间通信协议.md",
+      "line": 283,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.port"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 161,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.port"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 163,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 164,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.port"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 173,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.abort"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 185,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 185,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 188,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 188,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 191,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/E-侧边面板.md",
+      "line": 191,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/F-页面上下文抽取.md",
+      "line": 203,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.context_share_consent."
+      ]
+    },
+    {
+      "path": "docs/contracts/G-开发者工具增强.md",
+      "line": 132,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "docs/contracts/G-开发者工具增强.md",
+      "line": 193,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "docs/contracts/I-编排器.md",
+      "line": 209,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "docs/contracts/I-编排器.md",
+      "line": 266,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.orchestrator.crashed"
+      ]
+    },
+    {
+      "path": "docs/contracts/L-智能日历.md",
+      "line": 7,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/L-智能日历.md",
+      "line": 7,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/L-智能日历.md",
+      "line": 58,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/contracts/L-智能日历.md",
+      "line": 58,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/decisions/ADR-009-GenOffice编辑器融合.md",
+      "line": 13,
+      "area": "documentation",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:*"
+      ]
+    },
+    {
+      "path": "docs/decisions/ADR-009-GenOffice编辑器融合.md",
+      "line": 16,
+      "area": "documentation",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:get-settings"
+      ]
+    },
+    {
+      "path": "docs/decisions/ADR-023-本地日历与预备工具边界.md",
+      "line": 13,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/decisions/ADR-023-本地日历与预备工具边界.md",
+      "line": 13,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/decisions/决策索引.md",
+      "line": 69,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/decisions/决策索引.md",
+      "line": 69,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/开发测试与安装版共存注意事项.md",
+      "line": 49,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/开发测试与安装版共存注意事项.md",
+      "line": 49,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/开发测试与安装版共存注意事项.md",
+      "line": 97,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/开发测试与安装版共存注意事项.md",
+      "line": 97,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/开发避坑清单.md",
+      "line": 24,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.agent.start"
+      ]
+    },
+    {
+      "path": "docs/开发避坑清单.md",
+      "line": 32,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/开发避坑清单.md",
+      "line": 32,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/开发避坑清单.md",
+      "line": 40,
+      "area": "documentation",
+      "kind": "colon-vendor-protocol",
+      "symbols": [
+        "ai:get-settings"
+      ]
+    },
+    {
+      "path": "docs/新模块接入约束声明.md",
+      "line": 148,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/新模块接入约束声明.md",
+      "line": 148,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/顽童浏览器_智能日历组件产品方案与建设规范_完善整合最终版.md",
+      "line": 161,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/顽童浏览器_智能日历组件产品方案与建设规范_完善整合最终版.md",
+      "line": 161,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/顽童浏览器_智能日历组件产品方案与建设规范_完善整合最终版.md",
+      "line": 1817,
+      "area": "documentation",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "docs/顽童浏览器_智能日历组件产品方案与建设规范_完善整合最终版.md",
+      "line": 1817,
+      "area": "documentation",
+      "kind": "storage",
+      "symbols": [
+        "ai.db"
+      ]
+    },
+    {
+      "path": "packages/ipc-contract/src/errors.ts",
+      "line": 18,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.abort"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 7,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.agent.start"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 8,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.agent.abort"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 9,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.start"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 10,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.abort"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 11,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.screenshot"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 12,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.uploadFile"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 13,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.setWorkdir"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 19,
+      "area": "source-or-config",
+      "kind": "dot-protocol",
+      "symbols": [
+        "ai.chat.port"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 37,
+      "area": "source-or-config",
+      "kind": "host-api",
+      "symbols": [
+        "createHostFromUrchin"
+      ]
+    },
+    {
+      "path": "scripts/check-erya-cut.mjs",
+      "line": 37,
+      "area": "source-or-config",
+      "kind": "storage",
+      "symbols": [
+        "aiStore",
+        "MIGRATIONS_AI"
+      ]
+    }
+  ],
+  "rpcDelta": {
+    "currentCount": 162,
+    "documentedCount": 160,
+    "added": [
+      "tab.moveToPane",
+      "tab.transferToPane",
+      "ui.find.close",
+      "ui.find.open",
+      "ui.find.query",
+      "ui.pointer.centerInSidebar",
+      "ui.sessionLayout.get",
+      "ui.sessionLayout.set",
+      "ui.splitLayout.get",
+      "ui.splitLayout.set",
+      "workspace.partitions.inspect",
+      "workspace.partitions.quarantine",
+      "workspace.partitions.restore",
+      "workspace.restoreTabs"
+    ],
+    "removed": [
+      "ai.agent.abort",
+      "ai.agent.start",
+      "ai.chat.abort",
+      "ai.chat.start",
+      "ai.screenshot",
+      "ai.setWorkdir",
+      "ai.uploadFile",
+      "pi.providers",
+      "provider.config.get",
+      "provider.config.set",
+      "provider.list",
+      "provider.rescan"
+    ]
+  }
+}

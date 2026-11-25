@@ -73,19 +73,6 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
   // 0.01 快照子进程 PID：dispose 会清空引用，必须在任何 dispose 之前取（见 snapshotChildPids）。
   const childPids = snapshotChildPids(ctx);
   try {
-    // 0. abort 所有活跃 AI 流（chat + agent）
-    //    必须在 ctx.orchestrator.disposeAll 之前调用：先 abort 流间接触发 stream.ts / pi-event-bridge.ts
-    //    的 cleanup()，释放 listener 和 rendererPort；再 disposeAll kill 子进程。
-    //    若先 kill 子进程，stream 会因 port 断开间接终止，但 cleanup() 不会被调用，listener 泄漏。
-    if (ctx.aiHandlersDispose) {
-      try {
-        ctx.aiHandlersDispose();
-      } catch (e) {
-        log.error('Failed to dispose AI handlers on quit', { error: String(e) });
-      }
-      ctx.aiHandlersDispose = null;
-    }
-
     // 0.52 终止 pi 阶段 2 托管服务 utility 子进程（ADR-014：常驻服务随应用退出终止）
     if (ctx.piWebHostLauncher) {
       try {

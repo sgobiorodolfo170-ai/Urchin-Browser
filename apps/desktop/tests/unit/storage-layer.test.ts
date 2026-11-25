@@ -1,7 +1,7 @@
 /**
  * M8 Storage Layer · StorageLayer 单元测试
  *
- * 验证主库/AI库 KV 存储、命名空间存储、LRU 连接池、迁移机制。
+ * 验证主库/Pi库 KV 存储、命名空间存储、LRU 连接池、迁移机制。
  * 使用 MockDatabase 替代 better-sqlite3 原生模块。
  */
 
@@ -78,17 +78,17 @@ describe('StorageLayer', () => {
     });
   });
 
-  describe('aiStore', () => {
+  describe('piStore', () => {
     it('should set and get a value', () => {
-      storage.aiStore.set('last_conversation', 'conv-123');
-      expect(storage.aiStore.get<string>('last_conversation')).toBe('conv-123');
+      storage.piStore.set('last_conversation', 'conv-123');
+      expect(storage.piStore.get<string>('last_conversation')).toBe('conv-123');
     });
 
     it('should be isolated from mainStore', () => {
       storage.mainStore.set('same_key', 'main');
-      storage.aiStore.set('same_key', 'ai');
+      storage.piStore.set('same_key', 'ai');
       expect(storage.mainStore.get<string>('same_key')).toBe('main');
-      expect(storage.aiStore.get<string>('same_key')).toBe('ai');
+      expect(storage.piStore.get<string>('same_key')).toBe('ai');
     });
   });
 
@@ -214,7 +214,7 @@ describe('StorageLayer', () => {
     });
 
     it('should have created ai database tables', () => {
-      const tables = storage.aiStore.query<{ name: string }>(
+      const tables = storage.piStore.query<{ name: string }>(
         "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name",
       );
       const tableNames = tables.map((t) => t.name);

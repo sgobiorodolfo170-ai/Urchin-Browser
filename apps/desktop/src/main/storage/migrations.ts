@@ -4,7 +4,7 @@
  * 依据：契约 H §3 / §4 / §6 / ST4 决策
  * 职责：
  * 1. 定义主库（urchin.db）schema 迁移
- * 2. 定义 AI 库（ai.db）schema 迁移
+ * 2. 定义 Pi 库（pi.db）schema 迁移
  * 3. 提供 runMigrations 函数，基于 schema_migrations 表做版本追踪
  *
  * ST4 决策：自定义 schema_migrations + raw SQL，不引入额外依赖。
@@ -157,8 +157,8 @@ export const MIGRATIONS_MAIN: readonly Migration[] = [
   { version: 7, up: `ALTER TABLE mail_accounts ADD COLUMN auth_provider TEXT;` },
 ];
 
-/** AI 库迁移列表（conversations/messages/providers/secrets_index） */
-export const MIGRATIONS_AI: readonly Migration[] = [
+/** Pi 库迁移列表（conversations/messages/providers/secrets_index） */
+export const MIGRATIONS_PI: readonly Migration[] = [
   {
     version: 1,
     up: `

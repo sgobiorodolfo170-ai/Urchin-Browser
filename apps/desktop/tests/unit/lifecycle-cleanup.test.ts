@@ -54,7 +54,6 @@ function makeFakeCtx(overrides: Partial<Record<keyof AppContext, unknown>> = {})
   const ctx = {
     isCleaningUp: false,
     cleanupDone: false,
-    aiHandlersDispose: null,
     piWebHostLauncher: null,
     genofficeIntegration: null,
     unbindDshTabClose: null,

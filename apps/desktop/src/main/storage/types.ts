@@ -69,7 +69,7 @@ export interface NamespaceStorage {
   query<T>(prefix: string): Promise<readonly { readonly key: string; readonly value: T }[]>;
 }
 
-/** 主库 / AI 库 facade 接口 */
+/** 主库 / Pi 库 facade 接口 */
 export interface DatabaseFacade {
   get<T>(key: string): T | null;
   set<T>(key: string, value: T): void;

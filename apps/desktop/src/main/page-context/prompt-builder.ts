@@ -11,8 +11,8 @@
  * - 比 JSON 更适合长文本（无需转义换行）
  * - 比 markdown 边界更明确（LLM 不会把页面内容误认为 system prompt 部分）
  */
-import type { ChatMessage, ExtractedPageContext } from '@urchin/ipc-contract';
-import type { CompletionRequest } from '@urchin/ai-provider-contract';
+import type { ExtractedPageContext } from '@urchin/ipc-contract';
+import type { ChatMessage, CompletionRequest } from '@urchin/ai-provider-contract';
 
 /** PC3 决策：上下文内容长度上限（在拼装 prompt 时再次截断保险） */
 const PROMPT_CONTENT_MAX_LENGTH = 50_000;

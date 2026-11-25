@@ -1512,155 +1512,6 @@ export const fileOpenExternalResSchema = z.object({
 export type FileOpenExternalRes = z.infer<typeof fileOpenExternalResSchema>;
 
 // ============================================================================
-// AI 域（W4：M13 Side Panel + M11 Orchestrator UI 接线）
-// ============================================================================
-
-/** 对话消息角色 */
-const messageRoleSchema = z.enum(['system', 'user', 'assistant']);
-export type MessageRole = z.infer<typeof messageRoleSchema>;
-
-/** 对话消息 */
-const chatMessageSchema = z.object({
-  role: messageRoleSchema,
-  content: z.string().max(1_000_000),
-});
-export type ChatMessage = z.infer<typeof chatMessageSchema>;
-
-/** 会话 ID：非空字符串 */
-const conversationIdSchema = z.string().min(1).max(256);
-export type ConversationId = z.infer<typeof conversationIdSchema>;
-
-/** Provider ID：非空字符串 */
-const providerIdSchema = z.string().min(1).max(128);
-export type ProviderId = z.infer<typeof providerIdSchema>;
-
-/** ai.chat.start：启动一次 AI 对话（流式） */
-export const aiChatStartReqSchema = z.object({
-  providerId: providerIdSchema,
-  conversationId: conversationIdSchema.optional(),
-  messages: z.array(chatMessageSchema).min(1),
-  model: z.string().min(1).max(128),
-  temperature: z.number().min(0).max(2).optional(),
-  maxTokens: z.number().int().positive().max(1_000_000).optional(),
-  stream: z.literal(true).default(true),
-});
-export type AiChatStartReq = z.infer<typeof aiChatStartReqSchema>;
-
-export const aiChatStartResSchema = z.object({
-  conversationId: conversationIdSchema,
-});
-export type AiChatStartRes = z.infer<typeof aiChatStartResSchema>;
-
-/** ai.chat.abort：中止进行中的流式对话 */
-export const aiChatAbortReqSchema = z.object({
-  conversationId: conversationIdSchema,
-});
-export type AiChatAbortReq = z.infer<typeof aiChatAbortReqSchema>;
-
-export const aiChatAbortResSchema = z.object({
-  ok: z.literal(true),
-  conversationId: conversationIdSchema,
-});
-export type AiChatAbortRes = z.infer<typeof aiChatAbortResSchema>;
-
-/**
- * ai.agent.start：启动一次 Agent 模式对话（pi 适配层，带工具能力）。
- *
- * 与 ai.chat.start 的区别：
- * - 使用 pi 的 Agent 实例（createPiAgent），支持工具调用循环（bash/read/edit/write）
- * - 工具执行事件通过 stream.chunk 提示性输出
- * - 流式输出格式与 ai.chat.start 一致（StreamMessage），渲染层无需改动
- *
- * 设计依据：方案 A（直接 import coding-agent/tools）+ ADR-008 v0.1 范围
- */
-export const aiAgentStartReqSchema = z.object({
-  providerId: providerIdSchema,
-  conversationId: conversationIdSchema.optional(),
-  messages: z.array(chatMessageSchema).min(1),
-  model: z.string().min(1).max(128),
-  /** 是否启用 coding 工具（bash/read/edit/write），默认 false */
-  enableTools: z.boolean().default(false),
-  /** 工作目录（启用工具时必填） */
-  cwd: z.string().max(1024).optional(),
-  /** 可选 Base URL（OpenAI 兼容端点覆盖） */
-  baseUrl: z.string().max(2048).optional(),
-  temperature: z.number().min(0).max(2).optional(),
-  maxTokens: z.number().int().positive().max(1_000_000).optional(),
-  stream: z.literal(true).default(true),
-});
-export type AiAgentStartReq = z.infer<typeof aiAgentStartReqSchema>;
-
-export const aiAgentStartResSchema = z.object({
-  conversationId: conversationIdSchema,
-});
-export type AiAgentStartRes = z.infer<typeof aiAgentStartResSchema>;
-
-/** ai.agent.abort：中止进行中的 Agent 对话（复用 ai.chat.abort 的 schema 结构） */
-export const aiAgentAbortReqSchema = z.object({
-  conversationId: conversationIdSchema,
-});
-export type AiAgentAbortReq = z.infer<typeof aiAgentAbortReqSchema>;
-
-export const aiAgentAbortResSchema = z.object({
-  ok: z.literal(true),
-  conversationId: conversationIdSchema,
-});
-export type AiAgentAbortRes = z.infer<typeof aiAgentAbortResSchema>;
-
-/**
- * pi.providers：列出 pi 内置 Provider 元信息（方案 A 适配层）
- *
- * 与 provider.list 不同，本通道返回 pi 仓库内置的 39 个 provider 的静态元信息
- * （id/name/baseUrl/apiKeyEnvVar），用于 pi 设置对话框的 provider 下拉选择。
- * 不涉及 Urchin 自身的 Provider 子进程注册表。
- */
-export const piProvidersReqSchema = z.object({}).default({});
-export type PiProvidersReq = z.infer<typeof piProvidersReqSchema>;
-
-/** pi 内置 Provider 元信息 */
-export const piProviderInfoSchema = z.object({
-  /** Provider ID（如 'openai' / 'anthropic'） */
-  id: z.string().min(1).max(64),
-  /** 显示名（如 'OpenAI' / 'Anthropic'） */
-  name: z.string().min(1).max(128),
-  /** 默认 Base URL（如 'https://api.openai.com/v1'） */
-  baseUrl: z.string().max(2048).optional(),
-  /** 推荐 API Key 环境变量名（如 'OPENAI_API_KEY'），用于 UI 提示 */
-  apiKeyEnvVar: z.string().max(64).optional(),
-  /** 是否支持 OAuth（如 anthropic 支持 Claude Pro/Max 订阅） */
-  supportsOAuth: z.boolean().default(false),
-});
-export type PiProviderInfo = z.infer<typeof piProviderInfoSchema>;
-
-export const piProvidersResSchema = z.object({
-  providers: z.array(piProviderInfoSchema),
-  /** 数据生成时间戳（pi 内置目录的生成时间） */
-  generatedAt: z.number().int().optional(),
-});
-export type PiProvidersRes = z.infer<typeof piProvidersResSchema>;
-
-// ============================================================================
-// ai.screenshot / ai.uploadFile / ai.setWorkdir —— pi 模块前端加号菜单三项
-// ============================================================================
-
-/** 截图请求：无参数，主进程调用 desktopCapturer 截取全屏 */
-export const aiScreenshotReqSchema = z.object({}).default({});
-export type AiScreenshotReq = z.infer<typeof aiScreenshotReqSchema>;
-
-/** 截图响应：返回 base64 编码的 PNG 图片数据（含 MIME 前缀，可直接用于 data URI） */
-export const aiScreenshotResSchema = z.object({
-  /** data URI 格式：data:image/png;base64,xxxx */
-  dataUri: z.string().min(1),
-  /** 图片 MIME 类型，如 image/png */
-  mimeType: z.string().min(1),
-  /** 原始 base64 数据（不含 data: 前缀），便于构造 ImageContent */
-  base64: z.string().min(1),
-  /** 截图来源显示器名称 */
-  displayId: z.string().optional(),
-});
-export type AiScreenshotRes = z.infer<typeof aiScreenshotResSchema>;
-
-// ============================================================================
 // pihost.* —— pi 阶段 2 自研托管服务（utilityProcess 内运行 @urchin/pi-web-host）
 // ============================================================================
 
@@ -2013,138 +1864,7 @@ export type ClipperOpenMhtmlFileReq = z.infer<typeof clipperOpenMhtmlFileReqSche
 export const clipperOpenMhtmlFileResSchema = z.object({ ok: z.literal(true) });
 export type ClipperOpenMhtmlFileRes = z.infer<typeof clipperOpenMhtmlFileResSchema>;
 
-/** 上传文件请求：弹出原生文件选择器，返回所选文件内容 */
-export const aiUploadFileReqSchema = z
-  .object({
-    /** 文件选择器标题 */
-    title: z.string().max(256).optional(),
-    /** 允许的扩展名（不含点，如 ['png','jpg','txt']）。空数组或不传表示不限制 */
-    filters: z.array(z.string().max(32)).default([]),
-    /** 是否允许多选 */
-    multiple: z.boolean().default(false),
-  })
-  .default({});
-export type AiUploadFileReq = z.infer<typeof aiUploadFileReqSchema>;
-
-/** 单个文件信息 */
-export const aiFileInfoSchema = z.object({
-  /** 文件名（不含路径） */
-  name: z.string().min(1).max(256),
-  /** 文件绝对路径 */
-  path: z.string().min(1).max(2048),
-  /** 文件大小（字节） */
-  size: z.number().int().nonnegative(),
-  /** MIME 类型（通过 magic-byte 嗅探或扩展名推断） */
-  mimeType: z.string().min(1).max(128),
-  /** base64 编码的文件内容（图片类直接构造 ImageContent；文本类可选展示） */
-  base64: z.string(),
-  /** 是否为图片（image/*） */
-  isImage: z.boolean(),
-});
-export type AiFileInfo = z.infer<typeof aiFileInfoSchema>;
-
-/** 上传文件响应 */
-export const aiUploadFileResSchema = z.object({
-  files: z.array(aiFileInfoSchema),
-});
-export type AiUploadFileRes = z.infer<typeof aiUploadFileResSchema>;
-
-/** 设置工作目录请求：弹出原生目录选择器 */
-export const aiSetWorkdirReqSchema = z
-  .object({
-    /** 目录选择器标题 */
-    title: z.string().max(256).optional(),
-  })
-  .default({});
-export type AiSetWorkdirReq = z.infer<typeof aiSetWorkdirReqSchema>;
-
-/** 设置工作目录响应 */
-export const aiSetWorkdirResSchema = z.object({
-  /** 选中的目录绝对路径，用户取消时为 null */
-  path: z.string().max(2048).nullable(),
-  /** 目录是否存在 */
-  exists: z.boolean(),
-  /** 目录下的条目数（用于提示用户） */
-  entryCount: z.number().int().nonnegative().optional(),
-});
-export type AiSetWorkdirRes = z.infer<typeof aiSetWorkdirResSchema>;
-
-/** Provider 鉴权方式（与 ai-provider-contract AuthMethod 对齐） */
-const authMethodSchema = z.enum(['api_key', 'oauth', 'none', 'local']);
-export type AuthMethod = z.infer<typeof authMethodSchema>;
-
-/** Provider 信息（序列化给渲染层） */
-const providerInfoSchema = z.object({
-  id: providerIdSchema,
-  name: z.string().min(1).max(128),
-  version: z.string().min(1).max(64),
-  apiVersion: z.string().min(1).max(32),
-  capabilities: z.array(z.string()).default([]),
-  authMethod: authMethodSchema.default('api_key'),
-  rateLimit: z
-    .object({
-      requestsPerMin: z.number().int().positive(),
-      tokensPerMin: z.number().int().positive().optional(),
-    })
-    .optional(),
-});
-export type ProviderInfo = z.infer<typeof providerInfoSchema>;
-
-/** provider.list：列出所有已注册 Provider */
-export const providerListReqSchema = z.object({}).default({});
-export type ProviderListReq = z.infer<typeof providerListReqSchema>;
-
-export const providerListResSchema = z.object({
-  providers: z.array(providerInfoSchema),
-});
-export type ProviderListRes = z.infer<typeof providerListResSchema>;
-
-/** provider.rescan：重新扫描 providers 目录，返回扫描结果 */
-export const providerRescanReqSchema = z.object({}).default({});
-export type ProviderRescanReq = z.infer<typeof providerRescanReqSchema>;
-
-export const providerRescanResSchema = z.object({
-  count: z.number().int(),
-  providers: z.array(providerInfoSchema),
-});
-export type ProviderRescanRes = z.infer<typeof providerRescanResSchema>;
-
-/**
- * provider.config.get：读取 Provider 用户配置（W5-D2）。
- *
- * 配置存储在 ai.db 的 settings 表，key = `provider_config:<id>`。
- * 返回 null 表示未配置。
- */
-export const providerConfigGetReqSchema = z.object({
-  providerId: providerIdSchema,
-});
-export type ProviderConfigGetReq = z.infer<typeof providerConfigGetReqSchema>;
-
-export const providerConfigGetResSchema = z.object({
-  providerId: providerIdSchema,
-  config: z.unknown().nullable(),
-});
-export type ProviderConfigGetRes = z.infer<typeof providerConfigGetResSchema>;
-
-/** provider.config.set：写入 Provider 用户配置 */
-export const providerConfigSetReqSchema = z.object({
-  providerId: providerIdSchema,
-  config: z.unknown(),
-});
-export type ProviderConfigSetReq = z.infer<typeof providerConfigSetReqSchema>;
-
-export const providerConfigSetResSchema = z.object({
-  ok: z.literal(true),
-  providerId: providerIdSchema,
-});
-export type ProviderConfigSetRes = z.infer<typeof providerConfigSetResSchema>;
-
-/** ai.chat.port 事件 payload（MessagePort 下发，非 RPC） */
-export const aiChatPortEventSchema = z.object({
-  conversationId: conversationIdSchema,
-  providerId: providerIdSchema,
-});
-export type AiChatPortEvent = z.infer<typeof aiChatPortEventSchema>;
+const providerIdSchema = z.string().min(1).max(128);
 
 // ============================================================================
 // W5-D4：Provider 事件推送（单向事件，非 RPC）
@@ -3103,14 +2823,6 @@ export const ipcSchema = {
     req: fileAssociationSetDefaultBrowserReqSchema,
     res: fileAssociationSetDefaultBrowserResSchema,
   },
-  'ai.chat.start': { req: aiChatStartReqSchema, res: aiChatStartResSchema },
-  'ai.chat.abort': { req: aiChatAbortReqSchema, res: aiChatAbortResSchema },
-  'ai.agent.start': { req: aiAgentStartReqSchema, res: aiAgentStartResSchema },
-  'ai.agent.abort': { req: aiAgentAbortReqSchema, res: aiAgentAbortResSchema },
-  'pi.providers': { req: piProvidersReqSchema, res: piProvidersResSchema },
-  'ai.screenshot': { req: aiScreenshotReqSchema, res: aiScreenshotResSchema },
-  'ai.uploadFile': { req: aiUploadFileReqSchema, res: aiUploadFileResSchema },
-  'ai.setWorkdir': { req: aiSetWorkdirReqSchema, res: aiSetWorkdirResSchema },
   // pi 阶段 2 自研托管服务（utilityProcess）：launch / status / stop
   'pihost.launch': { req: pihostLaunchReqSchema, res: pihostLaunchResSchema },
   'pihost.status': { req: pihostStatusReqSchema, res: pihostStatusResSchema },
@@ -3125,7 +2837,7 @@ export const ipcSchema = {
     res: dshStatusResSchema,
   },
   'dsh.stop': { req: dshStopReqSchema, res: dshStopResSchema },
-  // 整屏框选截图（地址栏按钮）：与 ai.screenshot（pi 全屏回传）不同，框选裁剪存数据目录
+  // 整屏框选截图（地址栏按钮）：框选裁剪存数据目录
   'screenshot.capture': { req: screenshotCaptureReqSchema, res: screenshotCaptureResSchema },
   'screenshot.getImageData': {
     req: screenshotGetImageDataReqSchema,
@@ -3156,10 +2868,6 @@ export const ipcSchema = {
     req: clipperOpenMhtmlFileReqSchema,
     res: clipperOpenMhtmlFileResSchema,
   },
-  'provider.list': { req: providerListReqSchema, res: providerListResSchema },
-  'provider.rescan': { req: providerRescanReqSchema, res: providerRescanResSchema },
-  'provider.config.get': { req: providerConfigGetReqSchema, res: providerConfigGetResSchema },
-  'provider.config.set': { req: providerConfigSetReqSchema, res: providerConfigSetResSchema },
   'page.extract': { req: pageExtractReqSchema, res: pageExtractResSchema },
   // Translate 域（M24 网页翻译 · 免费双引擎，进度经 translate:progress 事件推送）
   'translate.start': { req: translateStartReqSchema, res: translateStartResSchema },

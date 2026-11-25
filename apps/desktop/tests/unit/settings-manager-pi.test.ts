@@ -5,7 +5,7 @@
  * 1. isPiSettingKey 判定（pi.* 归 pi，其余不归）
  * 2. pi 键 set/delete 写入 pi 库 + pi 密钥存储（非 pi 键走主库）
  * 3. 未注入 pi 存储时回退主存储（向后兼容）
- * 4. legacyPiKeysScan 迁移旧主库残留 pi 键到 pi 库
+ * 4. 构造不隐式搬运或删除旧主库键，不覆盖已配置Pi值
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -87,17 +87,19 @@ describe('SettingsManager pi routing', () => {
     expect(main.set).toHaveBeenCalledWith('settings:pi.model', 'gpt-4o');
   });
 
-  it('should migrate legacy pi keys from main store to pi store via legacyPiKeysScan', () => {
+  it('preserves existing Pi settings and leaves legacy values to explicit maintenance', () => {
     const main = createStoreMock();
     const pi = createStoreMock();
-    const legacy = [{ key: 'settings:ai.model', value: 'gpt-4o-mini' }];
-    new SettingsManager(main, undefined, {
-      piPersistence: pi,
-      legacyPiKeysScan: () => legacy,
-    });
-
-    // legacy ai.* keys are migrated to pi store with ai.*→pi.* rename
-    expect(pi.set).toHaveBeenCalledWith('settings:pi.model', 'gpt-4o-mini');
-    expect(main.delete).toHaveBeenCalledWith('settings:ai.model');
+    main.get.mockImplementation((key: string) =>
+      key === 'settings:ai.model' ? 'old-model' : null,
+    );
+    pi.get.mockImplementation((key: string) =>
+      key === 'settings:pi.model' ? 'existing-model' : null,
+    );
+    const manager = new SettingsManager(main, undefined, { piPersistence: pi });
+    expect(manager.get('pi.model')).toBe('existing-model');
+    expect(pi.set).not.toHaveBeenCalled();
+    expect(main.delete).not.toHaveBeenCalled();
+    expect(main.get('settings:ai.model')).toBe('old-model');
   });
 });

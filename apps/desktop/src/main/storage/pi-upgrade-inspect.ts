@@ -131,6 +131,7 @@ const tables: Record<string, readonly string[]> = {
   settings: ['key', 'value', 'updated_at'],
   schema_migrations: ['version', 'applied_at'],
 };
+export const PI_DATABASE_TABLES = tables;
 const quote = (name: string) => '"' + name.replace(/"/g, '""') + '"';
 const field = (value: unknown): unknown => {
   if (value === null) return ['null'];
@@ -318,6 +319,17 @@ export function inspectPiDatabase(path: string, root: string, factory: UpgradeDa
 }
 
 export type InspectionResult = ReturnType<typeof inspectPiUpgrade>;
+export function upgradeInspectionHash(inspection: Extract<InspectionResult, { ok: true }>): string {
+  return upgradeHash(
+    JSON.stringify([
+      inspection.paths.userData,
+      inspection.paths.data,
+      Object.values(inspection.snapshots).map((snapshot) => snapshot.state),
+      inspection.mainFingerprint,
+      inspection.session ?? null,
+    ]),
+  );
+}
 export function databaseUpgradeEntries(
   snapshot: ReturnType<typeof inspectPiDatabase>,
   slot: Slot,

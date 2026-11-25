@@ -126,6 +126,11 @@ export async function reviewPiSecretUpgrade(
       decision: review.plan.decision,
       code: review.plan.code,
       reviewHash: review.reviewHash,
+      sources: review.candidates.map((file) => ({
+        name: file.name,
+        location: file.location,
+        ciphertextDigest: file.digest,
+      })),
     };
   } catch {
     return { ok: false as const, code: 'secret-review-unavailable' };

@@ -58,8 +58,6 @@ import { registerImportHandlers } from '../import';
 import { registerWorkspaceHandlers } from '../workspaces';
 import { createTabTransfer, transferResult } from '../workspaces/tab-transfer';
 import { openTransferCookieStore } from '../workspaces/transfer-cookie-store';
-import { registerAiHandlers } from '../ai';
-import { registerAiInputHandlers } from '../ai/input-handlers';
 import { createDshLauncher, registerDshHandlers, bindTabCloseToStop } from '../deepseek-harness';
 import { createPiWebHostLauncher, registerPiWebHostHandlers } from '../pi-web-host';
 import { registerPageContextHandlers } from '../page-context';
@@ -699,10 +697,10 @@ export function registerIpcHandlers(ctx: AppContext): void {
     return { path: result.filePaths[0]! };
   });
 
-  // M13 AI 域 handler（provider.list/install/remove/config + ai.chat.start/abort + ai.agent.start/abort）
-  // agentConfigProvider 复用 ctx.settingsManager + ctx.providerConfigStore 的合并逻辑，为 pi 适配层提供 apiKey/baseUrl
-  // 注意：ctx.providerConfigStore.get 返回 Promise（aiStore.get 是 async），必须 await
-  const agentConfigProvider = {
+  // Pi宿主配置只供本进程启动器读取；旧AI/provider RPC已退役。
+  // piConfigProvider 复用 ctx.settingsManager + ctx.providerConfigStore 的合并逻辑，为 pi 适配层提供 apiKey/baseUrl
+  // 内部配置源可能异步；合并前统一await。
+  const piConfigProvider = {
     async get(providerId: string): Promise<{ apiKey?: string; baseUrl?: string }> {
       // 等待敏感键预加载完成，确保 pi.apiKey 已从 secretStore 读入内存
       await ctx.settingsManager.ensureSecretsLoaded();
@@ -731,19 +729,6 @@ export function registerIpcHandlers(ctx: AppContext): void {
       };
     },
   };
-  // 保存 AI handlers 的 dispose 句柄，退出时用于 abort 活跃流
-  const aiHandlers = registerAiHandlers(
-    ipcMain,
-    ctx.orchestrator,
-    ctx.providerRegistry,
-    ctx.providerConfigStore,
-    agentConfigProvider,
-  );
-  ctx.aiHandlersDispose = () => aiHandlers.dispose();
-
-  // pi 模块前端加号菜单三项：截图、上传文件、设置工作目录
-  registerAiInputHandlers(ipcMain);
-
   // DeepSeek Harness 启动器（X4 双模式，两种模式均用便携 node.exe 直启）：
   // - 开发态：vendor/deepseek-harness TypeScript 源码 + tsx ESM loader，
   //   运行时 = apps/desktop/build/node/node.exe（scripts/fetch-node.mjs 前置生成）。
@@ -829,13 +814,13 @@ export function registerIpcHandlers(ctx: AppContext): void {
     agentDir: join(startupUserDataPath, PI_DIR_NAME, 'agent'),
     wwwDir: join(app.getAppPath(), 'dist', 'pi-web'),
     dataDir: piWebHostDataDir,
-    // M2B：fork 时从 settings + agentConfigProvider 解析当前凭据/模型（支持运行时变更）
+    // M2B：fork 时从 settings + piConfigProvider 解析当前凭据/模型（支持运行时变更）
     agentCredsProvider: async () => {
       await ctx.settingsManager.ensureSecretsLoaded();
       const providerId = ctx.settingsManager.get('pi.providerId') as string | undefined;
       const modelId = ctx.settingsManager.get('pi.model') as string | undefined;
       if (!providerId || !modelId) return null;
-      const cfg = await agentConfigProvider.get(providerId);
+      const cfg = await piConfigProvider.get(providerId);
       if (!cfg.apiKey) return null;
       return {
         apiKey: cfg.apiKey,

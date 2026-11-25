@@ -17,7 +17,7 @@ import { join } from 'node:path';
 import {
   resolveDataLocation,
   setDataLocation,
-  migrateLegacyPiData,
+  inspectDataLocation,
   PI_DIR_NAME,
 } from '../../src/main/storage/data-location';
 
@@ -121,22 +121,45 @@ describe('data-location', () => {
     expect(() => setDataLocation(userDataPath, current, 'relative/path')).toThrow(/absolute/i);
   });
 
-  it('migrateLegacyPiData should move ai/secrets/providers to pi dir', () => {
+  it('moves ordinary user data while retaining the entire old Pi archive and sidecars', () => {
     const oldData = join(userDataPath, 'data');
     mkdirSync(join(oldData, 'secrets'), { recursive: true });
     mkdirSync(join(oldData, 'providers'), { recursive: true });
     writeFileSync(join(oldData, 'ai.db'), 'ai-db');
+    writeFileSync(join(oldData, 'ai.db-wal'), 'wal-canary');
+    writeFileSync(join(oldData, 'ai.db-shm'), 'shm-canary');
+    writeFileSync(join(oldData, 'urchin.db'), 'user-data');
     writeFileSync(join(oldData, 'secrets', 'ai_apiKey.enc'), 'enc');
     writeFileSync(join(oldData, 'providers', 'p1.db'), 'p1');
 
-    migrateLegacyPiData(userDataPath);
-
+    const selected = resolveDataLocation(userDataPath, defaultRoot);
     const piDir = join(userDataPath, PI_DIR_NAME);
-    expect(existsSync(join(piDir, 'ai.db'))).toBe(true);
-    expect(existsSync(join(piDir, 'secrets', 'ai_apiKey.enc'))).toBe(true);
-    expect(existsSync(join(piDir, 'providers', 'p1.db'))).toBe(true);
-    expect(existsSync(join(oldData, 'ai.db'))).toBe(false);
-    // 主数据（urchin.db 等）不受影响
-    expect(existsSync(oldData)).toBe(true);
+    expect(existsSync(piDir)).toBe(false);
+    expect(readFileSync(join(oldData, 'ai.db'), 'utf8')).toBe('ai-db');
+    expect(readFileSync(join(oldData, 'ai.db-wal'), 'utf8')).toBe('wal-canary');
+    expect(readFileSync(join(oldData, 'ai.db-shm'), 'utf8')).toBe('shm-canary');
+    expect(readFileSync(join(oldData, 'secrets', 'ai_apiKey.enc'), 'utf8')).toBe('enc');
+    expect(readFileSync(join(selected, 'urchin.db'), 'utf8')).toBe('user-data');
+    expect(existsSync(join(selected, 'ai.db'))).toBe(false);
+    expect(existsSync(join(selected, 'secrets'))).toBe(false);
+    writeFileSync(join(selected, 'urchin.db'), 'newer-user-data');
+    expect(resolveDataLocation(userDataPath, defaultRoot)).toBe(selected);
+    expect(readFileSync(join(selected, 'urchin.db'), 'utf8')).toBe('newer-user-data');
+  });
+  it('maintenance inspection does not execute a pending data directory migration', () => {
+    const source = join(userDataPath, 'data');
+    mkdirSync(source);
+    writeFileSync(join(source, 'urchin.db'), 'canary');
+    writeFileSync(
+      join(userDataPath, 'data-location.json'),
+      JSON.stringify({ path: join(defaultRoot, 'target'), migrateFrom: source }),
+    );
+    expect(() => inspectDataLocation(userDataPath, defaultRoot)).toThrow('migration-pending');
+    expect(existsSync(join(defaultRoot, 'target'))).toBe(false);
+    expect(readFileSync(join(source, 'urchin.db'), 'utf8')).toBe('canary');
+  });
+  it('maintenance inspection rejects a corrupt pointer', () => {
+    writeFileSync(join(userDataPath, 'data-location.json'), '{invalid');
+    expect(() => inspectDataLocation(userDataPath, defaultRoot)).toThrow('invalid');
   });
 });

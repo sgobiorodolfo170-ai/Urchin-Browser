@@ -129,11 +129,11 @@ describe('ipcSchema', () => {
     expect(channels).toContain('window.createWithUrl');
     expect(channels).toContain('window.getCurrent');
     expect(channels).toContain('window.captureUi');
-    // AI 域（W4）
-    expect(channels).toContain('ai.chat.start');
-    expect(channels).toContain('ai.chat.abort');
-    expect(channels).toContain('provider.list');
-    expect(channels).toContain('provider.rescan');
+    // CUT-01：旧通用AI表面不再进入RPC契约，Pi使用独立pihost。
+    expect(channels.some((channel) => channel.startsWith('ai.'))).toBe(false);
+    expect(channels).not.toContain('provider.list');
+    expect(channels).not.toContain('provider.rescan');
+    expect(channels).toContain('pihost.launch');
   });
 
   it('should have req and res schema for each channel', () => {

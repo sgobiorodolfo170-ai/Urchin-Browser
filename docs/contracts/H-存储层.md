@@ -1,5 +1,7 @@
 # 契约 H · M8 Storage Layer
 
+> CUT-01 实施更新（2026-11-25）：公开Pi facade为 `piStore`，迁移常量为 `MIGRATIONS_PI`，新档案使用 `userData/pi/pi.db`。旧文件只由升级模块兼容选择；普通启动不扫描搬运旧键、不复制后删除Pi目录。显式维护与启用回执见 [实施记录](../erya(二丫)/20-CUT-B历史证据与凭据规则.md)。二丫未来使用独立erya存储，不继承Pi库或密钥。
+
 > 状态：已定稿 · 日期：2026-07-27  · 关联决策：ST1-ST8
 > 模块归属：main  · 关联模块：M5 / M6 / M7 / M9 / M11 / M12
 > 代码示例：文中代码为示意伪码，用于表达设计意图，非可编译实现；文中文件路径为设计期示意，实际代码布局以 [03-技术栈 §3](../03-技术栈.md#3-目录结构现状2026-09-24-同步) 为准。
@@ -18,7 +20,7 @@
 ```
 app_path/
   urchin.db            # 主库（windows/tabs/bookmarks/history/settings）
-  ai.db                # AI 库（conversations/messages/provider_state）
+  pi.db                # Pi 库（conversations/messages/provider_state）
   extensions/
     <ext-id>.db        # per-extension 独立库（CP4 决策）
   providers/
@@ -30,7 +32,7 @@ app_path/
 
 **ST1 + ST2 决策落地理由**：
 - per-extension / per-provider 独立文件——崩溃或卸载时清理简单，单文件 drop database 即可。
-- 主库与 AI 库分离——AI 数据高频写入（对话 token 流），不挤占主库 IO；crash 时主库不受影响。
+- 主库与 Pi 库分离——AI 数据高频写入（对话 token 流），不挤占主库 IO；crash 时主库不受影响。
 
 ## 3. 主库 schema
 
@@ -95,7 +97,7 @@ CREATE TABLE schema_migrations (
 );
 ```
 
-## 4. AI 库 schema
+## 4. Pi 库 schema
 
 ```sql
 -- conversations（M13 + M14）
@@ -149,16 +151,16 @@ import path from 'path';
 
 export class StorageLayer {
   private main: Database.Database;
-  private ai: Database.Database;
+  private piDatabase: Database.Database;
   private connectionPool = new Map<string, Database.Database>();  // ST8 决策：LRU pool
 
-  constructor(private dataDir: string) {
+  constructor(private dataDir: string, private piDir: string) {
     this.main = new Database(path.join(dataDir, 'urchin.db'));
-    this.ai = new Database(path.join(dataDir, 'ai.db'));
+    this.piDatabase = new Database(path.join(piDir, 'pi.db'));
     this.main.pragma('journal_mode = WAL');   // ST3 决策
-    this.ai.pragma('journal_mode = WAL');
+    this.piDatabase.pragma('journal_mode = WAL');
     this.runMigrations(this.main, 'main');
-    this.runMigrations(this.ai, 'ai');
+    this.runMigrations(this.piDatabase, 'pi');
   }
 
   /** 主库 facade */
@@ -169,8 +171,8 @@ export class StorageLayer {
     run:    (sql: string, params: any[]): void => this.main.prepare(sql).run(...params),
   };
 
-  /** AI 库 facade */
-  readonly aiStore = {
+  /** Pi 库 facade */
+  readonly piStore = {
     /* 同上 */
   };
 
@@ -239,7 +241,7 @@ const MIGRATIONS_MAIN = [
   // 未来 v0.2/0.3 加表/列时追加 migration
 ];
 
-function runMigrations(db: Database.Database, scope: 'main' | 'ai'): void {
+function runMigrations(db: Database.Database, scope: 'main' | 'pi'): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY,
@@ -247,7 +249,7 @@ function runMigrations(db: Database.Database, scope: 'main' | 'ai'): void {
     );
   `);
 
-  const migrations = scope === 'main' ? MIGRATIONS_MAIN : MIGRATIONS_AI;
+  const migrations = scope === 'main' ? MIGRATIONS_MAIN : MIGRATIONS_PI;
   const current = db.prepare('SELECT MAX(version) as v FROM schema_migrations').get()?.v ?? 0;
 
   for (const m of migrations) {
@@ -318,7 +320,7 @@ Windows 上 `safeStorage` 用 DPAPI 加密，只有同一用户账户下能解�
 
 | ID | 决策 | 选定方案 | 否决方案理由 |
 |---|---|---|---|
-| ST1 | 主库与 AI 库分离 | 是（独立 db 文件） | 合并 IO 互相挤占；AI crash 风险波及主库 |
+| ST1 | 主库与 Pi 库分离 | 是（独立 db 文件） | 合并 IO 互相挤占；AI crash 风险波及主库 |
 | ST2 | per-ext/provider 独立 db | 是（drop 简单） | 单库 + namespace 表卸载时清理复杂 |
 | ST3 | journal_mode | WAL（并发读写） | DELETE 模式慢；MEMORY 不持久 |
 | ST4 | 迁移机制 | 自定义 schema_migrations + raw SQL | umzag 额外依赖；better-sqlite3-migra 过度抽象 |

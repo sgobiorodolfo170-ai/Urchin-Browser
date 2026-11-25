@@ -54,7 +54,7 @@ const epochs = [
   },
 ] as const;
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
-const attestationSchema = z
+export const attestationSchema = z
   .object({
     version: z.literal(1),
     verification: z.literal('reviewed-export'),

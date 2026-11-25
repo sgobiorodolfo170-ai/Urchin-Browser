@@ -32,7 +32,7 @@ import type {
 } from '../workspaces';
 import type { ProviderRegistry } from '../orchestrator/provider-registry';
 import type { Orchestrator } from '../orchestrator/orchestrator';
-import type { ProviderConfigStore } from '../ai';
+import type { ProviderConfigStore } from '../orchestrator/pi-config';
 import type { GenOfficeIntegration } from '../genoffice/integration';
 import type { GenOfficeHomeStore } from '../genoffice/home-store';
 import type { BookmarkPanel } from '../panel/bookmark-panel';
@@ -179,14 +179,6 @@ export interface AppContext {
    * 在窗口创建后初始化；退出清理时 dispose（销毁托盘 + 解绑监听）。
    */
   trayManager: TrayManager | null;
-
-  /**
-   * AI IPC handlers 的 dispose 句柄（由 registerAiHandlers 返回）。
-   * 进程退出时调用 dispose()，abort 所有活跃 chat/agent 流，间接触发
-   * stream.ts / pi-event-bridge.ts 的 cleanup()，释放 listener、MessagePort
-   * 和 HTTP 连接。
-   */
-  aiHandlersDispose: (() => void) | null;
 
   /**
    * DeepSeek Harness 启动器：系统 Node 子进程运行 vendor/deepseek-harness

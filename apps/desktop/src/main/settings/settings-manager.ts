@@ -37,7 +37,7 @@ const SECRET_KEYS = new Set(['pi.apiKey']);
 
 /**
  * pi 设置键判定（DD1 决策）：
- * pi.* 键属 pi 对话模块，持久化到 pi 目录（pi/ai.db + pi/secrets），
+ * pi.* 键属 pi 对话模块，持久化到 pi 目录（所选 Pi 数据库 + pi/secrets），
  * 与用户个人数据（书签/历史/普通设置）隔离，不随 data.directory 配置变动。
  */
 export function isPiSettingKey(key: string): boolean {
@@ -46,12 +46,10 @@ export function isPiSettingKey(key: string): boolean {
 
 /** pi 持久化注入项（DD1 决策：pi 键独立存储） */
 export interface SettingsPiOptions {
-  /** pi 键持久化存储（pi/ai.db 的 settings 表） */
+  /** pi 键持久化存储（所选 Pi 数据库 的 settings 表） */
   readonly piPersistence?: SettingsPersistence;
   /** pi 敏感键加密存储（pi/secrets，safeStorage） */
   readonly piSecretStore?: SecretStore;
-  /** 扫描旧主库残留 pi 键（settings:ai.* / settings:pi.*），构造时迁移到 pi store 后删除 */
-  readonly legacyPiKeysScan?: () => readonly { key: string; value: unknown }[];
 }
 
 /** 默认设置项：构造时预填充。 */
@@ -93,7 +91,7 @@ const DEFAULT_SETTINGS: readonly (readonly [string, unknown])[] = [
   // 留空 = userData/data；填写后写 data-location 指针，重启后迁移生效。
   // pi 数据（pi.* / pi 库 / 密钥）固定 userData/pi，不随此目录变动。
   ['data.directory', ''],
-  // pi 对话模块设置：pi-agent-factory / pi-web-host agentCredsProvider 消费。
+  // pi 对话模块设置：pi-web-host agentCredsProvider 消费。
   // pi.* 命名空间与未来 AI 助手（ai.*）完全独立。
   ['pi.model', 'gpt-4o-mini'],
   // pi.apiKey 为敏感键：注入 secretStore 时经 safeStorage 加密落盘（SECRET_KEYS），不存明文 SQLite
@@ -190,7 +188,7 @@ export class SettingsManager {
   /** 敏感数据存储（可选，safeStorage 加密；注入后 SECRET_KEYS 键不再明文落盘） */
   private readonly secretStore?: SecretStore;
 
-  /** pi 键持久化存储（DD1 决策：pi.* 键写 pi/ai.db） */
+  /** pi 键持久化存储（DD1 决策：pi.* 键写 所选 Pi 数据库） */
   private readonly piPersistence?: SettingsPersistence;
 
   /** pi 敏感键加密存储（pi/secrets） */
@@ -204,7 +202,7 @@ export class SettingsManager {
    *
    * @param persistence 可选的持久化存储（StorageLayer.mainStore）——非 pi 键
    * @param secretStore 可选的敏感数据存储（StorageLayer.secrets，safeStorage 加密）
-   * @param piOptions pi 键独立存储与旧数据迁移（DD1 决策）
+   * @param piOptions pi 键独立存储；旧数据只由版本化维护流程处理（DD1 决策）
    */
   constructor(
     persistence?: SettingsPersistence,
@@ -231,29 +229,6 @@ export class SettingsManager {
         }
       }
       log.info('settings loaded from persistence');
-    }
-
-    // 3. 迁移旧布局残留：早期版本 pi 键曾写入主库（settings:ai.* / settings:pi.*），
-    //    搬入 pi 库并删除主库条目，保证重启后不再读写错库。
-    //    ai.*→pi.* 重命名迁移：旧 ai.model/apiKey/providerId/baseUrl → pi.* 同名。
-    //    summary.* / ai.providerProfiles 已废弃：仅从主库删除，不迁移。
-    if (piOptions?.legacyPiKeysScan && persistence) {
-      for (const { key, value } of piOptions.legacyPiKeysScan()) {
-        const bare = key.startsWith('settings:') ? key.slice('settings:'.length) : key;
-        // ai.* → pi.* 重命名映射
-        const migratedKey = bare.startsWith('ai.') ? 'pi.' + bare.slice(3) : bare;
-        const isAiOrPiKey = bare.startsWith('ai.') || bare.startsWith('pi.');
-        const isAbandonedKey = bare.startsWith('summary.') || bare === 'ai.providerProfiles';
-        if (isAiOrPiKey && !isAbandonedKey) {
-          // 迁移到 pi 库（ai.* 重命名为 pi.*）
-          piOptions.piPersistence?.set(`settings:${migratedKey}`, value);
-          persistence.delete?.(`settings:${bare}`);
-          this.entries.set(migratedKey, value);
-        } else if (isAbandonedKey) {
-          // 废弃键：仅从主库删除
-          persistence.delete?.(`settings:${bare}`);
-        }
-      }
     }
 
     // 4. 启动敏感键预加载：从对应 secretStore 读取已保存的 apiKey 覆盖默认值。

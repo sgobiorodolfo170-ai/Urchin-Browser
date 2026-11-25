@@ -47,7 +47,7 @@ import { SettingsManager } from './settings';
 import { restoreWindowSession } from './lifecycle/window-session';
 import { SujiPersistence } from './settings/suji-persistence';
 import { DownloadManager } from './downloads';
-import type { ProviderConfigStore } from './ai';
+import type { ProviderConfigStore } from './orchestrator/pi-config';
 import { parseOpenArgs } from './file-association';
 import { classifyFileKind } from './files';
 import {
@@ -67,6 +67,10 @@ import {
   type DatabaseFactory,
 } from './storage';
 import { abortOnSqliteLoadFailure } from './bootstrap/native-module-guard';
+import { parsePiMaintenanceCommand, runPiMaintenanceCommand } from './storage/pi-upgrade-command';
+import { runPiUpgradeWorker } from './storage/pi-upgrade-maintenance';
+import { resolvePiRuntimeStorage } from './storage/pi-upgrade-startup';
+import { ElectronPiUpgradeCrypto } from './storage/pi-upgrade-electron-crypto';
 import { registerUrchinSchemePrivileged, registerUrchinProtocol } from './protocol';
 import { FaviconService } from './favicons/favicon-service';
 import { getGenOfficeSchemePrivileges } from './genoffice/loader';
@@ -82,12 +86,7 @@ import {
 import type { SelectionRect } from './translate/selection-rect';
 import { TrayManager } from './tray';
 import { displayNameForLocale } from '../shared/brand';
-import {
-  resolveDataLocation,
-  setDataLocation,
-  migrateLegacyPiData,
-  PI_DIR_NAME,
-} from './storage/data-location';
+import { resolveDataLocation, inspectDataLocation, setDataLocation } from './storage/data-location';
 import { installWillDownload, installWillDownloadForSession } from './downloads/will-download';
 import {
   WorkspacePartitionRecovery,
@@ -175,8 +174,9 @@ markStartup('main:boot');
 // dev.193 整改 R5：锁丢失时仅 app.quit() 不够——顶层同步代码与 whenReady 回调
 // 仍会继续跑（startup.log 实测 7 次 lock-lost 的批次照样 window-created），
 // 造成多实例争用同一 DSH_HOME / 随机端口。这里记录标志，并在 whenReady 入口二次拦截。
+const piMaintenanceCommand = parsePiMaintenanceCommand(process.argv);
 let singleInstanceLockAcquired = true;
-if (!process.env.PLAYWRIGHT) {
+if (!process.env.PLAYWRIGHT || piMaintenanceCommand) {
   const gotLock = app.requestSingleInstanceLock();
   if (!gotLock) {
     singleInstanceLockAcquired = false;
@@ -193,10 +193,8 @@ if (!process.env.PLAYWRIGHT) {
 //   app.asar，默认改落 <userData>/data（修复新装机无指针时启动崩溃；data.directory
 //   设置仍可改，指针落 userData/data-location.json，含迁移标记时本次启动先整体复制迁移）。
 // - piDir   = pi(AI) 数据目录（固定 userData/pi，不可配置，与用户数据隔离）
-// 顺序：先把旧 userData/data 中的 pi 数据挪入 userData/pi，再整体迁移默认目录，
-// 避免旧 ai.db 被带进新默认数据目录（pi 隔离破坏）。
+// Pi旧布局由启动校验兼容或显式维护转换，日常启动不搬运/删除旧Pi文件。
 export const startupUserDataPath = app.getPath('userData');
-migrateLegacyPiData(startupUserDataPath);
 // 默认数据目录：打包后落 <userData>/data；开发模式落软件根目录 data（apps/desktop/data）。
 // 测试可通过 URCHIN_TEST_DATA_DIR 覆盖（与 URCHIN_TEST_USER_DATA 配套），
 // 让需要隔离设置库的 E2E 不再共享 apps/desktop/data（避免卡片模式等设置残留）。
@@ -205,7 +203,17 @@ const defaultDataRoot = testDataDir ?? (app.isPackaged ? startupUserDataPath : a
 // 当前生效的用户数据目录（DD1 决策；app ready 前解析，供截图等按数据目录
 // 落盘的功能读取）。app.setPath('sessionData') 必须在 app ready 之前调用，
 // 而 sessionData 目标依赖数据目录。启动后经 AppContext 传递（ctx.currentDataDir）。
-const currentDataDir = resolveDataLocation(startupUserDataPath, defaultDataRoot);
+let maintenanceDataLocationFailed = false;
+const currentDataDir = (() => {
+  if (!piMaintenanceCommand && singleInstanceLockAcquired)
+    return resolveDataLocation(startupUserDataPath, defaultDataRoot);
+  try {
+    return inspectDataLocation(startupUserDataPath, defaultDataRoot);
+  } catch {
+    maintenanceDataLocationFailed = true;
+    return join(defaultDataRoot, 'data');
+  }
+})();
 
 // cookies 及网页存储（sessionData：cookies / localStorage / IndexedDB / service worker 等）
 // 重定向到 <数据目录>/cookies（必须在 app ready 之前调用，否则不生效）。
@@ -323,7 +331,6 @@ const ctx: AppContext = {
   statusBars: null,
   selectionCardOverlay: null,
   trayManager: null,
-  aiHandlersDispose: null,
   dshLauncher: null,
   unbindDshTabClose: null,
   piWebHostLauncher: null,
@@ -804,6 +811,38 @@ void app.whenReady().then(async () => {
     return;
   }
 
+  const upgradeRoots = { userData: startupUserDataPath, data: currentDataDir };
+  const upgradeWorkerFile = join(__dirname, 'pi-upgrade-worker.js');
+  if (piMaintenanceCommand) {
+    const result = maintenanceDataLocationFailed
+      ? { status: 'blocked', code: 'data-location-migration-pending' }
+      : await runPiMaintenanceCommand({
+          roots: upgradeRoots,
+          workerFile: upgradeWorkerFile,
+          command: piMaintenanceCommand,
+          crypto: new ElectronPiUpgradeCrypto(),
+        });
+    console.log('URCHIN_PI_MAINTENANCE_RESULT ' + JSON.stringify(result));
+    app.exit(result.status === 'blocked' ? 1 : 0);
+    return;
+  }
+  const startupSelection = await runPiUpgradeWorker(upgradeWorkerFile, {
+    action: 'select-startup',
+    roots: upgradeRoots,
+  });
+  if (startupSelection.status !== 'reviewed' || !startupSelection.startupSlot) {
+    log.error('Pi storage requires explicit maintenance', { code: startupSelection.code });
+    if (!process.env.PLAYWRIGHT)
+      dialog.showErrorBox(
+        'Pi 数据需要维护复核',
+        '现有数据已保留。请退出其他实例，使用离线维护入口复核升级或恢复。状态：' +
+          startupSelection.code,
+      );
+    app.exit(1);
+    return;
+  }
+  const piRuntimeStorage = resolvePiRuntimeStorage(upgradeRoots, startupSelection.startupSlot);
+
   // 注册 urchin:// 协议处理器（必须在 app ready 之后）。
   // onZoom：页面注入脚本 Ctrl+滚轮时 fetch urchin://zoom 触发——
   // 仅缩放网页 BrowserView（active tab，中区内容页）。
@@ -844,8 +883,13 @@ void app.whenReady().then(async () => {
   ctx.providerRegistry = new ProviderRegistry(providersDir);
 
   const dataDir = ctx.currentDataDir;
-  const piDir = join(userDataPath, PI_DIR_NAME);
-  const sl = new StorageLayer(dataDir, piDir, new ElectronSafeStorage(), sqliteFactory);
+  const sl = new StorageLayer(
+    dataDir,
+    piRuntimeStorage.piDataDir,
+    new ElectronSafeStorage(),
+    sqliteFactory,
+    { piDatabasePath: piRuntimeStorage.piDatabasePath },
+  );
   ctx.storageLayer = sl;
   // 图标缓存随数据目录迁移；目录在服务内异步创建，不阻塞启动关键路径。
   ctx.faviconService = new FaviconService(dataDir);
@@ -853,29 +897,13 @@ void app.whenReady().then(async () => {
 
   // 初始化 SettingsManager，注入 StorageLayer 持久化（设置变更自动写入 SQLite）。
   // DD1 决策：pi 键（pi.*）持久化到 pi 库 + pi 密钥存储，
-  // 其余（书签/历史/普通设置）走主库。启动时迁移旧主库残留的 pi 键到 pi 库。
+  // 其余（书签/历史/普通设置）走主库；旧键由显式版本化维护处理。
   ctx.settingsManager = new SettingsManager(
     new SujiPersistence(sl.mainStore, dataDir),
     sl.secrets,
     {
-      piPersistence: sl.aiStore,
+      piPersistence: sl.piStore,
       piSecretStore: sl.secrets,
-      legacyPiKeysScan: () => {
-        const rows = sl.mainStore.query<{ key: string; value: string }>(
-          'SELECT key, value FROM settings WHERE key LIKE ?',
-          'settings:ai.%',
-        );
-        return rows
-          .map((row) => {
-            try {
-              return { key: row.key, value: JSON.parse(row.value) as unknown };
-            } catch {
-              log.warn('skip malformed setting during legacy scan', { key: row.key });
-              return null;
-            }
-          })
-          .filter((r): r is { key: string; value: unknown } => r !== null);
-      },
     },
   );
 
@@ -1032,7 +1060,7 @@ void app.whenReady().then(async () => {
   markStartup('main:managers');
 
   // 数据目录设置变更（DD1 决策）：写入 data-location 指针，重启后整体迁移生效。
-  // pi 数据（ai.db / secrets / providers）固定 userData/pi，不受此变更影响。
+  // Pi新布局（pi.db / secrets / providers）位于userData/pi，不受此变更影响。
   ctx.settingsManager.on('changed', (key, value) => {
     if (key === 'data.directory') {
       const next = typeof value === 'string' ? value : '';
@@ -1056,10 +1084,10 @@ void app.whenReady().then(async () => {
 
   ctx.providerConfigStore = {
     get(providerId: string): unknown {
-      return sl.aiStore.get<unknown>(`provider_config:${providerId}`);
+      return sl.piStore.get<unknown>(`provider_config:${providerId}`);
     },
     set(providerId: string, config: unknown): void {
-      sl.aiStore.set(`provider_config:${providerId}`, config);
+      sl.piStore.set(`provider_config:${providerId}`, config);
     },
   };
 
@@ -1070,7 +1098,7 @@ void app.whenReady().then(async () => {
    * 合并到 provider config 中，使 OpenAI 兼容 Provider 能直接使用设置页配置的密钥和端点。
    * per-provider 配置（provider_config:<id>）优先级高于全局设置，允许覆盖。
    *
-   * 注意：ctx.providerConfigStore.get 返回 Promise（aiStore.get 是 async），必须 await。
+   * 注意：ctx.providerConfigStore.get 返回 Promise（配置源可能异步），必须 await。
    * 若不 await，Promise 对象被展开会把 then/catch/finally 函数注入 config，
    * 经 port.postMessage 结构化克隆会抛 "An object could not be cloned"。
    */

@@ -25,6 +25,7 @@ import {
   inspectPiUpgrade,
   resolveUpgradePaths,
   upgradeHash,
+  upgradeInspectionHash,
   upgradeSessionSchema,
   type OwnershipEvidence,
   type UpgradeDatabaseFactory,
@@ -46,6 +47,7 @@ export async function executePiUpgrade(
   options: {
     readonly maintenance: 'offline';
     readonly ownershipEvidence?: readonly OwnershipEvidence[];
+    readonly expectedInspectionHash?: string;
     readonly afterPhase?: (phase: Phase | 'linked' | 'committed') => void;
   },
 ): Promise<UpgradeExecutionResult> {
@@ -89,6 +91,11 @@ export async function executePiUpgrade(
     }
     const inspection = inspectPiUpgrade(roots, factory, options.ownershipEvidence);
     if (!inspection.ok) throw new Error('inspection-failed');
+    if (
+      options.expectedInspectionHash &&
+      upgradeInspectionHash(inspection) !== options.expectedInspectionHash
+    )
+      return { status: 'blocked', code: 'reviewed-inspection-changed' };
     let session = inspection.session;
     const firstPlan = planPiUpgrade(inspection.inventory);
     if (

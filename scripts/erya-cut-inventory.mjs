@@ -1,6 +1,6 @@
 /** CUT-01 静态证据快照；不判定业务可达性，不扫描用户档案或供应商源码。 */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -8,7 +8,13 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const output = process.argv[2];
 if (!output) throw new Error('Usage: node scripts/erya-cut-inventory.mjs <output.json>');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
-const paths = git('ls-files', '-z').split('\0').filter(Boolean).sort();
+const paths = [
+  ...new Set(
+    git('ls-files', '--cached', '--others', '--exclude-standard', '-z')
+      .split('\0')
+      .filter((path) => path && existsSync(resolve(root, path))),
+  ),
+].sort();
 const rules = [
   ['dot-protocol', /\bai\.[A-Za-z][\w.]*/g],
   ['colon-vendor-protocol', /\bai:(?:[A-Za-z][\w-]*|\*)/g],
@@ -71,6 +77,7 @@ if (!currentRpc.length || !baselineRpc.length) throw new Error('RPC extraction r
 const result = {
   schemaVersion: 1,
   baselineCommit: git('rev-parse', 'HEAD'),
+  sourceState: 'working-tree',
   scope:
     'Git tracked apps/packages/scripts/docs text; excludes erya design folder, scanner itself, vendor, generated and user data',
   limitations: [

@@ -54,7 +54,6 @@
     "@types/react": "^18.3.11",
     "@types/react-dom": "^18.3.0",
     "@urchin/ai-provider-contract": "workspace:*",
-    "@urchin/browser-host": "workspace:*",
     "@urchin/chrome-types": "workspace:*",
     "@urchin/ipc-contract": "workspace:*",
     "@urchin/logger": "workspace:*",

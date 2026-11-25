@@ -1,7 +1,7 @@
 /** CUT-A 观察已装配旧入口与现役 Pi 用户路径；不发送模型请求。 */
 import { test, electron } from './helpers/electron-test';
 import { expect } from '@playwright/test';
-import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ function cleanupRoot(root: string): void {
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-test('CUT-A: Pi 用户入口完成连接而不调用已注册的旧 AI 表面', async () => {
+test('CUT-C: 旧AI表面拒绝访问且Pi用户入口仍可连接', async () => {
   test.setTimeout(150_000);
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'urchin-cut-a-runtime-')));
   const app = await electron
@@ -68,21 +68,48 @@ test('CUT-A: Pi 用户入口完成连接而不调用已注册的旧 AI 表面', 
       }
       return names.sort();
     });
-    expect(registered).toEqual(
-      expect.arrayContaining([
-        'ai.agent.start',
-        'ai.agent.abort',
-        'ai.chat.start',
-        'ai.chat.abort',
-        'ai.screenshot',
-        'ai.uploadFile',
-        'ai.setWorkdir',
-        'pihost.launch',
-        'pihost.status',
-      ]),
-    );
+    const retired = [
+      'ai.agent.start',
+      'ai.agent.abort',
+      'ai.chat.start',
+      'ai.chat.abort',
+      'ai.screenshot',
+      'ai.uploadFile',
+      'ai.setWorkdir',
+      'pi.providers',
+      'provider.list',
+      'provider.rescan',
+      'provider.config.get',
+      'provider.config.set',
+    ];
+    expect(registered).toEqual(expect.arrayContaining(['pihost.launch', 'pihost.status']));
+    for (const channel of retired) expect(registered).not.toContain(channel);
+    expect(existsSync(join(root, 'userData', 'pi', 'pi.db'))).toBe(true);
+    expect(existsSync(join(root, 'userData', 'pi', 'ai.db'))).toBe(false);
     const omnibox = await getOmniboxPage(app, page);
     await omnibox.getByRole('button', { name: 'AI 助手（开发中）' }).click();
+    const rejected = await omnibox.evaluate(async (channels) => {
+      const api = (
+        window as unknown as {
+          urchin: {
+            invoke: (channel: string, payload: unknown) => Promise<unknown>;
+            onMessagePort?: unknown;
+          };
+        }
+      ).urchin;
+      const results: boolean[] = [];
+      for (const channel of channels) {
+        try {
+          await api.invoke(channel, {});
+          results.push(false);
+        } catch {
+          results.push(true);
+        }
+      }
+      return { results, hasLegacyPort: typeof api.onMessagePort !== 'undefined' };
+    }, retired);
+    expect(rejected.results.every(Boolean)).toBe(true);
+    expect(rejected.hasLegacyPort).toBe(false);
     await page.locator('button[aria-label="pi"]').first().click();
     await expect
       .poll(
@@ -108,9 +135,9 @@ test('CUT-A: Pi 用户入口完成连接而不调用已注册的旧 AI 表面', 
     );
     expect(counts['pihost.launch']).toBeGreaterThan(0);
     const old = Object.entries(counts).filter(([name]) => !name.startsWith('pihost.'));
-    expect(old.length).toBeGreaterThan(7);
+    expect(old).toEqual([]);
     expect(old.every(([, count]) => count === 0)).toBe(true);
-    console.log('CUT-A channel-only observation:', JSON.stringify(counts));
+    console.log('CUT-C channel-only observation:', JSON.stringify(counts));
   } finally {
     await app.close();
     cleanupRoot(root);

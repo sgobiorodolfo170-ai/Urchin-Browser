@@ -278,8 +278,8 @@
     {
       "spec": "pi-upgrade-driver.spec.ts",
       "area": "二丫数据升级准备",
-      "tests": 2,
-      "durationSec": 20,
+      "tests": 3,
+      "durationSec": 45,
       "triggers": [
         "apps/desktop/src/main/storage/pi-upgrade-*.ts",
         "apps/desktop/tests/fixtures/pi-upgrade/**"
@@ -287,7 +287,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "真实better-sqlite3验证WAL、原地回退与硬退出恢复；Windows追加真实主进程DPAPI、配置转换、SQLite worker及离线维护编排，非Windows仅跳过DPAPI用例"
+      "note": "真实驱动WAL/回退/硬退出恢复、Windows DPAPI；显式CLI复核/拒绝旧摘要/执行/启用后实际浏览器只写新Pi库。非Windows仅跳过DPAPI用例"
     },
     {
       "spec": "erya-cut-a.spec.ts",
@@ -304,7 +304,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "CUT-A 现状特征测试：旧 handler 仍注册，Pi 入口与握手不消费旧接口；CUT-C 移除旧接口时须更新注册断言"
+      "note": "CUT-C：旧AI/provider RPC和MessagePort表面已退役，invoke拒绝；新档案创建pi.db且Pi入口/连接正常。文件名保留以追溯CUT-A基线"
     },
     {
       "spec": "pi-web-host.spec.ts",

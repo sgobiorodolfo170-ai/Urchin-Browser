@@ -27,6 +27,7 @@ import type { EryaPrincipal } from './runtime';
 import { EryaModelSettingsStore } from './model-settings';
 import { EryaNetworkModel } from './network-model';
 import { EryaOutboundGate } from './outbound-gate';
+import { EryaMemoryStore } from './memory-store';
 import { SecretStoreImpl } from '../storage/secret-store';
 import { ElectronSafeStorage } from '../storage/electron-safe-storage';
 interface Group {
@@ -60,6 +61,7 @@ export function installEryaPreview(
     new SecretStoreImpl(rootDirectory, new ElectronSafeStorage()),
   );
   const epochs = new WeakMap<WebContents, { id: string }>();
+  const memories = new EryaMemoryStore(storage!.mainStore);
   let closed = false;
   let journal: Promise<EryaJournalClient> | undefined;
   const base = () =>
@@ -313,6 +315,10 @@ export function installEryaPreview(
       mode: 'local-bookmark-preview',
       reportedTokens: storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0,
       model: models.read(),
+      memory:
+        windows.owner(b.sender)?.role === 'assistant'
+          ? memories.read(b.owner.workspaceId)
+          : undefined,
       outbound: b.group.gate.pending,
       theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
       page:
@@ -373,6 +379,15 @@ export function installEryaPreview(
         b = bind(event);
       if ('workspaceId' in req && req.workspaceId !== b.owner.workspaceId)
         throw Error('PERMISSION_DENIED');
+      if (req.action === 'memory.save' || req.action === 'memory.delete') {
+        if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
+          throw Error('PERMISSION_DENIED');
+        memories.change(
+          b.owner.workspaceId,
+          req.expectedRevision,
+          req.action === 'memory.save' ? { content: req.content } : { id: req.memoryId },
+        );
+      }
       if (req.action === 'model.save' || req.action === 'outbound.decide') {
         if (windows.owner(b.sender)?.role !== 'assistant') throw Error('PERMISSION_DENIED');
         if (req.action === 'outbound.decide')

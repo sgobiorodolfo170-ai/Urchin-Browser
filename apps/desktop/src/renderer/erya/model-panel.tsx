@@ -106,7 +106,7 @@ export function EryaModelPanel({
         </article>
       )}
       <details>
-        <summary>模型设置{data.model ? '（已配置）' : ''}</summary>
+        <summary>自定义 OpenAI 兼容提供商{data.model ? '（已配置）' : ''}</summary>
         <p>
           二丫独立配置，不继承 Pi。保存不会发起请求；每次外发另行确认。输出上限1024
           tokens，单次超时15秒；费用以服务商为准。
@@ -118,7 +118,7 @@ export function EryaModelPanel({
           }}
         >
           <label>
-            API 基础地址
+            API 基础地址（以 /v1/ 等兼容路径结尾）
             <input
               aria-label="二丫模型API地址"
               type="url"

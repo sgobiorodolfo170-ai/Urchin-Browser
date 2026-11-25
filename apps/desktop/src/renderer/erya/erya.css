@@ -132,6 +132,15 @@
   align-items: center;
   gap: 6px;
 }
+.erya-model textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 80px;
+  resize: vertical;
+  color: inherit;
+  background: transparent;
+}
 .erya-controls select {
   max-width: 180px;
   background: transparent;

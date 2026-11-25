@@ -216,6 +216,40 @@ async function fixture() {
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it('restricts confirmed memory to trusted assistant and workspace with stale-write protection', async () => {
+    const f = await fixture();
+    try {
+      const req = {
+        action: 'memory.save' as const,
+        workspaceId: 'default',
+        expectedRevision: 0,
+        content: 'explicit preference',
+        confirmed: true as const,
+      };
+      expect(await f.request(req)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      const assistant = await f.assistant();
+      expect(await assistant({ ...req, workspaceId: 'foreign' })).toMatchObject({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+      });
+      const saved = await assistant(req);
+      if (!saved.ok) throw Error(saved.code);
+      expect(saved.data.memory?.items[0]?.content).toBe(req.content);
+      expect(await f.request({ action: 'context' })).not.toHaveProperty('data.memory.items');
+      expect(await assistant(req)).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+      expect(
+        await assistant({
+          action: 'memory.delete',
+          workspaceId: 'default',
+          expectedRevision: 1,
+          memoryId: saved.data.memory!.items[0]!.id,
+          confirmed: true,
+        }),
+      ).toMatchObject({ ok: true, data: { memory: { revision: 2, items: [] } } });
+    } finally {
+      await f.cleanup();
+    }
+  });
   it.each(['cancel', 'change', 'navigate'] as const)(
     'invalidates outstanding outbound consent after %s without dispatch',
     async (mode) => {

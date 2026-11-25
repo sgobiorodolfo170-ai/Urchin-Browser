@@ -15,6 +15,7 @@
  * - id / type / createdAt 为 readonly，创建后不可变
  */
 import { randomUUID } from 'node:crypto';
+import type { ApprovedBookmarkCreate, BookmarkOperationReceipt } from './approved-create';
 import type {
   Bookmark,
   BookmarkCreateOptions,
@@ -35,6 +36,10 @@ export interface BookmarkPersistence {
   upsert(bookmark: Bookmark): void;
   /** 删除一条书签 */
   remove(id: string): void;
+  createApproved?(input: ApprovedBookmarkCreate): {
+    receipt: BookmarkOperationReceipt;
+    bookmark: Bookmark | null;
+  };
 }
 
 export class BookmarkManager {
@@ -114,6 +119,18 @@ export class BookmarkManager {
     this.persistence?.upsert(bookmark);
     this.emit('created', bookmark);
     return bookmark;
+  }
+
+  /** 原子持久化成功后更新唯一内存镜像；回执重放不重新发事件或复活已删除节点。 */
+  createApproved(input: ApprovedBookmarkCreate): BookmarkOperationReceipt {
+    this.ensureLoaded();
+    if (!this.persistence?.createApproved) throw new Error('ATOMIC_BOOKMARK_STORAGE_REQUIRED');
+    const result = this.persistence.createApproved(input);
+    if (result.bookmark) {
+      this.entries.set(result.bookmark.id, result.bookmark);
+      this.emit('created', result.bookmark);
+    }
+    return result.receipt;
   }
 
   /**

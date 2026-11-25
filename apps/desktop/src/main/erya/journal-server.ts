@@ -1,0 +1,42 @@
+import type { MessagePort } from 'node:worker_threads';
+import {
+  journalRequestSchema,
+  journalResponseSchema,
+  type JournalResponse,
+} from './journal-contract';
+import type { EryaJournalStore } from './journal-store';
+/** 每条消息独立校验；只返回固定错误，不转发SQL、路径或原始异常。 */
+export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
+  port.on('message', (raw: unknown) => {
+    const parsed = journalRequestSchema.safeParse(raw);
+    if (!parsed.success) {
+      store.close();
+      port.close();
+      return;
+    }
+    const request = parsed.data;
+    let response: JournalResponse;
+    try {
+      response = { version: 1, id: request.id, ok: true, records: store.handle(request.payload) };
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      const allowed = [
+        'PERMISSION_DENIED',
+        'IDEMPOTENCY_CONFLICT',
+        'BUDGET_EXCEEDED',
+        'VALIDATION',
+      ] as const;
+      response = {
+        version: 1,
+        id: request.id,
+        ok: false,
+        code: allowed.find((c) => c === code) ?? 'TOOL_FAILED',
+      };
+    }
+    port.postMessage(journalResponseSchema.parse(response));
+    if (request.payload.action === 'close') {
+      store.close();
+      port.close();
+    }
+  });
+}

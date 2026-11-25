@@ -41,7 +41,8 @@ import {
   type PaneId,
 } from './tabs';
 import { HistoryManager, type HistoryPersistence } from './history';
-import { BookmarkManager, type BookmarkPersistence } from './bookmarks';
+import { BookmarkManager } from './bookmarks';
+import { SqliteBookmarkPersistence } from './bookmarks/sqlite-persistence';
 import { initStartupLog, markStartup } from './startup-log';
 import { SettingsManager } from './settings';
 import { restoreWindowSession } from './lifecycle/window-session';
@@ -123,19 +124,6 @@ if (
   basename(process.execPath).toLowerCase() !== 'electron.exe'
 ) {
   Object.defineProperty(app, 'isPackaged', { value: false, configurable: true });
-}
-
-/** 书签表行结构（SQLite 存储格式，snake_case） */
-interface BookmarkRow {
-  id: string;
-  parent_id: string | null;
-  url: string | null;
-  title: string;
-  favicon: string | null;
-  type: string;
-  position: number;
-  created_at: number;
-  updated_at: number;
 }
 
 /** 历史记录表行结构（SQLite 存储格式，snake_case） */
@@ -971,41 +959,7 @@ void app.whenReady().then(async () => {
   // 初始化 BookmarkManager，注入 SQLite 持久化适配器。
   // 启动时从 bookmarks 表加载已有书签到内存，create/delete 时同步写入 SQLite。
   // 修复：此前 BookmarkManager 仅用内存 Map，软件重启后书签全部丢失。
-  const bookmarkPersistence: BookmarkPersistence = {
-    loadAll(): ReturnType<BookmarkPersistence['loadAll']> {
-      const rows = sl.mainStore.query<BookmarkRow>(
-        'SELECT id, parent_id, url, title, favicon, type, position, created_at, updated_at FROM bookmarks',
-      );
-      return rows.map((row) => ({
-        id: row.id,
-        parentId: row.parent_id,
-        url: row.url ?? undefined,
-        title: row.title,
-        favicon: row.favicon ?? undefined,
-        type: row.type as 'bookmark' | 'folder',
-        position: row.position,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      }));
-    },
-    upsert(bookmark): void {
-      sl.mainStore.run(
-        'INSERT INTO bookmarks (id, parent_id, url, title, favicon, type, position, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET parent_id = excluded.parent_id, url = excluded.url, title = excluded.title, favicon = excluded.favicon, type = excluded.type, position = excluded.position, updated_at = excluded.updated_at',
-        bookmark.id,
-        bookmark.parentId,
-        bookmark.url ?? null,
-        bookmark.title,
-        bookmark.favicon ?? null,
-        bookmark.type,
-        bookmark.position,
-        bookmark.createdAt,
-        bookmark.updatedAt,
-      );
-    },
-    remove(id): void {
-      sl.mainStore.run('DELETE FROM bookmarks WHERE id = ?', id);
-    },
-  };
+  const bookmarkPersistence = new SqliteBookmarkPersistence(sl.mainStore);
   ctx.bookmarkManager = new BookmarkManager(bookmarkPersistence);
 
   // 书签变更广播（create/update/delete）：推送到所有窗口的渲染进程。

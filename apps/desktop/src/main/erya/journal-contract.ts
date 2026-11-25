@@ -1,0 +1,86 @@
+/** worker双向合同：只持久化操作元数据，不接收正文、URL、凭据或任意SQL。 */
+import { z } from 'zod';
+import { bookmarkReceiptSchema } from '../bookmarks/approved-create';
+import { resourceRefSchema } from '../../shared/erya-contract';
+const id = z.string().min(1).max(80);
+export const journalOwnerSchema = z
+  .object({ profileId: id, workspaceId: id, actorId: id, windowId: id })
+  .strict();
+export type JournalOwner = z.infer<typeof journalOwnerSchema>;
+export const operationIntentSchema = z
+  .object({
+    operationId: z.string().uuid(),
+    owner: journalOwnerSchema,
+    requestHash: z.string().regex(/^[a-f0-9]{64}$/),
+    resource: resourceRefSchema.refine(
+      (r) => r.resourceType === 'bookmark-folder' && r.scope === 'profile',
+    ),
+  })
+  .strict();
+export type OperationIntent = z.infer<typeof operationIntentSchema>;
+export const journalRecordSchema = operationIntentSchema
+  .extend({ phase: z.enum(['prepared', 'committed']), receipt: bookmarkReceiptSchema.nullable() })
+  .strict()
+  .refine((record) =>
+    record.phase === 'prepared'
+      ? record.receipt === null
+      : record.receipt !== null &&
+        record.receipt.operationId === record.operationId &&
+        record.receipt.beforeRevision === record.resource.resourceRevision &&
+        record.receipt.afterRevision !== record.receipt.beforeRevision,
+  );
+export type JournalRecord = z.infer<typeof journalRecordSchema>;
+export const journalActionSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('prepare'), intent: operationIntentSchema }).strict(),
+  z
+    .object({
+      action: z.literal('commit'),
+      owner: journalOwnerSchema,
+      operationId: z.string().uuid(),
+      receipt: bookmarkReceiptSchema,
+    })
+    .strict(),
+  z
+    .object({ action: z.literal('get'), owner: journalOwnerSchema, operationId: z.string().uuid() })
+    .strict(),
+  z
+    .object({
+      action: z.literal('pending'),
+      owner: journalOwnerSchema,
+      limit: z.number().int().min(1).max(100),
+    })
+    .strict(),
+  z.object({ action: z.literal('close') }).strict(),
+]);
+export type JournalAction = z.infer<typeof journalActionSchema>;
+export const journalRequestSchema = z
+  .object({ version: z.literal(1), id: z.string().uuid(), payload: journalActionSchema })
+  .strict();
+export const journalResponseSchema = z.discriminatedUnion('ok', [
+  z
+    .object({
+      version: z.literal(1),
+      id: z.string().uuid(),
+      ok: z.literal(true),
+      records: z.array(journalRecordSchema).max(100),
+    })
+    .strict(),
+  z
+    .object({
+      version: z.literal(1),
+      id: z.string().uuid(),
+      ok: z.literal(false),
+      code: z.enum([
+        'VALIDATION',
+        'PERMISSION_DENIED',
+        'IDEMPOTENCY_CONFLICT',
+        'BUDGET_EXCEEDED',
+        'TOOL_FAILED',
+      ]),
+    })
+    .strict(),
+]);
+export type JournalResponse = z.infer<typeof journalResponseSchema>;
+export interface OperationJournal {
+  request(action: JournalAction): Promise<JournalRecord[]>;
+}

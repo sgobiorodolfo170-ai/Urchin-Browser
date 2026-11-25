@@ -113,6 +113,7 @@ export default defineConfig(({ mode }) => {
           entry: {
             index: resolve(__dirname, 'src/main/index.ts'),
             'pi-upgrade-worker': resolve(__dirname, 'src/main/storage/pi-upgrade-worker.ts'),
+            'erya-journal-worker': resolve(__dirname, 'src/main/erya/journal-worker.ts'),
           },
           formats: ['cjs'],
           fileName: (_format, name) => `${name}.js`,

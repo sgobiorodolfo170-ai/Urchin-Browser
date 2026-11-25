@@ -14,6 +14,7 @@ import {
   type EryaEvent,
 } from '../../shared/erya-contract';
 import { parseEryaModelPlan, toolDefinition } from './registry';
+import { bookmarkReceiptSchema as receiptSchema } from '../bookmarks/approved-create';
 
 const principalSchema = z
   .object({
@@ -30,14 +31,6 @@ export interface EryaResource {
   profileId: string;
   workspaceId: string | null;
 }
-const receiptSchema = z
-  .object({
-    operationId: z.string().uuid(),
-    resourceId: z.string().min(1).max(80),
-    beforeRevision: z.string().min(1).max(80),
-    afterRevision: z.string().min(1).max(80),
-  })
-  .strict();
 export type EryaReceipt = z.infer<typeof receiptSchema>;
 export interface EryaPrototypeDomains {
   resolve(ref: EryaResourceRef): EryaResource | null;
@@ -47,6 +40,7 @@ export interface EryaPrototypeDomains {
     args: Extract<EryaProposal, { toolId: 'bookmark.create' }>['arguments'],
     operationId: string,
     signal: AbortSignal,
+    authorize: () => void,
   ): Promise<unknown>;
   findBookmarkReceipt(operationId: string): Promise<unknown>;
   verifyBookmark(
@@ -504,6 +498,14 @@ export class EryaPrototypeRuntime {
           copy(step.proposal.arguments),
           step.operationId,
           task.controller.signal,
+          () => {
+            this.task(handle, id);
+            if (task.cancelled || task.controller?.signal.aborted) fail('CANCELLED');
+            this.grantStillValid(grant);
+            if (step.approval?.binding !== this.binding(task, step, grant))
+              fail('REVISION_CONFLICT');
+            this.resource(task.owner, step.proposal.arguments.resource);
+          },
         );
         step.receipt = this.receipt(raw, step);
         task.state = 'verifying';

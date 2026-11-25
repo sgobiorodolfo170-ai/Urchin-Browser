@@ -155,6 +155,26 @@ export const MIGRATIONS_MAIN: readonly Migration[] = [
     `,
   },
   { version: 7, up: `ALTER TABLE mail_accounts ADD COLUMN auth_provider TEXT;` },
+  {
+    version: 8,
+    up: `
+      CREATE TABLE bookmark_revision (singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision TEXT NOT NULL);
+      INSERT INTO bookmark_revision VALUES (1, lower(hex(randomblob(16))));
+      CREATE TRIGGER bookmark_revision_insert AFTER INSERT ON bookmarks BEGIN
+        UPDATE bookmark_revision SET revision=lower(hex(randomblob(16))) WHERE singleton=1;
+      END;
+      CREATE TRIGGER bookmark_revision_update AFTER UPDATE ON bookmarks BEGIN
+        UPDATE bookmark_revision SET revision=lower(hex(randomblob(16))) WHERE singleton=1;
+      END;
+      CREATE TRIGGER bookmark_revision_delete AFTER DELETE ON bookmarks BEGIN
+        UPDATE bookmark_revision SET revision=lower(hex(randomblob(16))) WHERE singleton=1;
+      END;
+      CREATE TABLE bookmark_operations (
+        operation_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, workspace_id TEXT NOT NULL,
+        request_hash TEXT NOT NULL, receipt_json TEXT NOT NULL
+      );
+    `,
+  },
 ];
 
 /** Pi 库迁移列表（conversations/messages/providers/secrets_index） */

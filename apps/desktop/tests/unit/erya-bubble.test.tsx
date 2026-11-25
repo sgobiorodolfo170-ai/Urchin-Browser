@@ -33,6 +33,30 @@ function data(): EryaPreviewData {
   };
 }
 describe('Erya distinct role bubbles', () => {
+  it('shows the complete note proposal and sends a separate explicit write approval', async () => {
+    history.replaceState({}, '', '/?view=erya-assistant');
+    const snapshot = data();
+    snapshot.tasks[0]!.approval = {
+      ...snapshot.tasks[0]!.approval!,
+      kind: 'note',
+      title: 'New note',
+      content: 'Full proposed body',
+      url: '',
+      folder: 'Chosen notebook',
+    };
+    const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+    render(<EryaBubble />);
+    await screen.findByText('Full proposed body');
+    expect(screen.getByText('请确认创建笔记')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '确认创建笔记' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'approve', taskId: 'task', approvalId: 'approval' }),
+      ),
+    );
+  });
   it('does not report a created bookmark for a completed read-only plan', async () => {
     history.replaceState({}, '', '/?view=erya-assistant');
     const snapshot = data();

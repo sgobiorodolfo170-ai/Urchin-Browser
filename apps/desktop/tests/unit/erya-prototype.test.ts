@@ -4,6 +4,41 @@ import { createEryaPrototype } from '../helpers/erya-prototype';
 import { eryaEventSchema, modelPlanSchema } from '../../src/shared/erya-contract';
 
 describe('Erya scoped approval prototype', () => {
+  it('limits note creation to one final step before any effect', () => {
+    const note = {
+      toolId: 'note.create',
+      toolVersion: 1,
+      arguments: {
+        resource: {
+          resourceType: 'notebook',
+          resourceId: 'nb',
+          scope: 'profile',
+          resourceRevision: 'a'.repeat(64),
+        },
+        title: 'note',
+        content: 'body',
+      },
+    };
+    const page = {
+      toolId: 'page.read',
+      toolVersion: 1,
+      arguments: {
+        resource: {
+          resourceType: 'tab',
+          resourceId: 'tab',
+          scope: 'workspace',
+          resourceRevision: 'nav-1',
+        },
+      },
+    };
+    expect(modelPlanSchema.safeParse({ schemaVersion: 1, steps: [note, note] }).success).toBe(
+      false,
+    );
+    expect(modelPlanSchema.safeParse({ schemaVersion: 1, steps: [note, page] }).success).toBe(
+      false,
+    );
+    expect(modelPlanSchema.safeParse({ schemaVersion: 1, steps: [page, note] }).success).toBe(true);
+  });
   it('rejects oversized requests before storing authorization', () => {
     const s = createEryaPrototype();
     expect(() =>

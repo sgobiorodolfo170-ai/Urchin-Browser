@@ -334,7 +334,7 @@ export function Omnibox({
           onBlur={handleBlur}
           className="h-full w-full rounded-md bg-transparent text-[16px] text-text outline-none placeholder:text-text-secondary"
           aria-label={erya?.active ? '给二丫下达指令' : '地址栏'}
-          placeholder={erya?.active ? '给二丫下达指令…（本地收藏预览）' : undefined}
+          placeholder={erya?.active ? '给二丫下达指令…（发送前确认目标与权限）' : undefined}
         />
         {erya?.active && (
           <>

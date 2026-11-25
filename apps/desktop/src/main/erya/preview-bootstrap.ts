@@ -22,6 +22,8 @@ import { EryaDurableSession } from './durable-session';
 import { EryaPageDomain } from './page-domain';
 import { SqliteBookmarkPersistence } from '../bookmarks/sqlite-persistence';
 import { createEryaBookmarkDomain } from './bookmark-domain';
+import { createEryaNoteDomain } from './note-domain';
+import { NotebookDomain } from '../settings/notebook-domain';
 import { EryaPreviewWindows } from './preview-windows';
 import type { EryaPrincipal } from './runtime';
 import { EryaModelSettingsStore } from './model-settings';
@@ -186,6 +188,19 @@ export function installEryaPreview(
     },
   });
   const persistence = new SqliteBookmarkPersistence(ctx.storageLayer!.mainStore);
+  const notebookService = ctx.settingsManager ? new NotebookDomain(ctx.settingsManager) : null;
+  const availableNotebooks = () => {
+    try {
+      return (
+        notebookService
+          ?.listNotebooks(() => true)
+          .filter((item) => /^[a-zA-Z0-9_-]{1,80}$/.test(item.id))
+          .slice(0, 100) ?? []
+      );
+    } catch {
+      return [];
+    }
+  };
   const worker = () => {
     journal ??= Promise.resolve(
       EryaJournalClient.open(options.worker, ctx.currentDataDir, profile()),
@@ -201,6 +216,18 @@ export function installEryaPreview(
         actorId: owner.actorId,
         windowId: owner.windowId,
       });
+    const noteDomain = notebookService
+      ? createEryaNoteDomain(notebookService, log, {
+          profileId: owner.profileId,
+          workspaceId: owner.workspaceId,
+          actorId: owner.actorId,
+          windowId: owner.windowId,
+        })
+      : undefined;
+    const target = (ref: { resourceType: string; resourceId: string }) =>
+      ref.resourceType === 'notebook'
+        ? (noteDomain?.resolveNotebook(ref.resourceId) ?? null)
+        : domain.resolveFolder(ref.resourceId);
     return EryaDurableSession.open(
       log,
       owner,
@@ -209,10 +236,9 @@ export function installEryaPreview(
         now: () => Date.now(),
         domains: {
           ...domain,
+          ...noteDomain,
           resolve: (ref) =>
-            ref.resourceType === 'tab'
-              ? pages.resource(ref.resourceId)
-              : domain.resolveFolder(ref.resourceId),
+            ref.resourceType === 'tab' ? pages.resource(ref.resourceId) : target(ref),
           readPage: (ref, signal) => pages.readPage(ref, signal),
         },
         model: {
@@ -233,9 +259,7 @@ export function installEryaPreview(
                       memories.select(b.owner.workspaceId, selection).length === selected.length) &&
                     input.contextRefs.every((ref) => {
                       const actual =
-                        ref.resourceType === 'tab'
-                          ? pages.resource(ref.resourceId)
-                          : domain.resolveFolder(ref.resourceId);
+                        ref.resourceType === 'tab' ? pages.resource(ref.resourceId) : target(ref);
                       return actual?.ref.resourceRevision === ref.resourceRevision;
                     })
                   );
@@ -344,6 +368,7 @@ export function installEryaPreview(
         ? (await (await worker()).recovery({ action: 'recovery.list', owner: b.owner })).candidates
         : [];
     if (!resolve(b)) throw Error('PERMISSION_DENIED');
+    const notebooks = availableNotebooks();
     return {
       workspaceId: b.owner.workspaceId,
       mode: 'local-bookmark-preview',
@@ -372,10 +397,24 @@ export function installEryaPreview(
           title: e.title.slice(0, 512),
           revision: persistence.folderRevision(e.id)!,
         })),
+      notebooks,
       tasks: (state?.tasks ?? []).map((t) => {
         const step = t.steps.find(
           (s) => s.approval && !s.approval.consumed && s.approval.decision === 'pending',
         );
+        const note = t.steps.find(
+          (s) => s.proposal.toolId === 'note.create' && s.state === 'succeeded' && s.receipt,
+        );
+        const noteResult =
+          note?.proposal.toolId === 'note.create' && note.receipt
+            ? {
+                noteId: note.receipt.resourceId,
+                title: note.proposal.arguments.title,
+                notebook:
+                  notebooks.find((item) => item.id === note.proposal.arguments.resource.resourceId)
+                    ?.title ?? '笔记本已变化',
+              }
+            : undefined;
         return {
           id: t.id,
           goal: t.input.goal,
@@ -385,20 +424,37 @@ export function installEryaPreview(
           bookmarkCreated: t.steps.some(
             (s) => s.proposal.toolId === 'bookmark.create' && s.state === 'succeeded',
           ),
+          noteCreated: t.steps.some(
+            (s) => s.proposal.toolId === 'note.create' && s.state === 'succeeded',
+          ),
+          ...(noteResult ? { noteResult } : {}),
           approval:
-            step?.proposal.toolId === 'bookmark.create'
+            step?.proposal.toolId === 'note.create'
               ? {
                   id: step.approval!.id,
                   revision: step.approval!.revision,
+                  kind: 'note' as const,
                   title: step.proposal.arguments.title,
-                  url: step.proposal.arguments.url,
+                  content: step.proposal.arguments.content,
+                  url: '',
                   folder:
-                    ctx.bookmarkManager
-                      .list()
-                      .find((f) => f.id === step.proposal.arguments.resource.resourceId)
-                      ?.title.slice(0, 512) ?? '文件夹已变化',
+                    notebooks.find(
+                      (item) => item.id === step.proposal.arguments.resource.resourceId,
+                    )?.title ?? '笔记本已变化',
                 }
-              : null,
+              : step?.proposal.toolId === 'bookmark.create'
+                ? {
+                    id: step.approval!.id,
+                    revision: step.approval!.revision,
+                    title: step.proposal.arguments.title,
+                    url: step.proposal.arguments.url,
+                    folder:
+                      ctx.bookmarkManager
+                        .list()
+                        .find((f) => f.id === step.proposal.arguments.resource.resourceId)
+                        ?.title.slice(0, 512) ?? '文件夹已变化',
+                  }
+                : null,
         };
       }),
       recoverable,
@@ -507,6 +563,7 @@ export function installEryaPreview(
         await windows.show(b.parentId);
       }
       if (req.action === 'send') {
+        if (req.targetKind === 'notebook' && !req.modelRevision) throw Error('UNSUPPORTED_GOAL');
         if (!req.modelRevision && !supportedGoal(req.goal)) throw Error('UNSUPPORTED_GOAL');
         if (req.modelRevision && models.read()?.revision !== req.modelRevision)
           throw Error('REVISION_CONFLICT');
@@ -527,11 +584,15 @@ export function installEryaPreview(
               ) ||
               !existing.input.contextRefs.some(
                 (ref) =>
-                  ref.resourceType === 'bookmark-folder' &&
+                  ref.resourceType ===
+                    (req.targetKind === 'notebook' ? 'notebook' : 'bookmark-folder') &&
                   ref.resourceRevision === req.folderRevision,
               ) ||
               !existing.input.contextRefs.some(
-                (ref) => ref.resourceType === 'bookmark-folder' && ref.resourceId === req.folderId,
+                (ref) =>
+                  ref.resourceType ===
+                    (req.targetKind === 'notebook' ? 'notebook' : 'bookmark-folder') &&
+                  ref.resourceId === req.folderId,
               )
             )
               throw Error('IDEMPOTENCY_CONFLICT');
@@ -539,13 +600,17 @@ export function installEryaPreview(
           }
           const tab = active(b.parentId),
             page = tab ? pages.resource(String(tab.id)) : null,
-            revision = persistence.folderRevision(req.folderId);
+            revision =
+              req.targetKind === 'notebook'
+                ? availableNotebooks().find((item) => item.id === req.folderId)?.revision
+                : persistence.folderRevision(req.folderId);
           if (!page) throw Error('NO_PAGE');
           if (!revision) throw Error('NO_FOLDER');
           if (page.ref.resourceRevision !== req.pageRevision || revision !== req.folderRevision)
             throw Error('REVISION_CONFLICT');
           const folder = {
-            resourceType: 'bookmark-folder' as const,
+            resourceType:
+              req.targetKind === 'notebook' ? ('notebook' as const) : ('bookmark-folder' as const),
             scope: 'profile' as const,
             resourceId: req.folderId,
             resourceRevision: revision,
@@ -560,7 +625,10 @@ export function installEryaPreview(
             ui,
             envelope({
               level: 'L2',
-              tools: ['page.read', 'bookmark.create'],
+              tools: [
+                'page.read',
+                req.targetKind === 'notebook' ? 'note.create' : 'bookmark.create',
+              ],
               resources: [page.ref, folder],
               maxToolCalls: 4,
               expiresAt: Date.now() + 600000,
@@ -641,7 +709,12 @@ export function installEryaPreview(
                 workspaceId: b.owner.workspaceId,
                 payload: {
                   level: 'L2',
-                  tools: ['page.read', 'bookmark.create'],
+                  tools: [
+                    'page.read',
+                    task.input.contextRefs.some((ref) => ref.resourceType === 'notebook')
+                      ? 'note.create'
+                      : 'bookmark.create',
+                  ],
                   resources: refs.length ? refs : task.input.contextRefs,
                   maxToolCalls: 4,
                   expiresAt: Date.now() + 600000,

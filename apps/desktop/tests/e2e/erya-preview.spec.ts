@@ -87,7 +87,7 @@ test('二丫产品预览：独立草稿、双角色气泡、审批前零写入�
     await bar.getByLabel('切换二丫模式').click();
     await expect(bar.getByLabel('给二丫下达指令')).toBeVisible();
     await expect(bar.getByLabel('允许本次读取当前页')).not.toBeChecked();
-    await bar.getByLabel('二丫目标文件夹').selectOption(folder.bookmark.id);
+    await bar.getByLabel('二丫写入目标').selectOption(folder.bookmark.id);
     const input = bar.getByLabel('给二丫下达指令');
     await input.fill('收藏当前页');
     await expect(bar.getByLabel('发送给二丫')).toBeDisabled();
@@ -341,7 +341,7 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
       });
     const send = async () => {
       await bar.getByLabel('本次使用二丫模型').check();
-      await bar.getByLabel('二丫目标文件夹').selectOption(folder.bookmark.id);
+      await bar.getByLabel('二丫写入目标').selectOption(folder.bookmark.id);
       await bar.getByLabel('允许本次读取当前页').check();
       await bar.getByLabel('给二丫下达指令').fill('请收藏当前页面');
       await bar.getByLabel('发送给二丫').click();

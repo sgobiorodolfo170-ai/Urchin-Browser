@@ -83,7 +83,11 @@ export function StatusBarRoot() {
     setConsent(false);
     setFolder('');
   }, [erya?.workspaceId]);
-  const selectedFolderRevision = erya?.folders.find((f) => f.id === folder)?.revision;
+  const noteTarget = folder.startsWith('notebook:');
+  const selectedTargetId = noteTarget ? folder.slice(9) : folder;
+  const selectedFolderRevision = (noteTarget ? erya?.notebooks : erya?.folders)?.find(
+    (f) => f.id === selectedTargetId,
+  )?.revision;
   useEffect(() => {
     setUseModel(false);
     setConsent(false);
@@ -106,9 +110,10 @@ export function StatusBarRoot() {
           action: 'send',
           workspaceId: erya.workspaceId,
           goal,
-          folderId: folder,
+          folderId: selectedTargetId,
+          ...(noteTarget ? { targetKind: 'notebook' as const } : {}),
           pageRevision: erya.page!.revision,
-          folderRevision: erya.folders.find((f) => f.id === folder)!.revision,
+          folderRevision: selectedFolderRevision!,
           idempotencyKey: key,
           consent: true,
           ...(useModel && erya.model ? { modelRevision: erya.model.revision } : {}),
@@ -229,16 +234,21 @@ export function StatusBarRoot() {
             本次使用模型{erya?.model ? `：${erya.model.settings.model}` : '（在助手气泡配置）'}
           </label>
           <label>
-            目标文件夹
+            写入目标
             <select
-              aria-label="二丫目标文件夹"
+              aria-label="二丫写入目标"
               value={folder}
               onChange={(e) => {
                 setFolder(e.target.value);
                 setConsent(false);
               }}
             >
-              <option value="">请选择文件夹</option>
+              <option value="">请选择目标</option>
+              {erya?.notebooks?.map((n) => (
+                <option key={'notebook:' + n.id} value={'notebook:' + n.id}>
+                  笔记本：{n.title}
+                </option>
+              ))}
               {erya?.folders.map((f) => (
                 <option key={f.id} value={f.id}>
                   {f.title}
@@ -253,7 +263,7 @@ export function StatusBarRoot() {
               checked={consent}
               onChange={(e) => setConsent(e.target.checked)}
             />
-            允许本次读取当前页并准备书签；写入另行确认
+            允许本次读取当前页并准备{noteTarget ? '笔记（需使用模型）' : '书签'}；写入另行确认
           </label>
           <div className="erya-actions">
             <button
@@ -337,7 +347,7 @@ export function StatusBarRoot() {
         erya={{
           active: eryaMode,
           scope: erya?.workspaceId ?? 'pending',
-          canSend: !!erya?.page && !!selectedFolderRevision && consent,
+          canSend: !!erya?.page && !!selectedFolderRevision && consent && (!noteTarget || useModel),
           onToggle: toggleErya,
           onSend: sendErya,
         }}

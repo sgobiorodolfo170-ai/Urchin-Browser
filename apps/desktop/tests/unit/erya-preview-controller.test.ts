@@ -9,6 +9,8 @@ import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { eryaNativeDatabase, eryaSqlStore } from '../helpers/erya-native';
 import { runMigrations, MIGRATIONS_MAIN } from '../../src/main/storage/migrations';
+import { SettingsManager } from '../../src/main/settings/settings-manager';
+import { SujiPersistence } from '../../src/main/settings/suji-persistence';
 import { BookmarkManager } from '../../src/main/bookmarks/bookmark-manager';
 import { SqliteBookmarkPersistence } from '../../src/main/bookmarks/sqlite-persistence';
 import { EryaJournalStore } from '../../src/main/erya/journal-store';
@@ -159,6 +161,7 @@ async function fixture() {
     url: page.url,
   };
   const ctx = {
+    settingsManager: new SettingsManager(new SujiPersistence(mainStore, root)),
     currentDataDir: root,
     storageLayer: { mainStore },
     bookmarkManager: manager,
@@ -216,6 +219,202 @@ async function fixture() {
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it.each(['approved', 'stale', 'journal-interrupted', 'prepare-race'] as const)(
+    'creates notes only after independent approval and reconciles without replay: %s',
+    async (mode) => {
+      const f = await fixture();
+      let undo: (() => void) | undefined;
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk: Buffer) => {
+          body += chunk.toString();
+        });
+        req.on('end', () => {
+          expect(body).not.toContain('PRIVATE_EXISTING_NOTE');
+          const input = JSON.parse(
+            (JSON.parse(body) as { messages: { content: string }[] }).messages[1]!.content,
+          ) as { contextRefs: { resourceType: string }[] };
+          res.setHeader('content-type', 'application/json');
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'stop',
+                  message: {
+                    content: JSON.stringify({
+                      schemaVersion: 1,
+                      steps: [
+                        {
+                          toolId: 'note.create',
+                          toolVersion: 1,
+                          arguments: {
+                            resource: input.contextRefs.find(
+                              (ref) => ref.resourceType === 'notebook',
+                            ),
+                            title: 'Approved note',
+                            content: 'Explicit user content',
+                          },
+                        },
+                      ],
+                    }),
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error('server');
+      try {
+        const settings = f.ctx.settingsManager;
+        settings.set('notebook.state', {
+          version: 1,
+          notebooks: [{ id: 'nb', name: 'Selected notebook' }],
+          notes: [
+            { id: 'existing', notebookId: 'nb', title: 'old', content: 'PRIVATE_EXISTING_NOTE' },
+          ],
+          tasks: [],
+          stickies: [],
+          images: [],
+        });
+        const count = () => (settings.get('notebook.state') as { notes: unknown[] }).notes.length;
+        const assistant = await f.assistant();
+        const config = await assistant({
+          action: 'model.save',
+          workspaceId: 'default',
+          expectedRevision: null,
+          settings: {
+            endpoint: `http://127.0.0.1:${address.port}/v1/`,
+            model: 'fixture',
+            allowLoopbackHttp: true,
+            maxOutputTokens: 128,
+            timeoutMs: 1000,
+          },
+          credential: 'synthetic',
+        });
+        if (!config.ok) throw Error(config.code);
+        const target = config.data.notebooks![0]!;
+        const pending = f.request({
+          ...f.input,
+          targetKind: 'notebook',
+          folderId: target.id,
+          folderRevision: target.revision,
+          modelRevision: config.data.model!.revision,
+          goal: 'Create a note from explicit user content',
+        });
+        const ticket = await vi.waitFor(async () => {
+          const current = await assistant({ action: 'context' });
+          if (!current.ok || !current.data.outbound) throw Error('waiting');
+          return current.data.outbound;
+        });
+        expect(count()).toBe(1);
+        await assistant({
+          action: 'outbound.decide',
+          workspaceId: 'default',
+          ticketId: ticket.ticketId,
+          payloadHash: ticket.payloadHash,
+          approve: true,
+        });
+        const prepared = await pending;
+        if (!prepared.ok) throw Error(prepared.code);
+        const task = prepared.data.tasks[0]!;
+        expect(task.approval).toMatchObject({
+          kind: 'note',
+          title: 'Approved note',
+          content: 'Explicit user content',
+          folder: 'Selected notebook',
+        });
+        expect(count()).toBe(1);
+        if (mode === 'stale')
+          settings.set('notebook.state', {
+            ...(settings.get('notebook.state') as object),
+            marker: 'another UI save',
+          });
+        if (mode === 'prepare-race') {
+          const original = h.journal!.handle.bind(h.journal!);
+          const spy = vi.spyOn(h.journal!, 'handle').mockImplementation((action) => {
+            const result = original(action);
+            if (action.action === 'prepare')
+              settings.set('notebook.state', {
+                ...(settings.get('notebook.state') as object),
+                marker: 'changed during journal wait',
+              });
+            return result;
+          });
+          undo = () => spy.mockRestore();
+        }
+        if (mode === 'journal-interrupted') {
+          const original = h.journal!.handle.bind(h.journal!);
+          let interrupt = true;
+          const spy = vi.spyOn(h.journal!, 'handle').mockImplementation((action) => {
+            if (action.action === 'commit' && interrupt) {
+              interrupt = false;
+              throw Error('HOST_ACK_LOST');
+            }
+            return original(action);
+          });
+          undo = () => spy.mockRestore();
+        }
+        const approved = await assistant({
+          action: 'approve',
+          workspaceId: 'default',
+          taskId: task.id,
+          expectedRevision: task.revision,
+          approvalId: task.approval!.id,
+          approvalRevision: task.approval!.revision,
+          idempotencyKey: randomUUID(),
+        });
+        if (mode === 'stale') {
+          expect(approved).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+          expect(count()).toBe(1);
+          return;
+        }
+        if (!approved.ok) throw Error(approved.code);
+        if (mode === 'prepare-race') {
+          expect(approved.data.tasks[0]).toMatchObject({ state: 'paused', unknown: true });
+          expect(count()).toBe(1);
+          const reconciled = await assistant({
+            action: 'reconcile',
+            workspaceId: 'default',
+            taskId: task.id,
+            expectedRevision: approved.data.tasks[0]!.revision,
+          });
+          expect(reconciled).toMatchObject({
+            ok: true,
+            data: { tasks: [{ state: 'paused', unknown: true }] },
+          });
+          expect(count()).toBe(1);
+          return;
+        }
+        expect(count()).toBe(2);
+        if (mode === 'journal-interrupted') {
+          expect(approved.data.tasks[0]).toMatchObject({ state: 'paused', unknown: true });
+          undo!();
+          undo = undefined;
+          const reconciled = await assistant({
+            action: 'reconcile',
+            workspaceId: 'default',
+            taskId: task.id,
+            expectedRevision: approved.data.tasks[0]!.revision,
+          });
+          expect(reconciled).toMatchObject({
+            ok: true,
+            data: { tasks: [{ state: 'completed', noteCreated: true }] },
+          });
+          expect(count()).toBe(2);
+        } else
+          expect(approved.data.tasks[0]).toMatchObject({ state: 'completed', noteCreated: true });
+      } finally {
+        undo?.();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await f.cleanup();
+      }
+    },
+  );
   it('exports and restores only through the assistant and excludes deleted IDs from old backups', async () => {
     const f = await fixture();
     try {

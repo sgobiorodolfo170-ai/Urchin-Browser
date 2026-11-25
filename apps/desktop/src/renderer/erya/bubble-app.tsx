@@ -85,7 +85,7 @@ export function EryaBubble() {
       <div className="erya-scroll">
         {role === 'assistant' && (
           <p className="erya-muted">
-            本地模式支持“收藏当前页”。模型模式须在地址栏明确选择，并逐次确认外发内容；创建书签另行批准。
+            本地模式支持“收藏当前页”。模型模式须在地址栏明确选择，并逐次确认外发内容；创建书签或笔记另行批准。
           </p>
         )}
         {role === 'assistant' && data && (
@@ -118,15 +118,40 @@ export function EryaBubble() {
             ) : (
               <>
                 <strong role="status">
-                  {task.state === 'completed' && task.bookmarkCreated === false
-                    ? '任务已完成并核验'
-                    : (labels[task.state] ?? task.state)}
+                  {task.state === 'completed' && task.noteCreated
+                    ? '已创建笔记并核验'
+                    : task.state === 'awaiting_approval' && task.approval?.kind === 'note'
+                      ? '请确认创建笔记'
+                      : task.state === 'completed' && task.bookmarkCreated === false
+                        ? '任务已完成并核验'
+                        : (labels[task.state] ?? task.state)}
                 </strong>
+                {task.noteResult && (
+                  <p>
+                    已保存笔记「{task.noteResult.title}」至「{task.noteResult.notebook}
+                    」。重新打开速记可查看；已有未保存编辑请先保留。
+                  </p>
+                )}
                 {task.approval && (
                   <div className="erya-approval">
-                    <p>将在「{task.approval.folder}」创建以下书签：</p>
+                    <p>
+                      将在「{task.approval.folder}」创建以下
+                      {task.approval.kind === 'note' ? '笔记' : '书签'}：
+                    </p>
                     <b>{task.approval.title}</b>
                     <p className="erya-url">{task.approval.url}</p>
+                    {task.approval.kind === 'note' && (
+                      <pre
+                        style={{
+                          whiteSpace: 'pre-wrap',
+                          overflowWrap: 'anywhere',
+                          maxHeight: 240,
+                          overflow: 'auto',
+                        }}
+                      >
+                        {task.approval.content}
+                      </pre>
+                    )}
                     <div className="erya-actions">
                       <button
                         disabled={busy}
@@ -142,7 +167,7 @@ export function EryaBubble() {
                           })
                         }
                       >
-                        确认创建书签
+                        {task.approval.kind === 'note' ? '确认创建笔记' : '确认创建书签'}
                       </button>
                       <button
                         disabled={busy}

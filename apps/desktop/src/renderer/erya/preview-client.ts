@@ -12,7 +12,7 @@ export function previewError(error: unknown): string {
     IDEMPOTENCY_CONFLICT: '消息上下文已变化，请编辑草稿后重新发送；原任务不会重复执行。',
     UNSUPPORTED_GOAL: '本地模式仅支持“收藏当前页”；其他指令请配置模型并明确选择本次使用。',
     NO_PAGE: '请选择当前工作区的网页后重试。',
-    NO_FOLDER: '请先在收藏夹创建并选择一个文件夹。',
+    NO_FOLDER: '请选择有效的书签文件夹或已保存的速记笔记本后重试。',
     REVISION_CONFLICT: '页面、文件夹或任务已变化，请刷新并重新确认。',
     PERMISSION_DENIED: '窗口或工作区已变化，请重新打开二丫。',
     OUTCOME_UNKNOWN:

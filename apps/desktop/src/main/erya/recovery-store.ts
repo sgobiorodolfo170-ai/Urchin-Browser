@@ -91,7 +91,7 @@ export function recoverEryaSession(
             step.approval.revision++;
           }
           if (['running', 'verifying'].includes(step.state))
-            step.state = step.proposal.toolId === 'bookmark.create' ? 'outcome_unknown' : 'failed';
+            step.state = step.proposal.toolId !== 'page.read' ? 'outcome_unknown' : 'failed';
           if (!step.operationId) continue;
           const op = db
             .prepare('SELECT record_json FROM erya_operation_intents WHERE operation_id=?')

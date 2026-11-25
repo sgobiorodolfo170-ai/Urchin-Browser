@@ -92,6 +92,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('send'),
+      targetKind: z.literal('notebook').optional(),
       ...scope,
       goal: z.string().trim().min(1).max(4096),
       folderId: id,
@@ -167,6 +168,10 @@ export const eryaPreviewDataSchema = z
       .strict()
       .nullable(),
     folders: z.array(z.object({ id, title: z.string().max(512), revision: id }).strict()).max(100),
+    notebooks: z
+      .array(z.object({ id, title: z.string().max(512), revision: id }).strict())
+      .max(100)
+      .optional(),
     tasks: z
       .array(
         z
@@ -177,6 +182,11 @@ export const eryaPreviewDataSchema = z
             revision: rev,
             unknown: z.boolean(),
             bookmarkCreated: z.boolean().optional(),
+            noteCreated: z.boolean().optional(),
+            noteResult: z
+              .object({ noteId: id, title: z.string().max(512), notebook: z.string().max(512) })
+              .strict()
+              .optional(),
             approval: z
               .object({
                 id,
@@ -184,8 +194,11 @@ export const eryaPreviewDataSchema = z
                 title: z.string().max(512),
                 url: z.string().max(4096),
                 folder: z.string().max(512),
+                kind: z.literal('note').optional(),
+                content: z.string().max(16000).optional(),
               })
               .strict()
+              .refine((approval) => approval.kind !== 'note' || approval.content !== undefined)
               .nullable(),
           })
           .strict(),

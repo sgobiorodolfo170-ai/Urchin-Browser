@@ -3,7 +3,7 @@ import { z } from 'zod';
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 export const resourceRefSchema = z
   .object({
-    resourceType: z.enum(['tab', 'bookmark-folder']),
+    resourceType: z.enum(['tab', 'bookmark-folder', 'notebook']),
     resourceId: id,
     scope: z.enum(['workspace', 'profile']),
     resourceRevision: id,
@@ -30,7 +30,7 @@ export const stepStateSchema = z.enum([
   'cancelled',
   'outcome_unknown',
 ]);
-export const toolIdSchema = z.enum(['page.read', 'bookmark.create']);
+export const toolIdSchema = z.enum(['page.read', 'bookmark.create', 'note.create']);
 export type EryaToolId = z.infer<typeof toolIdSchema>;
 export const pageReadArgsSchema = z
   .object({
@@ -59,7 +59,23 @@ export const bookmarkCreateArgsSchema = z
     url: bookmarkUrl,
   })
   .strict();
+export const noteCreateArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'notebook' && ref.scope === 'profile',
+    ),
+    title: z.string().trim().min(1).max(512),
+    content: z.string().max(16000),
+  })
+  .strict();
 export const proposalSchema = z.discriminatedUnion('toolId', [
+  z
+    .object({
+      toolId: z.literal('note.create'),
+      toolVersion: z.literal(1),
+      arguments: noteCreateArgsSchema,
+    })
+    .strict(),
   z
     .object({
       toolId: z.literal('page.read'),
@@ -75,8 +91,15 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
     })
     .strict(),
 ]);
+export const validNoteSequence = (steps: { toolId: string }[]) => {
+  const notes = steps.filter((step) => step.toolId === 'note.create');
+  return notes.length === 0 || (notes.length === 1 && steps.at(-1)?.toolId === 'note.create');
+};
 export const modelPlanSchema = z
-  .object({ schemaVersion: z.literal(1), steps: z.array(proposalSchema).min(1).max(8) })
+  .object({
+    schemaVersion: z.literal(1),
+    steps: z.array(proposalSchema).min(1).max(8).refine(validNoteSequence),
+  })
   .strict();
 export type EryaProposal = z.infer<typeof proposalSchema>;
 export const grantCreateSchema = z

@@ -98,13 +98,35 @@ export class NotebookDomain {
         .map((note) => ({ id: note.id, title: note.title, revision: notebookRevision(note) })),
     };
   }
-  lookup(operationId: string, notebookId: string, authorized: () => boolean) {
+  listNotebooks(authorized: () => boolean) {
+    if (!authorized()) throw Error('PERMISSION_DENIED');
+    const raw = this.store.get(key);
+    if (raw == null) return [];
+    const state = this.state(raw),
+      revision = notebookRevision(raw);
+    return state.notebooks.map((notebook) => ({
+      id: notebook.id,
+      title: typeof notebook.name === 'string' ? notebook.name.slice(0, 512) : notebook.id,
+      revision,
+    }));
+  }
+  lookup(
+    operationId: string,
+    notebookId: string,
+    authorized: () => boolean,
+    expectedRequest?: unknown,
+  ) {
     if (!authorized()) throw Error('PERMISSION_DENIED');
     const state = this.state();
     if (state._eryaNotebook === undefined) return null;
     const record = metadataSchema.parse(state._eryaNotebook).operations[
       z.string().uuid().parse(operationId)
     ];
+    if (
+      expectedRequest !== undefined &&
+      record?.hash !== notebookRevision(notebookCommandSchema.parse(expectedRequest))
+    )
+      return null;
     return record?.receipt.notebookId === notebookId ? record.receipt : null;
   }
   execute(raw: unknown, authorized: () => boolean) {

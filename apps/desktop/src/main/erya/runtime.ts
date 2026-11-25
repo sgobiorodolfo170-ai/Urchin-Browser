@@ -30,6 +30,20 @@ export interface EryaResource {
 }
 export type EryaReceipt = z.infer<typeof receiptSchema>;
 export interface EryaPrototypeDomains {
+  createNote?(
+    args: Extract<EryaProposal, { toolId: 'note.create' }>['arguments'],
+    operationId: string,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<unknown>;
+  findNoteReceipt?(
+    operationId: string,
+    args: Extract<EryaProposal, { toolId: 'note.create' }>['arguments'],
+  ): Promise<unknown>;
+  verifyNote?(
+    receipt: EryaReceipt,
+    args: Extract<EryaProposal, { toolId: 'note.create' }>['arguments'],
+  ): Promise<boolean>;
   resolve(ref: EryaResourceRef): EryaResource | null;
   readPage(ref: EryaResourceRef, signal: AbortSignal): Promise<unknown>;
   /** 适配器必须在同一临界区执行CAS、业务写入及operationId回执。 */
@@ -183,7 +197,7 @@ export class EryaPrototypeRuntime {
           step.approval.revision++;
         }
         if (['running', 'verifying'].includes(step.state))
-          step.state = step.proposal.toolId === 'bookmark.create' ? 'outcome_unknown' : 'failed';
+          step.state = step.proposal.toolId !== 'page.read' ? 'outcome_unknown' : 'failed';
       }
       task.busy = false;
       if (!['completed', 'cancelled', 'failed'].includes(task.state)) task.state = 'paused';
@@ -612,31 +626,33 @@ export class EryaPrototypeRuntime {
         )
           fail('TOOL_FAILED');
       } else {
-        const raw = await this.deps.domains.createBookmark(
-          copy(step.proposal.arguments),
-          step.operationId,
-          task.controller.signal,
-          () => {
-            this.task(handle, id);
-            if (task.cancelled || task.controller?.signal.aborted) fail('CANCELLED');
-            this.grantStillValid(grant);
-            if (step.approval?.binding !== this.binding(task, step, grant))
-              fail('REVISION_CONFLICT');
-            this.resource(task.owner, step.proposal.arguments.resource);
-            for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
-          },
-        );
+        const authorize = () => {
+          this.task(handle, id);
+          if (task.cancelled || task.controller?.signal.aborted) fail('CANCELLED');
+          this.grantStillValid(grant);
+          if (step.approval?.binding !== this.binding(task, step, grant)) fail('REVISION_CONFLICT');
+          this.resource(task.owner, step.proposal.arguments.resource);
+          for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
+        };
+        const raw =
+          step.proposal.toolId === 'bookmark.create'
+            ? await this.deps.domains.createBookmark(
+                copy(step.proposal.arguments),
+                step.operationId,
+                task.controller.signal,
+                authorize,
+              )
+            : await this.deps.domains.createNote?.(
+                copy(step.proposal.arguments),
+                step.operationId,
+                task.controller.signal,
+                authorize,
+              );
         step.receipt = this.receipt(raw, step);
         task.state = 'verifying';
         step.state = 'verifying';
         this.event(task, 'task.state_changed', step);
-        if (
-          (await this.deps.domains.verifyBookmark(
-            copy(step.receipt),
-            copy(step.proposal.arguments),
-          )) !== true
-        )
-          fail('OUTCOME_UNKNOWN');
+        if ((await this.verifyWrite(step, copy(step.receipt))) !== true) fail('OUTCOME_UNKNOWN');
       }
       step.state = 'succeeded';
       task.state = task.cancelled
@@ -646,7 +662,7 @@ export class EryaPrototypeRuntime {
           : 'running';
       this.event(task, 'step.verified', step);
     } catch (error) {
-      if (step.proposal.toolId === 'bookmark.create') {
+      if (step.proposal.toolId !== 'page.read') {
         step.state = 'outcome_unknown';
         task.state = 'paused';
         this.event(task, 'step.outcome_unknown', step, 'OUTCOME_UNKNOWN');
@@ -680,6 +696,16 @@ export class EryaPrototypeRuntime {
       fail('OUTCOME_UNKNOWN');
     return parsed.data;
   }
+  private verifyWrite(step: Step, receipt: EryaReceipt) {
+    if (step.proposal.toolId === 'bookmark.create')
+      return this.deps.domains.verifyBookmark(receipt, copy(step.proposal.arguments));
+    if (step.proposal.toolId === 'note.create')
+      return (
+        this.deps.domains.verifyNote?.(receipt, copy(step.proposal.arguments)) ??
+        Promise.resolve(false)
+      );
+    return Promise.resolve(false);
+  }
   cancel(handle: Handle, id: string, revision: number) {
     const task = this.task(handle, id);
     this.revision(task, revision);
@@ -707,14 +733,19 @@ export class EryaPrototypeRuntime {
     this.revision(task, revision);
     if (task.busy) fail('STATE');
     const step = task.steps.find((s) => s.state === 'outcome_unknown');
-    if (step?.proposal.toolId !== 'bookmark.create') fail('STATE');
+    if (!step || step.proposal.toolId === 'page.read') fail('STATE');
     task.busy = true;
     try {
-      const raw = await this.deps.domains.findBookmarkReceipt(step.operationId!);
+      const raw =
+        step.proposal.toolId === 'bookmark.create'
+          ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
+          : await this.deps.domains.findNoteReceipt?.(
+              step.operationId!,
+              copy(step.proposal.arguments),
+            );
       this.task(handle, id);
       const receipt = this.receipt(raw, step);
-      if ((await this.deps.domains.verifyBookmark(receipt, copy(step.proposal.arguments))) !== true)
-        fail('OUTCOME_UNKNOWN');
+      if ((await this.verifyWrite(step, receipt)) !== true) fail('OUTCOME_UNKNOWN');
       step.receipt = receipt;
       step.state = 'succeeded';
       task.state = task.cancelled

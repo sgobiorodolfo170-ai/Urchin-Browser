@@ -221,6 +221,289 @@ async function fixture() {
 describe('Erya product controller with real SQL and execution', () => {
   it.each([
     'update',
+    'complete',
+    'reopen',
+    'noop',
+    'same-text',
+    'read-only',
+    'stale',
+    'ack-lost',
+    'prepare-race',
+    'changed-after-commit',
+  ] as const)(
+    'controls exact selected task reading and one approved mutation: %s',
+    async (mode) => {
+      const f = await fixture();
+      let requests = 0,
+        undo: (() => void) | undefined;
+      const originalText = 'SELECTED_TASK_BODY '.repeat(20).trim(),
+        originalDone = mode === 'reopen' || mode === 'noop';
+      const writeTool =
+        mode === 'complete' || mode === 'reopen' || mode === 'noop'
+          ? 'task.complete'
+          : 'task.update';
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (chunk: Buffer) => {
+          body += chunk.toString();
+        });
+        req.on('end', () => {
+          requests++;
+          expect(body).not.toContain('UNSELECTED_TASK_SECRET');
+          const input = JSON.parse(
+            (JSON.parse(body) as { messages: { content: string }[] }).messages[1]!.content,
+          ) as {
+            selectedTask: {
+              resource: object;
+              notebookId: string;
+              snapshotRevision: string;
+              text: string;
+              done: boolean;
+            };
+          };
+          expect(input.selectedTask.text).toBe(originalText);
+          expect(input.selectedTask.done).toBe(originalDone);
+          const resource = input.selectedTask.resource,
+            notebookId = input.selectedTask.notebookId;
+          res.setHeader('content-type', 'application/json');
+          res.end(
+            JSON.stringify({
+              choices: [
+                {
+                  finish_reason: 'stop',
+                  message: {
+                    content: JSON.stringify({
+                      schemaVersion: 1,
+                      steps: [
+                        {
+                          toolId: 'task.read',
+                          toolVersion: 1,
+                          arguments: { resource, notebookId },
+                        },
+                        ...(mode === 'read-only'
+                          ? []
+                          : [
+                              {
+                                toolId: writeTool,
+                                toolVersion: 1,
+                                arguments: {
+                                  resource,
+                                  notebookId,
+                                  expectedSnapshotRevision: input.selectedTask.snapshotRevision,
+                                  ...(writeTool === 'task.complete'
+                                    ? { done: mode !== 'reopen' }
+                                    : {
+                                        text:
+                                          mode === 'same-text'
+                                            ? originalText.trim()
+                                            : 'Approved revised task',
+                                      }),
+                                },
+                              },
+                            ]),
+                      ],
+                    }),
+                  },
+                },
+              ],
+              usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 },
+            }),
+          );
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const address = server.address();
+      if (!address || typeof address === 'string') throw Error('server');
+      try {
+        const settings = f.ctx.settingsManager;
+        settings.set('notebook.state', {
+          version: 1,
+          notebooks: [
+            { id: 'nb', name: 'Selected notebook', createdAt: 1 },
+            { id: 'other', name: 'Other notebook', createdAt: 1 },
+          ],
+          notes: [],
+          tasks: [
+            {
+              id: 'chosen',
+              notebookId: 'nb',
+              text: originalText,
+              done: originalDone,
+              createdAt: 1,
+            },
+            {
+              id: 'outside',
+              notebookId: 'other',
+              text: 'UNSELECTED_TASK_SECRET',
+              done: false,
+              createdAt: 1,
+            },
+          ],
+          stickies: [],
+          images: [],
+        });
+        const assistant = await f.assistant(),
+          config = await assistant({
+            action: 'model.save',
+            workspaceId: 'default',
+            expectedRevision: null,
+            settings: {
+              endpoint: `http://127.0.0.1:${address.port}/v1/`,
+              model: 'fixture',
+              allowLoopbackHttp: true,
+              maxOutputTokens: 128,
+              timeoutMs: 1000,
+            },
+            credential: 'synthetic',
+          });
+        if (!config.ok) throw Error(config.code);
+        const item = config.data.taskItems!.find((item) => item.id === 'chosen')!;
+        const input = {
+          ...f.input,
+          targetKind: 'task-item' as const,
+          folderId: item.id,
+          folderRevision: item.revision,
+          notebookId: item.notebookId,
+          noteSnapshotRevision: item.snapshotRevision,
+          taskConsent: true as const,
+          modelRevision: config.data.model!.revision,
+          goal: 'Edit only the explicitly selected task',
+        };
+        expect(await f.request({ ...input, taskConsent: undefined })).toMatchObject({
+          ok: false,
+          code: 'PERMISSION_DENIED',
+        });
+        expect(
+          await f.request({ ...input, notebookId: 'other', idempotencyKey: randomUUID() }),
+        ).toMatchObject({ ok: false, code: 'NO_FOLDER' });
+        expect(requests).toBe(0);
+        const pending = f.request(input);
+        const ticket = await vi.waitFor(async () => {
+          const current = await assistant({ action: 'context' });
+          if (!current.ok || !current.data.outbound) throw Error('waiting');
+          return current.data.outbound;
+        });
+        expect(requests).toBe(0);
+        expect(ticket.body).toContain(originalText);
+        await assistant({
+          action: 'outbound.decide',
+          workspaceId: 'default',
+          ticketId: ticket.ticketId,
+          payloadHash: ticket.payloadHash,
+          approve: true,
+        });
+        const prepared = await pending;
+        if (!prepared.ok) throw Error(prepared.code);
+        const read = () =>
+          settings.get('notebook.state') as {
+            tasks: { id: string; text: string; done: boolean }[];
+          };
+        expect(read().tasks[0]).toMatchObject({ text: originalText, done: originalDone });
+        if (mode === 'read-only') {
+          expect(prepared.data.tasks[0]).toMatchObject({ state: 'completed', approval: null });
+          return;
+        }
+        expect(prepared.data.tasks[0]!.approval).toBeNull();
+        const current = await assistant({ action: 'context' });
+        if (!current.ok) throw Error(current.code);
+        const task = current.data.tasks[0]!;
+        expect(task.approval).toMatchObject({
+          kind: writeTool === 'task.update' ? 'task-update' : 'task-complete',
+          beforeContent: originalText,
+          beforeDone: originalDone,
+          afterDone: writeTool === 'task.complete' ? mode !== 'reopen' : originalDone,
+          valid: true,
+        });
+        if (mode === 'stale') {
+          settings.set('notebook.state', { ...read(), marker: 'concurrent' });
+          expect(await assistant({ action: 'context' })).toMatchObject({
+            ok: true,
+            data: { tasks: [{ approval: { valid: false, beforeContent: '' } }] },
+          });
+        }
+        if (mode === 'prepare-race' || mode === 'ack-lost' || mode === 'changed-after-commit') {
+          const handle = h.journal!.handle.bind(h.journal!);
+          let interrupt = true;
+          const spy = vi.spyOn(h.journal!, 'handle').mockImplementation((action) => {
+            if (action.action === 'commit' && interrupt && mode !== 'prepare-race') {
+              interrupt = false;
+              throw Error('ACK_LOST');
+            }
+            const result = handle(action);
+            if (action.action === 'prepare' && mode === 'prepare-race')
+              settings.set('notebook.state', { ...read(), marker: 'during wait' });
+            return result;
+          });
+          undo = () => spy.mockRestore();
+        }
+        const approved = await assistant({
+          action: 'approve',
+          workspaceId: 'default',
+          taskId: task.id,
+          expectedRevision: task.revision,
+          approvalId: task.approval!.id,
+          approvalRevision: task.approval!.revision,
+          idempotencyKey: randomUUID(),
+        });
+        if (mode === 'stale') {
+          expect(approved).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+          expect(read().tasks[0]!.text).toBe(originalText);
+          return;
+        }
+        if (!approved.ok) throw Error(approved.code);
+        if (mode === 'ack-lost' || mode === 'prepare-race' || mode === 'changed-after-commit') {
+          expect(approved.data.tasks[0]).toMatchObject({ state: 'paused', unknown: true });
+          undo!();
+          undo = undefined;
+          if (mode === 'changed-after-commit')
+            settings.set('notebook.state', {
+              ...read(),
+              tasks: read().tasks.map((item) =>
+                item.id === 'chosen' ? { ...item, text: 'later user edit' } : item,
+              ),
+            });
+          const reconciled = await assistant({
+            action: 'reconcile',
+            workspaceId: 'default',
+            taskId: task.id,
+            expectedRevision: approved.data.tasks[0]!.revision,
+          });
+          expect(reconciled).toMatchObject({
+            ok: true,
+            data: { tasks: [{ state: mode === 'ack-lost' ? 'completed' : 'paused' }] },
+          });
+        } else
+          expect(approved.data.tasks[0]).toMatchObject({
+            state: 'completed',
+            taskItemChanged: { taskId: 'chosen', action: writeTool },
+          });
+        expect(read().tasks).toHaveLength(2);
+        expect(read().tasks[1]).toMatchObject({
+          id: 'outside',
+          text: 'UNSELECTED_TASK_SECRET',
+          done: false,
+        });
+        expect(read().tasks[0]).toMatchObject({
+          text:
+            mode === 'changed-after-commit'
+              ? 'later user edit'
+              : mode === 'prepare-race' || writeTool === 'task.complete'
+                ? originalText
+                : mode === 'same-text'
+                  ? originalText.trim()
+                  : 'Approved revised task',
+          done: writeTool === 'task.complete' ? mode !== 'reopen' : originalDone,
+        });
+      } finally {
+        undo?.();
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+        await f.cleanup();
+      }
+    },
+  );
+  it.each([
+    'update',
     'read-only',
     'stale',
     'ack-lost',

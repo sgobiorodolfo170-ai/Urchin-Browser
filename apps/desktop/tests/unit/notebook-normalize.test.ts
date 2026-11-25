@@ -8,6 +8,16 @@ import { createDefaultState, normalizeNotebookState } from '../../src/renderer/n
 import { NOTEBOOK_STATE_VERSION } from '../../src/renderer/notebook/types';
 
 describe('normalizeNotebookState', () => {
+  it('preserves existing long task text, whitespace and domain revision time on UI round trips', () => {
+    const text = '  ' + 'long task '.repeat(1000) + '  ';
+    const raw = {
+      notebooks: [{ id: 'nb', name: 'work', createdAt: 1 }],
+      notes: [],
+      tasks: [{ id: 'task', notebookId: 'nb', text, done: true, createdAt: 1, updatedAt: 100 }],
+    };
+    expect(normalizeNotebookState(raw).tasks[0]).toEqual(raw.tasks[0]);
+    expect(normalizeNotebookState(normalizeNotebookState(raw)).tasks[0]).toEqual(raw.tasks[0]);
+  });
   it('should seed a default notebook and welcome note for empty input', () => {
     const state = normalizeNotebookState(null, 1000);
 

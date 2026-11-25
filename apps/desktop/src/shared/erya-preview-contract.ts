@@ -92,7 +92,8 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('send'),
-      targetKind: z.enum(['notebook', 'note', 'tasks']).optional(),
+      targetKind: z.enum(['notebook', 'note', 'tasks', 'task-item']).optional(),
+      taskConsent: z.literal(true).optional(),
       notebookId: id.optional(),
       noteSnapshotRevision: z
         .string()
@@ -193,6 +194,22 @@ export const eryaPreviewDataSchema = z
       )
       .max(100)
       .optional(),
+    taskItems: z
+      .array(
+        z
+          .object({
+            id,
+            notebookId: id,
+            notebookTitle: z.string().max(512),
+            label: z.string().max(120),
+            done: z.boolean(),
+            revision: id,
+            snapshotRevision: id,
+          })
+          .strict(),
+      )
+      .max(100)
+      .optional(),
     tasks: z
       .array(
         z
@@ -205,6 +222,14 @@ export const eryaPreviewDataSchema = z
             bookmarkCreated: z.boolean().optional(),
             noteCreated: z.boolean().optional(),
             noteUpdated: z.boolean().optional(),
+            taskItemChanged: z
+              .object({
+                taskId: id,
+                action: z.enum(['task.update', 'task.complete']),
+                done: z.boolean().optional(),
+              })
+              .strict()
+              .optional(),
             taskItemResult: z
               .object({ taskId: id, text: z.string().max(16000), notebook: z.string().max(512) })
               .strict()
@@ -220,7 +245,11 @@ export const eryaPreviewDataSchema = z
                 title: z.string().max(512),
                 url: z.string().max(4096),
                 folder: z.string().max(512),
-                kind: z.enum(['note', 'note-update', 'task']).optional(),
+                kind: z
+                  .enum(['note', 'note-update', 'task', 'task-update', 'task-complete'])
+                  .optional(),
+                beforeDone: z.boolean().optional(),
+                afterDone: z.boolean().optional(),
                 content: z.string().max(16000).optional(),
                 beforeTitle: z.string().max(512).optional(),
                 beforeContent: z.string().max(16000).optional(),
@@ -229,9 +258,14 @@ export const eryaPreviewDataSchema = z
               .strict()
               .refine(
                 (approval) =>
+                  !['task-update', 'task-complete'].includes(approval.kind ?? '') ||
+                  (approval.beforeDone !== undefined && approval.afterDone !== undefined),
+              )
+              .refine(
+                (approval) =>
                   !approval.kind ||
                   (approval.content !== undefined &&
-                    (approval.kind !== 'note-update' ||
+                    (!['note-update', 'task-update', 'task-complete'].includes(approval.kind) ||
                       (approval.beforeTitle !== undefined &&
                         approval.beforeContent !== undefined &&
                         approval.valid !== undefined))),

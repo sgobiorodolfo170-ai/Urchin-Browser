@@ -26,66 +26,93 @@ vi.mock('../../src/renderer/status-bar/status-bar', () => ({
   ),
 }));
 describe('Erya task-list target control', () => {
-  it('requires model and page consent, then sends the exact selected notebook task-list revision', async () => {
-    const data: EryaPreviewData = {
-      workspaceId: 'default',
-      mode: 'local-bookmark-preview',
-      theme: 'light',
-      page: { title: 'page', url: 'https://example.invalid/', revision: 'page-r1' },
-      folders: [],
-      notes: [],
-      notebooks: [{ id: 'nb', title: 'work', revision: 'a'.repeat(64) }],
-      tasks: [],
-      recoverable: [],
-      model: {
-        revision: '00000000-0000-4000-8000-000000000001',
-        settings: modelSettingsSchema.parse({
-          endpoint: 'https://example.invalid/v1/',
-          model: 'fixture',
-          maxOutputTokens: 128,
-          timeoutMs: 1000,
-          allowLoopbackHttp: false,
-        }),
-      },
-    };
-    h.preview.mockReset().mockResolvedValue(data);
-    Object.defineProperty(window, 'urchin', {
-      configurable: true,
-      value: {
-        invoke: vi.fn().mockResolvedValue(undefined),
-        on: vi.fn().mockReturnValue(() => undefined),
-      },
-    });
-    const view = render(<StatusBarRoot />);
-    fireEvent.click(screen.getByText('toggle'));
-    await screen.findByRole('option', { name: '任务清单[nb]：work' });
-    fireEvent.change(screen.getByLabelText('二丫写入目标'), { target: { value: 'tasks:nb' } });
-    expect(screen.getByText('send task')).toBeDisabled();
-    fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
-    expect(screen.getByText('send task')).toBeDisabled();
-    fireEvent.click(screen.getByLabelText('本次使用二丫模型'));
-    expect(screen.getByLabelText('允许本次读取当前页')).not.toBeChecked();
-    expect(screen.getByText('send task')).toBeDisabled();
-    fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
-    await waitFor(() => expect(screen.getByText('send task')).not.toBeDisabled());
-    fireEvent.click(screen.getByText('send task'));
-    await waitFor(() =>
-      expect(h.preview).toHaveBeenCalledWith(
-        expect.objectContaining({
-          action: 'send',
-          targetKind: 'tasks',
-          folderId: 'nb',
-          folderRevision: 'a'.repeat(64),
-          modelRevision: data.model!.revision,
-          consent: true,
-          pageRevision: 'page-r1',
-        }),
-      ),
-    );
-    expect(screen.queryByLabelText('允许本次读取所选笔记')).toBeNull();
-    fireEvent.change(screen.getByLabelText('二丫写入目标'), { target: { value: 'notebook:nb' } });
-    await waitFor(() => expect(screen.getByText('send task')).toBeDisabled());
-    expect(screen.getByLabelText('允许本次读取当前页')).not.toBeChecked();
-    view.unmount();
-  });
+  it.each([false, true])(
+    'requires model and distinct read consent for the selected target: existing=%s',
+    async (existing) => {
+      const data: EryaPreviewData = {
+        workspaceId: 'default',
+        mode: 'local-bookmark-preview',
+        theme: 'light',
+        page: { title: 'page', url: 'https://example.invalid/', revision: 'page-r1' },
+        folders: [],
+        notes: [],
+        notebooks: [{ id: 'nb', title: 'work', revision: 'a'.repeat(64) }],
+        taskItems: [
+          {
+            id: 'chosen',
+            notebookId: 'nb',
+            notebookTitle: 'work',
+            label: 'selected task',
+            done: false,
+            revision: 'b'.repeat(64),
+            snapshotRevision: 'a'.repeat(64),
+          },
+        ],
+        tasks: [],
+        recoverable: [],
+        model: {
+          revision: '00000000-0000-4000-8000-000000000001',
+          settings: modelSettingsSchema.parse({
+            endpoint: 'https://example.invalid/v1/',
+            model: 'fixture',
+            maxOutputTokens: 128,
+            timeoutMs: 1000,
+            allowLoopbackHttp: false,
+          }),
+        },
+      };
+      h.preview.mockReset().mockResolvedValue(data);
+      Object.defineProperty(window, 'urchin', {
+        configurable: true,
+        value: {
+          invoke: vi.fn().mockResolvedValue(undefined),
+          on: vi.fn().mockReturnValue(() => undefined),
+        },
+      });
+      const view = render(<StatusBarRoot />);
+      fireEvent.click(screen.getByText('toggle'));
+      await screen.findByRole('option', { name: '任务清单[nb]：work' });
+      fireEvent.change(screen.getByLabelText('二丫写入目标'), {
+        target: { value: existing ? 'task:chosen' : 'tasks:nb' },
+      });
+      expect(screen.getByText('send task')).toBeDisabled();
+      fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
+      expect(screen.getByText('send task')).toBeDisabled();
+      fireEvent.click(screen.getByLabelText('本次使用二丫模型'));
+      expect(screen.getByLabelText('允许本次读取当前页')).not.toBeChecked();
+      expect(screen.getByText('send task')).toBeDisabled();
+      fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
+      if (existing) {
+        expect(screen.getByText('send task')).toBeDisabled();
+        fireEvent.click(screen.getByLabelText('允许本次读取所选任务'));
+      }
+      await waitFor(() => expect(screen.getByText('send task')).not.toBeDisabled());
+      fireEvent.click(screen.getByText('send task'));
+      await waitFor(() =>
+        expect(h.preview).toHaveBeenCalledWith(
+          expect.objectContaining({
+            action: 'send',
+            targetKind: existing ? 'task-item' : 'tasks',
+            folderId: existing ? 'chosen' : 'nb',
+            folderRevision: (existing ? 'b' : 'a').repeat(64),
+            ...(existing
+              ? { notebookId: 'nb', noteSnapshotRevision: 'a'.repeat(64), taskConsent: true }
+              : {}),
+            modelRevision: data.model!.revision,
+            consent: true,
+            pageRevision: 'page-r1',
+          }),
+        ),
+      );
+      if (existing)
+        await waitFor(() =>
+          expect(screen.getByLabelText('允许本次读取所选任务')).not.toBeChecked(),
+        );
+      expect(screen.queryByLabelText('允许本次读取所选笔记')).toBeNull();
+      fireEvent.change(screen.getByLabelText('二丫写入目标'), { target: { value: 'notebook:nb' } });
+      await waitFor(() => expect(screen.getByText('send task')).toBeDisabled());
+      expect(screen.getByLabelText('允许本次读取当前页')).not.toBeChecked();
+      view.unmount();
+    },
+  );
 });

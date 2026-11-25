@@ -2,6 +2,15 @@
 import type { EryaToolId, EryaProposal } from '../../shared/erya-contract';
 import { modelPlanSchema } from '../../shared/erya-contract';
 export const ERYA_PROTOTYPE_MANIFEST = Object.freeze([
+  ...(['task.read', 'task.update', 'task.complete'] as const).map((toolId) =>
+    Object.freeze({
+      toolId,
+      toolVersion: 1 as const,
+      access: toolId === 'task.read' ? ('read' as const) : ('write' as const),
+      scope: 'profile' as const,
+      status: 'preview' as const,
+    }),
+  ),
   Object.freeze({
     toolId: 'task.create' as const,
     toolVersion: 1 as const,

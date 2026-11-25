@@ -52,6 +52,7 @@ export function StatusBarRoot() {
     [folder, setFolder] = useState(''),
     [consent, setConsent] = useState(false),
     [noteConsent, setNoteConsent] = useState(false),
+    [taskConsent, setTaskConsent] = useState(false),
     [useModel, setUseModel] = useState(false),
     [eryaError, setEryaError] = useState('');
   useEffect(() => {
@@ -87,18 +88,29 @@ export function StatusBarRoot() {
   const noteTarget = folder.startsWith('notebook:');
   const taskTarget = folder.startsWith('tasks:');
   const existingNoteTarget = folder.startsWith('note:');
-  const selectedTargetId = existingNoteTarget
-    ? folder.slice(5)
-    : taskTarget
-      ? folder.slice(6)
-      : noteTarget
-        ? folder.slice(9)
-        : folder;
+  const existingTaskTarget = folder.startsWith('task:');
+  const selectedTargetId =
+    existingNoteTarget || existingTaskTarget
+      ? folder.slice(5)
+      : taskTarget
+        ? folder.slice(6)
+        : noteTarget
+          ? folder.slice(9)
+          : folder;
   const selectedNote = existingNoteTarget
     ? erya?.notes?.find((note) => note.id === selectedTargetId)
     : undefined;
+  const selectedTaskItem = existingTaskTarget
+    ? erya?.taskItems?.find((item) => item.id === selectedTargetId)
+    : undefined;
   const selectedFolderRevision = (
-    existingNoteTarget ? erya?.notes : noteTarget || taskTarget ? erya?.notebooks : erya?.folders
+    existingTaskTarget
+      ? erya?.taskItems
+      : existingNoteTarget
+        ? erya?.notes
+        : noteTarget || taskTarget
+          ? erya?.notebooks
+          : erya?.folders
   )?.find((f) => f.id === selectedTargetId)?.revision;
   useEffect(() => {
     setUseModel(false);
@@ -107,10 +119,12 @@ export function StatusBarRoot() {
   useEffect(() => {
     setConsent(false);
     setNoteConsent(false);
+    setTaskConsent(false);
   }, [
     erya?.page?.revision,
     selectedFolderRevision,
     selectedNote?.snapshotRevision,
+    selectedTaskItem?.snapshotRevision,
     folder,
     eryaMode,
   ]);
@@ -123,6 +137,7 @@ export function StatusBarRoot() {
   const sendErya = async (goal: string, key: string) => {
     if (!erya || !consent || !folder) throw Error('PERMISSION_DENIED');
     if (existingNoteTarget && (!noteConsent || !selectedNote)) throw Error('PERMISSION_DENIED');
+    if (existingTaskTarget && (!taskConsent || !selectedTaskItem)) throw Error('PERMISSION_DENIED');
     setEryaError('');
     try {
       setErya(
@@ -133,6 +148,14 @@ export function StatusBarRoot() {
           folderId: selectedTargetId,
           ...(noteTarget ? { targetKind: 'notebook' as const } : {}),
           ...(taskTarget ? { targetKind: 'tasks' as const } : {}),
+          ...(existingTaskTarget
+            ? {
+                targetKind: 'task-item' as const,
+                notebookId: selectedTaskItem!.notebookId,
+                noteSnapshotRevision: selectedTaskItem!.snapshotRevision,
+                taskConsent: true as const,
+              }
+            : {}),
           ...(existingNoteTarget
             ? {
                 targetKind: 'note' as const,
@@ -149,6 +172,7 @@ export function StatusBarRoot() {
         }),
       );
       if (existingNoteTarget) setNoteConsent(false);
+      if (existingTaskTarget) setTaskConsent(false);
     } catch (e) {
       setEryaError(previewError(e));
       throw e;
@@ -221,7 +245,7 @@ export function StatusBarRoot() {
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
   const panelHeight = eryaMode
-    ? existingNoteTarget
+    ? existingNoteTarget || existingTaskTarget
       ? 208
       : 164
     : findOpen
@@ -276,6 +300,12 @@ export function StatusBarRoot() {
               }}
             >
               <option value="">请选择目标</option>
+              {erya?.taskItems?.map((item) => (
+                <option key={'task:' + item.id} value={'task:' + item.id}>
+                  任务[{item.id.slice(0, 8)}]：{item.notebookTitle} /{' '}
+                  {item.done ? '已完成' : '未完成'} / {item.label}
+                </option>
+              ))}
               {erya?.notebooks?.map((n) => (
                 <option key={'tasks:' + n.id} value={'tasks:' + n.id}>
                   任务清单[{n.id.slice(0, 8)}]：{n.title}
@@ -307,13 +337,15 @@ export function StatusBarRoot() {
               onChange={(e) => setConsent(e.target.checked)}
             />
             允许本次读取当前页并准备
-            {existingNoteTarget
-              ? '笔记修改（需使用模型）'
-              : taskTarget
-                ? '单条任务（需使用模型）'
-                : noteTarget
-                  ? '笔记（需使用模型）'
-                  : '书签'}
+            {existingTaskTarget
+              ? '任务修改（需使用模型）'
+              : existingNoteTarget
+                ? '笔记修改（需使用模型）'
+                : taskTarget
+                  ? '单条任务（需使用模型）'
+                  : noteTarget
+                    ? '笔记（需使用模型）'
+                    : '书签'}
             ；写入另行确认
           </label>
           {existingNoteTarget && (
@@ -325,6 +357,17 @@ export function StatusBarRoot() {
                 onChange={(e) => setNoteConsent(e.target.checked)}
               />
               允许本次读取所选笔记全文（最多16000字符）；模型外发另行确认
+            </label>
+          )}
+          {existingTaskTarget && (
+            <label>
+              <input
+                type="checkbox"
+                aria-label="允许本次读取所选任务"
+                checked={taskConsent}
+                onChange={(e) => setTaskConsent(e.target.checked)}
+              />
+              允许本次读取所选任务文本和完成状态；发送给模型仍另行确认
             </label>
           )}
           <div className="erya-actions">
@@ -413,8 +456,9 @@ export function StatusBarRoot() {
             !!erya?.page &&
             !!selectedFolderRevision &&
             consent &&
-            (!(noteTarget || existingNoteTarget || taskTarget) || useModel) &&
-            (!existingNoteTarget || noteConsent),
+            (!(noteTarget || existingNoteTarget || taskTarget || existingTaskTarget) || useModel) &&
+            (!existingNoteTarget || noteConsent) &&
+            (!existingTaskTarget || taskConsent),
           onToggle: toggleErya,
           onSend: sendErya,
         }}

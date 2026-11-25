@@ -217,15 +217,20 @@ export function normalizeNotebookState(raw: unknown, now = Date.now()): Notebook
     if (!isRecord(item)) continue;
     const id = asString(item.id).trim();
     const notebookId = asString(item.notebookId).trim();
-    const text = asString(item.text).trim();
-    if (!id || taskIds.has(id) || !notebookIds.has(notebookId) || !text) continue;
+    const text = asString(item.text);
+    if (!id || taskIds.has(id) || !notebookIds.has(notebookId) || !text.trim()) continue;
     taskIds.add(id);
     tasks.push({
       id,
       notebookId,
-      text: text.slice(0, 2000),
+      text,
       done: asBoolean(item.done, false),
       createdAt: asInt(item.createdAt, now),
+      ...(typeof item.updatedAt === 'number' &&
+      Number.isSafeInteger(item.updatedAt) &&
+      item.updatedAt >= 0
+        ? { updatedAt: item.updatedAt }
+        : {}),
     });
   }
 

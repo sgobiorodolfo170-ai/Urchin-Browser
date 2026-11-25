@@ -3,7 +3,7 @@ import { z } from 'zod';
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 export const resourceRefSchema = z
   .object({
-    resourceType: z.enum(['tab', 'bookmark-folder', 'notebook', 'note', 'task-list']),
+    resourceType: z.enum(['tab', 'bookmark-folder', 'notebook', 'note', 'task-list', 'task-item']),
     resourceId: id,
     scope: z.enum(['workspace', 'profile']),
     resourceRevision: id,
@@ -37,8 +37,12 @@ export const toolIdSchema = z.enum([
   'note.read',
   'note.update',
   'task.create',
+  'task.read',
+  'task.update',
+  'task.complete',
 ]);
-export const isEryaWriteTool = (id: string) => !['page.read', 'note.read'].includes(id);
+export const isEryaWriteTool = (id: string) =>
+  !['page.read', 'note.read', 'task.read'].includes(id);
 export type EryaToolId = z.infer<typeof toolIdSchema>;
 export const pageReadArgsSchema = z
   .object({
@@ -84,6 +88,28 @@ export const taskItemCreateArgsSchema = z
     text: z.string().trim().min(1).max(16000),
   })
   .strict();
+export const taskItemReadArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'task-item' && ref.scope === 'profile',
+    ),
+    notebookId: id,
+  })
+  .strict();
+const taskItemExisting = taskItemReadArgsSchema.extend({
+  expectedSnapshotRevision: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const taskItemUpdateArgsSchema = taskItemExisting
+  .extend({ text: z.string().trim().min(1).max(16000) })
+  .strict();
+export const taskItemCompleteArgsSchema = taskItemExisting.extend({ done: z.boolean() }).strict();
+export const selectedTaskContextSchema = taskItemReadArgsSchema
+  .extend({
+    snapshotRevision: z.string().regex(/^[a-f0-9]{64}$/),
+    text: z.string().max(16000),
+    done: z.boolean(),
+  })
+  .strict();
 export const noteReadArgsSchema = z
   .object({
     resource: resourceRefSchema.refine(
@@ -111,6 +137,27 @@ export const selectedNoteContextSchema = noteReadArgsSchema
   })
   .strict();
 export const proposalSchema = z.discriminatedUnion('toolId', [
+  z
+    .object({
+      toolId: z.literal('task.read'),
+      toolVersion: z.literal(1),
+      arguments: taskItemReadArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('task.update'),
+      toolVersion: z.literal(1),
+      arguments: taskItemUpdateArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('task.complete'),
+      toolVersion: z.literal(1),
+      arguments: taskItemCompleteArgsSchema,
+    })
+    .strict(),
   z
     .object({
       toolId: z.literal('task.create'),
@@ -156,12 +203,16 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
 ]);
 export const validNoteSequence = (steps: { toolId: string }[]) => {
   const notes = steps.filter((step) =>
-    ['note.create', 'note.update', 'task.create'].includes(step.toolId),
+    ['note.create', 'note.update', 'task.create', 'task.update', 'task.complete'].includes(
+      step.toolId,
+    ),
   );
   return (
     notes.length === 0 ||
     (notes.length === 1 &&
-      ['note.create', 'note.update', 'task.create'].includes(steps.at(-1)!.toolId))
+      ['note.create', 'note.update', 'task.create', 'task.update', 'task.complete'].includes(
+        steps.at(-1)!.toolId,
+      ))
   );
 };
 export const modelPlanSchema = z
@@ -174,7 +225,7 @@ export type EryaProposal = z.infer<typeof proposalSchema>;
 export const grantCreateSchema = z
   .object({
     level: z.enum(['L1', 'L2']),
-    tools: z.array(toolIdSchema).min(1).max(3),
+    tools: z.array(toolIdSchema).min(1).max(4),
     resources: z.array(resourceRefSchema).min(1).max(16),
     maxToolCalls: z.number().int().min(1).max(32),
     expiresAt: z.number().int().nonnegative(),

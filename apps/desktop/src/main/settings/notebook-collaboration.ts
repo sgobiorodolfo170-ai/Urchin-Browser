@@ -42,6 +42,7 @@ const task = z.object({
   text: z.string().max(200000),
   done: z.boolean(),
   createdAt: z.number().finite(),
+  updatedAt: z.number().finite().optional(),
 });
 const sticky = z.object({
   id,
@@ -125,6 +126,21 @@ export class NotebookCollaboration {
     )
       throw Error('NOTEBOOK_STATE_INVALID');
     return { raw, state };
+  }
+  listTaskItems(authorized: () => boolean) {
+    if (!authorized()) throw Error('PERMISSION_DENIED');
+    const { raw, state } = this.load(),
+      snapshotRevision = hash(raw);
+    const names = new Map(state.notebooks.map((item) => [item.id, item.name]));
+    return state.tasks.map((item) => ({
+      id: item.id,
+      notebookId: item.notebookId,
+      notebookTitle: names.get(item.notebookId)!,
+      label: item.text.slice(0, 120),
+      done: item.done,
+      revision: hash(item),
+      snapshotRevision,
+    }));
   }
   /** 精确选区读取：不返回其他对象、文件路径或媒体正文。 */
   readSelection(
@@ -228,10 +244,10 @@ export class NotebookCollaboration {
         };
         break;
       case 'task.update':
-        next = { ...previous!, text: command.text };
+        next = { ...previous!, text: command.text, updatedAt: this.nextTime(previous!) };
         break;
       case 'task.complete':
-        next = { ...previous!, done: command.done };
+        next = { ...previous!, done: command.done, updatedAt: this.nextTime(previous!) };
         break;
       case 'sticky.create':
         next = {
@@ -277,6 +293,13 @@ export class NotebookCollaboration {
         resourceRevision: hash(next),
       }),
     };
+  }
+  private nextTime(previous: Resource) {
+    const time =
+      'updatedAt' in previous && typeof previous.updatedAt === 'number' ? previous.updatedAt : 0;
+    if (!Number.isSafeInteger(time) || time >= Number.MAX_SAFE_INTEGER)
+      throw Error('NOTEBOOK_STATE_INVALID');
+    return Math.max(Date.now(), time + 1);
   }
   preview(raw: unknown, authorized: () => boolean) {
     const command = collaborationCommandSchema.parse(raw);

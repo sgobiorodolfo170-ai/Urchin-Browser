@@ -33,6 +33,41 @@ function data(): EryaPreviewData {
   };
 }
 describe('Erya distinct role bubbles', () => {
+  it.each(['task-update', 'task-complete'] as const)(
+    'shows exact before/after text and completion state for %s',
+    async (kind) => {
+      history.replaceState({}, '', '/?view=erya-assistant');
+      const snapshot = data();
+      snapshot.tasks[0]!.approval = {
+        ...snapshot.tasks[0]!.approval!,
+        kind,
+        beforeTitle: '原任务',
+        beforeContent: 'original task',
+        beforeDone: false,
+        afterDone: kind === 'task-complete',
+        title: 'task change',
+        content: kind === 'task-update' ? 'revised task' : 'original task',
+        valid: true,
+      };
+      const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+      Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+      render(<EryaBubble />);
+      const approve = await screen.findByRole('button', {
+        name: kind === 'task-update' ? '确认修改任务文本' : '确认切换完成状态',
+      });
+      expect(
+        screen.getByText(
+          kind === 'task-update' ? '完成状态：未完成 → 未完成' : '完成状态：未完成 → 已完成',
+        ),
+      ).toBeInTheDocument();
+      fireEvent.click(approve);
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          expect.objectContaining({ action: 'approve', approvalId: 'approval' }),
+        ),
+      );
+    },
+  );
   it.each([true, false])(
     'requires a separate task approval and blocks invalid previews: %s',
     async (valid) => {

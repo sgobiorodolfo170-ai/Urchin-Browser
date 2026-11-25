@@ -32,19 +32,32 @@ export interface EryaResource {
 export type EryaReceipt = z.infer<typeof receiptSchema>;
 export interface EryaPrototypeDomains {
   createTaskItem?(
-    args: Extract<EryaProposal, { toolId: 'task.create' }>['arguments'],
+    args: Extract<
+      EryaProposal,
+      { toolId: 'task.create' | 'task.update' | 'task.complete' }
+    >['arguments'],
     operationId: string,
     signal: AbortSignal,
     authorize: () => void,
   ): Promise<unknown>;
   findTaskItemReceipt?(
     operationId: string,
-    args: Extract<EryaProposal, { toolId: 'task.create' }>['arguments'],
+    args: Extract<
+      EryaProposal,
+      { toolId: 'task.create' | 'task.update' | 'task.complete' }
+    >['arguments'],
   ): Promise<unknown>;
   verifyTaskItem?(
     receipt: EryaReceipt,
-    args: Extract<EryaProposal, { toolId: 'task.create' }>['arguments'],
+    args: Extract<
+      EryaProposal,
+      { toolId: 'task.create' | 'task.update' | 'task.complete' }
+    >['arguments'],
   ): Promise<boolean>;
+  readTaskItem?(
+    args: Extract<EryaProposal, { toolId: 'task.read' }>['arguments'],
+    signal: AbortSignal,
+  ): Promise<unknown>;
   readNote?(
     args: Extract<EryaProposal, { toolId: 'note.read' }>['arguments'],
     signal: AbortSignal,
@@ -637,21 +650,31 @@ export class EryaPrototypeRuntime {
       if (task.cancelled || task.controller.signal.aborted) fail('CANCELLED');
       this.grantStillValid(grant);
       this.resource(task.owner, step.proposal.arguments.resource);
-      if (step.proposal.toolId === 'page.read' || step.proposal.toolId === 'note.read') {
+      if (
+        step.proposal.toolId === 'page.read' ||
+        step.proposal.toolId === 'note.read' ||
+        step.proposal.toolId === 'task.read'
+      ) {
         const raw =
           step.proposal.toolId === 'page.read'
             ? await this.deps.domains.readPage(
                 copy(step.proposal.arguments.resource),
                 task.controller.signal,
               )
-            : await this.deps.domains.readNote?.(
-                copy(step.proposal.arguments),
-                task.controller.signal,
-              );
+            : step.proposal.toolId === 'task.read'
+              ? await this.deps.domains.readTaskItem?.(
+                  copy(step.proposal.arguments),
+                  task.controller.signal,
+                )
+              : await this.deps.domains.readNote?.(
+                  copy(step.proposal.arguments),
+                  task.controller.signal,
+                );
         if (task.cancelled) fail('CANCELLED');
         this.task(handle, id);
         this.resource(task.owner, step.proposal.arguments.resource);
         this.grantStillValid(grant);
+        for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
         const result = z
           .object({ resource: resourceRefSchema, text: z.string().max(16000) })
           .strict()
@@ -678,7 +701,9 @@ export class EryaPrototypeRuntime {
                 task.controller.signal,
                 authorize,
               )
-            : step.proposal.toolId === 'task.create'
+            : step.proposal.toolId === 'task.create' ||
+                step.proposal.toolId === 'task.update' ||
+                step.proposal.toolId === 'task.complete'
               ? await this.deps.domains.createTaskItem?.(
                   copy(step.proposal.arguments),
                   step.operationId,
@@ -740,7 +765,11 @@ export class EryaPrototypeRuntime {
     return parsed.data;
   }
   private verifyWrite(step: Step, receipt: EryaReceipt) {
-    if (step.proposal.toolId === 'task.create')
+    if (
+      step.proposal.toolId === 'task.create' ||
+      step.proposal.toolId === 'task.update' ||
+      step.proposal.toolId === 'task.complete'
+    )
       return (
         this.deps.domains.verifyTaskItem?.(receipt, copy(step.proposal.arguments)) ??
         Promise.resolve(false)
@@ -781,14 +810,21 @@ export class EryaPrototypeRuntime {
     this.revision(task, revision);
     if (task.busy) fail('STATE');
     const step = task.steps.find((s) => s.state === 'outcome_unknown');
-    if (!step || step.proposal.toolId === 'page.read' || step.proposal.toolId === 'note.read')
+    if (
+      !step ||
+      step.proposal.toolId === 'page.read' ||
+      step.proposal.toolId === 'note.read' ||
+      step.proposal.toolId === 'task.read'
+    )
       fail('STATE');
     task.busy = true;
     try {
       const raw =
         step.proposal.toolId === 'bookmark.create'
           ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
-          : step.proposal.toolId === 'task.create'
+          : step.proposal.toolId === 'task.create' ||
+              step.proposal.toolId === 'task.update' ||
+              step.proposal.toolId === 'task.complete'
             ? await this.deps.domains.findTaskItemReceipt?.(
                 step.operationId!,
                 copy(step.proposal.arguments),

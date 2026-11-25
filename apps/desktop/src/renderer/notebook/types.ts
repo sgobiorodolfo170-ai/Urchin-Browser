@@ -41,6 +41,8 @@ export interface TaskItem {
   readonly text: string;
   readonly done: boolean;
   readonly createdAt: number;
+  /** 领域修改时间；UI保存保留它以维持对象修订和回执回读。 */
+  readonly updatedAt?: number;
 }
 
 /** 无限画布便利贴：x/y 为世界坐标，与视口平移/缩放解耦 */

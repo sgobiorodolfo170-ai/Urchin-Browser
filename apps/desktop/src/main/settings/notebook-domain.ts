@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { NotebookCollaboration, preserveCollaborationMetadata } from './notebook-collaboration';
 const id = z.string().min(1).max(128);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 const noteSchema = z
@@ -49,7 +50,10 @@ interface NotebookStore {
 const key = 'notebook.state';
 /** UI与领域命令共用同步提交边界；权限由可信宿主回调提供，命令不接受身份或SQL。 */
 export class NotebookDomain {
-  constructor(private readonly store: NotebookStore) {}
+  readonly collaboration: NotebookCollaboration;
+  constructor(private readonly store: NotebookStore) {
+    this.collaboration = new NotebookCollaboration(store);
+  }
   private state(raw: unknown = this.store.get(key)) {
     const state = stateSchema.parse(structuredClone(raw));
     const notebooks = new Set(state.notebooks.map((item) => item.id)),
@@ -66,6 +70,7 @@ export class NotebookDomain {
     const current = this.store.get(key);
     if (expectedRevision !== notebookRevision(current)) throw Error('NOTEBOOK_REVISION_CONFLICT');
     const next = this.state(value);
+    preserveCollaborationMetadata(current, next);
     // UI整树不拥有领域回执，不接受覆盖、删除或伪造这部分元数据。
     delete next._eryaNotebook;
     const metadata =

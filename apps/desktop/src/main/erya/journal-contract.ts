@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { bookmarkReceiptSchema } from '../bookmarks/approved-create';
 import { resourceRefSchema } from '../../shared/erya-contract';
 import { sessionActionSchema, sessionRecordSchema } from './state-contract';
+import { recoveryActionSchema, recoveryResultSchema } from './recovery-contract';
 const id = z.string().min(1).max(80);
 export const journalOwnerSchema = z
   .object({ profileId: id, workspaceId: id, actorId: id, windowId: id })
@@ -58,7 +59,7 @@ export const journalRequestSchema = z
   .object({
     version: z.literal(1),
     id: z.string().uuid(),
-    payload: z.union([journalActionSchema, sessionActionSchema]),
+    payload: z.union([journalActionSchema, sessionActionSchema, recoveryActionSchema]),
   })
   .strict();
 export const journalResponseSchema = z.discriminatedUnion('ok', [
@@ -69,6 +70,7 @@ export const journalResponseSchema = z.discriminatedUnion('ok', [
       ok: z.literal(true),
       records: z.array(journalRecordSchema).max(100),
       session: sessionRecordSchema.nullable().optional(),
+      recovery: recoveryResultSchema.optional(),
     })
     .strict(),
   z
@@ -83,6 +85,7 @@ export const journalResponseSchema = z.discriminatedUnion('ok', [
         'BUDGET_EXCEEDED',
         'TOOL_FAILED',
         'REVISION_CONFLICT',
+        'STATE',
       ]),
     })
     .strict(),

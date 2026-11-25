@@ -1,5 +1,5 @@
 /**
- * M4 Omnibox · 地址栏组件（纯 URL 输入）
+ * M4 Omnibox · 地址栏与独立二丫指令草稿
  *
  * 依据：契约 J §5 OM6-OM9 决策
  * 职责：
@@ -14,7 +14,7 @@
  * 阶段2 解耦决策：
  * 移除 AI 模式（mode 切换 / onAiSend / aiStreaming / submitAi）。
  * pi 模块作为独立标签页（pi-web-host 托管的 http 页），不再融合到地址栏。
- * 地址栏回归纯 URL 输入职责，简化逻辑、避免与 pi 模块耦合。
+ * 普通模式保持 URL 输入；二丫本地预览使用独立草稿与显式发送回调，不复用 Pi。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -37,6 +37,13 @@ import { createLogger } from '../lib/logger';
 const log = createLogger('omnibox');
 
 export interface OmniboxProps {
+  readonly erya?: {
+    active: boolean;
+    scope: string;
+    canSend: boolean;
+    onToggle: () => void;
+    onSend: (goal: string, key: string) => Promise<void>;
+  };
   /** 当前 URL */
   readonly currentUrl: string;
   /** 是否正在加载 */
@@ -111,12 +118,50 @@ export function Omnibox({
   searchEngine,
   onFocusChange,
   translateExternal = false,
+  erya,
 }: OmniboxProps) {
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [sending, setSending] = useState(false);
+  const latestErya = useRef(erya);
+  latestErya.current = erya;
+  const sendingRef = useRef(false),
+    messageKey = useRef<{ text: string; scope: string; key: string } | null>(null);
+  const aiDraft = drafts[erya?.scope ?? ''] ?? '';
   const [input, setInput] = useState(currentUrl);
   const [isFocused, setIsFocused] = useState(false);
   const debounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const selectOnMouseUp = useRef(false);
+  useEffect(() => {
+    if (debounceTimer.current) clearTimeout(debounceTimer.current);
+    if (erya?.active) inputRef.current?.focus();
+  }, [erya?.active]);
+  const sendErya = useCallback(() => {
+    if (!erya?.active || !erya.canSend || !aiDraft.trim() || sendingRef.current) return;
+    const scope = erya.scope,
+      text = aiDraft;
+    if (messageKey.current?.text !== text || messageKey.current.scope !== scope)
+      messageKey.current = { text, scope, key: crypto.randomUUID() };
+    sendingRef.current = true;
+    setSending(true);
+    void erya
+      .onSend(text, messageKey.current.key)
+      .then(() => {
+        messageKey.current = null;
+        setDrafts((previous) =>
+          previous[scope] === text ? { ...previous, [scope]: '' } : previous,
+        );
+        if (document.hasFocus() && latestErya.current?.active && latestErya.current.scope === scope)
+          inputRef.current?.focus();
+      })
+      .catch(() => {
+        /* 可见错误由composer展示，保留草稿与幂等键。 */
+      })
+      .finally(() => {
+        sendingRef.current = false;
+        setSending(false);
+      });
+  }, [erya, aiDraft]);
 
   // 外部 URL 变化时同步输入（非焦点状态）
   useEffect(() => {
@@ -128,6 +173,11 @@ export function Omnibox({
   // debounce 查询补全建议（OM2 决策：150ms）
   const handleInputChange = useCallback(
     (value: string) => {
+      if (erya?.active) {
+        if (messageKey.current && messageKey.current.text !== value) messageKey.current = null;
+        setDrafts((previous) => ({ ...previous, [erya.scope]: value }));
+        return;
+      }
       setInput(value);
 
       if (debounceTimer.current) {
@@ -140,13 +190,25 @@ export function Omnibox({
         }
       }, 150);
     },
-    [onSuggestionQuery],
+    [onSuggestionQuery, erya],
   );
 
   // 回车处理：导航
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' && erya?.active) {
+        e.preventDefault();
+        erya.onToggle();
+        inputRef.current?.select();
+        return;
+      }
       if (e.key === 'Enter') {
+        if (erya?.active) {
+          e.preventDefault();
+          sendErya();
+          return;
+        }
         const parsed = parseInput(input, searchEngine);
         const validation = validateUrlBeforeNavigation(parsed.url);
         if (validation.valid) {
@@ -154,11 +216,16 @@ export function Omnibox({
           inputRef.current?.blur();
         }
       } else if (e.key === 'Escape') {
+        if (erya?.active) {
+          e.preventDefault();
+          erya.onToggle();
+          return;
+        }
         setInput(currentUrl);
         inputRef.current?.blur();
       }
     },
-    [input, currentUrl, onNavigate, searchEngine],
+    [input, currentUrl, onNavigate, searchEngine, erya, sendErya],
   );
 
   // 获得焦点全选（OM7 决策）
@@ -222,7 +289,7 @@ export function Omnibox({
         </div>
         <input
           ref={inputRef}
-          value={input}
+          value={erya?.active ? aiDraft : input}
           onChange={(e) => handleInputChange(e.target.value)}
           onKeyDown={handleKeyDown}
           onFocus={handleFocus}
@@ -244,8 +311,23 @@ export function Omnibox({
           }}
           onBlur={handleBlur}
           className="h-full w-full rounded-md bg-transparent text-[16px] text-text outline-none placeholder:text-text-secondary"
-          aria-label="地址栏"
+          aria-label={erya?.active ? '给二丫下达指令' : '地址栏'}
+          placeholder={erya?.active ? '给二丫下达指令…（本地收藏预览）' : undefined}
         />
+        {erya?.active && (
+          <>
+            <span className="shrink-0 text-xs text-primary">二丫</span>
+            <button
+              type="button"
+              aria-label="发送给二丫"
+              disabled={sending || !erya.canSend || !aiDraft.trim()}
+              onClick={sendErya}
+              className="shrink-0 rounded px-2 py-1 text-primary disabled:opacity-40"
+            >
+              {sending ? '接收中…' : '发送'}
+            </button>
+          </>
+        )}
         {/* 加载指示器 */}
         {loading && (
           <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
@@ -304,11 +386,10 @@ export function Omnibox({
       <button
         type="button"
         className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text"
-        onClick={() => {
-          /* AI 助手功能开发中 */
-        }}
-        aria-label="AI 助手（开发中）"
-        title="AI 助手（开发中）"
+        onClick={() => erya?.onToggle()}
+        aria-label={erya ? '切换二丫模式' : 'AI 助手（开发中）'}
+        aria-pressed={erya?.active ?? false}
+        title={erya ? '二丫 · 本地收藏预览' : 'AI 助手（开发中）'}
       >
         <Sparkles className="h-4 w-4" />
       </button>

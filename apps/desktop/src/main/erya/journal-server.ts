@@ -18,15 +18,23 @@ export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
     let response: JournalResponse;
     try {
       response =
-        request.payload.action === 'session.save' || request.payload.action === 'session.load'
+        request.payload.action === 'recovery.list' || request.payload.action === 'recovery.claim'
           ? {
               version: 1,
               id: request.id,
               ok: true,
               records: [],
-              session: store.session(request.payload),
+              recovery: store.recovery(request.payload),
             }
-          : { version: 1, id: request.id, ok: true, records: store.handle(request.payload) };
+          : request.payload.action === 'session.save' || request.payload.action === 'session.load'
+            ? {
+                version: 1,
+                id: request.id,
+                ok: true,
+                records: [],
+                session: store.session(request.payload),
+              }
+            : { version: 1, id: request.id, ok: true, records: store.handle(request.payload) };
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       const allowed = [
@@ -35,6 +43,7 @@ export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
         'BUDGET_EXCEEDED',
         'VALIDATION',
         'REVISION_CONFLICT',
+        'STATE',
       ] as const;
       response = {
         version: 1,

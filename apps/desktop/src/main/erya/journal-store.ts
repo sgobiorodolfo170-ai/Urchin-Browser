@@ -2,6 +2,8 @@
 import type { IDatabase } from '../storage/types';
 import { handleEryaSession } from './session-store';
 import type { SessionAction } from './state-contract';
+import type { RecoveryAction } from './recovery-contract';
+import { recoverEryaSession } from './recovery-store';
 import {
   journalActionSchema,
   journalOwnerSchema,
@@ -12,9 +14,11 @@ import {
 } from './journal-contract';
 const ownerKey = (owner: JournalOwner) => JSON.stringify(journalOwnerSchema.parse(owner));
 export class EryaJournalStore {
+  private readonly eligible = new Set<string>();
   constructor(
     private readonly db: IDatabase,
     private readonly profileId: string,
+    private readonly recoveryOptions?: { isProcessAlive: (pid: number) => boolean },
   ) {
     const tables = db
       .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
@@ -22,7 +26,12 @@ export class EryaJournalStore {
     if (
       tables.some(
         (table) =>
-          !['erya_meta', 'erya_operation_intents', 'erya_runtime_sessions'].includes(table.name),
+          ![
+            'erya_meta',
+            'erya_operation_intents',
+            'erya_runtime_sessions',
+            'erya_session_claims',
+          ].includes(table.name),
       )
     )
       throw Error('PERMISSION_DENIED');
@@ -43,7 +52,7 @@ export class EryaJournalStore {
       const metadata = db
         .prepare('SELECT version,profile_id FROM erya_meta WHERE singleton=1')
         .get() as { version: number; profile_id: string } | undefined;
-      if (metadata && (![1, 2].includes(metadata.version) || metadata.profile_id !== profileId))
+      if (metadata && (![1, 2, 3].includes(metadata.version) || metadata.profile_id !== profileId))
         throw Error('PERMISSION_DENIED');
       if (!metadata) {
         const size = db.prepare('SELECT COUNT(*) AS count FROM erya_operation_intents').get() as {
@@ -55,11 +64,37 @@ export class EryaJournalStore {
       db.exec(
         'CREATE TABLE IF NOT EXISTS erya_runtime_sessions (session_id TEXT PRIMARY KEY,owner_key TEXT NOT NULL,revision INTEGER NOT NULL,state_json TEXT NOT NULL)',
       );
-      db.prepare('UPDATE erya_meta SET version=2 WHERE singleton=1').run();
+      db.exec(
+        'CREATE TABLE IF NOT EXISTS erya_session_claims (id INTEGER PRIMARY KEY,session_id TEXT NOT NULL,from_owner TEXT NOT NULL,to_owner TEXT NOT NULL,claimed_at INTEGER NOT NULL)',
+      );
+      if (
+        !(db.prepare('PRAGMA table_info(erya_runtime_sessions)').all() as { name: string }[]).some(
+          (c) => c.name === 'lease_pid',
+        )
+      )
+        db.exec('ALTER TABLE erya_runtime_sessions ADD COLUMN lease_pid INTEGER');
+      db.prepare('UPDATE erya_meta SET version=3 WHERE singleton=1').run();
     })();
+    for (const row of db
+      .prepare('SELECT session_id FROM erya_runtime_sessions LIMIT 100')
+      .all() as { session_id: string }[])
+      this.eligible.add(row.session_id);
   }
   session(action: SessionAction) {
-    return handleEryaSession(this.db, this.profileId, action);
+    const result = handleEryaSession(this.db, this.profileId, action);
+    if (result) this.eligible.delete(action.sessionId);
+    return result;
+  }
+  recovery(action: RecoveryAction) {
+    const result = recoverEryaSession(
+      this.db,
+      this.profileId,
+      this.eligible,
+      action,
+      this.recoveryOptions?.isProcessAlive,
+    );
+    if (result.claimed) this.eligible.delete(result.claimed.sessionId);
+    return result;
   }
   private get(operationId: string, owner: JournalOwner): JournalRecord | null {
     const row = this.db

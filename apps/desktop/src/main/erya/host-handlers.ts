@@ -47,7 +47,7 @@ const resultSchema = z.union([
               toolVersion: z.literal(1),
               access: z.enum(['read', 'write']),
               scope: z.enum(['workspace', 'profile']),
-              status: z.literal('test-only'),
+              status: z.literal('preview'),
             })
             .strict(),
         )

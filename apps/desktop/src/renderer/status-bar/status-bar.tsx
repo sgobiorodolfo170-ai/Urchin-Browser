@@ -11,16 +11,18 @@ import { ArrowLeft, ArrowRight, RotateCw, Languages } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { cn } from '../lib/utils';
 import { Omnibox } from '../omnibox/omnibox';
+import type { OmniboxProps } from '../omnibox/omnibox';
 import type { StatusBarState, StatusBarAction } from '@urchin/ipc-contract';
 
 export interface StatusBarProps {
+  readonly erya?: OmniboxProps['erya'];
   readonly state: StatusBarState;
   readonly focused: boolean;
   readonly onAction: (action: StatusBarAction) => void;
   readonly onFocusChange: (focused: boolean) => void;
 }
 
-export function StatusBar({ state, focused, onAction, onFocusChange }: StatusBarProps) {
+export function StatusBar({ state, focused, onAction, onFocusChange, erya }: StatusBarProps) {
   const suggestionsOpen = focused && state.suggestions.length > 0;
   // 建议面板展开时抑制 toast，避免两者在同一向上展开区重叠
   const toast = suggestionsOpen ? null : state.toast;
@@ -86,6 +88,7 @@ export function StatusBar({ state, focused, onAction, onFocusChange }: StatusBar
         </Button>
 
         <Omnibox
+          erya={erya}
           currentUrl={state.url}
           loading={state.loading}
           securityState={state.securityState}

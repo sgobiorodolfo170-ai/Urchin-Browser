@@ -43,6 +43,7 @@ import {
 import { HistoryManager, type HistoryPersistence } from './history';
 import { BookmarkManager } from './bookmarks';
 import { SqliteBookmarkPersistence } from './bookmarks/sqlite-persistence';
+import { installEryaPreview } from './erya/preview-bootstrap';
 import { initStartupLog, markStartup } from './startup-log';
 import { SettingsManager } from './settings';
 import { restoreWindowSession } from './lifecycle/window-session';
@@ -1520,6 +1521,15 @@ void app.whenReady().then(async () => {
 
     // 每个浏览器窗口独立的底部悬浮状态栏 / 悬浮球。
     // 主渲染进程、子窗口 IPC 和布局/全屏事件都按 windowId 路由。
+    ctx.disposeEryaPreview = installEryaPreview(ctx, {
+      rendererDir: join(__dirname, '..', 'renderer'),
+      preload: join(__dirname, '..', 'preload', 'index.js'),
+      worker: join(__dirname, 'erya-journal-worker.js'),
+      devUrl:
+        !app.isPackaged && process.env.NODE_ENV !== 'production'
+          ? (process.env.URCHIN_RENDERER_URL ?? 'http://localhost:5173')
+          : undefined,
+    });
     ctx.statusBars = new StatusBarWindowRegistry({
       windowManager: windowManager as unknown as StatusBarWindowManager,
       preloadPath: join(__dirname, '..', 'preload', 'index.js'),

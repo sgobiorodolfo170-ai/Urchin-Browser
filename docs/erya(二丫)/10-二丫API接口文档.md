@@ -4,11 +4,11 @@
 > 关联：[开发准备总览](./00-二丫AI助手开发准备总览.md) · [仓库文档索引](../文档索引.md)
 > 来源：[ChatGPT Pages 原文](https://chatgpt.com/space/page_3943f0d108fc819194a79c6afb388454) · 本地落盘：2026-11-17。初次落盘保留来源稿；2026-11-17本地增量纳入dsh-pet借鉴要求，来源与取舍见00。以下仍为待实施方案，不代表功能已实现；Pages来源稿未同步本地增量；v0.6全能力补充见13，v0.7用户选定的地址栏双气泡方案见05/07。
 
-版本：v0.7 评审草案，2026-11-17。二丫通过浏览器内部 IPC 接收任务，通过受控工具接口操作模块。本方案规定请求、授权、事件、错误与恢复语义；所有 `erya.*` 公共通道仍未注册。2026-11-25已实现严格合同与执行的有限内存原型，范围和验证见[21 核心闭环原型](./21-二丫核心闭环原型.md)，下述完整DTO及接口仍为建议，不能将原型视作完整实现。关联 ER-001 至 ER-018。
+版本：v0.7 评审草案，2026-11-17。二丫通过浏览器内部 IPC 接收任务，通过受控工具接口操作模块。本方案规定请求、授权、事件、错误与恢复语义。2026-11-25产品预览已注册固定 `erya.preview` 通道，通过专用 `window.urchin.erya(request)` 调用，严格zod双向校验；它提供context/show/hide/send/approve/reject/cancel/reconcile/resume/claim高层动作，不允许任意工具、路径、SQL或身份输入。产品仅接受实际状态栏及所属气泡主frame，按文档导航epoch、档案、工作区与窗口复核。范围和验证见[21 产品预览与恢复增量](./21-二丫核心闭环原型.md)；下述完整DTO及接口仍为建议，不能将该有限产品入口视作完整实现。关联 ER-001 至 ER-018。
 
 ## 接口范围与现有代码
 
-2026-11-25 宿主增量：已有可选的 `registerEryaHostHandlers`，在隔离Electron宿主内验证真实主frame、档案/工作区/窗口、文档导航状态、版本、审批及持久化边界；包含capabilities、grants create/revoke、tasks create/get/plan/run/cancel/resume/reconcile/events和approvals decide子集。它未加入日常bootstrap、产品preload白名单或全局IPC合同表，不能据此认定下述完整公共API已交付。内部错误只回固定码，不承诺业务未执行；真实模型、记忆及跨新身份认领待做。详见21最新增量。
+2026-11-25 宿主增量：已有可选的 `registerEryaHostHandlers`，在隔离Electron宿主内验证真实主frame、档案/工作区/窗口、文档导航状态、版本、审批及持久化边界；包含capabilities、grants create/revoke、tasks create/get/plan/run/cancel/resume/reconcile/events和approvals decide子集。这组低层handler仍未加入日常bootstrap或通用IPC表；产品另走上述专用高层入口，不能据此认定下述完整公共API已交付。内部错误只回固定码，不承诺业务未执行；跨新身份显式认领已接入，真实模型与记忆待做。详见21最新增量。
 
 本项目是 Electron 桌面应用，首版采用已有 preload 与类型化 IPC 模式，不新增对公网开放的 REST 服务。界面只能调用显式允许的通道；模型只能提出工具请求，不能直接调用任意 IPC。
 

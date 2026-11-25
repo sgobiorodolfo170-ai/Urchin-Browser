@@ -1,0 +1,234 @@
+import { useEffect, useState } from 'react';
+import type { EryaPreviewData, EryaPreviewRequest } from '../../shared/erya-preview-contract';
+import { preview, previewError } from './preview-client';
+import './erya.css';
+const labels: Record<string, string> = {
+  draft: '已接收',
+  planning: '正在准备',
+  running: '正在执行',
+  awaiting_approval: '请确认创建书签',
+  verifying: '正在核验',
+  paused: '已暂停',
+  completed: '已创建并核验',
+  cancelled: '已停止',
+  failed: '任务未完成',
+};
+export function EryaBubble() {
+  const role =
+    new URLSearchParams(location.search).get('view') === 'erya-user' ? 'user' : 'assistant';
+  useEffect(() => {
+    document.title = role === 'user' ? '二丫 · 用户气泡' : '二丫 · 助手气泡';
+  }, [role]);
+  const [data, setData] = useState<EryaPreviewData | null>(null),
+    [error, setError] = useState(''),
+    [busy, setBusy] = useState(false),
+    [consent, setConsent] = useState(false);
+  useEffect(() => {
+    let alive = true,
+      running = false;
+    const refresh = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const next = await preview({ action: 'context' });
+        if (alive) {
+          setData((previous) =>
+            JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+          );
+          document.documentElement.dataset.theme = next.theme;
+        }
+      } catch (e) {
+        if (alive) setError(previewError(e));
+      } finally {
+        running = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 700);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, []);
+  useEffect(() => {
+    setConsent(false);
+  }, [data?.workspaceId]);
+  const act = async (request: EryaPreviewRequest) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      setData(await preview(request));
+      setConsent(false);
+    } catch (e) {
+      setError(previewError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <main className="erya-bubble">
+      <header className="erya-handle">
+        <strong>{role === 'user' ? '你' : '二丫'}</strong>
+        <span>{data?.workspaceId === 'default' ? '默认工作区' : '当前工作区'}</span>
+        <button
+          className="erya-no-drag"
+          aria-label={role === 'user' ? '隐藏用户气泡' : '隐藏二丫气泡'}
+          onClick={() => data && void act({ action: 'hide', workspaceId: data.workspaceId, role })}
+        >
+          隐藏
+        </button>
+      </header>
+      <div className="erya-scroll">
+        {role === 'assistant' && (
+          <p className="erya-muted">
+            本地收藏预览 · 尚未连接模型。仅支持“收藏当前页”，不会调用搜索或云端服务。
+          </p>
+        )}
+        {error && (
+          <p role="alert" className="erya-error">
+            {error}
+          </p>
+        )}
+        {!data?.tasks.length && (
+          <p className="erya-muted">
+            {role === 'user' ? '从地址栏切换“二丫”模式开始。' : '发送后将在这里显示状态和确认卡。'}
+          </p>
+        )}
+        {data?.tasks.map((task) => (
+          <article className="erya-message" key={task.id}>
+            {role === 'user' ? (
+              <p>{task.goal}</p>
+            ) : (
+              <>
+                <strong role="status">{labels[task.state] ?? task.state}</strong>
+                {task.approval && (
+                  <div className="erya-approval">
+                    <p>将在「{task.approval.folder}」创建以下书签：</p>
+                    <b>{task.approval.title}</b>
+                    <p className="erya-url">{task.approval.url}</p>
+                    <div className="erya-actions">
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          void act({
+                            action: 'approve',
+                            workspaceId: data.workspaceId,
+                            taskId: task.id,
+                            expectedRevision: task.revision,
+                            approvalId: task.approval!.id,
+                            approvalRevision: task.approval!.revision,
+                            idempotencyKey: crypto.randomUUID(),
+                          })
+                        }
+                      >
+                        确认创建书签
+                      </button>
+                      <button
+                        disabled={busy}
+                        onClick={() =>
+                          void act({
+                            action: 'reject',
+                            workspaceId: data.workspaceId,
+                            taskId: task.id,
+                            expectedRevision: task.revision,
+                            approvalId: task.approval!.id,
+                            approvalRevision: task.approval!.revision,
+                            idempotencyKey: crypto.randomUUID(),
+                          })
+                        }
+                      >
+                        拒绝
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {task.unknown && (
+                  <>
+                    <p>上次提交结果未知。先核查原操作回执，不会重复创建。</p>
+                    <button
+                      disabled={busy}
+                      onClick={() =>
+                        void act({
+                          action: 'reconcile',
+                          workspaceId: data.workspaceId,
+                          taskId: task.id,
+                          expectedRevision: task.revision,
+                        })
+                      }
+                    >
+                      核查原回执
+                    </button>
+                  </>
+                )}
+                {task.state === 'paused' && !task.unknown && (
+                  <>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={consent}
+                        onChange={(e) => setConsent(e.target.checked)}
+                      />
+                      重新授权本次剩余页面读取和书签流程，写入仍需确认
+                    </label>
+                    <button
+                      disabled={busy || !consent}
+                      onClick={() =>
+                        void act({
+                          action: 'resume',
+                          workspaceId: data.workspaceId,
+                          taskId: task.id,
+                          expectedRevision: task.revision,
+                          consent: true,
+                        })
+                      }
+                    >
+                      重新授权并准备
+                    </button>
+                  </>
+                )}
+                {!['completed', 'cancelled', 'failed'].includes(task.state) && (
+                  <button
+                    className="erya-stop"
+                    disabled={busy}
+                    onClick={() =>
+                      void act({
+                        action: 'cancel',
+                        workspaceId: data.workspaceId,
+                        taskId: task.id,
+                        expectedRevision: task.revision,
+                      })
+                    }
+                  >
+                    停止任务
+                  </button>
+                )}
+              </>
+            )}
+          </article>
+        ))}
+        {role === 'assistant' &&
+          data?.recoverable.map((candidate) => (
+            <article key={candidate.sessionId} className="erya-message">
+              <p>
+                发现此工作区 {candidate.pendingCount} 个未完成任务。认领后暂停，旧授权和审批失效。
+              </p>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void act({
+                    action: 'claim',
+                    workspaceId: data.workspaceId,
+                    sessionId: candidate.sessionId,
+                    expectedRevision: candidate.revision,
+                  })
+                }
+              >
+                认领并查看任务
+              </button>
+            </article>
+          ))}
+      </div>
+    </main>
+  );
+}

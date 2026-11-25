@@ -18,6 +18,11 @@
  */
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import { createTypedInvoke } from '@urchin/ipc-contract';
+import {
+  eryaPreviewRequestSchema,
+  eryaPreviewResultSchema,
+  type EryaPreviewRequest,
+} from '../shared/erya-preview-contract';
 
 // 创建类型化 invoke 客户端
 const typedInvoke = createTypedInvoke(ipcRenderer);
@@ -29,6 +34,11 @@ const typedInvoke = createTypedInvoke(ipcRenderer);
  */
 const api = {
   invoke: typedInvoke,
+  async erya(request: EryaPreviewRequest) {
+    return eryaPreviewResultSchema.parse(
+      await ipcRenderer.invoke('erya.preview', eryaPreviewRequestSchema.parse(request)),
+    );
+  },
   /**
    * 订阅 main → renderer 的单向事件推送。
    * @returns 取消订阅函数

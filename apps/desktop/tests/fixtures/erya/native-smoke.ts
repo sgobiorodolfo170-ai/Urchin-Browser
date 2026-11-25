@@ -20,9 +20,14 @@ async function run() {
   if (
     !rootArg ||
     !workerPath ||
-    !['prepare-crash', 'commit-crash', 'recover', 'session-crash', 'session-recover'].includes(
-      mode ?? '',
-    )
+    ![
+      'prepare-crash',
+      'commit-crash',
+      'recover',
+      'session-crash',
+      'session-recover',
+      'preview-seed',
+    ].includes(mode ?? '')
   )
     throw Error('fixture-required');
   const root = realpathSync(rootArg);
@@ -43,19 +48,26 @@ async function run() {
   });
   const manager = new BookmarkManager(persistence);
   const owner = {
-    profileId: 'isolated-profile',
-    workspaceId: 'workspace',
+    profileId:
+      mode === 'preview-seed' ? '00000000-0000-4000-8000-000000000099' : 'isolated-profile',
+    workspaceId: mode === 'preview-seed' ? 'default' : 'workspace',
     actorId: 'actor',
     windowId: 'window',
   };
   const journal = EryaJournalClient.open(workerPath, root, owner.profileId);
   const domain = createEryaBookmarkDomain(manager, persistence, journal, owner);
-  if (mode === 'session-crash' || mode === 'session-recover') {
+  if (mode === 'session-crash' || mode === 'session-recover' || mode === 'preview-seed') {
+    if (mode === 'preview-seed')
+      db.prepare('INSERT INTO settings(key,value,updated_at) VALUES(?,?,?)').run(
+        'erya.profileId',
+        JSON.stringify(owner.profileId),
+        Date.now(),
+      );
     const principal = { ...owner, kind: 'erya-ui' as const };
     const sessionId = '00000000-0000-4000-8000-000000000001';
     const prior = await journal.session({ action: 'session.load', owner: principal, sessionId });
     const folder =
-      mode === 'session-crash'
+      mode === 'session-crash' || mode === 'preview-seed'
         ? manager.create({ title: 'Synthetic folder', type: 'folder' })
         : null;
     const proposal = prior?.state.tasks[0]?.steps[0]?.proposal;
@@ -82,7 +94,7 @@ async function run() {
           readPage: () => Promise.reject(Error('unused')),
           createBookmark: async (...values) => {
             const result = await domain.createBookmark(...values);
-            if (mode === 'session-crash') {
+            if (mode === 'session-crash' || mode === 'preview-seed') {
               process.stdout.write(
                 JSON.stringify({
                   phase: 'running',
@@ -104,7 +116,7 @@ async function run() {
       workspaceId: owner.workspaceId,
       payload,
     });
-    if (mode === 'session-crash') {
+    if (mode === 'session-crash' || mode === 'preview-seed') {
       const g = await session.command((r) =>
         r.createGrant(
           ui,

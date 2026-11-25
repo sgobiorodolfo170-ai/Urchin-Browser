@@ -73,6 +73,14 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
   // 0.01 快照子进程 PID：dispose 会清空引用，必须在任何 dispose 之前取（见 snapshotChildPids）。
   const childPids = snapshotChildPids(ctx);
   try {
+    if (ctx.disposeEryaPreview) {
+      try {
+        await ctx.disposeEryaPreview();
+      } catch {
+        log.error('Erya preview shutdown failed', { code: 'ERYA_SHUTDOWN_FAILED' });
+      }
+      ctx.disposeEryaPreview = undefined;
+    }
     // 0.52 终止 pi 阶段 2 托管服务 utility 子进程（ADR-014：常驻服务随应用退出终止）
     if (ctx.piWebHostLauncher) {
       try {

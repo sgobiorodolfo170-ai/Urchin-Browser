@@ -9,6 +9,9 @@ import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { StatusBar } from './status-bar';
 import type { StatusBarState, StatusBarAction } from '@urchin/ipc-contract';
 import { createLogger } from '../lib/logger';
+import { preview, previewError } from '../erya/preview-client';
+import type { EryaPreviewData } from '../../shared/erya-preview-contract';
+import '../erya/erya.css';
 
 const log = createLogger('status-bar');
 
@@ -44,6 +47,71 @@ export function StatusBarRoot() {
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findMatches, setFindMatches] = useState<number | null>(null);
+  const [eryaMode, setEryaMode] = useState(false),
+    [erya, setErya] = useState<EryaPreviewData | null>(null),
+    [folder, setFolder] = useState(''),
+    [consent, setConsent] = useState(false),
+    [eryaError, setEryaError] = useState('');
+  useEffect(() => {
+    if (!eryaMode) return;
+    let alive = true,
+      pending = false;
+    const refresh = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const next = await preview({ action: 'context' });
+        if (alive)
+          setErya((previous) =>
+            JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
+          );
+      } catch (e) {
+        if (alive) setEryaError(previewError(e));
+      } finally {
+        pending = false;
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => void refresh(), 1000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [eryaMode]);
+  useEffect(() => {
+    setConsent(false);
+    setFolder('');
+  }, [erya?.workspaceId]);
+  const selectedFolderRevision = erya?.folders.find((f) => f.id === folder)?.revision;
+  useEffect(() => {
+    setConsent(false);
+  }, [erya?.page?.revision, selectedFolderRevision]);
+  const toggleErya = () => {
+    setEryaMode((mode) => !mode);
+    setEryaError('');
+    setConsent(false);
+  };
+  const sendErya = async (goal: string, key: string) => {
+    if (!erya || !consent || !folder) throw Error('PERMISSION_DENIED');
+    setEryaError('');
+    try {
+      setErya(
+        await preview({
+          action: 'send',
+          workspaceId: erya.workspaceId,
+          goal,
+          folderId: folder,
+          pageRevision: erya.page!.revision,
+          folderRevision: erya.folders.find((f) => f.id === folder)!.revision,
+          idempotencyKey: key,
+          consent: true,
+        }),
+      );
+    } catch (e) {
+      setEryaError(previewError(e));
+      throw e;
+    }
+  };
 
   // 取缓存状态 + 订阅后续更新
   useEffect(() => {
@@ -107,18 +175,20 @@ export function StatusBarRoot() {
     });
   };
 
-  const displayState = findOpen ? { ...state, suggestions: [], toast: null } : state;
+  const displayState = findOpen || eryaMode ? { ...state, suggestions: [], toast: null } : state;
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
-  const panelHeight = findOpen
-    ? 44
-    : state.collapsed
-      ? 0
-      : suggestionsOpen
-        ? SUGGESTIONS_PANEL_HEIGHT
-        : toast
-          ? TOAST_PANEL_HEIGHT
-          : 0;
+  const panelHeight = eryaMode
+    ? 132
+    : findOpen
+      ? 44
+      : state.collapsed
+        ? 0
+        : suggestionsOpen
+          ? SUGGESTIONS_PANEL_HEIGHT
+          : toast
+            ? TOAST_PANEL_HEIGHT
+            : 0;
 
   // 上报额外面板高度，主进程据此调整窗口高度（向上展开）
   useEffect(() => {
@@ -135,6 +205,57 @@ export function StatusBarRoot() {
 
   return (
     <>
+      {eryaMode && (
+        <section className="erya-controls" aria-label="二丫本地预览授权">
+          <p>本地收藏预览，尚未连接模型。支持“收藏当前页”，提示词不会发往搜索引擎。</p>
+          <label>
+            目标文件夹
+            <select
+              aria-label="二丫目标文件夹"
+              value={folder}
+              onChange={(e) => {
+                setFolder(e.target.value);
+                setConsent(false);
+              }}
+            >
+              <option value="">请选择文件夹</option>
+              {erya?.folders.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.title}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <input
+              aria-label="允许本次读取当前页"
+              type="checkbox"
+              checked={consent}
+              onChange={(e) => setConsent(e.target.checked)}
+            />
+            允许本次读取当前页并准备书签；写入另行确认
+          </label>
+          <div className="erya-actions">
+            <button
+              disabled={!erya}
+              onClick={() =>
+                erya &&
+                void preview({ action: 'show', workspaceId: erya.workspaceId }).catch((e) =>
+                  setEryaError(previewError(e)),
+                )
+              }
+            >
+              显示两个气泡 / 恢复任务
+            </button>
+            <button onClick={toggleErya}>返回地址输入</button>
+          </div>
+          {eryaError && (
+            <p className="erya-error" role="alert">
+              {eryaError}
+            </p>
+          )}
+        </section>
+      )}
       {findOpen && (
         <div className="mb-1 flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-md">
           <Search className="ml-1 h-4 w-4 shrink-0 text-text-secondary" />
@@ -193,6 +314,13 @@ export function StatusBarRoot() {
         </div>
       )}
       <StatusBar
+        erya={{
+          active: eryaMode,
+          scope: erya?.workspaceId ?? 'pending',
+          canSend: !!erya?.page && !!selectedFolderRevision && consent,
+          onToggle: toggleErya,
+          onSend: sendErya,
+        }}
         state={displayState}
         focused={focused}
         onAction={handleAction}

@@ -52,8 +52,8 @@ export function handleEryaSession(
       throw Error('BUDGET_EXCEEDED');
     const revision = action.expectedRevision + 1;
     db.prepare(
-      'INSERT INTO erya_runtime_sessions (session_id,owner_key,revision,state_json) VALUES (?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,state_json=excluded.state_json',
-    ).run(action.sessionId, ownerKey, revision, json);
+      'INSERT INTO erya_runtime_sessions (session_id,owner_key,revision,state_json,lease_pid) VALUES (?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET revision=excluded.revision,state_json=excluded.state_json,lease_pid=excluded.lease_pid',
+    ).run(action.sessionId, ownerKey, revision, json, process.pid);
     return { sessionId: action.sessionId, revision, state: action.state };
   })();
 }

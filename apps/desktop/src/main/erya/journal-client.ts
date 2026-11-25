@@ -9,6 +9,7 @@ import {
   type JournalResponse,
 } from './journal-contract';
 import type { SessionAction, SessionPersistence } from './state-contract';
+import type { RecoveryAction } from './recovery-contract';
 type Success = Extract<JournalResponse, { ok: true }>;
 /** 有界请求/超时/退出即失败关闭；写入超时不自动重发。宿主必须在退出时close。 */
 export class EryaJournalClient implements OperationJournal, SessionPersistence {
@@ -70,7 +71,15 @@ export class EryaJournalClient implements OperationJournal, SessionPersistence {
     }
     return result.session;
   }
-  private exchange(action: JournalAction | SessionAction): Promise<Success> {
+  async recovery(action: RecoveryAction) {
+    const result = await this.exchange(action);
+    if (!result.recovery) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return result.recovery;
+  }
+  private exchange(action: JournalAction | SessionAction | RecoveryAction): Promise<Success> {
     if (this.failed || this.pending.size >= 16) return Promise.reject(Error('TOOL_FAILED'));
     const request = journalRequestSchema.parse({ version: 1, id: randomUUID(), payload: action });
     return new Promise((resolve, reject) => {

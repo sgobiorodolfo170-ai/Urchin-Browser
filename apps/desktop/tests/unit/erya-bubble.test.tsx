@@ -1,0 +1,104 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import { EryaBubble } from '../../src/renderer/erya/bubble-app';
+import type { EryaPreviewData } from '../../src/shared/erya-preview-contract';
+afterEach(() => {
+  cleanup();
+  history.replaceState({}, '', '/');
+});
+function data(): EryaPreviewData {
+  return {
+    workspaceId: 'default',
+    mode: 'local-bookmark-preview',
+    theme: 'light',
+    page: null,
+    folders: [],
+    recoverable: [],
+    tasks: [
+      {
+        id: 'task',
+        goal: '收藏当前页',
+        state: 'awaiting_approval',
+        revision: 4,
+        unknown: false,
+        approval: {
+          id: 'approval',
+          revision: 1,
+          title: 'Synthetic bookmark',
+          url: 'https://example.invalid/',
+          folder: 'Selected folder',
+        },
+      },
+    ],
+  };
+}
+describe('Erya distinct role bubbles', () => {
+  it('keeps user messages separate from assistant approval controls', async () => {
+    history.replaceState({}, '', '/?view=erya-user');
+    const invoke = vi.fn().mockResolvedValue({ ok: true, data: data() });
+    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+    render(<EryaBubble />);
+    await screen.findByText('收藏当前页');
+    expect(screen.queryByText('Synthetic bookmark')).toBeNull();
+    expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '隐藏用户气泡' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith({ action: 'hide', workspaceId: 'default', role: 'user' }),
+    );
+  });
+  it('never approves on render and submits the exact displayed task and ticket on an explicit click', async () => {
+    history.replaceState({}, '', '/?view=erya-assistant');
+    const snapshot = data();
+    const invoke = vi
+      .fn<(req: { action: string }) => Promise<unknown>>()
+      .mockImplementation((req) =>
+        Promise.resolve({
+          ok: true,
+          data:
+            req.action === 'approve'
+              ? {
+                  ...snapshot,
+                  tasks: [
+                    { ...snapshot.tasks[0]!, state: 'completed', revision: 5, approval: null },
+                  ],
+                }
+              : snapshot,
+        }),
+      );
+    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+    render(<EryaBubble />);
+    await screen.findByText('Synthetic bookmark');
+    expect(invoke.mock.calls.every(([req]) => req.action === 'context')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '确认创建书签' }));
+    await screen.findByText('已创建并核验');
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'approve',
+        workspaceId: 'default',
+        taskId: 'task',
+        expectedRevision: 4,
+        approvalId: 'approval',
+        approvalRevision: 1,
+      }),
+    );
+  });
+  it('presents unknown outcomes as receipt checks rather than write retries', async () => {
+    history.replaceState({}, '', '/?view=erya-assistant');
+    const snapshot = data();
+    snapshot.tasks[0] = { ...snapshot.tasks[0]!, state: 'paused', unknown: true, approval: null };
+    const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+    render(<EryaBubble />);
+    await screen.findByRole('button', { name: '核查原回执' });
+    expect(screen.queryByRole('button', { name: '重新授权并准备' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '核查原回执' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith({
+        action: 'reconcile',
+        workspaceId: 'default',
+        taskId: 'task',
+        expectedRevision: 4,
+      }),
+    );
+  });
+});

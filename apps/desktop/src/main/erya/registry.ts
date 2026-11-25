@@ -7,14 +7,14 @@ export const ERYA_PROTOTYPE_MANIFEST = Object.freeze([
     toolVersion: 1 as const,
     access: 'read' as const,
     scope: 'workspace' as const,
-    status: 'test-only' as const,
+    status: 'preview' as const,
   }),
   Object.freeze({
     toolId: 'bookmark.create' as const,
     toolVersion: 1 as const,
     access: 'write' as const,
     scope: 'profile' as const,
-    status: 'test-only' as const,
+    status: 'preview' as const,
   }),
 ]);
 export function toolDefinition(id: EryaToolId) {

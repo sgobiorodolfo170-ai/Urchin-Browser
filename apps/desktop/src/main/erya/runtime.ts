@@ -217,6 +217,7 @@ export class EryaPrototypeRuntime {
     const old = task.input;
     task.input = checked;
     try {
+      for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
       for (const grantId of checked.grantIds) {
         const g = this.grants.get(grantId);
         if (!g) fail('PERMISSION_DENIED');
@@ -515,6 +516,8 @@ export class EryaPrototypeRuntime {
       if (approval.expiresAt <= this.deps.now()) fail('APPROVAL_EXPIRED');
       const grant = this.grant(task, step.proposal);
       this.resource(actor, step.proposal.arguments.resource);
+      if (payload.decision === 'approve')
+        for (const ref of task.input.contextRefs) this.resource(actor, ref);
       if (approval.binding !== this.binding(task, step, grant)) fail('REVISION_CONFLICT');
       approval.decision = payload.decision === 'approve' ? 'approved' : 'rejected';
       approval.revision++;
@@ -543,6 +546,7 @@ export class EryaPrototypeRuntime {
     const grant = this.grant(task, step.proposal);
     if (task.calls >= task.input.budget.maxToolCalls) fail('BUDGET_EXCEEDED');
     if (toolDefinition(step.proposal.toolId).access === 'write') {
+      for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
       if (!step.approval) {
         step.approval = {
           id: randomUUID(),
@@ -614,6 +618,7 @@ export class EryaPrototypeRuntime {
             if (step.approval?.binding !== this.binding(task, step, grant))
               fail('REVISION_CONFLICT');
             this.resource(task.owner, step.proposal.arguments.resource);
+            for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
           },
         );
         step.receipt = this.receipt(raw, step);

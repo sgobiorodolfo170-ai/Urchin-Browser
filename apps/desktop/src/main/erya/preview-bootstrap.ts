@@ -1,0 +1,479 @@
+/** 本地收藏预览。普通启动只登记固定入口；数据库/worker/角色窗口均按用户动作惰性创建。 */
+import {
+  BrowserWindow,
+  ipcMain,
+  nativeTheme,
+  type IpcMainInvokeEvent,
+  type WebContents,
+} from 'electron';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import type { AppContext } from '../bootstrap/app-context';
+import { getFocusedPane } from '../tabs/view-integration';
+import {
+  eryaPreviewRequestSchema,
+  eryaPreviewResultSchema,
+  type EryaPreviewData,
+} from '../../shared/erya-preview-contract';
+import { EryaJournalClient } from './journal-client';
+import { EryaDurableSession } from './durable-session';
+import { EryaPageDomain } from './page-domain';
+import { SqliteBookmarkPersistence } from '../bookmarks/sqlite-persistence';
+import { createEryaBookmarkDomain } from './bookmark-domain';
+import { EryaPreviewWindows } from './preview-windows';
+import type { EryaPrincipal } from './runtime';
+interface Group {
+  opening?: Promise<EryaDurableSession>;
+  actorId: string;
+  session?: EryaDurableSession;
+  workspaceId: string;
+}
+export function installEryaPreview(
+  ctx: AppContext,
+  options: { rendererDir: string; preload: string; worker: string; devUrl?: string },
+) {
+  const groups = new Map<string, Group>();
+  const supportedGoal = (goal: string) =>
+    ['收藏当前页', '收藏当前页。', '收藏当前页！', '收藏当前页!'].includes(goal.trim());
+  const closeOwner = (id: number) => {
+    for (const [key, g] of groups)
+      if (key.startsWith(String(id) + ':')) {
+        g.session?.runtime.abortAll();
+        groups.delete(key);
+      }
+  };
+  ctx.windowManager.on('window-closed', closeOwner);
+  const rootDirectory = ctx.currentDataDir,
+    storage = ctx.storageLayer;
+  const epochs = new WeakMap<WebContents, { id: string }>();
+  let closed = false;
+  let journal: Promise<EryaJournalClient> | undefined;
+  const base = () =>
+    new URL(options.devUrl ?? pathToFileURL(join(options.rendererDir, 'index.html')).href);
+  const surfaceUrl = (id: number, view: string) => {
+    const u = base();
+    u.searchParams.set('view', view);
+    u.searchParams.set('windowId', String(id));
+    return u.href;
+  };
+  const windows = new EryaPreviewWindows({
+    parent: (id) => {
+      const wc = ctx.windowManager.getWindow(id)?.browserWindow.webContents;
+      return wc ? (BrowserWindow.fromWebContents(wc as WebContents) ?? undefined) : undefined;
+    },
+    preload: options.preload,
+    url: (id, role) => surfaceUrl(id, 'erya-' + role),
+  });
+  const profile = () => {
+    const store = ctx.storageLayer!.mainStore;
+    const prior = store.get<unknown>('erya.profileId');
+    if (prior !== null) {
+      if (
+        typeof prior !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(prior)
+      )
+        throw Error('PERMISSION_DENIED');
+      return prior;
+    }
+    const id = randomUUID();
+    store.set('erya.profileId', id);
+    return id;
+  };
+  const active = (id: number) => ctx.tabManager.getActiveTabInPane(id, getFocusedPane(id));
+  const ownerFor = (sender: WebContents) => {
+    const bubble = windows.owner(sender);
+    const parentId = bubble?.parentId ?? ctx.statusBars?.resolveWindowId(sender);
+    if (parentId === undefined) return null;
+    const parent = ctx.windowManager.getWindow(parentId);
+    if (!parent || parent.isIncognito || sender.isDestroyed()) return null;
+    const expected = surfaceUrl(parentId, bubble ? 'erya-' + bubble.role : 'statusbar');
+    const actual = new URL(sender.getURL());
+    actual.hash = '';
+    if (actual.href !== expected) return null;
+    const workspaceId = active(parentId)?.workspaceId ?? 'default',
+      key = parentId + ':' + workspaceId;
+    let group = groups.get(key);
+    if (!group) {
+      group = { actorId: randomUUID(), workspaceId };
+      groups.set(key, group);
+    }
+    return {
+      parentId,
+      group,
+      owner: {
+        kind: 'erya-ui' as const,
+        profileId: profile(),
+        workspaceId,
+        windowId: String(parentId),
+        actorId: group.actorId,
+      },
+    };
+  };
+  const bind = (event: IpcMainInvokeEvent) => {
+    if (ctx.currentDataDir !== rootDirectory || ctx.storageLayer !== storage)
+      throw Error('PERMISSION_DENIED');
+    if (closed || !event.senderFrame || event.senderFrame !== event.sender.mainFrame)
+      throw Error('PERMISSION_DENIED');
+    const found = ownerFor(event.sender);
+    if (!found) throw Error('PERMISSION_DENIED');
+    let epoch = epochs.get(event.sender);
+    if (!epoch) {
+      epoch = { id: randomUUID() };
+      epochs.set(event.sender, epoch);
+      const rotate = () => {
+        epoch!.id = randomUUID();
+      };
+      event.sender.on('did-start-navigation', (details) => {
+        if (details.isMainFrame) rotate();
+      });
+      event.sender.on('render-process-gone', rotate);
+      event.sender.once('destroyed', rotate);
+    }
+    return { sender: event.sender, frame: event.senderFrame, epoch: epoch.id, ...found };
+  };
+  const resolve = (raw: unknown): EryaPrincipal | null => {
+    const b = raw as ReturnType<typeof bind>;
+    if (
+      !b?.sender ||
+      b.sender.isDestroyed() ||
+      b.frame !== b.sender.mainFrame ||
+      epochs.get(b.sender)?.id !== b.epoch ||
+      ctx.currentDataDir !== rootDirectory ||
+      ctx.storageLayer !== storage
+    )
+      return null;
+    const current = ownerFor(b.sender);
+    if (!current) return null;
+    return JSON.stringify(current.owner) === JSON.stringify(b.owner) ? current.owner : null;
+  };
+  const pages = new EryaPageDomain({
+    profileId: profile,
+    tabFor: (id) => {
+      const tab = ctx.tabManager.getTab(Number(id));
+      return tab?.viewKind === 'browser'
+        ? {
+            webContents: tab.webContents as WebContents,
+            workspaceId: tab.workspaceId,
+            windowId: String(tab.windowId),
+            kind: 'web',
+          }
+        : undefined;
+    },
+  });
+  const persistence = new SqliteBookmarkPersistence(ctx.storageLayer!.mainStore);
+  const worker = () => {
+    journal ??= Promise.resolve(
+      EryaJournalClient.open(options.worker, ctx.currentDataDir, profile()),
+    );
+    return journal;
+  };
+  const openSession = async (b: ReturnType<typeof bind>, sessionId?: string) => {
+    const log = await worker(),
+      owner = b.owner,
+      domain = createEryaBookmarkDomain(ctx.bookmarkManager, persistence, log, {
+        profileId: owner.profileId,
+        workspaceId: owner.workspaceId,
+        actorId: owner.actorId,
+        windowId: owner.windowId,
+      });
+    return EryaDurableSession.open(
+      log,
+      owner,
+      {
+        resolveUi: resolve,
+        now: () => Date.now(),
+        domains: {
+          ...domain,
+          resolve: (ref) =>
+            ref.resourceType === 'tab'
+              ? pages.resource(ref.resourceId)
+              : domain.resolveFolder(ref.resourceId),
+          readPage: (ref, signal) => pages.readPage(ref, signal),
+        },
+        model: {
+          mode: 'synthetic-local',
+          plan: (input) => {
+            const pageRef = input.contextRefs.find((r) => r.resourceType === 'tab'),
+              folderRef = input.contextRefs.find((r) => r.resourceType === 'bookmark-folder');
+            const page = pageRef ? pages.resource(pageRef.resourceId) : null,
+              tab = pageRef ? ctx.tabManager.getTab(Number(pageRef.resourceId)) : undefined;
+            if (
+              !pageRef ||
+              !folderRef ||
+              page?.ref.resourceRevision !== pageRef.resourceRevision ||
+              !tab
+            )
+              throw Error('REVISION_CONFLICT');
+            const wc = tab.webContents as WebContents;
+            return Promise.resolve({
+              schemaVersion: 1,
+              steps: [
+                { toolId: 'page.read', toolVersion: 1, arguments: { resource: pageRef } },
+                {
+                  toolId: 'bookmark.create',
+                  toolVersion: 1,
+                  arguments: {
+                    resource: folderRef,
+                    title: (wc.getTitle() || wc.getURL()).slice(0, 512),
+                    url: wc.getURL(),
+                  },
+                },
+              ],
+            });
+          },
+        },
+      },
+      sessionId,
+    );
+  };
+  const data = async (b: ReturnType<typeof bind>): Promise<EryaPreviewData> => {
+    const tab = active(b.parentId),
+      page = tab ? pages.resource(String(tab.id)) : null;
+    const state = b.group.session?.read((r) => r.exportState());
+    const recoverable =
+      journal || existsSync(join(ctx.currentDataDir, 'erya', 'erya.db'))
+        ? (await (await worker()).recovery({ action: 'recovery.list', owner: b.owner })).candidates
+        : [];
+    return {
+      workspaceId: b.owner.workspaceId,
+      mode: 'local-bookmark-preview',
+      theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+      page:
+        page && tab
+          ? {
+              title: ((tab.webContents as WebContents).getTitle() || tab.url).slice(0, 512),
+              url: tab.url.slice(0, 4096),
+              revision: page.ref.resourceRevision,
+            }
+          : null,
+      folders: ctx.bookmarkManager
+        .list()
+        .filter((e) => e.type === 'folder')
+        .slice(0, 100)
+        .map((e) => ({
+          id: e.id,
+          title: e.title.slice(0, 512),
+          revision: persistence.folderRevision(e.id)!,
+        })),
+      tasks: (state?.tasks ?? []).map((t) => {
+        const step = t.steps.find(
+          (s) => s.approval && !s.approval.consumed && s.approval.decision === 'pending',
+        );
+        return {
+          id: t.id,
+          goal: t.input.goal,
+          state: t.state,
+          revision: t.revision,
+          unknown: t.steps.some((s) => s.state === 'outcome_unknown'),
+          approval:
+            step?.proposal.toolId === 'bookmark.create'
+              ? {
+                  id: step.approval!.id,
+                  revision: step.approval!.revision,
+                  title: step.proposal.arguments.title,
+                  url: step.proposal.arguments.url,
+                  folder:
+                    ctx.bookmarkManager
+                      .list()
+                      .find((f) => f.id === step.proposal.arguments.resource.resourceId)
+                      ?.title.slice(0, 512) ?? '文件夹已变化',
+                }
+              : null,
+        };
+      }),
+      recoverable,
+    };
+  };
+  ipcMain.handle('erya.preview', async (event, raw: unknown) => {
+    try {
+      if (Buffer.byteLength(JSON.stringify(raw)) > 65536) throw Error('VALIDATION');
+      const checkedRequest = eryaPreviewRequestSchema.safeParse(raw);
+      if (!checkedRequest.success) throw Error('VALIDATION');
+      const req = checkedRequest.data,
+        b = bind(event);
+      if ('workspaceId' in req && req.workspaceId !== b.owner.workspaceId)
+        throw Error('PERMISSION_DENIED');
+      if (req.action === 'hide') windows.hide(b.parentId, req.role);
+      if (req.action === 'show') await windows.show(b.parentId);
+      if (req.action === 'claim') {
+        if (
+          b.group.session?.read((r) =>
+            r
+              .exportState()
+              .tasks.some((t) => !['completed', 'cancelled', 'failed'].includes(t.state)),
+          )
+        )
+          throw Error('STATE');
+        const result = await (
+          await worker()
+        ).recovery({
+          action: 'recovery.claim',
+          owner: b.owner,
+          sessionId: req.sessionId,
+          expectedRevision: req.expectedRevision,
+        });
+        if (!result.claimed) throw Error('OUTCOME_UNKNOWN');
+        b.group.session = await openSession(b, result.claimed.sessionId);
+        await windows.show(b.parentId);
+      }
+      if (req.action === 'send') {
+        if (!supportedGoal(req.goal)) throw Error('UNSUPPORTED_GOAL');
+        b.group.session ??= await (b.group.opening ??= openSession(b));
+        const s = b.group.session,
+          ui = s.runtime.bindUi(b);
+        await s.command(async (r) => {
+          const existing = r
+            .exportState()
+            .tasks.find((t) => t.input.idempotencyKey === req.idempotencyKey);
+          if (existing) {
+            if (
+              existing.input.goal !== req.goal ||
+              !existing.input.contextRefs.some(
+                (ref) => ref.resourceType === 'tab' && ref.resourceRevision === req.pageRevision,
+              ) ||
+              !existing.input.contextRefs.some(
+                (ref) =>
+                  ref.resourceType === 'bookmark-folder' &&
+                  ref.resourceRevision === req.folderRevision,
+              ) ||
+              !existing.input.contextRefs.some(
+                (ref) => ref.resourceType === 'bookmark-folder' && ref.resourceId === req.folderId,
+              )
+            )
+              throw Error('IDEMPOTENCY_CONFLICT');
+            return;
+          }
+          const tab = active(b.parentId),
+            page = tab ? pages.resource(String(tab.id)) : null,
+            revision = persistence.folderRevision(req.folderId);
+          if (!page) throw Error('NO_PAGE');
+          if (!revision) throw Error('NO_FOLDER');
+          if (page.ref.resourceRevision !== req.pageRevision || revision !== req.folderRevision)
+            throw Error('REVISION_CONFLICT');
+          const folder = {
+            resourceType: 'bookmark-folder' as const,
+            scope: 'profile' as const,
+            resourceId: req.folderId,
+            resourceRevision: revision,
+          };
+          const envelope = (payload: unknown) => ({
+            schemaVersion: 1,
+            requestId: randomUUID(),
+            workspaceId: b.owner.workspaceId,
+            payload,
+          });
+          const g = r.createGrant(
+            ui,
+            envelope({
+              level: 'L2',
+              tools: ['page.read', 'bookmark.create'],
+              resources: [page.ref, folder],
+              maxToolCalls: 4,
+              expiresAt: Date.now() + 600000,
+              idempotencyKey: req.idempotencyKey + '-grant',
+            }),
+          );
+          let task = r.createTask(
+            ui,
+            envelope({
+              goal: req.goal,
+              contextRefs: [page.ref, folder],
+              grantIds: [g.grantId],
+              budget: { maxToolCalls: 4, maxModelCalls: 2 },
+              idempotencyKey: req.idempotencyKey,
+            }),
+          );
+          task = await r.plan(ui, task.id, task.revision);
+          if (task.state !== 'running') return;
+          task = await r.runNext(ui, task.id, task.revision);
+          if (task.state === 'running') await r.runNext(ui, task.id, task.revision);
+        });
+        await windows.show(b.parentId);
+      }
+      if (
+        ['approve', 'reject', 'cancel', 'reconcile', 'resume'].includes(req.action) &&
+        'taskId' in req
+      ) {
+        const s = b.group.session;
+        if (!s) throw Error('STATE');
+        const ui = s.runtime.bindUi(b);
+        if (req.action === 'cancel')
+          await s.control((r) => r.cancel(ui, req.taskId, req.expectedRevision));
+        else
+          await s.command(async (r) => {
+            if (req.action === 'reconcile') {
+              await r.reconcile(ui, req.taskId, req.expectedRevision);
+              return;
+            }
+            if (req.action === 'approve' || req.action === 'reject') {
+              const current = r.snapshot(ui, req.taskId);
+              if (current.revision !== req.expectedRevision) throw Error('REVISION_CONFLICT');
+              if (
+                !current.steps.some(
+                  (step) =>
+                    step.approval?.id === req.approvalId &&
+                    step.approval.revision === req.approvalRevision,
+                )
+              )
+                throw Error('PERMISSION_DENIED');
+              const task = r.decide(ui, {
+                schemaVersion: 1,
+                requestId: randomUUID(),
+                workspaceId: b.owner.workspaceId,
+                payload: {
+                  approvalId: req.approvalId,
+                  expectedRevision: req.approvalRevision,
+                  decision: req.action === 'approve' ? 'approve' : 'reject',
+                  idempotencyKey: req.idempotencyKey,
+                },
+              });
+              if (req.action === 'approve') await r.runNext(ui, task.id, task.revision);
+              return;
+            }
+            if (req.action === 'resume') {
+              const task = r.exportState().tasks.find((t) => t.id === req.taskId);
+              if (!task) throw Error('PERMISSION_DENIED');
+              if (!supportedGoal(task.input.goal)) throw Error('UNSUPPORTED_GOAL');
+              const refs = task.steps
+                .filter((s) => s.state !== 'succeeded')
+                .map((s) => s.proposal.arguments.resource);
+              const g = r.createGrant(ui, {
+                schemaVersion: 1,
+                requestId: randomUUID(),
+                workspaceId: b.owner.workspaceId,
+                payload: {
+                  level: 'L2',
+                  tools: ['page.read', 'bookmark.create'],
+                  resources: refs.length ? refs : task.input.contextRefs,
+                  maxToolCalls: 4,
+                  expiresAt: Date.now() + 600000,
+                  idempotencyKey: randomUUID(),
+                },
+              });
+              let next = r.resume(ui, req.taskId, req.expectedRevision, [g.grantId]);
+              if (next.state === 'draft') next = await r.plan(ui, next.id, next.revision);
+              while (next.state === 'running') next = await r.runNext(ui, next.id, next.revision);
+            }
+          });
+      }
+      if (!resolve(b)) throw Error('PERMISSION_DENIED');
+      return eryaPreviewResultSchema.parse({ ok: true, data: await data(b) });
+    } catch (error) {
+      const parsed = eryaPreviewResultSchema.safeParse({
+        ok: false,
+        code: error instanceof Error ? error.message : '',
+      });
+      return parsed.success ? parsed.data : { ok: false, code: 'TOOL_FAILED' };
+    }
+  });
+  return async () => {
+    closed = true;
+    ctx.windowManager.off('window-closed', closeOwner);
+    ipcMain.removeHandler('erya.preview');
+    for (const g of groups.values()) g.session?.runtime.abortAll();
+    windows.dispose();
+    if (journal) await (await journal).close();
+  };
+}

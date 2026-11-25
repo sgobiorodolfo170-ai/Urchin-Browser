@@ -518,6 +518,24 @@
       "ciRuns": true,
       "alwaysRecommend": false,
       "note": "隔离真实Electron主frame与IPC、真实DOM页面、有界读取、审批后书签事务写入和跨窗口拒绝；产品UI未启用"
+    },
+    {
+      "spec": "erya-preview.spec.ts",
+      "area": "二丫产品预览",
+      "tests": 2,
+      "durationSec": 18,
+      "triggers": [
+        "apps/desktop/src/main/erya/**",
+        "apps/desktop/src/shared/erya-preview-contract.ts",
+        "apps/desktop/src/preload/index.ts",
+        "apps/desktop/src/renderer/erya/**",
+        "apps/desktop/src/renderer/omnibox/**",
+        "apps/desktop/src/renderer/status-bar/**"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "真实产品：独立地址/二丫草稿、显式读取授权、两个角色窗口、审批前零写入/批准回读；新进程身份认领后原回执核查；320DIP暗色布局"
     }
   ]
 }

@@ -235,6 +235,14 @@ describe('Erya product controller with real SQL and execution', () => {
       const saved = await assistant(req);
       if (!saved.ok) throw Error(saved.code);
       expect(saved.data.memory?.items[0]?.content).toBe(req.content);
+      expect(
+        await f.request({
+          action: 'memory.select',
+          workspaceId: 'default',
+          selection: { revision: 1, ids: [saved.data.memory!.items[0]!.id] },
+          confirmed: true,
+        }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
       expect(await f.request({ action: 'context' })).not.toHaveProperty('data.memory.items');
       expect(await assistant(req)).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
       expect(
@@ -250,7 +258,7 @@ describe('Erya product controller with real SQL and execution', () => {
       await f.cleanup();
     }
   });
-  it.each(['cancel', 'change', 'navigate'] as const)(
+  it.each(['cancel', 'change', 'navigate', 'memory-delete', 'memory-revoke'] as const)(
     'invalidates outstanding outbound consent after %s without dispatch',
     async (mode) => {
       const f = await fixture();
@@ -271,13 +279,48 @@ describe('Erya product controller with real SQL and execution', () => {
           credential: 'synthetic',
         });
         if (!saved.ok) throw Error(saved.code);
+        const mem = await assistant({
+          action: 'memory.save',
+          workspaceId: 'default',
+          expectedRevision: 0,
+          content: 'selected-preference',
+          confirmed: true,
+        });
+        if (!mem.ok) throw Error(mem.code);
+        const memoryId = mem.data.memory!.items[0]!.id;
+        await assistant({
+          action: 'memory.select',
+          workspaceId: 'default',
+          selection: { revision: 1, ids: [memoryId] },
+          confirmed: true,
+        });
         const pending = f.request({ ...f.input, modelRevision: saved.data.model!.revision });
         const snapshot = await vi.waitFor(async () => {
           const c = await assistant({ action: 'context' });
           if (!c.ok || !c.data.outbound) throw Error('waiting');
           return c.data;
         });
-        if (mode === 'cancel')
+        expect(snapshot.outbound!.body).toContain('selected-preference');
+        expect(await f.request({ action: 'context' })).toMatchObject({
+          ok: true,
+          data: { outbound: null },
+        });
+        if (mode === 'memory-delete')
+          await assistant({
+            action: 'memory.delete',
+            workspaceId: 'default',
+            expectedRevision: 1,
+            memoryId,
+            confirmed: true,
+          });
+        else if (mode === 'memory-revoke')
+          await assistant({
+            action: 'memory.select',
+            workspaceId: 'default',
+            selection: { revision: 1, ids: [] },
+            confirmed: true,
+          });
+        else if (mode === 'cancel')
           await assistant({
             action: 'cancel',
             workspaceId: 'default',
@@ -315,6 +358,7 @@ describe('Erya product controller with real SQL and execution', () => {
   it('restricts model settings to the assistant and separates outbound approval from actual writes', async () => {
     const f = await fixture();
     let requests = 0;
+    const received: string[] = [];
     const server = createServer((req, res) => {
       requests++;
       let body = '';
@@ -322,6 +366,7 @@ describe('Erya product controller with real SQL and execution', () => {
         body += chunk.toString();
       });
       req.on('end', () => {
+        received.push(body);
         const p = JSON.parse(body) as { messages: { content: string }[] };
         const content = JSON.parse(p.messages[1]!.content) as {
           contextRefs: { resourceType: string }[];
@@ -381,6 +426,27 @@ describe('Erya product controller with real SQL and execution', () => {
       if (!saved.ok) throw Error(saved.code);
       expect(saved.data.model).toBeTruthy();
       expect(requests).toBe(0);
+      const mem = await assistant({
+        action: 'memory.save',
+        workspaceId: 'default',
+        expectedRevision: 0,
+        content: 'use-this-memory',
+        confirmed: true,
+      });
+      if (!mem.ok) throw Error(mem.code);
+      await assistant({
+        action: 'memory.save',
+        workspaceId: 'default',
+        expectedRevision: 1,
+        content: 'never-send-unselected',
+        confirmed: true,
+      });
+      await assistant({
+        action: 'memory.select',
+        workspaceId: 'default',
+        selection: { revision: 2, ids: [mem.data.memory!.items[0]!.id] },
+        confirmed: true,
+      });
       const pending = f.request({
         ...f.input,
         goal: '请收藏此页',
@@ -408,6 +474,8 @@ describe('Erya product controller with real SQL and execution', () => {
       const waiting = await pending;
       if (!waiting.ok) throw Error(waiting.code);
       expect(requests).toBe(1);
+      expect(received[0]).toContain('use-this-memory');
+      expect(received[0]).not.toContain('never-send-unselected');
       expect(waiting.data.reportedTokens).toBe(3);
       expect(f.manager.search('Synthetic page')).toHaveLength(0);
       const task = waiting.data.tasks[0]!;
@@ -423,6 +491,30 @@ describe('Erya product controller with real SQL and execution', () => {
       });
       expect(f.manager.search('Synthetic page')).toHaveLength(1);
       expect(await assistant(decision)).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+      const refreshed = await assistant({ action: 'context' });
+      if (!refreshed.ok) throw Error(refreshed.code);
+      const again = f.request({
+        ...f.input,
+        folderRevision: refreshed.data.folders.find((folder) => folder.id === f.input.folderId)!
+          .revision,
+        idempotencyKey: randomUUID(),
+        modelRevision: saved.data.model!.revision,
+      });
+      const next = await vi.waitFor(async () => {
+        const c = await assistant({ action: 'context' });
+        if (!c.ok || !c.data.outbound) throw Error('waiting');
+        return c.data.outbound;
+      });
+      expect(next.body).not.toContain('use-this-memory');
+      await assistant({
+        action: 'outbound.decide',
+        workspaceId: 'default',
+        ticketId: next.ticketId,
+        payloadHash: next.payloadHash,
+        approve: false,
+      });
+      await again;
+      expect(requests).toBe(1);
     } finally {
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));

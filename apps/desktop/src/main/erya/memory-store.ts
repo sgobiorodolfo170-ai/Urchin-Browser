@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { memorySnapshotSchema, memoryTextSchema } from '../../shared/erya-memory';
+import {
+  memorySnapshotSchema,
+  memoryTextSchema,
+  memorySelectionSchema,
+} from '../../shared/erya-memory';
 import type { DatabaseFacade } from '../storage/types';
-/** 本地用户确认记忆。同步CAS提交，不执行提取、派生或模型召回。 */
+/** 本地用户确认记忆。同步CAS提交；仅按可信UI明确选择读取，不执行自动提取或派生。 */
 export class EryaMemoryStore {
   constructor(private readonly db: Pick<DatabaseFacade, 'get' | 'set'>) {}
   private key(workspaceId: string) {
@@ -11,6 +15,16 @@ export class EryaMemoryStore {
   read(workspaceId: string) {
     const raw = this.db.get<unknown>(this.key(workspaceId));
     return raw === null ? { revision: 0, items: [] } : memorySnapshotSchema.parse(raw);
+  }
+  select(workspaceId: string, raw: unknown) {
+    const selection = memorySelectionSchema.parse(raw);
+    const snapshot = this.read(workspaceId);
+    if (snapshot.revision !== selection.revision) throw Error('REVISION_CONFLICT');
+    return selection.ids.map((id) => {
+      const item = snapshot.items.find((item) => item.id === id);
+      if (!item) throw Error('REVISION_CONFLICT');
+      return { id: item.id, content: item.content };
+    });
   }
   change(
     workspaceId: string,

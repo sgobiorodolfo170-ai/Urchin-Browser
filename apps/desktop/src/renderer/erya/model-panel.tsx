@@ -77,7 +77,7 @@ export function EryaModelPanel({
           <p className="erya-url">{data.outbound.endpoint}</p>
           <p>模型：{data.outbound.model}</p>
           <p>
-            将发送本次指令、当前页标题/地址及资源引用。网页正文和历史对话不会发送。服务商可能收费，拒绝后不会请求。
+            将发送本次指令、当前页标题/地址、资源引用及你为本次选择的记忆（如有）。网页正文和历史对话不会发送。请展开核对完整内容，服务商可能收费，拒绝后不会请求。
           </p>
           <details>
             <summary>查看完整待发内容</summary>

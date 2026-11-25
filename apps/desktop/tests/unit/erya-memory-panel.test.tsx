@@ -3,6 +3,38 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { EryaMemoryPanel } from '../../src/renderer/erya/memory-panel';
 import type { EryaPreviewData } from '../../src/shared/erya-preview-contract';
 afterEach(cleanup);
+it('starts with no memory selected, explicitly authorizes next use, and resets on revision changes', async () => {
+  const invoke = vi.fn().mockResolvedValue({ ok: true, data });
+  Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+  const item = {
+    id: '00000000-0000-4000-8000-000000000001',
+    content: '偏好',
+    confirmedAt: 1,
+    source: 'user-confirmed' as const,
+  };
+  const initial = { ...data, memory: { revision: 1, items: [item] } };
+  const { rerender } = render(<EryaMemoryPanel data={initial} onChange={vi.fn()} />);
+  fireEvent.click(screen.getByText(/本地确认记忆/));
+  const checkbox = screen.getByLabelText('本次使用记忆：偏好');
+  expect(checkbox).not.toBeChecked();
+  fireEvent.click(checkbox);
+  fireEvent.click(screen.getByRole('button', { name: '确认下一次使用所选1条记忆' }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith({
+      action: 'memory.select',
+      workspaceId: 'a',
+      selection: { revision: 1, ids: [item.id] },
+      confirmed: true,
+    }),
+  );
+  rerender(
+    <EryaMemoryPanel
+      data={{ ...initial, memory: { revision: 2, items: [item] } }}
+      onChange={vi.fn()}
+    />,
+  );
+  expect(screen.getByLabelText('本次使用记忆：偏好')).not.toBeChecked();
+});
 it('requires a second delete decision and preserves contents on failed deletion', async () => {
   const invoke = vi.fn().mockResolvedValue({ ok: false, code: 'REVISION_CONFLICT' });
   Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });

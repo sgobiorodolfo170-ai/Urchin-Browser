@@ -28,9 +28,13 @@ import { EryaModelSettingsStore } from './model-settings';
 import { EryaNetworkModel } from './network-model';
 import { EryaOutboundGate } from './outbound-gate';
 import { EryaMemoryStore } from './memory-store';
+import type { z } from 'zod';
+import type { memorySelectionSchema } from '../../shared/erya-memory';
 import { SecretStoreImpl } from '../storage/secret-store';
 import { ElectronSafeStorage } from '../storage/electron-safe-storage';
 interface Group {
+  memoryEpoch?: number;
+  memorySelection?: z.infer<typeof memorySelectionSchema>;
   gate: EryaOutboundGate;
   planningLive?: () => boolean;
   opening?: Promise<EryaDurableSession>;
@@ -210,11 +214,18 @@ export function installEryaPreview(
           mode: 'network-json',
           plan: async (input, signal) => {
             if (input.modelRevision) {
+              const selection = b.group.memorySelection;
+              const memoryEpoch = b.group.memoryEpoch;
+              b.group.memorySelection = undefined;
+              const selected = selection ? memories.select(b.owner.workspaceId, selection) : [];
               const live = () => {
                 try {
                   return (
                     !!b.group.planningLive?.() &&
                     models.read()?.revision === input.modelRevision &&
+                    b.group.memoryEpoch === memoryEpoch &&
+                    (!selection ||
+                      memories.read(b.owner.workspaceId).revision === selection.revision) &&
                     input.contextRefs.every((ref) => {
                       const actual =
                         ref.resourceType === 'tab'
@@ -238,6 +249,14 @@ export function installEryaPreview(
               try {
                 return await new EryaNetworkModel({
                   settings: models,
+                  ...(selected.length
+                    ? {
+                        memoryContext: () => {
+                          if (!live()) throw Error('REVISION_CONFLICT');
+                          return selected;
+                        },
+                      }
+                    : {}),
                   pageContext: () => {
                     const ref = input.contextRefs.find((r) => r.resourceType === 'tab');
                     const wc = ref
@@ -319,7 +338,9 @@ export function installEryaPreview(
         windows.owner(b.sender)?.role === 'assistant'
           ? memories.read(b.owner.workspaceId)
           : undefined,
-      outbound: b.group.gate.pending,
+      memorySelection:
+        windows.owner(b.sender)?.role === 'assistant' ? b.group.memorySelection : undefined,
+      outbound: windows.owner(b.sender)?.role === 'assistant' ? b.group.gate.pending : null,
       theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
       page:
         page && tab
@@ -379,6 +400,14 @@ export function installEryaPreview(
         b = bind(event);
       if ('workspaceId' in req && req.workspaceId !== b.owner.workspaceId)
         throw Error('PERMISSION_DENIED');
+      if (req.action === 'memory.select') {
+        if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
+          throw Error('PERMISSION_DENIED');
+        memories.select(b.owner.workspaceId, req.selection);
+        b.group.gate.invalidate();
+        b.group.memorySelection = req.selection.ids.length ? req.selection : undefined;
+        b.group.memoryEpoch = (b.group.memoryEpoch ?? 0) + 1;
+      }
       if (req.action === 'memory.save' || req.action === 'memory.delete') {
         if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
           throw Error('PERMISSION_DENIED');
@@ -387,6 +416,12 @@ export function installEryaPreview(
           req.expectedRevision,
           req.action === 'memory.save' ? { content: req.content } : { id: req.memoryId },
         );
+        for (const g of groups.values())
+          if (g.workspaceId === b.owner.workspaceId) {
+            g.memorySelection = undefined;
+            g.memoryEpoch = (g.memoryEpoch ?? 0) + 1;
+            g.gate.invalidate();
+          }
       }
       if (req.action === 'model.save' || req.action === 'outbound.decide') {
         if (windows.owner(b.sender)?.role !== 'assistant') throw Error('PERMISSION_DENIED');

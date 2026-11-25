@@ -13,6 +13,19 @@ function fixture() {
   return { store: new EryaMemoryStore(db), db, values };
 }
 describe('explicit local Erya memory', () => {
+  it('selects exact ids at the current version and rejects unknown, repeated or stale selections', () => {
+    const { store } = fixture();
+    const s = store.change('a', 0, { content: 'selected' });
+    const id = s.items[0]!.id;
+    expect(store.select('a', { revision: 1, ids: [id] })).toEqual([{ id, content: 'selected' }]);
+    expect(() => store.select('b', { revision: 1, ids: [id] })).toThrow('REVISION_CONFLICT');
+    expect(() => store.select('a', { revision: 1, ids: [id, id] })).toThrow();
+    expect(() =>
+      store.select('a', { revision: 1, ids: ['00000000-0000-4000-8000-000000000009'] }),
+    ).toThrow('REVISION_CONFLICT');
+    store.change('a', 1, { id });
+    expect(() => store.select('a', { revision: 1, ids: [id] })).toThrow('REVISION_CONFLICT');
+  });
   it('persists only confirmed content within its workspace and survives store recreation', () => {
     const { store, db } = fixture();
     const saved = store.change('a', 0, { content: '  我的偏好  ' });

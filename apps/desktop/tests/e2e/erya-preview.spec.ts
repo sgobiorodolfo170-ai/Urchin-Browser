@@ -306,13 +306,15 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
       if (m.type() === 'error') errors.push(m.text());
     });
     await expect(assistant).toHaveTitle('二丫 · 助手气泡');
-    await assistant.getByText('模型设置', { exact: true }).click();
+    await assistant.getByText('自定义 OpenAI 兼容提供商', { exact: true }).click();
     await assistant.getByLabel('二丫模型API地址').fill(base + 'v1/');
     await assistant.getByLabel('二丫模型ID').fill('fixture-model');
     await assistant.getByLabel('二丫模型密钥').fill('synthetic-ui-key');
     await assistant.getByLabel('允许本机HTTP模型').check();
     await assistant.getByRole('button', { name: '保存二丫模型配置' }).click();
-    await expect(assistant.getByText('模型设置（已配置）', { exact: true })).toBeVisible();
+    await expect(
+      assistant.getByText('自定义 OpenAI 兼容提供商（已配置）', { exact: true }),
+    ).toBeVisible();
     expect(requests).toBe(0);
     await expect(bar.getByLabel('本次使用二丫模型')).toBeEnabled();
     await expect(bar.getByLabel('本次使用二丫模型')).not.toBeChecked();
@@ -352,8 +354,18 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     await assistant.getByRole('button', { name: '拒绝本次外发' }).click();
     await expect(bar.getByLabel('给二丫下达指令')).toHaveValue('');
     expect(requests).toBe(0);
+    await assistant.getByText(/本地确认记忆（/).click();
+    await assistant.getByLabel('记忆内容').fill('USER_CONFIRMED_MEMORY');
+    await assistant.getByLabel('确认将上述内容保存为本地记忆').check();
+    await assistant.getByRole('button', { name: '保存确认记忆' }).click();
+    await expect(assistant.getByText('USER_CONFIRMED_MEMORY', { exact: true })).toBeVisible();
+    await expect(assistant.getByLabel('本次使用记忆：USER_CONFIRMED_MEMORY')).not.toBeChecked();
+    await assistant.getByLabel('本次使用记忆：USER_CONFIRMED_MEMORY').check();
+    await assistant.getByRole('button', { name: '确认下一次使用所选1条记忆' }).click();
+    await expect(assistant.getByText(/已授权下一次使用：1条/)).toBeVisible();
     await send();
     await assistant.getByText('查看完整待发内容', { exact: true }).click();
+    await expect(assistant.locator('pre')).toContainText('USER_CONFIRMED_MEMORY');
     await expect(assistant.locator('pre')).toContainText('Model context page');
     await expect(assistant.locator('pre')).not.toContainText('PRIVATE_BODY_DO_NOT_SEND');
     await assistant.screenshot({ path: join(proof, 'outbound.png') });
@@ -366,11 +378,15 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     expect(await count()).toBe(0);
     expect(sent).not.toContain('PRIVATE_BODY_DO_NOT_SEND');
     expect(sent).not.toContain('synthetic-ui-key');
+    expect(sent).toContain('USER_CONFIRMED_MEMORY');
     expect(authorization).toBe('Bearer synthetic-ui-key');
     await expect(assistant.getByText(/已回报用量：30 tokens/)).toBeVisible();
     await assistant.getByRole('button', { name: '确认创建书签' }).click();
     await expect(assistant.getByText('已创建并核验', { exact: true })).toBeVisible();
     expect(await count()).toBe(1);
+    await assistant.getByRole('button', { name: '删除记忆', exact: true }).click();
+    await assistant.getByRole('button', { name: '确认删除记忆', exact: true }).click();
+    await expect(assistant.getByText('USER_CONFIRMED_MEMORY', { exact: true })).toHaveCount(0);
     await app.evaluate(({ BrowserWindow, nativeTheme }) => {
       nativeTheme.themeSource = 'dark';
       BrowserWindow.getAllWindows()

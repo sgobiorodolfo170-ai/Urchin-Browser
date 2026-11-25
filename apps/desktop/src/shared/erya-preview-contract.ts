@@ -2,12 +2,20 @@
 import { z } from 'zod';
 import { taskStateSchema } from './erya-contract';
 import { modelSettingsSchema } from './erya-model-settings';
-import { memorySnapshotSchema, memoryTextSchema } from './erya-memory';
+import { memorySnapshotSchema, memoryTextSchema, memorySelectionSchema } from './erya-memory';
 const id = z.string().min(1).max(80),
   rev = z.number().int().positive();
 const scope = { workspaceId: id };
 const task = { ...scope, taskId: id, expectedRevision: rev };
 export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('memory.select'),
+      ...scope,
+      selection: memorySelectionSchema,
+      confirmed: z.literal(true),
+    })
+    .strict(),
   z
     .object({
       action: z.literal('memory.save'),
@@ -99,6 +107,7 @@ export const eryaPreviewDataSchema = z
   .object({
     workspaceId: id,
     memory: memorySnapshotSchema.optional(),
+    memorySelection: memorySelectionSchema.optional(),
     mode: z.literal('local-bookmark-preview'),
     reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     model: z

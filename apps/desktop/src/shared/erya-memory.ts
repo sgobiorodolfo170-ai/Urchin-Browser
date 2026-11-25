@@ -1,4 +1,13 @@
 import { z } from 'zod';
+export const memorySelectionSchema = z
+  .object({
+    revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+    ids: z
+      .array(z.string().uuid())
+      .max(8)
+      .refine((ids) => new Set(ids).size === ids.length),
+  })
+  .strict();
 export const memoryTextSchema = z.string().trim().min(1).max(2000);
 export const memorySnapshotSchema = z
   .object({

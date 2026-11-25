@@ -13,8 +13,31 @@ export function EryaMemoryPanel({
   const [deleting, setDeleting] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [picked, setPicked] = useState<{ revision: number; ids: string[] }>({
+    revision: -1,
+    ids: [],
+  });
   const memory = data.memory;
   if (!memory) return null;
+  const ids = picked.revision === memory.revision ? picked.ids : [];
+  const select = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      onChange(
+        await preview({
+          action: 'memory.select',
+          workspaceId: data.workspaceId,
+          selection: { revision: memory.revision, ids },
+          confirmed: true,
+        }),
+      );
+    } catch (e) {
+      setError(previewError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   const change = async (id?: string) => {
     setBusy(true);
     setError('');
@@ -51,7 +74,7 @@ export function EryaMemoryPanel({
     <details className="erya-model">
       <summary>本地确认记忆（{memory.items.length}/50）</summary>
       <p>
-        仅保存你主动确认的内容，限当前工作区。当前不会用于模型请求或自动提取。请勿保存密钥；本地数据库未整库加密。
+        仅保存你主动确认的内容，限当前工作区。默认不用于模型；可选择最多8条供下一次模型规划使用，发送前仍须确认完整外发内容。请勿保存密钥；本地数据库未整库加密。
       </p>
       <label>
         需要记住的内容
@@ -83,6 +106,21 @@ export function EryaMemoryPanel({
       </button>
       {memory.items.map((item) => (
         <article className="erya-message" key={item.id}>
+          <label>
+            <input
+              type="checkbox"
+              aria-label={'本次使用记忆：' + item.content}
+              checked={ids.includes(item.id)}
+              disabled={busy || (!ids.includes(item.id) && ids.length >= 8)}
+              onChange={(e) =>
+                setPicked({
+                  revision: memory.revision,
+                  ids: e.target.checked ? [...ids, item.id] : ids.filter((id) => id !== item.id),
+                })
+              }
+            />
+            下一次模型规划使用
+          </label>
           <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.content}</p>
           <small>用户确认 · {new Date(item.confirmedAt).toLocaleString()}</small>
           {deleting === item.id ? (
@@ -102,6 +140,13 @@ export function EryaMemoryPanel({
           )}
         </article>
       ))}
+      <p>
+        已授权下一次使用：{data.memorySelection?.ids.length ?? 0}
+        条。仅当前窗口会话有效，使用一次即失效，重启不恢复。
+      </p>
+      <button disabled={busy} onClick={() => void select()}>
+        {ids.length ? `确认下一次使用所选${ids.length}条记忆` : '撤销下一次记忆使用'}
+      </button>
       {error && <p role="alert">{error}</p>}
     </details>
   );

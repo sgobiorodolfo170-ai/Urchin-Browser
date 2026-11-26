@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import { EryaTaskApprovals } from '../../src/renderer/erya/task-approvals';
+import { preview } from '../../src/renderer/erya/preview-client';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
 import { EryaBubble } from '../../src/renderer/erya/bubble-app';
@@ -6,6 +9,18 @@ afterEach(() => {
   cleanup();
   history.replaceState({}, '', '/');
 });
+function ApprovalSurface() {
+  const [snapshot, setSnapshot] = useState<EryaPreviewData | null>(null);
+  useEffect(() => {
+    void preview({ action: 'context' }).then(setSnapshot);
+  }, []);
+  return (
+    <>
+      <EryaBubble />
+      {snapshot && <EryaTaskApprovals data={snapshot} onChange={setSnapshot} />}
+    </>
+  );
+}
 function data(): EryaPreviewData {
   return {
     workspaceId: 'default',
@@ -64,7 +79,7 @@ describe('Erya distinct role bubbles', () => {
       };
       const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
       Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-      render(<EryaBubble />);
+      render(<ApprovalSurface />);
       const approve = await screen.findByRole('button', { name: '确认批量移动所选便签' });
       expect(screen.getByText('请核对所选便签布局')).toBeInTheDocument();
       if (!valid) {
@@ -106,7 +121,7 @@ describe('Erya distinct role bubbles', () => {
     };
     const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
     Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-    render(<EryaBubble />);
+    render(<ApprovalSurface />);
     const approve = await screen.findByRole('button', { name: '确认创建总结便签' });
     expect(screen.getByText('请核对来源并创建总结便签')).toBeInTheDocument();
     expect(screen.getByText('source first')).toBeInTheDocument();
@@ -136,7 +151,7 @@ describe('Erya distinct role bubbles', () => {
       };
       const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
       Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-      render(<EryaBubble />);
+      render(<ApprovalSurface />);
       const approve = await screen.findByRole('button', { name: '确认提交便签改动' });
       expect(screen.getByText('请核对文字便签改动')).toBeInTheDocument();
       expect(screen.getByRole('table')).toBeInTheDocument();
@@ -167,7 +182,7 @@ describe('Erya distinct role bubbles', () => {
       };
       const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
       Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-      render(<EryaBubble />);
+      render(<ApprovalSurface />);
       const approve = await screen.findByRole('button', {
         name: kind === 'task-update' ? '确认修改任务文本' : '确认切换完成状态',
       });
@@ -200,7 +215,7 @@ describe('Erya distinct role bubbles', () => {
       };
       const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
       Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-      render(<EryaBubble />);
+      render(<ApprovalSurface />);
       const approve = await screen.findByRole('button', { name: '确认创建任务' });
       expect(screen.getByText('Full proposed task text')).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
@@ -232,7 +247,7 @@ describe('Erya distinct role bubbles', () => {
       };
       const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
       Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-      render(<EryaBubble />);
+      render(<ApprovalSurface />);
       const approve = await screen.findByRole('button', { name: '确认修改笔记' });
       if (valid) {
         expect(screen.getByText('Original title')).toBeInTheDocument();
@@ -269,7 +284,7 @@ describe('Erya distinct role bubbles', () => {
     };
     const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
     Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-    render(<EryaBubble />);
+    render(<ApprovalSurface />);
     await screen.findByText('Full proposed body');
     expect(screen.getByText('请确认创建笔记')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
@@ -291,7 +306,7 @@ describe('Erya distinct role bubbles', () => {
     };
     const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
     Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-    render(<EryaBubble />);
+    render(<ApprovalSurface />);
     await screen.findByText('任务已完成并核验');
     expect(screen.queryByText('已创建并核验')).toBeNull();
   });
@@ -307,6 +322,15 @@ describe('Erya distinct role bubbles', () => {
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith({ action: 'hide', workspaceId: 'default', role: 'user' }),
     );
+  });
+  it('keeps permission cards out of the assistant reply bubble', async () => {
+    const snapshot = data();
+    const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+    render(<EryaBubble />);
+    await screen.findByRole('status');
+    expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
+    expect(screen.queryByText('Synthetic bookmark')).toBeNull();
   });
   it('never approves on render and submits the exact displayed task and ticket on an explicit click', async () => {
     history.replaceState({}, '', '/?view=erya-assistant');
@@ -328,11 +352,11 @@ describe('Erya distinct role bubbles', () => {
         }),
       );
     Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-    render(<EryaBubble />);
+    render(<ApprovalSurface />);
     await screen.findByText('Synthetic bookmark');
     expect(invoke.mock.calls.every(([req]) => req.action === 'context')).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '确认创建书签' }));
-    await screen.findByText('已创建并核验');
+    await waitFor(() => expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull());
     expect(invoke).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'approve',
@@ -350,7 +374,7 @@ describe('Erya distinct role bubbles', () => {
     snapshot.tasks[0] = { ...snapshot.tasks[0]!, state: 'paused', unknown: true, approval: null };
     const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
     Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-    render(<EryaBubble />);
+    render(<ApprovalSurface />);
     await screen.findByRole('button', { name: '核查原回执' });
     expect(screen.queryByRole('button', { name: '重新授权并准备' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '核查原回执' }));

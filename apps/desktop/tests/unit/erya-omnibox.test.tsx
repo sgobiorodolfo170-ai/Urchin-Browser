@@ -10,6 +10,25 @@ const props = {
   onSuggestionQuery: vi.fn(),
 };
 describe('Erya separate address-bar drafts', () => {
+  it('shows permission requests above the composer input', () => {
+    render(
+      <Omnibox
+        {...props}
+        erya={{
+          active: true,
+          scope: 'one',
+          canSend: true,
+          onToggle: vi.fn(),
+          onSend: vi.fn(),
+          permissions: <button>同意本次外发</button>,
+        }}
+      />,
+    );
+    const panel = screen.getByRole('region', { name: '二丫权限请求' });
+    const input = screen.getByLabelText('给二丫下达指令');
+    expect(panel.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(panel).toContainElement(screen.getByRole('button', { name: '同意本次外发' }));
+  });
   it('opens an independent composer, keeps the address editable and restores the draft after closing', () => {
     const toggle = vi.fn();
     const erya = { active: false, scope: 'one', canSend: true, onToggle: toggle, onSend: vi.fn() };

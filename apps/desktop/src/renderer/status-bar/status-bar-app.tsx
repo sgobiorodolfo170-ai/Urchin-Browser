@@ -1,3 +1,5 @@
+import { EryaModelPanel } from '../erya/model-panel';
+import { EryaTaskApprovals } from '../erya/task-approvals';
 import { EryaWorkflowComposer } from '../erya/workflow-composer';
 /**
  * 底部悬浮状态栏渲染入口（独立透明子窗口加载 ?view=statusbar）。
@@ -440,8 +442,11 @@ export function StatusBarRoot() {
   const displayState = findOpen || eryaMode ? { ...state, suggestions: [], toast: null } : state;
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
+  const hasPermissions =
+    !!erya?.outbound ||
+    !!erya?.tasks.some((task) => task.state === 'awaiting_approval' && task.approval);
   const panelHeight = eryaMode
-    ? controlsExpanded
+    ? controlsExpanded || hasPermissions
       ? 480
       : 200
     : findOpen
@@ -806,6 +811,17 @@ export function StatusBarRoot() {
       )}
       <StatusBar
         erya={{
+          permissions:
+            hasPermissions && erya ? (
+              <>
+                <EryaModelPanel key={erya.workspaceId} data={erya} onChange={setErya} />
+                <EryaTaskApprovals
+                  key={erya.workspaceId + ':tasks'}
+                  data={erya}
+                  onChange={setErya}
+                />
+              </>
+            ) : undefined,
           controls: eryaControls,
           controlsExpanded,
           onControlsExpanded: setControlsExpanded,

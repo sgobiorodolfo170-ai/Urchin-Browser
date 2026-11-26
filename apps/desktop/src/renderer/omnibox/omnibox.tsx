@@ -45,6 +45,7 @@ const log = createLogger('omnibox');
 
 export interface OmniboxProps {
   readonly erya?: {
+    permissions?: ReactNode;
     controls?: ReactNode;
     controlsExpanded?: boolean;
     onControlsExpanded?: (expanded: boolean) => void;
@@ -370,6 +371,11 @@ export function Omnibox({
             }
           }}
         >
+          {erya.permissions && (
+            <div className="erya-permissions" role="region" aria-label="二丫权限请求">
+              {erya.permissions}
+            </div>
+          )}
           <textarea
             ref={composerRef}
             aria-label="给二丫下达指令"

@@ -16,8 +16,9 @@
  * pi 模块作为独立标签页（pi-web-host 托管的 http 页），不再融合到地址栏。
  * 普通模式保持 URL 输入；二丫本地预览使用独立草稿与显式发送回调，不复用 Pi。
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { importEryaText } from '../erya/text-import';
+import './erya-composer.css';
 import {
   Lock,
   Globe,
@@ -28,6 +29,11 @@ import {
   Scissors,
   NotebookPen,
   Languages,
+  Plus,
+  ArrowUp,
+  BookOpen,
+  Network,
+  X,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { parseInput } from './parse-input';
@@ -39,6 +45,11 @@ const log = createLogger('omnibox');
 
 export interface OmniboxProps {
   readonly erya?: {
+    controls?: ReactNode;
+    controlsExpanded?: boolean;
+    onControlsExpanded?: (expanded: boolean) => void;
+    modelLabel?: string;
+    error?: string;
     active: boolean;
     scope: string;
     canSend: boolean;
@@ -123,6 +134,8 @@ export function Omnibox({
 }: OmniboxProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [importError, setImportError] = useState('');
+  const [addOpen, setAddOpen] = useState(false);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const [importing, setImporting] = useState(false);
   const importInFlight = useRef(false);
   const textFileRef = useRef<HTMLInputElement>(null);
@@ -148,7 +161,8 @@ export function Omnibox({
   const selectOnMouseUp = useRef(false);
   useEffect(() => {
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
-    if (erya?.active) inputRef.current?.focus();
+    if (erya?.active) composerRef.current?.focus();
+    else setAddOpen(false);
   }, [erya?.active]);
   const sendErya = useCallback(() => {
     if (
@@ -173,7 +187,7 @@ export function Omnibox({
           previous[scope] === text ? { ...previous, [scope]: '' } : previous,
         );
         if (document.hasFocus() && latestErya.current?.active && latestErya.current.scope === scope)
-          inputRef.current?.focus();
+          composerRef.current?.focus();
       })
       .catch(() => {
         /* 可见错误由composer展示，保留草稿与幂等键。 */
@@ -194,12 +208,6 @@ export function Omnibox({
   // debounce 查询补全建议（OM2 决策：150ms）
   const handleInputChange = useCallback(
     (value: string) => {
-      if (erya?.active) {
-        importEpoch.current++;
-        if (messageKey.current && messageKey.current.text !== value) messageKey.current = null;
-        setDrafts((previous) => ({ ...previous, [erya.scope]: value }));
-        return;
-      }
       setInput(value);
 
       if (debounceTimer.current) {
@@ -212,25 +220,14 @@ export function Omnibox({
         }
       }, 150);
     },
-    [onSuggestionQuery, erya],
+    [onSuggestionQuery],
   );
 
   // 回车处理：导航
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l' && erya?.active) {
-        e.preventDefault();
-        erya.onToggle();
-        inputRef.current?.select();
-        return;
-      }
       if (e.key === 'Enter') {
-        if (erya?.active) {
-          e.preventDefault();
-          sendErya();
-          return;
-        }
         const parsed = parseInput(input, searchEngine);
         const validation = validateUrlBeforeNavigation(parsed.url);
         if (validation.valid) {
@@ -238,16 +235,11 @@ export function Omnibox({
           inputRef.current?.blur();
         }
       } else if (e.key === 'Escape') {
-        if (erya?.active) {
-          e.preventDefault();
-          erya.onToggle();
-          return;
-        }
         setInput(currentUrl);
         inputRef.current?.blur();
       }
     },
-    [input, currentUrl, onNavigate, searchEngine, erya, sendErya],
+    [input, currentUrl, onNavigate, searchEngine],
   );
 
   // 获得焦点全选（OM7 决策）
@@ -297,7 +289,12 @@ export function Omnibox({
   }, []);
 
   return (
-    <div className="relative flex flex-1 items-center gap-1.5">
+    <div
+      className={cn(
+        'omnibox-root relative flex min-w-0 flex-1 items-center gap-1.5',
+        erya?.active && 'erya-composer-open',
+      )}
+    >
       <div
         className={cn(
           'inline-flex h-[34px] min-w-0 flex-1 items-center gap-1.5 rounded-lg px-3 text-sm',
@@ -311,7 +308,7 @@ export function Omnibox({
         </div>
         <input
           ref={inputRef}
-          value={erya?.active ? aiDraft : input}
+          value={input}
           onChange={(e) => handleInputChange(e.target.value)}
           onKeyDown={handleKeyDown}
           onFocus={handleFocus}
@@ -333,75 +330,8 @@ export function Omnibox({
           }}
           onBlur={handleBlur}
           className="h-full w-full rounded-md bg-transparent text-[16px] text-text outline-none placeholder:text-text-secondary"
-          aria-label={erya?.active ? '给二丫下达指令' : '地址栏'}
-          placeholder={erya?.active ? '给二丫下达指令…（发送前确认目标与权限）' : undefined}
+          aria-label="地址栏"
         />
-        {erya?.active && (
-          <>
-            <input
-              ref={textFileRef}
-              type="file"
-              accept=".txt,.md"
-              className="hidden"
-              aria-label="二丫文本附件"
-              onChange={(e) => {
-                void (async () => {
-                  const file = e.target.files?.[0];
-                  e.target.value = '';
-                  if (!file || importInFlight.current || sendingRef.current) return;
-                  importInFlight.current = true;
-                  const scope = erya.scope,
-                    original = aiDraft;
-                  const epoch = importEpoch.current;
-                  setImporting(true);
-                  setImportError('');
-                  try {
-                    const next = await importEryaText(file, original);
-                    if (
-                      !latestErya.current?.active ||
-                      epoch !== importEpoch.current ||
-                      latestErya.current.scope !== scope ||
-                      (latestDrafts.current[scope] ?? '') !== original ||
-                      sendingRef.current
-                    )
-                      throw Error('草稿或工作区已变化，请重新选择文件。');
-                    messageKey.current = null;
-                    setDrafts((previous) => ({ ...previous, [scope]: next }));
-                  } catch (error) {
-                    setImportError(error instanceof Error ? error.message : '无法读取UTF-8文本。');
-                  } finally {
-                    importInFlight.current = false;
-                    setImporting(false);
-                  }
-                })();
-              }}
-            />
-            <button
-              type="button"
-              aria-label="添加文本附件到草稿"
-              title="＋ 导入TXT/Markdown到草稿（最多4096字符，不会自动外发）"
-              disabled={importing || sending}
-              onClick={() => textFileRef.current?.click()}
-            >
-              ＋
-            </button>
-            {importError && (
-              <span role="alert" className="max-w-40 truncate text-xs" title={importError}>
-                {importError}
-              </span>
-            )}
-            <span className="shrink-0 text-xs text-primary">二丫</span>
-            <button
-              type="button"
-              aria-label="发送给二丫"
-              disabled={sending || importing || !erya.canSend || !aiDraft.trim()}
-              onClick={sendErya}
-              className="shrink-0 rounded px-2 py-1 text-primary disabled:opacity-40"
-            >
-              {sending ? '接收中…' : '发送'}
-            </button>
-          </>
-        )}
         {/* 加载指示器 */}
         {loading && (
           <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-primary border-t-transparent" />
@@ -418,6 +348,174 @@ export function Omnibox({
           <Star className={cn('h-4 w-4', bookmarkSaved && 'fill-current text-warning')} />
         </button>
       </div>
+
+      {erya?.active && (
+        <section
+          className="erya-composer"
+          role="dialog"
+          aria-label="二丫对话输入框"
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              setAddOpen(false);
+              erya.onToggle();
+              inputRef.current?.focus();
+            }
+            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'l') {
+              e.preventDefault();
+              erya.onToggle();
+              inputRef.current?.focus();
+              inputRef.current?.select();
+            }
+          }}
+        >
+          <textarea
+            ref={composerRef}
+            aria-label="给二丫下达指令"
+            placeholder="提出问题或后续修改要求…"
+            rows={3}
+            maxLength={4096}
+            value={aiDraft}
+            onChange={(e) => {
+              const value = e.target.value;
+              importEpoch.current++;
+              if (messageKey.current?.text !== value) messageKey.current = null;
+              setDrafts((previous) => ({ ...previous, [erya.scope]: value }));
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendErya();
+              }
+            }}
+          />
+          <input
+            ref={textFileRef}
+            type="file"
+            accept=".txt,.md"
+            className="hidden"
+            aria-label="二丫文本附件"
+            onChange={(e) => {
+              void (async () => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file || importInFlight.current || sendingRef.current) return;
+                importInFlight.current = true;
+                const scope = erya.scope,
+                  original = aiDraft;
+                const epoch = importEpoch.current;
+                setImporting(true);
+                setImportError('');
+                try {
+                  const next = await importEryaText(file, original);
+                  if (
+                    !latestErya.current?.active ||
+                    epoch !== importEpoch.current ||
+                    latestErya.current.scope !== scope ||
+                    (latestDrafts.current[scope] ?? '') !== original ||
+                    sendingRef.current
+                  )
+                    throw Error('草稿或工作区已变化，请重新选择文件。');
+                  messageKey.current = null;
+                  setDrafts((previous) => ({ ...previous, [scope]: next }));
+                } catch (error) {
+                  setImportError(error instanceof Error ? error.message : '无法读取UTF-8文本。');
+                } finally {
+                  importInFlight.current = false;
+                  setImporting(false);
+                }
+              })();
+            }}
+          />
+
+          {(importError || erya.error) && (
+            <p role="alert" className="erya-composer-error">
+              {importError || erya.error}
+            </p>
+          )}
+          <div className="erya-composer-toolbar">
+            <button
+              type="button"
+              className="erya-composer-add"
+              aria-label="截图和添加附件"
+              aria-expanded={addOpen}
+              onClick={() => setAddOpen((open) => !open)}
+            >
+              <Plus size={18} />
+            </button>
+            {addOpen && (
+              <div className="erya-composer-add-menu" aria-label="添加内容">
+                <button
+                  type="button"
+                  disabled={screenshotDisabled || !onScreenshot}
+                  onClick={() => {
+                    setAddOpen(false);
+                    onScreenshot?.();
+                  }}
+                >
+                  <Scissors size={14} />
+                  截图
+                </button>
+                <button
+                  type="button"
+                  aria-label="添加文本附件到草稿"
+                  disabled={importing || sending}
+                  onClick={() => {
+                    setAddOpen(false);
+                    textFileRef.current?.click();
+                  }}
+                >
+                  <Plus size={14} />
+                  添加附件 <small>TXT / Markdown</small>
+                </button>
+              </div>
+            )}
+            <button type="button" disabled title="知识库（开发中）">
+              <BookOpen size={14} />
+              知识库
+            </button>
+            <button type="button" disabled title="Agent 集群（开发中）">
+              <Network size={14} />
+              Agent 集群
+            </button>
+            <span className="erya-composer-model" title={erya.modelLabel ?? '本地模式'}>
+              {erya.modelLabel ?? '本地模式'}
+            </span>
+            <button
+              type="button"
+              aria-label="关闭二丫对话框"
+              onClick={() => {
+                erya.onToggle();
+                inputRef.current?.focus();
+              }}
+            >
+              <X size={16} />
+            </button>
+            <button
+              type="button"
+              className="erya-composer-send"
+              aria-label="发送给二丫"
+              title="发送（Enter）；Shift+Enter 换行"
+              disabled={sending || importing || !erya.canSend || !aiDraft.trim()}
+              onClick={sendErya}
+            >
+              <ArrowUp size={18} />
+            </button>
+          </div>
+          {erya.controls && (
+            <details
+              className="erya-composer-options"
+              open={erya.controlsExpanded}
+              onToggle={(e) => erya.onControlsExpanded?.(e.currentTarget.open)}
+            >
+              <summary>上下文与权限</summary>
+              {erya.controls}
+            </details>
+          )}
+        </section>
+      )}
 
       {/* 收藏夹按钮：点击切换悬浮面板（独立子窗口，由主进程 BookmarkPanel 管理，
        *  自下而上弹出、悬浮置顶于网页之上，只覆盖右下角弹窗面积） */}
@@ -456,14 +554,16 @@ export function Omnibox({
         <NotebookPen className="h-4 w-4" />
       </button>
 
-      {/* AI 助手按钮（占位 · 待开发） */}
+      {/* 二丫按钮：切换地址栏上方的独立对话框。 */}
       <button
         type="button"
         className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text"
         onClick={() => erya?.onToggle()}
         aria-label={erya ? '切换二丫模式' : 'AI 助手（开发中）'}
         aria-pressed={erya?.active ?? false}
-        title={erya ? '二丫 · 本地收藏预览' : 'AI 助手（开发中）'}
+        title={erya ? '二丫 · 对话' : 'AI 助手（开发中）'}
+        aria-haspopup="dialog"
+        aria-expanded={erya?.active ?? false}
       >
         <Sparkles className="h-4 w-4" />
       </button>
@@ -494,7 +594,7 @@ export function Omnibox({
       )}
 
       {/* 补全建议面板（向上弹出：地址栏位于窗口底部，向下会被 overflow-hidden 裁剪） */}
-      {isFocused && suggestions.length > 0 && (
+      {!erya?.active && isFocused && suggestions.length > 0 && (
         <div className="ui-omnibox-suggestions absolute bottom-full left-0 right-0 z-50 mb-1 max-h-80 overflow-y-auto rounded-md border border-border bg-surface shadow-dropdown">
           {suggestions.map((sug, idx) => (
             <button

@@ -87,6 +87,13 @@ test('二丫产品预览：独立草稿、双角色气泡、审批前零写入�
       .toBe(url);
     await bar.getByLabel('切换二丫模式').click();
     await expect(bar.getByLabel('给二丫下达指令')).toBeVisible();
+    await bar.screenshot({ path: join(proof, 'erya-composer.png') });
+    const composerBounds = await bar.getByRole('dialog', { name: '二丫对话输入框' }).boundingBox();
+    const addressBounds = await bar.locator('.status-bar-card').boundingBox();
+    expect(composerBounds!.y + composerBounds!.height).toBeLessThan(addressBounds!.y);
+    expect(Math.abs(composerBounds!.width - addressBounds!.width)).toBeLessThanOrEqual(2);
+    await expect(bar.getByLabel('地址栏', { exact: true })).toHaveValue(url);
+    await bar.getByText('上下文与权限', { exact: true }).click();
     await expect(bar.getByLabel('允许本次读取当前页')).not.toBeChecked();
     await bar.getByLabel('二丫写入目标').selectOption(folder.bookmark.id);
     const input = bar.getByLabel('给二丫下达指令');
@@ -193,6 +200,7 @@ test('二丫产品恢复：新身份显式认领已退出进程的任务，只�
     const main = launched.main,
       bar = await getStatusBarPage(app);
     await bar.getByLabel('切换二丫模式').click();
+    await bar.getByText('上下文与权限', { exact: true }).click();
     await expect(bar.getByLabel('给二丫下达指令')).toBeVisible();
     await bar.getByRole('button', { name: '显示两个气泡 / 恢复任务' }).click();
     const assistant = await bubble(app, 'assistant');
@@ -302,6 +310,7 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     const bar = await getStatusBarPage(app);
     await expect(bar.getByLabel('地址栏', { exact: true })).toHaveValue(base);
     await bar.getByLabel('切换二丫模式').click();
+    await bar.getByText('上下文与权限', { exact: true }).click();
     await bar.getByRole('button', { name: '显示两个气泡 / 恢复任务' }).click();
     const assistant = await bubble(app, 'assistant');
     const errors: string[] = [];
@@ -513,6 +522,7 @@ test('速记与画布协作：笔记本创建改名、批量布局和日历独�
     const bar = await getStatusBarPage(app);
     await expect(bar.getByLabel('地址栏', { exact: true })).toHaveValue(base);
     await bar.getByLabel('切换二丫模式').click();
+    await bar.getByText('上下文与权限', { exact: true }).click();
     await bar.getByRole('button', { name: '显示两个气泡 / 恢复任务' }).click();
     const assistant = await bubble(app, 'assistant');
     const errors: string[] = [];
@@ -907,6 +917,7 @@ test('邮件协作真实界面：稳定身份、三产物与独立SMTP审批', a
     const bar = await getStatusBarPage(app);
     await expect(bar.getByLabel('地址栏', { exact: true })).toHaveValue(base);
     await bar.getByLabel('切换二丫模式').click();
+    await bar.getByText('上下文与权限', { exact: true }).click();
     await bar.getByRole('button', { name: '显示两个气泡 / 恢复任务' }).click();
     const assistant = await bubble(app, 'assistant');
     const errors: string[] = [];

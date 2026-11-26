@@ -10,6 +10,49 @@ const props = {
   onSuggestionQuery: vi.fn(),
 };
 describe('Erya separate address-bar drafts', () => {
+  it('opens an independent composer, keeps the address editable and restores the draft after closing', () => {
+    const toggle = vi.fn();
+    const erya = { active: false, scope: 'one', canSend: true, onToggle: toggle, onSend: vi.fn() };
+    const { rerender } = render(<Omnibox {...props} erya={erya} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('切换二丫模式'));
+    expect(toggle).toHaveBeenCalledOnce();
+    rerender(<Omnibox {...props} erya={{ ...erya, active: true }} />);
+    expect(screen.getByRole('dialog', { name: '二丫对话输入框' })).toBeInTheDocument();
+    expect(screen.getByLabelText('地址栏')).toHaveValue(props.currentUrl);
+    const composer = screen.getByLabelText('给二丫下达指令');
+    expect(composer.tagName).toBe('TEXTAREA');
+    expect(composer).toHaveFocus();
+    fireEvent.change(composer, { target: { value: '保留草稿\n第二行' } });
+    fireEvent.keyDown(composer, { key: 'Enter', shiftKey: true });
+    expect(erya.onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(composer, { key: 'Escape' });
+    expect(screen.getByLabelText('地址栏')).toHaveFocus();
+    rerender(<Omnibox {...props} erya={erya} />);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    rerender(<Omnibox {...props} erya={{ ...erya, active: true }} />);
+    expect(screen.getByLabelText('给二丫下达指令')).toHaveValue('保留草稿\n第二行');
+  });
+  it('provides screenshot and attachment actions under plus and leaves knowledge/agents as placeholders', () => {
+    const screenshot = vi.fn();
+    render(
+      <Omnibox
+        {...props}
+        onScreenshot={screenshot}
+        erya={{ active: true, scope: 'one', canSend: true, onToggle: vi.fn(), onSend: vi.fn() }}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '知识库' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Agent 集群' })).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('截图和添加附件'));
+    fireEvent.click(screen.getByRole('button', { name: /^截图$/ }));
+    expect(screenshot).toHaveBeenCalledOnce();
+    expect(screen.getByLabelText('截图和添加附件')).toHaveAttribute('aria-expanded', 'false');
+    const choose = vi.spyOn(screen.getByLabelText('二丫文本附件'), 'click');
+    fireEvent.click(screen.getByLabelText('截图和添加附件'));
+    fireEvent.click(screen.getByLabelText('添加文本附件到草稿'));
+    expect(choose).toHaveBeenCalledOnce();
+  });
   it('imports selected text without sending and rejects a late import after scope switching', async () => {
     const send = vi.fn(),
       erya = { active: true, scope: 'one', canSend: true, onToggle: vi.fn(), onSend: send };

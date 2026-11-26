@@ -1,0 +1,136 @@
+/* 弹层与整条悬浮地址栏共用定位容器，宽度随地址栏同步。 */
+.status-bar-card > .omnibox-root.erya-composer-open {
+  position: static;
+}
+.erya-composer {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 60;
+  max-height: calc(100vh - 72px);
+  overflow-y: auto;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 20px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 3px 14px rgb(0 0 0 / 7%);
+  animation: erya-composer-open 140ms ease-out;
+}
+.erya-composer > textarea {
+  display: block;
+  width: 100%;
+  min-height: 66px;
+  padding: 3px 4px;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.6;
+}
+.erya-composer > textarea::placeholder {
+  color: var(--color-text-secondary);
+}
+.erya-composer-toolbar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.erya-composer-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 5px 7px;
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.erya-composer-toolbar button:hover:not(:disabled) {
+  background: var(--color-surface-secondary);
+}
+.erya-composer-toolbar button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.erya-composer-toolbar .erya-composer-add,
+.erya-composer-toolbar .erya-composer-send {
+  background: var(--color-surface-secondary);
+}
+.erya-composer-toolbar .erya-composer-send {
+  border-radius: 50%;
+  color: var(--color-primary);
+}
+.erya-composer-model {
+  flex: 1;
+  min-width: 60px;
+  overflow: hidden;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.erya-composer-add-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  z-index: 1;
+  min-width: 190px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 10%);
+}
+.erya-composer-add-menu button {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+}
+.erya-composer-options {
+  margin-top: 8px;
+  border-top: 1px solid var(--color-border);
+  padding-top: 7px;
+  font-size: 12px;
+}
+.erya-composer-options > summary {
+  cursor: pointer;
+  color: var(--color-text-secondary);
+}
+.erya-composer-options .erya-controls {
+  margin-top: 8px;
+}
+.erya-composer-error {
+  margin: 4px;
+  font-size: 12px;
+  color: var(--color-error);
+  overflow-wrap: anywhere;
+}
+.erya-composer button:focus-visible,
+.erya-composer summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+@keyframes erya-composer-open {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .erya-composer {
+    animation: none;
+  }
+}

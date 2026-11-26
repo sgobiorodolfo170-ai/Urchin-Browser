@@ -48,6 +48,7 @@ export function StatusBarRoot() {
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findMatches, setFindMatches] = useState<number | null>(null);
+  const [controlsExpanded, setControlsExpanded] = useState(false);
   const [eryaMode, setEryaMode] = useState(false),
     [erya, setErya] = useState<EryaPreviewData | null>(null),
     [folder, setFolder] = useState(''),
@@ -214,6 +215,7 @@ export function StatusBarRoot() {
   const toggleErya = () => {
     setEryaMode((mode) => !mode);
     setEryaError('');
+    setControlsExpanded(false);
     setConsent(false);
     setUseModel(false);
   };
@@ -376,11 +378,9 @@ export function StatusBarRoot() {
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
   const panelHeight = eryaMode
-    ? groupTarget || calendarTarget || mailTarget || workflowExpanded
-      ? 420
-      : existingNoteTarget || existingTaskTarget || stickyTarget
-        ? 208
-        : 164
+    ? controlsExpanded
+      ? 480
+      : 200
     : findOpen
       ? 44
       : state.collapsed
@@ -404,295 +404,291 @@ export function StatusBarRoot() {
     });
   };
 
+  const eryaControls = (
+    <section className="erya-controls" aria-label="二丫本地预览授权">
+      <p>本地模式支持“收藏当前页”。模型模式需逐次确认外发；指令不会发往搜索引擎。</p>
+      <label>
+        <input
+          aria-label="本次使用二丫模型"
+          type="checkbox"
+          disabled={!erya?.model}
+          checked={useModel}
+          onChange={(e) => {
+            setUseModel(e.target.checked);
+            setConsent(false);
+          }}
+        />
+        本次使用模型{erya?.model ? `：${erya.model.settings.model}` : '（在设置 → 二丫中配置）'}
+      </label>
+      <label>
+        写入目标
+        <select
+          aria-label="二丫写入目标"
+          value={folder}
+          onChange={(e) => {
+            setFolder(e.target.value);
+            setConsent(false);
+          }}
+        >
+          <option value="">请选择目标</option>
+          {erya?.mailTargets?.accounts.map((a) => (
+            <option key={'mail-account:' + a.id} value={'mail-account:' + a.id}>
+              邮件草稿：{a.title}
+            </option>
+          ))}
+          {erya?.mailTargets?.messages.map((a) => (
+            <option key={'mail-message:' + a.id} value={'mail-message:' + a.id}>
+              所选邮件[{a.id.slice(0, 8)}]：{a.title}（缓存元数据，读取时核验）
+            </option>
+          ))}
+          {erya?.mailTargets?.drafts.map((a) => (
+            <option key={'mail-draft:' + a.id} value={'mail-draft:' + a.id}>
+              已存邮件草稿[{a.id.slice(0, 8)}]：{a.title}
+            </option>
+          ))}
+          {erya?.calendars?.map((c) => (
+            <option key={'calendar:' + c.id} value={'calendar:' + c.id}>
+              日历[{c.id.slice(0, 8)}]：{c.title}
+            </option>
+          ))}
+          {erya?.notebookCollectionRevision && (
+            <option value="newbook:notebooks">创建笔记本</option>
+          )}
+          {erya?.notebooks?.map((n) => (
+            <option key={'rename:' + n.id} value={'rename:' + n.id}>
+              改名笔记本[{n.id.slice(0, 8)}]：{n.title}
+            </option>
+          ))}
+          {erya?.notebooks?.map((n) => (
+            <option key={'layout:' + n.id} value={'layout:' + n.id}>
+              画布布局[{n.id.slice(0, 8)}]：{n.title}
+            </option>
+          ))}
+          {erya?.notebooks?.map((n) => (
+            <option key={'summary:' + n.id} value={'summary:' + n.id}>
+              画布归纳[{n.id.slice(0, 8)}]：{n.title}
+            </option>
+          ))}
+          {erya?.notebooks?.map((n) => (
+            <option key={'canvas:' + n.id} value={'canvas:' + n.id}>
+              画布[{n.id.slice(0, 8)}]：{n.title}
+            </option>
+          ))}
+          {erya?.stickies
+            ?.filter((item) => !item.media)
+            .map((item) => (
+              <option key={'sticky:' + item.id} value={'sticky:' + item.id}>
+                便签[{item.id.slice(0, 8)}]：{item.notebookTitle} / {item.label}
+              </option>
+            ))}
+          {erya?.taskItems?.map((item) => (
+            <option key={'task:' + item.id} value={'task:' + item.id}>
+              任务[{item.id.slice(0, 8)}]：{item.notebookTitle} / {item.done ? '已完成' : '未完成'}{' '}
+              / {item.label}
+            </option>
+          ))}
+          {erya?.notebooks?.map((n) => (
+            <option key={'tasks:' + n.id} value={'tasks:' + n.id}>
+              任务清单[{n.id.slice(0, 8)}]：{n.title}
+            </option>
+          ))}
+          {erya?.notebooks?.map((n) => (
+            <option key={'notebook:' + n.id} value={'notebook:' + n.id}>
+              笔记本：{n.title}
+            </option>
+          ))}
+          {erya?.notes?.map((note) => (
+            <option key={'note:' + note.id} value={'note:' + note.id}>
+              笔记[{note.id.slice(0, 8)}]：{note.notebookTitle ?? note.notebookId} / {note.title}
+            </option>
+          ))}
+          {erya?.folders.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.title}
+            </option>
+          ))}
+        </select>
+      </label>
+      {erya && (
+        <EryaWorkflowComposer
+          key={erya.workspaceId + ':' + (erya.model?.revision ?? 'none')}
+          data={erya}
+          onExpanded={setWorkflowExpanded}
+          expanded={workflowExpanded}
+          enabled={useModel && consent}
+          onResult={(next) => {
+            setErya(next);
+            setConsent(false);
+          }}
+        />
+      )}
+      {mailTarget && (
+        <label>
+          <input
+            type="checkbox"
+            aria-label="允许本次读取所选邮件目标"
+            checked={mailConsent}
+            onChange={(e) => setMailConsent(e.target.checked)}
+          />
+          允许本次读取所选邮件/草稿及发件身份；外发、保存和发送分别确认
+        </label>
+      )}
+      {calendarTarget && (
+        <fieldset>
+          <legend>日历读取范围（结束时间不含当天）</legend>
+          <label>
+            起始日期
+            <input
+              aria-label="日历起始日期"
+              type="date"
+              value={calendarStart}
+              onChange={(e) => setCalendarStart(e.target.value)}
+            />
+          </label>
+          <label>
+            结束日期
+            <input
+              aria-label="日历结束日期"
+              type="date"
+              value={calendarEnd}
+              onChange={(e) => setCalendarEnd(e.target.value)}
+            />
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              aria-label="允许本次读取所选日历"
+              checked={calendarConsent}
+              onChange={(e) => setCalendarConsent(e.target.checked)}
+            />
+            允许本次读取所选日历及范围内日程；写入另行审批
+          </label>
+        </fieldset>
+      )}
+      <label>
+        <input
+          aria-label="允许本次读取当前页"
+          type="checkbox"
+          checked={consent}
+          onChange={(e) => setConsent(e.target.checked)}
+        />
+        允许本次读取当前页并准备
+        {groupTarget
+          ? layoutTarget
+            ? '文字便签批量布局（需使用模型）'
+            : '新总结便签（需使用模型）'
+          : stickyTarget
+            ? '文字便签修改（需使用模型）'
+            : canvasTarget
+              ? '新文字便签（需使用模型）'
+              : existingTaskTarget
+                ? '任务修改（需使用模型）'
+                : existingNoteTarget
+                  ? '笔记修改（需使用模型）'
+                  : taskTarget
+                    ? '单条任务（需使用模型）'
+                    : noteTarget
+                      ? '笔记（需使用模型）'
+                      : '书签'}
+        ；写入另行确认
+      </label>
+      {existingNoteTarget && (
+        <label>
+          <input
+            type="checkbox"
+            aria-label="允许本次读取所选笔记"
+            checked={noteConsent}
+            onChange={(e) => setNoteConsent(e.target.checked)}
+          />
+          允许本次读取所选笔记全文（最多16000字符）；模型外发另行确认
+        </label>
+      )}
+      {existingTaskTarget && (
+        <label>
+          <input
+            type="checkbox"
+            aria-label="允许本次读取所选任务"
+            checked={taskConsent}
+            onChange={(e) => setTaskConsent(e.target.checked)}
+          />
+          允许本次读取所选任务文本和完成状态；发送给模型仍另行确认
+        </label>
+      )}
+      {stickyTarget && (
+        <label>
+          <input
+            type="checkbox"
+            aria-label="允许本次读取所选便签"
+            checked={stickyConsent}
+            onChange={(e) => setStickyConsent(e.target.checked)}
+          />
+          允许本次读取所选文字便签和布局；发送给模型仍另行确认
+        </label>
+      )}
+      {groupTarget && (
+        <fieldset style={{ margin: 0, padding: 4 }}>
+          <legend>选择2–4张文字便签，总正文最多16000字符</legend>
+          <div style={{ maxHeight: 112, overflow: 'auto' }}>
+            {erya?.stickies
+              ?.filter((item) => item.notebookId === selectedTargetId && !item.media)
+              .map((item) => (
+                <label key={item.id} style={{ display: 'block' }}>
+                  <input
+                    type="checkbox"
+                    aria-label={'选择来源便签[' + item.id + ']'}
+                    checked={groupIds.includes(item.id)}
+                    disabled={!groupIds.includes(item.id) && groupIds.length >= 4}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setGroupConsent(false);
+                      setCalendarConsent(false);
+                      setConsent(false);
+                      setGroupIds((ids) =>
+                        checked ? [...ids, item.id] : ids.filter((id) => id !== item.id),
+                      );
+                    }}
+                  />
+                  [{item.id.slice(0, 8)}] {item.label}
+                </label>
+              ))}
+          </div>
+          <label>
+            <input
+              type="checkbox"
+              aria-label="允许本次读取所选便签组"
+              checked={groupConsent}
+              disabled={!groupReady}
+              onChange={(e) => setGroupConsent(e.target.checked)}
+            />
+            允许本次读取这{groupIds.length}张便签的正文与布局；外发和
+            {layoutTarget ? '批量移动' : '创建总结'}仍另行确认
+          </label>
+        </fieldset>
+      )}
+      <div className="erya-actions">
+        <button
+          disabled={!erya}
+          onClick={() =>
+            erya &&
+            void preview({ action: 'show', workspaceId: erya.workspaceId }).catch((e) =>
+              setEryaError(previewError(e)),
+            )
+          }
+        >
+          显示两个气泡 / 恢复任务
+        </button>
+        <button onClick={toggleErya}>返回地址输入</button>
+      </div>
+      {eryaError && (
+        <p className="erya-error" role="alert">
+          {eryaError}
+        </p>
+      )}
+    </section>
+  );
+
   return (
     <>
-      {eryaMode && (
-        <section
-          className="erya-controls"
-          aria-label="二丫本地预览授权"
-          style={{ maxHeight: panelHeight, overflowY: 'auto', boxSizing: 'border-box' }}
-        >
-          <p>本地模式支持“收藏当前页”。模型模式需逐次确认外发；指令不会发往搜索引擎。</p>
-          <label>
-            <input
-              aria-label="本次使用二丫模型"
-              type="checkbox"
-              disabled={!erya?.model}
-              checked={useModel}
-              onChange={(e) => {
-                setUseModel(e.target.checked);
-                setConsent(false);
-              }}
-            />
-            本次使用模型{erya?.model ? `：${erya.model.settings.model}` : '（在助手气泡配置）'}
-          </label>
-          <label>
-            写入目标
-            <select
-              aria-label="二丫写入目标"
-              value={folder}
-              onChange={(e) => {
-                setFolder(e.target.value);
-                setConsent(false);
-              }}
-            >
-              <option value="">请选择目标</option>
-              {erya?.mailTargets?.accounts.map((a) => (
-                <option key={'mail-account:' + a.id} value={'mail-account:' + a.id}>
-                  邮件草稿：{a.title}
-                </option>
-              ))}
-              {erya?.mailTargets?.messages.map((a) => (
-                <option key={'mail-message:' + a.id} value={'mail-message:' + a.id}>
-                  所选邮件[{a.id.slice(0, 8)}]：{a.title}（缓存元数据，读取时核验）
-                </option>
-              ))}
-              {erya?.mailTargets?.drafts.map((a) => (
-                <option key={'mail-draft:' + a.id} value={'mail-draft:' + a.id}>
-                  已存邮件草稿[{a.id.slice(0, 8)}]：{a.title}
-                </option>
-              ))}
-              {erya?.calendars?.map((c) => (
-                <option key={'calendar:' + c.id} value={'calendar:' + c.id}>
-                  日历[{c.id.slice(0, 8)}]：{c.title}
-                </option>
-              ))}
-              {erya?.notebookCollectionRevision && (
-                <option value="newbook:notebooks">创建笔记本</option>
-              )}
-              {erya?.notebooks?.map((n) => (
-                <option key={'rename:' + n.id} value={'rename:' + n.id}>
-                  改名笔记本[{n.id.slice(0, 8)}]：{n.title}
-                </option>
-              ))}
-              {erya?.notebooks?.map((n) => (
-                <option key={'layout:' + n.id} value={'layout:' + n.id}>
-                  画布布局[{n.id.slice(0, 8)}]：{n.title}
-                </option>
-              ))}
-              {erya?.notebooks?.map((n) => (
-                <option key={'summary:' + n.id} value={'summary:' + n.id}>
-                  画布归纳[{n.id.slice(0, 8)}]：{n.title}
-                </option>
-              ))}
-              {erya?.notebooks?.map((n) => (
-                <option key={'canvas:' + n.id} value={'canvas:' + n.id}>
-                  画布[{n.id.slice(0, 8)}]：{n.title}
-                </option>
-              ))}
-              {erya?.stickies
-                ?.filter((item) => !item.media)
-                .map((item) => (
-                  <option key={'sticky:' + item.id} value={'sticky:' + item.id}>
-                    便签[{item.id.slice(0, 8)}]：{item.notebookTitle} / {item.label}
-                  </option>
-                ))}
-              {erya?.taskItems?.map((item) => (
-                <option key={'task:' + item.id} value={'task:' + item.id}>
-                  任务[{item.id.slice(0, 8)}]：{item.notebookTitle} /{' '}
-                  {item.done ? '已完成' : '未完成'} / {item.label}
-                </option>
-              ))}
-              {erya?.notebooks?.map((n) => (
-                <option key={'tasks:' + n.id} value={'tasks:' + n.id}>
-                  任务清单[{n.id.slice(0, 8)}]：{n.title}
-                </option>
-              ))}
-              {erya?.notebooks?.map((n) => (
-                <option key={'notebook:' + n.id} value={'notebook:' + n.id}>
-                  笔记本：{n.title}
-                </option>
-              ))}
-              {erya?.notes?.map((note) => (
-                <option key={'note:' + note.id} value={'note:' + note.id}>
-                  笔记[{note.id.slice(0, 8)}]：{note.notebookTitle ?? note.notebookId} /{' '}
-                  {note.title}
-                </option>
-              ))}
-              {erya?.folders.map((f) => (
-                <option key={f.id} value={f.id}>
-                  {f.title}
-                </option>
-              ))}
-            </select>
-          </label>
-          {erya && (
-            <EryaWorkflowComposer
-              key={erya.workspaceId + ':' + (erya.model?.revision ?? 'none')}
-              data={erya}
-              onExpanded={setWorkflowExpanded}
-              expanded={workflowExpanded}
-              enabled={useModel && consent}
-              onResult={(next) => {
-                setErya(next);
-                setConsent(false);
-              }}
-            />
-          )}
-          {mailTarget && (
-            <label>
-              <input
-                type="checkbox"
-                aria-label="允许本次读取所选邮件目标"
-                checked={mailConsent}
-                onChange={(e) => setMailConsent(e.target.checked)}
-              />
-              允许本次读取所选邮件/草稿及发件身份；外发、保存和发送分别确认
-            </label>
-          )}
-          {calendarTarget && (
-            <fieldset>
-              <legend>日历读取范围（结束时间不含当天）</legend>
-              <label>
-                起始日期
-                <input
-                  aria-label="日历起始日期"
-                  type="date"
-                  value={calendarStart}
-                  onChange={(e) => setCalendarStart(e.target.value)}
-                />
-              </label>
-              <label>
-                结束日期
-                <input
-                  aria-label="日历结束日期"
-                  type="date"
-                  value={calendarEnd}
-                  onChange={(e) => setCalendarEnd(e.target.value)}
-                />
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  aria-label="允许本次读取所选日历"
-                  checked={calendarConsent}
-                  onChange={(e) => setCalendarConsent(e.target.checked)}
-                />
-                允许本次读取所选日历及范围内日程；写入另行审批
-              </label>
-            </fieldset>
-          )}
-          <label>
-            <input
-              aria-label="允许本次读取当前页"
-              type="checkbox"
-              checked={consent}
-              onChange={(e) => setConsent(e.target.checked)}
-            />
-            允许本次读取当前页并准备
-            {groupTarget
-              ? layoutTarget
-                ? '文字便签批量布局（需使用模型）'
-                : '新总结便签（需使用模型）'
-              : stickyTarget
-                ? '文字便签修改（需使用模型）'
-                : canvasTarget
-                  ? '新文字便签（需使用模型）'
-                  : existingTaskTarget
-                    ? '任务修改（需使用模型）'
-                    : existingNoteTarget
-                      ? '笔记修改（需使用模型）'
-                      : taskTarget
-                        ? '单条任务（需使用模型）'
-                        : noteTarget
-                          ? '笔记（需使用模型）'
-                          : '书签'}
-            ；写入另行确认
-          </label>
-          {existingNoteTarget && (
-            <label>
-              <input
-                type="checkbox"
-                aria-label="允许本次读取所选笔记"
-                checked={noteConsent}
-                onChange={(e) => setNoteConsent(e.target.checked)}
-              />
-              允许本次读取所选笔记全文（最多16000字符）；模型外发另行确认
-            </label>
-          )}
-          {existingTaskTarget && (
-            <label>
-              <input
-                type="checkbox"
-                aria-label="允许本次读取所选任务"
-                checked={taskConsent}
-                onChange={(e) => setTaskConsent(e.target.checked)}
-              />
-              允许本次读取所选任务文本和完成状态；发送给模型仍另行确认
-            </label>
-          )}
-          {stickyTarget && (
-            <label>
-              <input
-                type="checkbox"
-                aria-label="允许本次读取所选便签"
-                checked={stickyConsent}
-                onChange={(e) => setStickyConsent(e.target.checked)}
-              />
-              允许本次读取所选文字便签和布局；发送给模型仍另行确认
-            </label>
-          )}
-          {groupTarget && (
-            <fieldset style={{ margin: 0, padding: 4 }}>
-              <legend>选择2–4张文字便签，总正文最多16000字符</legend>
-              <div style={{ maxHeight: 112, overflow: 'auto' }}>
-                {erya?.stickies
-                  ?.filter((item) => item.notebookId === selectedTargetId && !item.media)
-                  .map((item) => (
-                    <label key={item.id} style={{ display: 'block' }}>
-                      <input
-                        type="checkbox"
-                        aria-label={'选择来源便签[' + item.id + ']'}
-                        checked={groupIds.includes(item.id)}
-                        disabled={!groupIds.includes(item.id) && groupIds.length >= 4}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setGroupConsent(false);
-                          setCalendarConsent(false);
-                          setConsent(false);
-                          setGroupIds((ids) =>
-                            checked ? [...ids, item.id] : ids.filter((id) => id !== item.id),
-                          );
-                        }}
-                      />
-                      [{item.id.slice(0, 8)}] {item.label}
-                    </label>
-                  ))}
-              </div>
-              <label>
-                <input
-                  type="checkbox"
-                  aria-label="允许本次读取所选便签组"
-                  checked={groupConsent}
-                  disabled={!groupReady}
-                  onChange={(e) => setGroupConsent(e.target.checked)}
-                />
-                允许本次读取这{groupIds.length}张便签的正文与布局；外发和
-                {layoutTarget ? '批量移动' : '创建总结'}仍另行确认
-              </label>
-            </fieldset>
-          )}
-          <div className="erya-actions">
-            <button
-              disabled={!erya}
-              onClick={() =>
-                erya &&
-                void preview({ action: 'show', workspaceId: erya.workspaceId }).catch((e) =>
-                  setEryaError(previewError(e)),
-                )
-              }
-            >
-              显示两个气泡 / 恢复任务
-            </button>
-            <button onClick={toggleErya}>返回地址输入</button>
-          </div>
-          {eryaError && (
-            <p className="erya-error" role="alert">
-              {eryaError}
-            </p>
-          )}
-        </section>
-      )}
       {findOpen && (
         <div className="mb-1 flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-md">
           <Search className="ml-1 h-4 w-4 shrink-0 text-text-secondary" />
@@ -752,6 +748,11 @@ export function StatusBarRoot() {
       )}
       <StatusBar
         erya={{
+          controls: eryaControls,
+          controlsExpanded,
+          onControlsExpanded: setControlsExpanded,
+          modelLabel: useModel ? erya?.model?.settings.model : '本地模式',
+          error: eryaError,
           active: eryaMode,
           scope: erya?.workspaceId ?? 'pending',
           canSend:

@@ -8,6 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MessageList } from '../../src/renderer/mail/MessageList';
 import { MailView } from '../../src/renderer/mail/MailView';
+import { MessageDetail } from '../../src/renderer/mail/MessageDetail';
 import {
   DEFAULT_FOLDER_WIDTH,
   DEFAULT_LIST_WIDTH,
@@ -40,6 +41,42 @@ const ACCOUNT = {
   hasPassword: true,
 };
 
+describe('MessageDetail links', () => {
+  const message = {
+    uid: 1,
+    folder: 'INBOX',
+    flags: [],
+    envelope: { subject: '链接邮件', from: 'test@example.com', to: [], date: '', size: 0 },
+  };
+
+  it('opens links in a plain-text body through the workspace callback', () => {
+    const onOpenWebLink = vi.fn().mockResolvedValue(undefined);
+    render(
+      <MessageDetail
+        message={message}
+        body={{ uid: 1, text: '参考 https://example.com/plain', attachments: [] }}
+        loading={false}
+        onOpenWebLink={onOpenWebLink}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'https://example.com/plain' }));
+    expect(onOpenWebLink).toHaveBeenCalledWith('https://example.com/plain');
+  });
+
+  it('keeps HTML mail isolated without relying on parent iframe click handlers', () => {
+    const { container } = render(
+      <MessageDetail
+        message={message}
+        body={{ uid: 1, contentUrl: 'urchin://mail-content/token', attachments: [] }}
+        loading={false}
+        onOpenWebLink={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('iframe')).toHaveAttribute('sandbox', '');
+  });
+});
+
 describe('MailView 三区布局', () => {
   let invoke: ReturnType<typeof vi.fn>;
 
@@ -69,7 +106,7 @@ describe('MailView 三区布局', () => {
   });
 
   it('navigates between login, home and settings', async () => {
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
     fireEvent.click(await screen.findByRole('button', { name: '返回登录页' }));
     expect(screen.getByRole('heading', { name: '登录邮箱' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '返回邮箱主页' }));
@@ -84,14 +121,14 @@ describe('MailView 三区布局', () => {
     invoke.mockImplementation((channel: string, req: unknown) =>
       channel === 'mail.account.list' ? Promise.resolve({ accounts: [] }) : base(channel, req),
     );
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
     fireEvent.click(await screen.findByRole('button', { name: '返回邮箱主页' }));
     expect(screen.getByText('请登录')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '登录邮箱' }));
     expect(screen.getByRole('heading', { name: '登录邮箱' })).toBeInTheDocument();
   });
   it('persists default account and appearance preferences from settings', async () => {
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
     fireEvent.click(await screen.findByTitle('邮箱设置'));
     fireEvent.click(screen.getByLabelText('默认账号'));
     fireEvent.change(screen.getByLabelText('邮件列表密度'), { target: { value: 'compact' } });
@@ -153,7 +190,7 @@ describe('MailView 三区布局', () => {
           : Promise.resolve({ uid: 2, text: '最新正文', attachments: [] });
       return base(channel, req);
     });
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
     fireEvent.click(await screen.findByRole('button', { name: /主题1/ }));
     fireEvent.click(screen.getByRole('button', { name: /主题2/ }));
     await screen.findByText('最新正文');
@@ -163,7 +200,7 @@ describe('MailView 三区布局', () => {
   });
 
   it('should render three panes with default widths in grid template', async () => {
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
 
     const folderList = await screen.findByTestId('mail-folder-list');
     const messageList = screen.getByTestId('mail-message-list');
@@ -187,7 +224,7 @@ describe('MailView 三区布局', () => {
       }
       return Promise.resolve({});
     });
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
 
     const folderList = await screen.findByTestId('mail-folder-list');
     await waitFor(() => expect(folderList.style.width).toBe('260px'));
@@ -195,7 +232,7 @@ describe('MailView 三区布局', () => {
   });
 
   it('should persist widths to mail.state after dragging folder splitter', async () => {
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
 
     const splitter = await screen.findByRole('separator', { name: '调整文件夹栏宽度' });
     fireEvent.pointerDown(splitter, { pointerId: 1, clientX: 200 });
@@ -219,7 +256,7 @@ describe('MailView 三区布局', () => {
   });
 
   it('should clamp folder width when dragging beyond container limit', async () => {
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
 
     const splitter = await screen.findByRole('separator', { name: '调整文件夹栏宽度' });
     // jsdom 容器宽度测量为 0 → 组件用初始估算 1200；拖 +100000 应被 clamp 到上限
@@ -236,7 +273,7 @@ describe('MailView 三区布局', () => {
   });
 
   it('should render compose view filling the right zone', async () => {
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
 
     await screen.findByTestId('mail-folder-list');
     fireEvent.click(screen.getByRole('button', { name: '写邮件' }));
@@ -254,7 +291,7 @@ describe('MailView 三区布局', () => {
       }
       return Promise.resolve({});
     });
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
 
     expect(await screen.findByText(/需要重新登录/)).toBeInTheDocument();
     // 密码缺失时不得发起 IMAP 连接
@@ -280,7 +317,7 @@ describe('MailView 三区布局', () => {
       }
       return Promise.resolve({});
     });
-    render(<MailView />);
+    render(<MailView onOpenWebLink={() => Promise.resolve()} />);
 
     await screen.findByText(/需要重新登录/);
     const input = screen.getByLabelText('IMAP 密码 / 授权码');

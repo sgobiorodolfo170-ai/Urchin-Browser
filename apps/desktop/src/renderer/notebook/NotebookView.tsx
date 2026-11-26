@@ -28,13 +28,17 @@ import { cn } from '../lib/utils';
 
 type SplitterKind = 'left' | 'right';
 
+export interface NotebookViewProps {
+  readonly onOpenWebLink: (url: string) => Promise<void>;
+}
+
 interface DragState {
   readonly kind: SplitterKind;
   readonly startX: number;
   readonly startLayout: NotebookLayout;
 }
 
-export function NotebookView() {
+export function NotebookView({ onOpenWebLink }: NotebookViewProps) {
   const { state, update, saveError } = useNotebookStore();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState(1000);
@@ -156,7 +160,12 @@ export function NotebookView() {
         <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border" />
       </div>
 
-      <NotesTasksPane state={state} notebook={activeNotebook} update={update} />
+      <NotesTasksPane
+        state={state}
+        notebook={activeNotebook}
+        update={update}
+        onOpenWebLink={onOpenWebLink}
+      />
 
       <div
         {...splitterProps('right')}
@@ -168,7 +177,12 @@ export function NotebookView() {
         <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-border" />
       </div>
 
-      <StickyCanvas state={state} notebookId={activeNotebook.id} update={update} />
+      <StickyCanvas
+        state={state}
+        notebookId={activeNotebook.id}
+        update={update}
+        onOpenWebLink={onOpenWebLink}
+      />
     </div>
   );
 }

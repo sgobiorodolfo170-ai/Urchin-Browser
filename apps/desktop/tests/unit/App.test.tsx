@@ -181,6 +181,102 @@ describe('App (Browser Shell)', () => {
     await expectUrl(right.url);
   });
 
+  it('opens internal-page web links in the focused pane and workspace', async () => {
+    const left = makeTab({
+      url: 'urchin://notebook',
+      workspaceId: 'left-work',
+      paneId: 'left',
+    });
+    const right = makeTab({
+      id: 2,
+      url: 'urchin://mail',
+      workspaceId: 'right-work',
+      paneId: 'right',
+      active: true,
+    });
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'tab.list') return Promise.resolve({ tabs: [left, right] });
+      if (channel === 'ui.sessionLayout.get') {
+        return Promise.resolve({
+          enabled: true,
+          ratio: 0.5,
+          focusedPane: 'right',
+          left: { workspaceId: 'left-work', sidebar: { expanded: false, width: 48 } },
+          right: { workspaceId: 'right-work', sidebar: { expanded: false, width: 48 } },
+        });
+      }
+      if (channel === 'workspace.list') {
+        return Promise.resolve({
+          workspaces: [
+            { id: 'left-work', name: '左工作区', color: 'blue', order: 0 },
+            { id: 'right-work', name: '右工作区', color: 'red', order: 1 },
+          ],
+        });
+      }
+      if (channel === 'mail.account.list') {
+        return Promise.resolve({
+          accounts: [
+            {
+              id: 'a1',
+              name: '测试账户',
+              email: 'test@example.com',
+              imapHost: 'imap.example.com',
+              imapPort: 993,
+              imapSecure: true,
+              createdAt: 1,
+              hasPassword: true,
+            },
+          ],
+        });
+      }
+      if (channel === 'mail.folder.list') return Promise.resolve({ folders: [], fromCache: true });
+      if (channel === 'mail.message.list') {
+        return Promise.resolve({
+          messages: [
+            {
+              uid: 9,
+              folder: 'INBOX',
+              flags: [],
+              envelope: {
+                subject: '工作区链接测试',
+                from: 'test@example.com',
+                to: [],
+                date: '',
+                size: 0,
+              },
+            },
+          ],
+          total: 1,
+          fromCache: true,
+        });
+      }
+      if (channel === 'mail.message.fetch') {
+        return Promise.resolve({
+          uid: 9,
+          text: '打开 https://example.com/right-pane',
+          attachments: [],
+        });
+      }
+      if (channel === 'settings.get') return Promise.resolve({ value: null });
+      if (channel === 'bookmark.search') return Promise.resolve({ bookmarks: [] });
+      return Promise.resolve({});
+    });
+    renderApp();
+
+    fireEvent.click(await screen.findByRole('button', { name: /工作区链接测试/ }));
+    fireEvent.click(await screen.findByRole('link', { name: 'https://example.com/right-pane' }));
+
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith('tab.create', {
+        windowId: 1,
+        url: 'https://example.com/right-pane',
+        active: true,
+        workspaceId: 'right-work',
+        paneId: 'right',
+      }),
+    );
+  });
+
   it('should hand local file opening to the main-process router (Ctrl+O → file.openPath)', async () => {
     // ADR-021 FA4/FA5：外部入口（Ctrl+O / 侧栏 / 拖放）统一交给主进程路由，
     // 渲染层不再自己 file.stat 判类型、也不拼 urchin:// 标签 URL。

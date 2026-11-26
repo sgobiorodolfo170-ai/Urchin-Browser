@@ -136,3 +136,6 @@ apps/desktop/installer/bin/
 
 # 外部工具（Hunyuan 等）会话本地记忆目录：不入版本管理（同 .workbuddy-ai/）
 .workbuddy/
+
+# 本机验收日志与调试启动配置
+/.arts/

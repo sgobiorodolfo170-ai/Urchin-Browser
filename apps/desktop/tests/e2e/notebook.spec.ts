@@ -402,6 +402,76 @@ test.describe('M27 笔记 / 便利贴', () => {
     await stickyText.fill('E2E 便利贴内容');
     await expect(stickyText).toHaveValue('E2E 便利贴内容');
 
+    const openExampleLink = async (name: string, path: string): Promise<void> => {
+      await window.getByRole('link', { name, exact: true }).click();
+      await expect
+        .poll(() =>
+          window.evaluate(async () => {
+            const current = (await globalThis.window.urchin.invoke('window.getCurrent', {})) as {
+              windowId: number;
+            };
+            const result = (await globalThis.window.urchin.invoke('tab.list', {
+              windowId: current.windowId,
+            })) as {
+              tabs: { url: string; workspaceId: string; paneId: string; active: boolean }[];
+            };
+            return result.tabs.filter((tab) => tab.url.startsWith('https://example.com/'));
+          }),
+        )
+        .toContainEqual(
+          expect.objectContaining({
+            url: `https://example.com/${path}`,
+            workspaceId: 'default',
+            paneId: 'left',
+            active: true,
+          }),
+        );
+      await window.getByRole('button', { name: '速记', exact: true }).click();
+    };
+
+    await window.getByLabel('切换到任务清单').click();
+    await taskInput.fill('查看 https://example.com/task-link');
+    await taskInput.press('Enter');
+    await openExampleLink('https://example.com/task-link', 'task-link');
+
+    await window.getByLabel('切换到笔记').click();
+    await window.getByRole('button', { name: 'E2E 新建笔记', exact: true }).click();
+    const linkBody = window.getByLabel('笔记正文');
+    await linkBody.fill('[参考文档](https://example.com/note-link)');
+    await window.getByRole('button', { name: '阅读笔记' }).click();
+    await openExampleLink('参考文档', 'note-link');
+    await window.getByRole('button', { name: '编辑笔记' }).click();
+    await window.getByRole('button', { name: '返回笔记列表' }).click();
+    await window.getByRole('button', { name: 'E2E 新建笔记', exact: true }).click();
+
+    const stickyView = window.getByRole('textbox', { name: '便利贴内容', exact: true });
+    await stickyView.dblclick();
+    const stickyEditor = window.getByPlaceholder('写点什么…');
+    await stickyEditor.fill('便利贴 https://example.com/sticky-link');
+    await stickyEditor.blur();
+    await openExampleLink('https://example.com/sticky-link', 'sticky-link');
+
+    const linkSummary = await window.evaluate(async () => {
+      const current = (await globalThis.window.urchin.invoke('window.getCurrent', {})) as {
+        windowId: number;
+      };
+      const result = (await globalThis.window.urchin.invoke('tab.list', {
+        windowId: current.windowId,
+      })) as {
+        tabs: { url: string; workspaceId: string; paneId: string }[];
+      };
+      return result.tabs
+        .filter((tab) => tab.url.startsWith('https://example.com/'))
+        .map(({ url, workspaceId, paneId }) => ({ url, workspaceId, paneId }));
+    });
+    expect(linkSummary).toHaveLength(3);
+    expect(linkSummary).toEqual(
+      expect.arrayContaining([
+        { url: 'https://example.com/task-link', workspaceId: 'default', paneId: 'left' },
+        { url: 'https://example.com/note-link', workspaceId: 'default', paneId: 'left' },
+        { url: 'https://example.com/sticky-link', workspaceId: 'default', paneId: 'left' },
+      ]),
+    );
     await electronApp.close();
   });
 });

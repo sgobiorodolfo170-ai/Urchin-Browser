@@ -13,7 +13,6 @@ import {
   Plus,
   Quote,
 } from 'lucide-react';
-import { getCurrentWindowId } from '../lib/current-window';
 import { cn } from '../lib/utils';
 import { formatNoteText, type NoteFormat } from './note-format';
 import { renderNoteMarkdown, safeNoteUrl } from './note-markdown';
@@ -36,9 +35,11 @@ const FORMATS = [
 export function NoteEditor({
   note,
   onChange,
+  onOpenWebLink,
 }: {
   readonly note: NotePage;
   readonly onChange: (patch: Partial<Pick<NotePage, 'title' | 'content'>>) => void;
+  readonly onOpenWebLink: (url: string) => Promise<void>;
 }) {
   const [reading, setReading] = useState(false);
   const [fontSize, setFontSize] = useState(16);
@@ -101,17 +102,7 @@ export function NoteEditor({
     event.preventDefault();
     const url = safeNoteUrl(anchor.getAttribute('href') ?? '');
     if (!url) return;
-    void (async () => {
-      try {
-        await window.urchin.invoke('tab.create', {
-          windowId: await getCurrentWindowId(),
-          url,
-          active: true,
-        });
-      } catch {
-        setMessage('链接打开失败，请稍后重试。');
-      }
-    })();
+    void onOpenWebLink(url).catch(() => setMessage('链接打开失败，请稍后重试。'));
   };
 
   return (

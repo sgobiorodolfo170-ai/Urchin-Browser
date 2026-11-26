@@ -8,6 +8,7 @@
 import { useRef, useState } from 'react';
 import { ArrowLeft, Check, ListTodo, NotebookPen, Plus, Trash2 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { WebLinkText } from '../lib/web-link-text';
 import { makeNotebookId } from './normalize';
 import { NoteEditor } from './NoteEditor';
 import { parseTransitDrag } from '../transit/drag-utils';
@@ -17,6 +18,7 @@ export interface NotesTasksPaneProps {
   readonly state: NotebookState;
   readonly notebook: NotebookMeta;
   readonly update: (updater: (prev: NotebookState) => NotebookState) => void;
+  readonly onOpenWebLink: (url: string) => Promise<void>;
 }
 
 const ICON_BUTTON =
@@ -41,7 +43,7 @@ function previewOf(note: NotePage): string {
   return text.length > 80 ? `${text.slice(0, 80)}…` : text;
 }
 
-export function NotesTasksPane({ state, notebook, update }: NotesTasksPaneProps) {
+export function NotesTasksPane({ state, notebook, update, onOpenWebLink }: NotesTasksPaneProps) {
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
   const [editingTaskDraft, setEditingTaskDraft] = useState('');
   const editSettledRef = useRef(false);
@@ -263,6 +265,7 @@ export function NotesTasksPane({ state, notebook, update }: NotesTasksPaneProps)
             key={activeNote.id}
             note={activeNote}
             onChange={(patch) => updateNote(activeNote.id, patch)}
+            onOpenWebLink={onOpenWebLink}
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto bg-surface-secondary/20 p-3">
@@ -357,6 +360,7 @@ export function NotesTasksPane({ state, notebook, update }: NotesTasksPaneProps)
                     startTaskEdit(task);
                   }}
                   onDragStart={(e) => {
+                    if ((e.target as Element).closest('a')) return;
                     e.dataTransfer.effectAllowed = 'copy';
                     e.dataTransfer.setData('text/plain', task.text);
                   }}
@@ -409,7 +413,7 @@ export function NotesTasksPane({ state, notebook, update }: NotesTasksPaneProps)
                         }}
                       />
                     ) : (
-                      task.text
+                      <WebLinkText text={task.text} onOpenWebLink={onOpenWebLink} />
                     )}
                   </span>
                   <button

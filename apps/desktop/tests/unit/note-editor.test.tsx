@@ -4,7 +4,11 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { NoteEditor } from '../../src/renderer/notebook/NoteEditor';
 import { NOTEBOOK_TEXT_MAX, type NotePage } from '../../src/renderer/notebook/types';
 
-function renderEditor(content = '第一段\n第二段', title = '我的想法') {
+function renderEditor(
+  content = '第一段\n第二段',
+  title = '我的想法',
+  onOpenWebLink?: (url: string) => Promise<void>,
+) {
   function Editor() {
     const [note, setNote] = useState<NotePage>({
       id: 'note-1',
@@ -15,7 +19,11 @@ function renderEditor(content = '第一段\n第二段', title = '我的想法') 
       updatedAt: 1,
     });
     return (
-      <NoteEditor note={note} onChange={(patch) => setNote((prev) => ({ ...prev, ...patch }))} />
+      <NoteEditor
+        note={note}
+        onChange={(patch) => setNote((prev) => ({ ...prev, ...patch }))}
+        onOpenWebLink={onOpenWebLink ?? (() => Promise.resolve())}
+      />
     );
   }
   return render(<Editor />);
@@ -90,18 +98,11 @@ describe('NoteEditor', () => {
     expect(screen.getByRole('status')).toHaveTextContent('正文已达到长度上限');
   });
 
-  it('should open reading links in a new app tab rather than replacing the editor', async () => {
-    const invoke = vi.fn().mockResolvedValue({ windowId: 3 });
-    Object.defineProperty(window, 'urchin', { configurable: true, value: { invoke } });
-    renderEditor('[打开参考](https://example.com/)');
+  it('should open reading links through the workspace callback', () => {
+    const onOpenWebLink = vi.fn().mockResolvedValue(undefined);
+    renderEditor('[打开参考](https://example.com/)', '我的想法', onOpenWebLink);
     fireEvent.click(screen.getByLabelText('阅读笔记'));
     fireEvent.click(screen.getByRole('link', { name: '打开参考' }));
-    await vi.waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('tab.create', {
-        windowId: 3,
-        url: 'https://example.com/',
-        active: true,
-      }),
-    );
+    expect(onOpenWebLink).toHaveBeenCalledWith('https://example.com/');
   });
 });

@@ -30,8 +30,8 @@ function installUrchin(invoke: Invoke): void {
   });
 }
 
-function renderView() {
-  return render(<NotebookView />);
+function renderView(onOpenWebLink: (url: string) => Promise<void> = () => Promise.resolve()) {
+  return render(<NotebookView onOpenWebLink={onOpenWebLink} />);
 }
 
 async function renderTask(text: string): Promise<HTMLElement> {
@@ -77,7 +77,62 @@ describe('NotebookView', () => {
     expect(screen.getByLabelText('标记为未完成')).toBeInTheDocument();
   });
 
-  it('should open a note, edit content, and return to list', async () => {
+  it('opens task links in the current workspace without changing task state', async () => {
+    const onOpenWebLink = vi.fn().mockResolvedValue(undefined);
+    renderView(onOpenWebLink);
+    await screen.findByText('我的笔记本');
+    fireEvent.click(screen.getByLabelText('切换到任务清单'));
+    const input = screen.getByLabelText('新任务');
+    fireEvent.change(input, { target: { value: '查看 https://example.com/task' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    fireEvent.click(await screen.findByRole('link', { name: 'https://example.com/task' }));
+
+    expect(onOpenWebLink).toHaveBeenCalledWith('https://example.com/task');
+  });
+
+  it('opens reading links through the workspace callback', async () => {
+    const onOpenWebLink = vi.fn().mockResolvedValue(undefined);
+    invoke.mockImplementation((channel: string) => {
+      if (channel === 'settings.get') {
+        return Promise.resolve({
+          value: {
+            version: 1,
+            notebooks: [{ id: 'nb-1', name: '我的笔记本', createdAt: 1 }],
+            notes: [
+              {
+                id: 'note-link',
+                notebookId: 'nb-1',
+                title: '参考',
+                content: '[文档](https://example.com/note)',
+                createdAt: 1,
+                updatedAt: 1,
+              },
+            ],
+            tasks: [],
+            stickies: [],
+            images: [],
+            activeNotebookId: 'nb-1',
+            activeNoteId: null,
+            middleMode: 'notes',
+            expandedNotebookIds: ['nb-1'],
+            viewports: {},
+            layout: null,
+          },
+        });
+      }
+      return Promise.resolve({ ok: true });
+    });
+    renderView(onOpenWebLink);
+    await screen.findByText('我的笔记本');
+    fireEvent.click(screen.getByRole('button', { name: '参考' }));
+    fireEvent.click(screen.getByLabelText('阅读笔记'));
+
+    fireEvent.click(screen.getByRole('link', { name: '文档' }));
+    expect(onOpenWebLink).toHaveBeenCalledWith('https://example.com/note');
+  });
+
+  it('opens a note, edit content, and return to list', async () => {
     renderView();
 
     await screen.findByText('我的笔记本');

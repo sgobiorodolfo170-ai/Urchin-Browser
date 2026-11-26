@@ -1329,6 +1329,27 @@ export function App() {
     });
   };
 
+  const handleOpenWebLink = useCallback(
+    async (url: string) => {
+      const paneId = split.enabled ? split.focusedPane : 'left';
+      const workspaceId = paneId === 'right' ? split.rightWorkspaceId : currentWorkspaceId;
+      if (split.enabled) splitRef.current?.focusPane(paneId);
+      try {
+        await window.urchin.invoke('tab.create', {
+          windowId: await getCurrentWindowId(),
+          url,
+          active: true,
+          workspaceId,
+          paneId,
+        });
+      } catch (error) {
+        log.error('Failed to open web link:', error);
+        throw error;
+      }
+    },
+    [currentWorkspaceId, split.enabled, split.focusedPane, split.rightWorkspaceId],
+  );
+
   // 新标签页归属当前工作区（TP7），依赖 hook 返回的 currentWorkspaceId，
   // 故声明于 hook 调用之后（仅被 JSX onNewTab 消费，移位不影响行为）。
   const handleNewTab = useCallback(async () => {
@@ -1839,6 +1860,7 @@ export function App() {
                 }
                 tabCount={tabs.length}
                 onNavigate={(url) => void handlePaneNavigate(url, 'left')}
+                onOpenWebLink={handleOpenWebLink}
                 onOpenFileInGenOffice={() => void handleOpenFilePicker('genoffice')}
                 onFileViewerToast={showEditorToast}
                 workspaceOverviewItems={workspaceOverviewItems}
@@ -1928,6 +1950,7 @@ export function App() {
                   }
                   onFocusPane={() => handlePaneFocus('right')}
                   focused={split.focusedPane === 'right'}
+                  onOpenWebLink={handleOpenWebLink}
                   autoExpand={rightSidebarAutoExpand}
                   hoverDelay={sidebarHoverDelay}
                   bookmarksBar={

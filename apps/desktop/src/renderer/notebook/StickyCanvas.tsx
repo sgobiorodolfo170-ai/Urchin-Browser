@@ -22,6 +22,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import { WebLinkText } from '../lib/web-link-text';
 import { makeNotebookId } from './normalize';
 import { parseTransitDrag } from '../transit/drag-utils';
 import { resolveDroppedFilePath } from '../transit/file-path';
@@ -45,6 +46,7 @@ export interface StickyCanvasProps {
   readonly state: NotebookState;
   readonly notebookId: string;
   readonly update: (updater: (prev: NotebookState) => NotebookState) => void;
+  readonly onOpenWebLink: (url: string) => Promise<void>;
 }
 
 const ZOOM_MIN = 0.25;
@@ -97,7 +99,7 @@ function formatTick(value: number, step: number): string {
   return value.toFixed(decimals);
 }
 
-export function StickyCanvas({ state, notebookId, update }: StickyCanvasProps) {
+export function StickyCanvas({ state, notebookId, update, onOpenWebLink }: StickyCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const persistedView = state.viewports[notebookId] ?? DEFAULT_CANVAS_VIEWPORT;
   const [view, setView] = useState<CanvasViewport>(persistedView);
@@ -122,6 +124,7 @@ export function StickyCanvas({ state, notebookId, update }: StickyCanvasProps) {
     height: number;
   } | null>(null);
   const [lastAddedId, setLastAddedId] = useState<string | null>(null);
+  const [editingStickyId, setEditingStickyId] = useState<string | null>(null);
 
   const commitView = (next: CanvasViewport) => {
     update((prev) => ({
@@ -626,6 +629,10 @@ export function StickyCanvas({ state, notebookId, update }: StickyCanvasProps) {
               })
             }
             onDelete={() => deleteSticky(sticky.id)}
+            onEditDone={() => setEditingStickyId(null)}
+            onOpenWebLink={onOpenWebLink}
+            editing={editingStickyId === sticky.id}
+            onEdit={() => setEditingStickyId(sticky.id)}
             onDragStart={(e) => {
               e.stopPropagation();
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -748,6 +755,10 @@ interface StickyCardProps {
   readonly onColorChange: (color: StickyColor) => void;
   readonly onFontSizeChange: (fontSize: number) => void;
   readonly onDelete: () => void;
+  readonly onEditDone: () => void;
+  readonly onOpenWebLink: (url: string) => Promise<void>;
+  readonly editing: boolean;
+  readonly onEdit: () => void;
   readonly onDragStart: (e: React.PointerEvent<HTMLDivElement>) => void;
   readonly onDragMove: (e: React.PointerEvent<HTMLDivElement>) => void;
   readonly onDragEnd: () => void;
@@ -763,6 +774,10 @@ function StickyCard({
   onColorChange,
   onFontSizeChange,
   onDelete,
+  onEditDone,
+  onOpenWebLink,
+  editing,
+  onEdit,
   onDragStart,
   onDragMove,
   onDragEnd,
@@ -873,22 +888,38 @@ function StickyCard({
             if (e.button !== 1) e.stopPropagation();
           }}
         />
+      ) : !autoFocus && !editing ? (
+        <div
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words px-3 py-2 leading-relaxed outline-none"
+          style={{ fontSize: sticky.fontSize ?? STICKY_FONT_DEFAULT }}
+          tabIndex={0}
+          role="textbox"
+          aria-label="便利贴内容"
+          aria-multiline="true"
+          onDoubleClick={(event) => {
+            event.stopPropagation();
+            onEdit();
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <WebLinkText text={sticky.text} onOpenWebLink={onOpenWebLink} />
+        </div>
       ) : (
         <textarea
           className="min-h-0 flex-1 resize-none bg-transparent px-3 py-2 leading-relaxed outline-none placeholder:text-black/35 dark:placeholder:text-white/35"
           style={{ fontSize: sticky.fontSize ?? STICKY_FONT_DEFAULT }}
           placeholder="写点什么…"
           value={sticky.text}
-          autoFocus={autoFocus}
+          autoFocus={autoFocus || editing}
+          readOnly={!autoFocus && !editing}
           onChange={(e) => onTextChange(e.target.value)}
           onPointerDown={(e) => {
-            // 左键仍阻止冒泡（避免触发画布平移）；中键放行到卡片以启动拖动
             if (e.button !== 1) e.stopPropagation();
           }}
           onMouseDown={(e) => {
-            // 阻止中键粘贴/自动滚动，拖动由 pointer 事件处理
             if (e.button === 1) e.preventDefault();
           }}
+          onBlur={onEditDone}
           aria-label="便利贴内容"
         />
       )}

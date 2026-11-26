@@ -37,6 +37,8 @@ export interface ContentAreaProps {
   readonly tabCount: number;
   /** 同标签导航（主页 / 文件查看器上/下一个、进入子目录） */
   readonly onNavigate: (url: string) => void;
+  /** 邮箱与速记中的网页链接：在当前工作区的新标签页打开 */
+  readonly onOpenWebLink: (url: string) => Promise<void>;
   /** 打开本地文件选择器（GenOffice 主页保底页入口 → 编辑器通道） */
   readonly onOpenFileInGenOffice: () => void;
   /** 文件查看器轻提示（保存失败等） */
@@ -63,6 +65,7 @@ export function ContentArea({
   onRestorePane,
   tabCount,
   onNavigate,
+  onOpenWebLink,
   onOpenFileInGenOffice,
   onFileViewerToast,
   workspaceOverviewItems,
@@ -177,11 +180,11 @@ export function ContentArea({
             ) : isMailTab ? (
               /* M25 邮箱模块：IMAP 收信 + 邮件阅读（ADR-010）。
                * 引擎在主进程（imapflow），UI 在渲染进程，IPC 走 zod 契约。 */
-              <MailView />
+              <MailView onOpenWebLink={onOpenWebLink} />
             ) : isNotebookTab ? (
               /* M27 笔记 / 便利贴：三区（导航 / 笔记任务 / 无限画布）。
                * 状态持久化到 settings 键 notebook.state。 */
-              <NotebookView />
+              <NotebookView onOpenWebLink={onOpenWebLink} />
             ) : isGenOfficeHomeTab && !isGenOfficeTab ? (
               /* GenOffice 文档主页保底（阶段 4.6）：正常情况下主进程以
                *  GenOffice shell Home 视图承载（viewKind=genoffice，React 留空）；

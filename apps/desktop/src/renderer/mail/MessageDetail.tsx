@@ -21,6 +21,7 @@ import {
   Languages,
   AlertTriangle,
 } from 'lucide-react';
+import { WebLinkText } from '../lib/web-link-text';
 
 interface MailMessageSummary {
   uid: number;
@@ -65,6 +66,7 @@ export interface MessageDetailProps {
   loading: boolean;
   /** 当前账户 ID（翻译 IPC 需要） */
   accountId?: string;
+  onOpenWebLink: (url: string) => Promise<void>;
 }
 
 function formatFullDate(iso: string): string {
@@ -119,12 +121,29 @@ function avatarColor(addr: string): string {
   return AVATAR_COLORS[hash % AVATAR_COLORS.length]!;
 }
 
-export function MessageDetail({ message, body, loading, accountId }: MessageDetailProps) {
+export function MessageDetail({
+  message,
+  body,
+  loading,
+  accountId,
+  onOpenWebLink,
+}: MessageDetailProps) {
   const [translate, setTranslate] = useState<TranslateState>({ status: 'idle' });
+  const [linkError, setLinkError] = useState(false);
+  const openWebLink = async (url: string) => {
+    setLinkError(false);
+    try {
+      await onOpenWebLink(url);
+    } catch (error) {
+      setLinkError(true);
+      throw error;
+    }
+  };
 
   // 切换邮件时重置翻译态
   useEffect(() => {
     setTranslate({ status: 'idle' });
+    setLinkError(false);
   }, [message?.uid]);
 
   const handleTranslate = async () => {
@@ -274,6 +293,12 @@ export function MessageDetail({ message, body, loading, accountId }: MessageDeta
             翻译失败：{translate.message}
           </div>
         )}
+        {linkError && (
+          <div className="mt-2 flex items-center gap-1.5 text-xs text-red-500" role="status">
+            <AlertTriangle className="h-3.5 w-3.5" />
+            链接打开失败，请稍后重试。
+          </div>
+        )}
       </div>
 
       {/* 正文 */}
@@ -300,7 +325,7 @@ export function MessageDetail({ message, body, loading, accountId }: MessageDeta
             ) : displayText ? (
               <div className="h-full overflow-y-auto px-6 py-4">
                 <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-text">
-                  {displayText}
+                  <WebLinkText text={displayText} onOpenWebLink={openWebLink} />
                 </pre>
               </div>
             ) : (

@@ -41,7 +41,14 @@ describe('StickyCanvas', () => {
   it('should add a sticky from the toolbar button', () => {
     const state = baseState();
     const update = vi.fn<Update>();
-    render(<StickyCanvas state={state} notebookId="nb-1" update={update} />);
+    render(
+      <StickyCanvas
+        state={state}
+        notebookId="nb-1"
+        update={update}
+        onOpenWebLink={() => Promise.resolve()}
+      />,
+    );
 
     fireEvent.click(screen.getByLabelText('新建便利贴'));
 
@@ -55,7 +62,14 @@ describe('StickyCanvas', () => {
   it('should create a sticky from pasted plain text', () => {
     const state = baseState();
     const update = vi.fn<Update>();
-    render(<StickyCanvas state={state} notebookId="nb-1" update={update} />);
+    render(
+      <StickyCanvas
+        state={state}
+        notebookId="nb-1"
+        update={update}
+        onOpenWebLink={() => Promise.resolve()}
+      />,
+    );
 
     fireEvent.paste(screen.getByLabelText('便利贴画布'), {
       clipboardData: { getData: () => '粘贴的文本' },
@@ -69,10 +83,19 @@ describe('StickyCanvas', () => {
   it('should edit text, change color, and delete an existing sticky', () => {
     const state = { ...baseState(), stickies: [sticky()] };
     const update = vi.fn<Update>();
-    render(<StickyCanvas state={state} notebookId="nb-1" update={update} />);
+    render(
+      <StickyCanvas
+        state={state}
+        notebookId="nb-1"
+        update={update}
+        onOpenWebLink={() => Promise.resolve()}
+      />,
+    );
 
     const textarea = screen.getByLabelText('便利贴内容');
-    fireEvent.change(textarea, { target: { value: '更新内容' } });
+    fireEvent.doubleClick(textarea);
+    const editor = screen.getByLabelText<HTMLTextAreaElement>('便利贴内容');
+    fireEvent.change(editor, { target: { value: '更新内容' } });
     expect(update).toHaveBeenCalledTimes(1);
     expect(update.mock.calls[0]![0](state).stickies[0]?.text).toBe('更新内容');
 
@@ -83,15 +106,60 @@ describe('StickyCanvas', () => {
     expect(update.mock.calls[2]![0](state).stickies).toHaveLength(0);
   });
 
+  it('should open a web link and keep the sticky read-only until editing', () => {
+    const state = {
+      ...baseState(),
+      stickies: [sticky({ text: '参考 https://example.com/sticky' })],
+    };
+    const update = vi.fn<Update>();
+    const onOpenWebLink = vi.fn().mockResolvedValue(undefined);
+    render(
+      <StickyCanvas
+        state={state}
+        notebookId="nb-1"
+        update={update}
+        onOpenWebLink={onOpenWebLink}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('link', { name: 'https://example.com/sticky' }));
+
+    expect(onOpenWebLink).toHaveBeenCalledWith('https://example.com/sticky');
+    expect(update).not.toHaveBeenCalled();
+    expect(screen.getByRole('textbox', { name: '便利贴内容' })).toHaveTextContent(
+      '参考 https://example.com/sticky',
+    );
+
+    fireEvent.doubleClick(screen.getByRole('link', { name: 'https://example.com/sticky' }));
+    const editor = screen.getByLabelText<HTMLTextAreaElement>('便利贴内容');
+    expect(editor).not.toHaveAttribute('readonly');
+    fireEvent.change(editor, { target: { value: 'https://example.com/edited' } });
+    expect(update.mock.calls[0]![0](state).stickies[0]?.text).toBe('https://example.com/edited');
+  });
+
   it('should show an empty hint when there are no stickies', () => {
-    render(<StickyCanvas state={baseState()} notebookId="nb-1" update={vi.fn()} />);
+    render(
+      <StickyCanvas
+        state={baseState()}
+        notebookId="nb-1"
+        update={vi.fn()}
+        onOpenWebLink={() => Promise.resolve()}
+      />,
+    );
     expect(screen.getByText(/添加第一张便利贴/)).toBeInTheDocument();
   });
 
   it('should support zoom controls and reset', () => {
     const state = baseState();
     const update = vi.fn<Update>();
-    render(<StickyCanvas state={state} notebookId="nb-1" update={update} />);
+    render(
+      <StickyCanvas
+        state={state}
+        notebookId="nb-1"
+        update={update}
+        onOpenWebLink={() => Promise.resolve()}
+      />,
+    );
 
     fireEvent.click(screen.getByLabelText('放大画布'));
     expect(update).toHaveBeenCalled();

@@ -1,3 +1,4 @@
+import type { MailProposal, MailWrite } from './mail-domain';
 /** 二丫受控执行核心：可信UI与模型提议分离，由宿主显式组装；默认无网络或产品入口。 */
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -36,7 +37,67 @@ type CanvasWrite = Extract<
 >;
 const isCanvasWrite = (p: EryaProposal): p is CanvasWrite =>
   ['sticky.create', 'sticky.update', 'sticky.move', 'sticky.layout'].includes(p.toolId);
+const isMail = (p: EryaProposal): p is MailProposal => p.toolId.startsWith('mail.');
+const isMailWrite = (p: EryaProposal): p is MailWrite => isMail(p) && isEryaWriteTool(p.toolId);
+export type CalendarProposal = Extract<
+  EryaProposal,
+  {
+    toolId:
+      | 'calendar_list_calendars'
+      | 'calendar_list_events'
+      | 'calendar_get_event'
+      | 'calendar_check_conflicts'
+      | 'calendar_find_free_slots'
+      | 'calendar_create_event'
+      | 'calendar_update_event'
+      | 'calendar_delete_event';
+  }
+>;
+export type CalendarWrite = Extract<
+  EryaProposal,
+  { toolId: 'calendar_create_event' | 'calendar_update_event' | 'calendar_delete_event' }
+>;
+const isCalendar = (p: EryaProposal): p is CalendarProposal => p.toolId.startsWith('calendar_');
+const isCalendarWrite = (p: EryaProposal): p is CalendarWrite =>
+  isCalendar(p) && isEryaWriteTool(p.toolId);
+type NotebookWrite = Extract<EryaProposal, { toolId: 'notebook.create' | 'notebook.rename' }>;
+const isNotebookWrite = (p: EryaProposal): p is NotebookWrite =>
+  p.toolId === 'notebook.create' || p.toolId === 'notebook.rename';
 export interface EryaPrototypeDomains {
+  readMail?(proposal: MailProposal, signal: AbortSignal): Promise<unknown>;
+  writeMail?(
+    proposal: MailWrite,
+    operationId: string,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<unknown>;
+  findMailReceipt?(operationId: string, proposal: MailWrite): Promise<unknown>;
+  verifyMail?(receipt: EryaReceipt, proposal: MailWrite): Promise<boolean>;
+
+  readCalendar?(
+    proposal: CalendarProposal,
+    signal: AbortSignal,
+    range: { startAt: string; endAt: string },
+  ): Promise<unknown>;
+  writeCalendar?(
+    proposal: CalendarWrite,
+    operationId: string,
+    signal: AbortSignal,
+    authorize: () => void,
+    range: { startAt: string; endAt: string },
+  ): Promise<unknown>;
+  findCalendarReceipt?(operationId: string, proposal: CalendarWrite): Promise<unknown>;
+  verifyCalendar?(receipt: EryaReceipt, proposal: CalendarWrite): Promise<boolean>;
+
+  writeNotebook?(
+    proposal: NotebookWrite,
+    operationId: string,
+    signal: AbortSignal,
+    authorize: () => void,
+  ): Promise<unknown>;
+  findNotebookReceipt?(operationId: string, proposal: NotebookWrite): Promise<unknown>;
+  verifyNotebook?(receipt: EryaReceipt, proposal: NotebookWrite): Promise<boolean>;
+
   readSticky?(
     args: Extract<EryaProposal, { toolId: 'sticky.read' }>['arguments'],
     signal: AbortSignal,
@@ -117,6 +178,8 @@ export interface EryaPrototypeModel {
       contextRefs: EryaResourceRef[];
       modelRevision?: string;
       canvasMode?: 'summary' | 'layout';
+      workflowArtifacts?: { noteId: string; taskId: string };
+      calendarRange?: { startAt: string; endAt: string };
     },
     signal: AbortSignal,
     authorize?: () => void,
@@ -505,6 +568,10 @@ export class EryaPrototypeRuntime {
       const raw = await this.deps.model.plan(
         copy({
           goal: task.input.goal,
+          ...(task.input.workflowArtifacts
+            ? { workflowArtifacts: task.input.workflowArtifacts }
+            : {}),
+          ...(task.input.calendarRange ? { calendarRange: task.input.calendarRange } : {}),
           contextRefs: task.input.contextRefs,
           ...(task.input.canvasMode ? { canvasMode: task.input.canvasMode } : {}),
           ...(task.input.modelRevision ? { modelRevision: task.input.modelRevision } : {}),
@@ -558,6 +625,61 @@ export class EryaPrototypeRuntime {
     return this.snapshot(handle, id);
   }
   private grant(task: Task, proposal: EryaProposal): Grant {
+    if (task.input.workflowId && isEryaWriteTool(proposal.toolId)) {
+      const expected = task.input.contextRefs.some((ref) => ref.resourceType === 'notebook')
+        ? 'note.create'
+        : task.input.contextRefs.some((ref) => ref.resourceType === 'task-list')
+          ? 'task.create'
+          : 'calendar_create_event';
+      if (proposal.toolId !== expected) fail('PERMISSION_DENIED');
+      if (proposal.toolId === 'calendar_create_event') {
+        const links = task.input.workflowArtifacts,
+          source = task.input.mailSource;
+        const allowed =
+          links && source
+            ? [
+                { type: 'email', id: source.resourceId },
+                { type: 'note', id: links.noteId },
+                { type: 'task', id: links.taskId },
+              ]
+            : [];
+        if (
+          allowed.length !== 3 ||
+          proposal.arguments.request.event.relations.length !== 3 ||
+          !allowed.every((link) =>
+            proposal.arguments.request.event.relations.some(
+              (r) => r.type === link.type && r.id === link.id,
+            ),
+          )
+        )
+          fail('PERMISSION_DENIED');
+      }
+    }
+    if (proposal.toolId === 'note.create' || proposal.toolId === 'task.create') {
+      const source = proposal.arguments.mailSource;
+      if (hash(source ?? null) !== hash(task.input.mailSource ?? null)) fail('PERMISSION_DENIED');
+      if (source && !task.input.contextRefs.some((ref) => hash(ref) === hash(source)))
+        fail('PERMISSION_DENIED');
+    }
+    if (
+      task.input.mailSource &&
+      proposal.toolId === 'calendar_create_event' &&
+      !proposal.arguments.request.event.relations.some(
+        (r) => r.type === 'email' && r.id === task.input.mailSource!.resourceId,
+      )
+    )
+      fail('PERMISSION_DENIED');
+    if (isCalendar(proposal)) {
+      const req = proposal.arguments.request,
+        range = task.input.calendarRange;
+      if (!range) fail('PERMISSION_DENIED');
+      if (
+        'startAt' in req &&
+        (Date.parse(req.startAt) < Date.parse(range.startAt) ||
+          Date.parse(req.endAt) > Date.parse(range.endAt))
+      )
+        fail('PERMISSION_DENIED');
+    }
     if (proposal.toolId === 'sticky.layout') {
       const selected = task.input.contextRefs.filter((ref) => ref.resourceType === 'sticky');
       if (
@@ -687,31 +809,40 @@ export class EryaPrototypeRuntime {
       this.grantStillValid(grant);
       this.resource(task.owner, step.proposal.arguments.resource);
       if (
+        (isMail(step.proposal) && !isMailWrite(step.proposal)) ||
+        (isCalendar(step.proposal) && !isCalendarWrite(step.proposal)) ||
         step.proposal.toolId === 'page.read' ||
         step.proposal.toolId === 'note.read' ||
         step.proposal.toolId === 'task.read' ||
         step.proposal.toolId === 'sticky.read'
       ) {
-        const raw =
-          step.proposal.toolId === 'page.read'
-            ? await this.deps.domains.readPage(
-                copy(step.proposal.arguments.resource),
+        const raw = isMail(step.proposal)
+          ? await this.deps.domains.readMail?.(copy(step.proposal), task.controller.signal)
+          : isCalendar(step.proposal)
+            ? await this.deps.domains.readCalendar?.(
+                copy(step.proposal),
                 task.controller.signal,
+                task.input.calendarRange!,
               )
-            : step.proposal.toolId === 'sticky.read'
-              ? await this.deps.domains.readSticky?.(
-                  copy(step.proposal.arguments),
+            : step.proposal.toolId === 'page.read'
+              ? await this.deps.domains.readPage(
+                  copy(step.proposal.arguments.resource),
                   task.controller.signal,
                 )
-              : step.proposal.toolId === 'task.read'
-                ? await this.deps.domains.readTaskItem?.(
+              : step.proposal.toolId === 'sticky.read'
+                ? await this.deps.domains.readSticky?.(
                     copy(step.proposal.arguments),
                     task.controller.signal,
                   )
-                : await this.deps.domains.readNote?.(
-                    copy(step.proposal.arguments),
-                    task.controller.signal,
-                  );
+                : step.proposal.toolId === 'task.read'
+                  ? await this.deps.domains.readTaskItem?.(
+                      copy(step.proposal.arguments),
+                      task.controller.signal,
+                    )
+                  : await this.deps.domains.readNote?.(
+                      copy(step.proposal.arguments),
+                      task.controller.signal,
+                    );
         if (task.cancelled) fail('CANCELLED');
         this.task(handle, id);
         this.resource(task.owner, step.proposal.arguments.resource);
@@ -735,35 +866,57 @@ export class EryaPrototypeRuntime {
           this.resource(task.owner, step.proposal.arguments.resource);
           for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
         };
-        const raw = isCanvasWrite(step.proposal)
-          ? await this.deps.domains.writeSticky?.(
-              copy(step.proposal.arguments),
+        const raw = isMailWrite(step.proposal)
+          ? await this.deps.domains.writeMail?.(
+              copy(step.proposal),
               step.operationId,
               task.controller.signal,
               authorize,
             )
-          : step.proposal.toolId === 'bookmark.create'
-            ? await this.deps.domains.createBookmark(
-                copy(step.proposal.arguments),
+          : isCalendarWrite(step.proposal)
+            ? await this.deps.domains.writeCalendar?.(
+                copy(step.proposal),
                 step.operationId,
                 task.controller.signal,
                 authorize,
+                task.input.calendarRange!,
               )
-            : step.proposal.toolId === 'task.create' ||
-                step.proposal.toolId === 'task.update' ||
-                step.proposal.toolId === 'task.complete'
-              ? await this.deps.domains.createTaskItem?.(
-                  copy(step.proposal.arguments),
+            : isNotebookWrite(step.proposal)
+              ? await this.deps.domains.writeNotebook?.(
+                  copy(step.proposal),
                   step.operationId,
                   task.controller.signal,
                   authorize,
                 )
-              : await this.deps.domains.createNote?.(
-                  copy(step.proposal.arguments),
-                  step.operationId,
-                  task.controller.signal,
-                  authorize,
-                );
+              : isCanvasWrite(step.proposal)
+                ? await this.deps.domains.writeSticky?.(
+                    copy(step.proposal.arguments),
+                    step.operationId,
+                    task.controller.signal,
+                    authorize,
+                  )
+                : step.proposal.toolId === 'bookmark.create'
+                  ? await this.deps.domains.createBookmark(
+                      copy(step.proposal.arguments),
+                      step.operationId,
+                      task.controller.signal,
+                      authorize,
+                    )
+                  : step.proposal.toolId === 'task.create' ||
+                      step.proposal.toolId === 'task.update' ||
+                      step.proposal.toolId === 'task.complete'
+                    ? await this.deps.domains.createTaskItem?.(
+                        copy(step.proposal.arguments),
+                        step.operationId,
+                        task.controller.signal,
+                        authorize,
+                      )
+                    : await this.deps.domains.createNote?.(
+                        copy(step.proposal.arguments),
+                        step.operationId,
+                        task.controller.signal,
+                        authorize,
+                      );
         step.receipt = this.receipt(raw, step);
         task.state = 'verifying';
         step.state = 'verifying';
@@ -813,6 +966,16 @@ export class EryaPrototypeRuntime {
     return parsed.data;
   }
   private verifyWrite(step: Step, receipt: EryaReceipt) {
+    if (isMailWrite(step.proposal))
+      return this.deps.domains.verifyMail?.(receipt, copy(step.proposal)) ?? Promise.resolve(false);
+    if (isCalendarWrite(step.proposal))
+      return (
+        this.deps.domains.verifyCalendar?.(receipt, copy(step.proposal)) ?? Promise.resolve(false)
+      );
+    if (isNotebookWrite(step.proposal))
+      return (
+        this.deps.domains.verifyNotebook?.(receipt, copy(step.proposal)) ?? Promise.resolve(false)
+      );
     if (isCanvasWrite(step.proposal))
       return (
         this.deps.domains.verifySticky?.(receipt, copy(step.proposal.arguments)) ??
@@ -865,6 +1028,7 @@ export class EryaPrototypeRuntime {
     const step = task.steps.find((s) => s.state === 'outcome_unknown');
     if (
       !step ||
+      !isEryaWriteTool(step.proposal.toolId) ||
       step.proposal.toolId === 'page.read' ||
       step.proposal.toolId === 'note.read' ||
       step.proposal.toolId === 'task.read' ||
@@ -873,24 +1037,36 @@ export class EryaPrototypeRuntime {
       fail('STATE');
     task.busy = true;
     try {
-      const raw = isCanvasWrite(step.proposal)
-        ? await this.deps.domains.findStickyReceipt?.(
+      const raw = isMail(step.proposal)
+        ? await this.deps.domains.findMailReceipt?.(
             step.operationId!,
-            copy(step.proposal.arguments),
+            copy(step.proposal) as MailWrite,
           )
-        : step.proposal.toolId === 'bookmark.create'
-          ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
-          : step.proposal.toolId === 'task.create' ||
-              step.proposal.toolId === 'task.update' ||
-              step.proposal.toolId === 'task.complete'
-            ? await this.deps.domains.findTaskItemReceipt?.(
-                step.operationId!,
-                copy(step.proposal.arguments),
-              )
-            : await this.deps.domains.findNoteReceipt?.(
-                step.operationId!,
-                copy(step.proposal.arguments),
-              );
+        : isCalendar(step.proposal)
+          ? await this.deps.domains.findCalendarReceipt?.(
+              step.operationId!,
+              copy(step.proposal) as CalendarWrite,
+            )
+          : isNotebookWrite(step.proposal)
+            ? await this.deps.domains.findNotebookReceipt?.(step.operationId!, copy(step.proposal))
+            : isCanvasWrite(step.proposal)
+              ? await this.deps.domains.findStickyReceipt?.(
+                  step.operationId!,
+                  copy(step.proposal.arguments),
+                )
+              : step.proposal.toolId === 'bookmark.create'
+                ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
+                : step.proposal.toolId === 'task.create' ||
+                    step.proposal.toolId === 'task.update' ||
+                    step.proposal.toolId === 'task.complete'
+                  ? await this.deps.domains.findTaskItemReceipt?.(
+                      step.operationId!,
+                      copy(step.proposal.arguments),
+                    )
+                  : await this.deps.domains.findNoteReceipt?.(
+                      step.operationId!,
+                      copy(step.proposal.arguments),
+                    );
       this.task(handle, id);
       const receipt = this.receipt(raw, step);
       if ((await this.verifyWrite(step, receipt)) !== true) fail('OUTCOME_UNKNOWN');

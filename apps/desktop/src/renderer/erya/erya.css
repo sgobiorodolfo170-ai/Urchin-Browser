@@ -164,3 +164,35 @@
 [data-theme='dark'] .erya-handle {
   border-color: #46505e;
 }
+
+/* 原文、完整地址及关联ID只在各自容器内换行，窄气泡无需横向滚动。 */
+.erya-scroll {
+  overflow-x: hidden;
+  overflow-wrap: anywhere;
+}
+.erya-scroll select,
+.erya-scroll input:not([type='checkbox']) {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.erya-mail-sources label {
+  display: block;
+  margin-top: 6px;
+}
+.erya-mail-sources select,
+.erya-mail-sources input:not([type='checkbox']) {
+  display: block;
+  width: 100%;
+}
+.erya-approval dl {
+  margin: 8px 0;
+}
+.erya-approval dt {
+  font-weight: 600;
+  margin-top: 6px;
+}
+.erya-approval dd {
+  margin-left: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

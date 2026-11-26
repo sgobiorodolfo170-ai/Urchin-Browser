@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { NotebookDomain, notebookRevision } from '../../src/main/settings/notebook-domain';
+import { normalizeNotebookState } from '../../src/renderer/notebook/normalize';
 import { SujiPersistence } from '../../src/main/settings/suji-persistence';
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
@@ -94,6 +95,42 @@ function fixture() {
   return { root, disk, store, state, domain, api, snapshot, command, selected };
 }
 describe('notebook/task/canvas trusted collaboration using real files', () => {
+  it('keeps notebook rename revisions and email provenance after a normal UI load/save', () => {
+    const f = fixture();
+    const selected = f.selected();
+    const command = f.command('notebook.rename', {
+        resourceId: 'nb',
+        expectedResourceRevision: selected.notebookRevision,
+        name: 'work',
+      }),
+      receipt = f.api.execute(command, allowed);
+    const task = f.command('task.create', {
+        text: 'Sourced task',
+        source: { type: 'email', id: 'a'.repeat(64) },
+      }),
+      taskReceipt = f.api.execute(task, allowed);
+    const note = f.domain.execute(
+      {
+        action: 'note.create',
+        operationId: randomUUID(),
+        notebookId: 'nb',
+        expectedSnapshotRevision: f.snapshot(),
+        title: 'Sourced note',
+        content: 'Facts',
+        source: { type: 'email', id: 'a'.repeat(64) },
+      },
+      allowed,
+    );
+    const normalized = normalizeNotebookState(f.store.get(''));
+    f.domain.saveUi(normalized, f.snapshot());
+    expect(f.api.verify(receipt.operationId, 'nb', command, allowed).verified).toBe(true);
+    expect(f.api.verify(taskReceipt.operationId, 'nb', task, allowed).verified).toBe(true);
+    expect(f.domain.readNote('nb', note.noteId, allowed).note.source).toEqual({
+      type: 'email',
+      id: 'a'.repeat(64),
+    });
+  });
+
   it('reads only the exact selected objects and strips media paths and text', () => {
     const f = fixture(),
       result = f.api.readSelection('nb', ['task'], ['sticky', 'media'], allowed);

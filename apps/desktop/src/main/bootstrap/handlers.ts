@@ -1,3 +1,4 @@
+import { MailCollaboration } from '../mail/collaboration';
 /**
  * IPC handler 注册中心（refactor-plan-p2 §1.3 步骤 3）。
  *
@@ -908,9 +909,43 @@ export function registerIpcHandlers(ctx: AppContext): void {
       ctx.storageLayer.mailSecrets,
       ctx.mailContentStore,
     );
+    ctx.mailManager = mailManager;
+    const collaboration = new MailCollaboration(ctx.storageLayer.mainStore, mailManager);
     registerMailHandlers({
       ipcMain,
       mailManager,
+      authorizeSource: (sender, frame) =>
+        ctx.windowManager
+          .getAllWindows()
+          .some(
+            (w) =>
+              !w.isIncognito &&
+              w.browserWindow.webContents === sender &&
+              frame === w.browserWindow.webContents.mainFrame,
+          ),
+      readSource: async (sourceId) => {
+        try {
+          const source = await collaboration.readSource(
+            {
+              resourceType: 'mail-message',
+              scope: 'profile',
+              resourceId: sourceId,
+              resourceRevision: collaboration.revision('mail-message', sourceId),
+            },
+            new AbortController().signal,
+          );
+          return {
+            sourceId,
+            valid: true,
+            subject: source.subject,
+            from: source.from,
+            text: source.text,
+            verifiedAt: source.verifiedAt,
+          };
+        } catch {
+          return { sourceId, valid: false };
+        }
+      },
       translateManager: ctx.translateManagerRef,
       getMainWindow: () => {
         const managed = ctx.windowManager.getAllWindows()[0];

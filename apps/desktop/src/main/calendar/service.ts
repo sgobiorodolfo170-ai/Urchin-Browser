@@ -669,7 +669,7 @@ export class CalendarService {
   }
 }
 
-/** 可供未来工具宿主测试的日历适配；不连接或设计 AI 助手。 */
+/** 日历领域操作适配；调用权限由各宿主登记控制，不直接向模型开放IPC。 */
 export function createCalendarOperations(service: CalendarService) {
   return {
     'calendar.saveCalendar': (req: IpcReq<'calendar.saveCalendar'>) => service.saveCalendar(req),

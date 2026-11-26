@@ -27,6 +27,10 @@ const common = {
   expectedSnapshotRevision: revision,
   title: z.string().trim().min(1).max(512),
   content: z.string().max(200000),
+  source: z
+    .object({ type: z.literal('email'), id })
+    .strict()
+    .optional(),
 };
 export const notebookCommandSchema = z.discriminatedUnion('action', [
   z.object({ ...common, action: z.literal('note.create') }).strict(),
@@ -54,8 +58,13 @@ export class NotebookDomain {
   constructor(private readonly store: NotebookStore) {
     this.collaboration = new NotebookCollaboration(store);
   }
+  snapshotRevision() {
+    return notebookRevision(this.store.get(key));
+  }
   private state(raw: unknown = this.store.get(key)) {
-    const state = stateSchema.parse(structuredClone(raw));
+    const state = stateSchema.parse(
+      structuredClone(raw ?? { version: 1, notebooks: [], notes: [], tasks: [], stickies: [] }),
+    );
     const notebooks = new Set(state.notebooks.map((item) => item.id)),
       notes = new Set(state.notes.map((item) => item.id));
     if (
@@ -184,6 +193,7 @@ export class NotebookDomain {
         notebookId: command.notebookId,
         title: command.title,
         content: command.content,
+        ...(command.source ? { source: command.source } : {}),
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };

@@ -42,6 +42,9 @@ export function createEryaTaskDomain(
         }
       : {
           action: 'task.create' as const,
+          ...(args.mailSource
+            ? { source: { type: 'email' as const, id: args.mailSource.resourceId } }
+            : {}),
           operationId,
           notebookId: args.resource.resourceId,
           expectedSnapshotRevision: args.resource.resourceRevision,

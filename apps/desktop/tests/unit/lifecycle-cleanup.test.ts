@@ -92,6 +92,26 @@ beforeEach(() => {
 });
 
 describe('performCleanup', () => {
+  it('closes mailbox connections before the main database, including shutdown errors', async () => {
+    const order: string[] = [];
+    const dispose = vi.fn(() => {
+      order.push('mail');
+      return Promise.resolve();
+    });
+    const { ctx } = makeFakeCtx({
+      mailManager: { dispose },
+      storageLayer: { close: () => order.push('storage') },
+    });
+    await performCleanup(ctx);
+    expect(order).toEqual(['mail', 'storage']);
+    expect(ctx.mailManager).toBeUndefined();
+    const failed = makeFakeCtx({
+      mailManager: { dispose: () => Promise.reject(Error('synthetic')) },
+    });
+    await performCleanup(failed.ctx);
+    expect(failed.storageClose).toHaveBeenCalledOnce();
+  });
+
   it('should snapshot child pids before disposing and reap them after graceful cleanup', async () => {
     const { ctx, dshDispose, orchestratorDispose, tabsDispose, storageClose } = makeFakeCtx();
 

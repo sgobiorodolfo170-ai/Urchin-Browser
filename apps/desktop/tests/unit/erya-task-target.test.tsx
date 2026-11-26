@@ -26,7 +26,16 @@ vi.mock('../../src/renderer/status-bar/status-bar', () => ({
   ),
 }));
 describe('Erya task-list target control', () => {
-  it.each(['tasks', 'task-item', 'canvas', 'sticky', 'canvas-summary', 'canvas-layout'] as const)(
+  it.each([
+    'tasks',
+    'task-item',
+    'canvas',
+    'sticky',
+    'canvas-summary',
+    'canvas-layout',
+    'notebook-create',
+    'notebook-rename',
+  ] as const)(
     'requires model and distinct read consent for the selected target: existing=%s',
     async (kind) => {
       const summary = kind === 'canvas-summary' || kind === 'canvas-layout';
@@ -44,6 +53,7 @@ describe('Erya task-list target control', () => {
         page: { title: 'page', url: 'https://example.invalid/', revision: 'page-r1' },
         folders: [],
         notes: [],
+        notebookCollectionRevision: 'a'.repeat(64),
         notebooks: [{ id: 'nb', title: 'work', revision: 'a'.repeat(64) }],
         stickies: [
           ...['a', 'b', 'c', 'd', 'e'].map((id, index) => ({
@@ -111,17 +121,22 @@ describe('Erya task-list target control', () => {
       await screen.findByRole('option', { name: '任务清单[nb]：work' });
       fireEvent.change(screen.getByLabelText('二丫写入目标'), {
         target: {
-          value: summary
-            ? kind === 'canvas-layout'
-              ? 'layout:nb'
-              : 'summary:nb'
-            : sticky
-              ? 'sticky:chosen'
-              : kind === 'canvas'
-                ? 'canvas:nb'
-                : existing
-                  ? 'task:chosen'
-                  : 'tasks:nb',
+          value:
+            kind === 'notebook-create'
+              ? 'newbook:notebooks'
+              : kind === 'notebook-rename'
+                ? 'rename:nb'
+                : summary
+                  ? kind === 'canvas-layout'
+                    ? 'layout:nb'
+                    : 'summary:nb'
+                  : sticky
+                    ? 'sticky:chosen'
+                    : kind === 'canvas'
+                      ? 'canvas:nb'
+                      : existing
+                        ? 'task:chosen'
+                        : 'tasks:nb',
         },
       });
       expect(screen.getByText('send task')).toBeDisabled();
@@ -156,7 +171,7 @@ describe('Erya task-list target control', () => {
           expect.objectContaining({
             action: 'send',
             targetKind: kind,
-            folderId: existing ? 'chosen' : 'nb',
+            folderId: kind === 'notebook-create' ? 'notebooks' : existing ? 'chosen' : 'nb',
             folderRevision: (existing ? 'b' : 'a').repeat(64),
             ...(existing
               ? {

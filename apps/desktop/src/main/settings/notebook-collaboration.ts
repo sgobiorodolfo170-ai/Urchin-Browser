@@ -34,7 +34,17 @@ export const collaborationCommandSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ ...common, action: z.literal('notebook.create'), name }).strict(),
   z.object({ ...existing, action: z.literal('notebook.rename'), name }).strict(),
-  z.object({ ...parent, action: z.literal('task.create'), text: text.trim().min(1) }).strict(),
+  z
+    .object({
+      ...parent,
+      action: z.literal('task.create'),
+      text: text.trim().min(1),
+      source: z
+        .object({ type: z.literal('email'), id })
+        .strict()
+        .optional(),
+    })
+    .strict(),
   z.object({ ...existing, action: z.literal('task.update'), text: text.trim().min(1) }).strict(),
   z.object({ ...existing, action: z.literal('task.complete'), done: z.boolean() }).strict(),
   z
@@ -147,7 +157,9 @@ export class NotebookCollaboration {
   constructor(private readonly store: Store) {}
   private load() {
     const raw = this.store.get(key),
-      state = stateSchema.parse(structuredClone(raw));
+      state = stateSchema.parse(
+        structuredClone(raw ?? { version: 1, notebooks: [], notes: [], tasks: [], stickies: [] }),
+      );
     const parents = new Set(state.notebooks.map((item) => item.id));
     if (
       parents.size !== state.notebooks.length ||
@@ -281,13 +293,14 @@ export class NotebookCollaboration {
         next = { id: resourceId, name: command.name, createdAt: now };
         break;
       case 'notebook.rename':
-        next = { ...previous!, name: command.name };
+        next = { ...previous!, name: command.name, updatedAt: this.nextTime(previous!) };
         break;
       case 'task.create':
         next = {
           id: resourceId,
           notebookId: command.notebookId,
           text: command.text,
+          ...(command.source ? { source: command.source } : {}),
           done: false,
           createdAt: now,
         };
@@ -329,8 +342,9 @@ export class NotebookCollaboration {
       }
     }
     // 保留未改字段和未知业务扩展；只在预览中投影固定字段。
-    (collection as Resource[])[index < 0 ? collection.length : index] = next;
     const schema = kind === 'notebook' ? notebook : kind === 'task' ? task : sticky;
+    const normalized = schema.passthrough().parse(next);
+    (collection as Resource[])[index < 0 ? collection.length : index] = normalized;
     return {
       state,
       before: previous ? schema.parse(previous) : null,
@@ -340,7 +354,7 @@ export class NotebookCollaboration {
         action: command.action,
         notebookId: command.action === 'notebook.create' ? resourceId : command.notebookId,
         resourceId,
-        resourceRevision: hash(next),
+        resourceRevision: hash(normalized),
       }),
     };
   }

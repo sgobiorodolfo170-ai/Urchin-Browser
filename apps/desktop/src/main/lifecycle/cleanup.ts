@@ -271,6 +271,15 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
       }
     }
 
+    if (ctx.mailManager) {
+      try {
+        await ctx.mailManager.dispose();
+      } catch {
+        log.error('Mailbox shutdown failed', { code: 'MAIL_SHUTDOWN_FAILED' });
+      }
+      ctx.mailManager = undefined;
+    }
+
     // 6. 关闭 SQLite 数据库连接（释放 better-sqlite3 原生线程，触发 WAL checkpoint）
     ctx.disposeCalendarReminders?.();
     ctx.disposeCalendarReminders = undefined;

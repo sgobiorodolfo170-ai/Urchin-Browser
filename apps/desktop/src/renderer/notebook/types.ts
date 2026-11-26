@@ -19,6 +19,7 @@ export type StickyColor = 'amber' | 'pink' | 'sky' | 'emerald' | 'violet';
 
 /** 笔记本元数据 */
 export interface NotebookMeta {
+  readonly updatedAt?: number;
   readonly id: string;
   readonly name: string;
   readonly createdAt: number;
@@ -26,6 +27,7 @@ export interface NotebookMeta {
 
 /** 笔记页面 */
 export interface NotePage {
+  readonly source?: { readonly type: 'email'; readonly id: string };
   readonly id: string;
   readonly notebookId: string;
   readonly title: string;
@@ -36,6 +38,7 @@ export interface NotePage {
 
 /** 任务项（每个笔记本一份任务清单） */
 export interface TaskItem {
+  readonly source?: { readonly type: 'email'; readonly id: string };
   readonly id: string;
   readonly notebookId: string;
   readonly text: string;

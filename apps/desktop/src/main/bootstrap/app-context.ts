@@ -47,6 +47,7 @@ import type { TrayManager } from '../tray';
 
 /** 主进程全局状态：performCleanup / registerIpcHandlers 的闭包变量打包。 */
 export interface AppContext {
+  mailManager?: import('../mail/mail-manager').MailManager;
   disposeEryaPreview?: () => Promise<void>;
   /** 日历持久提醒扫描器；存储关闭前停止。 */
   disposeCalendarReminders?: () => void;

@@ -12,7 +12,7 @@
 import type { IpcMain, WebContents } from 'electron';
 import { BrowserWindow, dialog, shell } from 'electron';
 import { readFileSync } from 'node:fs';
-import { registerHandler } from '@urchin/ipc-contract';
+import { registerHandler, IpcError, IpcErrorCode } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import type { MailManager } from './mail-manager';
 import { MAIL_EVENT_CHANNEL, MAIL_FOLDERS_UPDATED_CHANNEL } from './mail-manager';
@@ -64,6 +64,15 @@ function buildAttachmentFromPath(filePath: string): {
 
 export interface MailHandlerDeps {
   ipcMain: IpcMain;
+  authorizeSource?: (sender: unknown, frame: unknown) => boolean;
+  readSource?: (sourceId: string) => Promise<{
+    sourceId: string;
+    valid: boolean;
+    subject?: string;
+    from?: string;
+    text?: string;
+    verifiedAt?: number;
+  }>;
   mailManager: MailManager;
   getMainWindow: () => WebContents | null;
   /** M24 翻译管理器（邮件翻译复用引擎层，2026-09-26） */
@@ -78,6 +87,15 @@ export interface MailHandlerDeps {
 export function registerMailHandlers(deps: MailHandlerDeps): void {
   const { ipcMain, mailManager, getMainWindow, translateManager } = deps;
 
+  registerHandler(ipcMain, 'mail.source.read', async (req, ctx) => {
+    const event = ctx.event as typeof ctx.event & { senderFrame?: unknown };
+    const authorized = () => !!deps.authorizeSource?.(event.sender, event.senderFrame);
+    if (!authorized() || !deps.readSource)
+      throw new IpcError(IpcErrorCode.PERMISSION, '无权读取邮件来源');
+    const result = await deps.readSource(req.sourceId);
+    if (!authorized()) throw new IpcError(IpcErrorCode.PERMISSION, '无权读取邮件来源');
+    return result;
+  });
   // 注入新邮件推送函数：MailManager → WebContents.send（依赖注入，与 translate 模式一致）
   mailManager.setNotifyNewMessage((accountId, folder, uid, envelope) => {
     const wc = getMainWindow();
@@ -143,7 +161,7 @@ export function registerMailHandlers(deps: MailHandlerDeps): void {
 
   // mail.account.add：添加 IMAP 账户（密码经 safeStorage 加密）
   registerHandler(ipcMain, 'mail.account.add', async (req) => {
-    log.info('mail.account.add', { email: req.email });
+    log.info('mail.account.add');
     const account = await mailManager.addAccount({
       name: req.name,
       email: req.email,
@@ -181,7 +199,7 @@ export function registerMailHandlers(deps: MailHandlerDeps): void {
 
   // mail.account.test：测试 IMAP 连接（不持久化）
   registerHandler(ipcMain, 'mail.account.test', async (req) => {
-    log.info('mail.account.test', { imapHost: req.imapHost, email: req.email });
+    log.info('mail.account.test');
     const result = await mailManager.testConnection({
       imapHost: req.imapHost,
       imapPort: req.imapPort,
@@ -226,7 +244,6 @@ export function registerMailHandlers(deps: MailHandlerDeps): void {
       uid: req.uid,
       hasHtml: !!body.html,
       hasText: !!body.text,
-      contentUrl: body.contentUrl ?? null,
       attachmentCount: body.attachments.length,
     });
     // 附件内容（contentBase64）不经 IPC 回传——仅元数据；正文 HTML 经 contentUrl 协议路由下发
@@ -254,7 +271,6 @@ export function registerMailHandlers(deps: MailHandlerDeps): void {
       accountId: req.accountId,
       to: req.to.length,
       cc: req.cc?.length ?? 0,
-      subject: req.subject.slice(0, 50),
       attachments: req.attachments?.length ?? 0,
     });
     const result = await mailManager.sendMessage({
@@ -295,7 +311,7 @@ export function registerMailHandlers(deps: MailHandlerDeps): void {
 
   // mail.attachment.fromPath：从已知文件路径构造附件（中转区拖入邮箱用）
   registerHandler(ipcMain, 'mail.attachment.fromPath', (req) => {
-    log.info('mail.attachment.fromPath', { path: req.filePath });
+    log.info('mail.attachment.fromPath');
     return { attachment: buildAttachmentFromPath(req.filePath) };
   });
 

@@ -83,6 +83,8 @@ export interface BrowserWindowLike {
  * WebContents 的最小依赖接口（用于 IPC 事件推送）。
  */
 export interface WebContentsLike {
+  /** 主框架身份用于受控邮件来源读取；旧测试替身缺失时拒绝授权。 */
+  readonly mainFrame?: unknown;
   /** Electron 内部 id */
   readonly id: number;
   /** 向渲染进程推送消息（main → renderer 单向推送） */

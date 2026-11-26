@@ -55,6 +55,34 @@ export type NotifyFoldersUpdated = (accountId: string) => void;
 const HEARTBEAT_INTERVAL_MS = 10 * 60 * 1000;
 
 export class MailManager {
+  private disposed = false;
+  private referenceSink?: (
+    accountId: string,
+    folder: string,
+    messages: ImapMessageSummary[],
+  ) => void;
+  setReferenceSink(
+    sink: (accountId: string, folder: string, messages: ImapMessageSummary[]) => void,
+  ) {
+    this.referenceSink = sink;
+  }
+  async refreshCollaborationReferences(accountId: string, folder: string) {
+    const conn = await this.ensureConnection(accountId);
+    const result = await conn.listMessages(folder, 50, 0);
+    this.referenceSink?.(accountId, folder, result.messages);
+    return result.messages.length;
+  }
+  async readForCollaboration(
+    accountId: string,
+    folder: string,
+    uid: number,
+    expected: { uidValidity: string; messageId: string },
+  ) {
+    const conn = await this.ensureConnection(accountId);
+    const result = await conn.fetchMessage(folder, uid, expected);
+    if (!this.listAccounts().some((a) => a.id === accountId)) throw Error('PERMISSION_DENIED');
+    return result;
+  }
   readonly oauth: MailOAuthService;
   private readonly persistence: MailPersistence;
   private readonly secrets: SecretStore;
@@ -376,8 +404,12 @@ export class MailManager {
     text: string;
     html?: string;
     inReplyToUid?: number;
+    inReplyToMessageId?: string;
+    references?: string;
+    messageId?: string;
+    beforeSend?: () => void;
     attachments?: { filename: string; contentType?: string; contentBase64: string }[];
-  }): Promise<{ ok: true; messageId?: string }> {
+  }): Promise<{ ok: true; messageId?: string; accepted?: string[]; rejected?: string[] }> {
     const accounts = this.persistence.loadAccounts();
     const account = accounts.find((a) => a.id === params.accountId);
     if (!account) {
@@ -396,8 +428,11 @@ export class MailManager {
         secure: account.smtpSecure ?? false,
         auth,
       });
+      if (this.disposed || !this.listAccounts().some((a) => a.id === account.id))
+        throw new IpcError(IpcErrorCode.STATE, '邮箱连接已关闭或账户已变化');
       const fromAddr = `${account.name} <${account.email}>`;
-      const messageId = await smtp.sendMail({
+      params.beforeSend?.();
+      const mail = {
         from: fromAddr,
         to: params.to,
         cc: params.cc,
@@ -405,9 +440,16 @@ export class MailManager {
         subject: params.subject,
         text: params.text,
         html: params.html,
-        inReplyTo: params.inReplyToUid ? String(params.inReplyToUid) : undefined,
+        inReplyTo: params.inReplyToMessageId,
+        references: params.references,
+        messageId: params.messageId,
         attachments: params.attachments,
-      });
+      };
+      if (params.beforeSend) {
+        const detail = await smtp.sendMailDetailed(mail);
+        return { ok: true, ...detail };
+      }
+      const messageId = await smtp.sendMail(mail);
       return { ok: true, messageId };
     } finally {
       smtp.disconnect();
@@ -458,6 +500,7 @@ export class MailManager {
   ): Promise<{ messages: ImapMessageSummary[]; total: number }> {
     const conn = await this.ensureConnection(accountId);
     const result = await conn.listMessages(folder, limit, offset);
+    this.referenceSink?.(accountId, folder, result.messages);
     // 写入 SQLite 缓存
     const rows: MailMessageRow[] = result.messages.map((m) => ({
       account_id: accountId,
@@ -495,6 +538,7 @@ export class MailManager {
 
         const conn = await this.ensureConnection(accountId);
         const newMessages = await conn.fetchSinceUid(folder, maxUid);
+        this.referenceSink?.(accountId, folder, newMessages);
         if (newMessages.length === 0) return;
 
         const rows: MailMessageRow[] = newMessages.map((m) => ({
@@ -531,6 +575,7 @@ export class MailManager {
 
   /** 确保账户已连接（未连接则自动连接） */
   private async ensureConnection(accountId: string): Promise<ImapClient> {
+    if (this.disposed) throw new IpcError(IpcErrorCode.STATE, '邮箱连接已关闭');
     let conn = this.connections.get(accountId);
     if (conn?.isConnected) return conn;
 
@@ -548,6 +593,15 @@ export class MailManager {
       secure: account.imapSecure,
       auth,
     });
+    if (this.disposed || !this.listAccounts().some((a) => a.id === accountId)) {
+      await conn.disconnect();
+      throw new IpcError(IpcErrorCode.STATE, '邮箱连接已关闭或账户已变化');
+    }
+    const active = this.connections.get(accountId);
+    if (active?.isConnected) {
+      await conn.disconnect();
+      return active;
+    }
     this.connections.set(accountId, conn);
     this.startHeartbeat();
     return conn;
@@ -576,6 +630,7 @@ export class MailManager {
 
   /** 清理所有连接 + 心跳（应用退出时调用） */
   async dispose(): Promise<void> {
+    this.disposed = true;
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;

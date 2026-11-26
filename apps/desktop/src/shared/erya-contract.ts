@@ -1,9 +1,14 @@
 /** 二丫原型合同；独立于Pi配置与旧AI RPC，尚未注册公共IPC。 */
 import { z } from 'zod';
+import { calendarToolContracts } from '@urchin/ipc-contract';
 const id = z.string().regex(/^[a-zA-Z0-9_-]{1,80}$/);
 export const resourceRefSchema = z
   .object({
     resourceType: z.enum([
+      'mail-account',
+      'mail-message',
+      'mail-draft',
+      'calendar',
       'tab',
       'bookmark-folder',
       'notebook',
@@ -12,6 +17,8 @@ export const resourceRefSchema = z
       'task-item',
       'canvas',
       'sticky',
+      'notebook-collection',
+      'notebook-name',
     ]),
     resourceId: id,
     scope: z.enum(['workspace', 'profile']),
@@ -40,6 +47,21 @@ export const stepStateSchema = z.enum([
   'outcome_unknown',
 ]);
 export const toolIdSchema = z.enum([
+  'notebook.create',
+  'notebook.rename',
+  'calendar_list_calendars',
+  'calendar_list_events',
+  'calendar_get_event',
+  'calendar_check_conflicts',
+  'calendar_find_free_slots',
+  'calendar_create_event',
+  'calendar_update_event',
+  'calendar_delete_event',
+  'mail.read',
+  'mail.draft.get',
+  'mail.draft.create',
+  'mail.draft.update',
+  'mail.send',
   'page.read',
   'bookmark.create',
   'note.create',
@@ -56,7 +78,19 @@ export const toolIdSchema = z.enum([
   'sticky.layout',
 ]);
 export const isEryaWriteTool = (id: string) =>
-  !['page.read', 'note.read', 'task.read', 'sticky.read'].includes(id);
+  ![
+    'mail.read',
+    'mail.draft.get',
+    'page.read',
+    'note.read',
+    'task.read',
+    'sticky.read',
+    'calendar_list_calendars',
+    'calendar_list_events',
+    'calendar_get_event',
+    'calendar_check_conflicts',
+    'calendar_find_free_slots',
+  ].includes(id);
 export type EryaToolId = z.infer<typeof toolIdSchema>;
 export const pageReadArgsSchema = z
   .object({
@@ -85,6 +119,75 @@ export const bookmarkCreateArgsSchema = z
     url: bookmarkUrl,
   })
   .strict();
+export const mailDraftInputSchema = z
+  .object({
+    to: z
+      .array(
+        z
+          .string()
+          .email()
+          .max(320)
+          .regex(/^[^\r\n]+$/),
+      )
+      .min(1)
+      .max(100),
+    cc: z
+      .array(
+        z
+          .string()
+          .email()
+          .max(320)
+          .regex(/^[^\r\n]+$/),
+      )
+      .max(100)
+      .default([]),
+    bcc: z
+      .array(
+        z
+          .string()
+          .email()
+          .max(320)
+          .regex(/^[^\r\n]+$/),
+      )
+      .max(100)
+      .default([]),
+    subject: z
+      .string()
+      .max(512)
+      .regex(/^[^\r\n]*$/),
+    text: z.string().max(16000),
+  })
+  .strict();
+const mailSourceResource = resourceRefSchema.refine(
+  (r) =>
+    (r.resourceType === 'mail-account' || r.resourceType === 'mail-message') &&
+    r.scope === 'profile',
+);
+const mailDraftResource = resourceRefSchema.refine(
+  (r) => r.resourceType === 'mail-draft' && r.scope === 'profile',
+);
+const calendarResource = resourceRefSchema.refine(
+  (ref) => ref.resourceType === 'calendar' && ref.scope === 'profile',
+);
+export const notebookCreateArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'notebook-collection' && ref.scope === 'profile',
+    ),
+    name: z.string().trim().min(1).max(512),
+  })
+  .strict();
+export const notebookRenameArgsSchema = z
+  .object({
+    resource: resourceRefSchema.refine(
+      (ref) => ref.resourceType === 'notebook-name' && ref.scope === 'profile',
+    ),
+    name: z.string().trim().min(1).max(512),
+  })
+  .strict();
+export const mailSourceRefSchema = resourceRefSchema.refine(
+  (r) => r.resourceType === 'mail-message' && r.scope === 'profile',
+);
 export const noteCreateArgsSchema = z
   .object({
     resource: resourceRefSchema.refine(
@@ -92,6 +195,7 @@ export const noteCreateArgsSchema = z
     ),
     title: z.string().trim().min(1).max(512),
     content: z.string().max(16000),
+    mailSource: mailSourceRefSchema.optional(),
   })
   .strict();
 export const taskItemCreateArgsSchema = z
@@ -100,6 +204,7 @@ export const taskItemCreateArgsSchema = z
       (ref) => ref.resourceType === 'task-list' && ref.scope === 'profile',
     ),
     text: z.string().trim().min(1).max(16000),
+    mailSource: mailSourceRefSchema.optional(),
   })
   .strict();
 export const taskItemReadArgsSchema = z
@@ -245,6 +350,157 @@ export const selectedStickyListContextSchema = z
 export const proposalSchema = z.discriminatedUnion('toolId', [
   z
     .object({
+      toolId: z.literal('mail.read'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: resourceRefSchema.refine(
+            (r) => r.resourceType === 'mail-message' && r.scope === 'profile',
+          ),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('mail.draft.get'),
+      toolVersion: z.literal(1),
+      arguments: z.object({ resource: mailDraftResource }).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('mail.draft.create'),
+      toolVersion: z.literal(1),
+      arguments: z.object({ resource: mailSourceResource, draft: mailDraftInputSchema }).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('mail.draft.update'),
+      toolVersion: z.literal(1),
+      arguments: z.object({ resource: mailDraftResource, draft: mailDraftInputSchema }).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('mail.send'),
+      toolVersion: z.literal(1),
+      arguments: z.object({ resource: mailDraftResource }).strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('calendar_list_calendars'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: calendarResource,
+          request: calendarToolContracts.calendar_list_calendars.req,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('calendar_list_events'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: calendarResource,
+          request: calendarToolContracts.calendar_list_events.req,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('calendar_get_event'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: calendarResource,
+          request: calendarToolContracts.calendar_get_event.req,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('calendar_check_conflicts'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: calendarResource,
+          request: calendarToolContracts.calendar_check_conflicts.req,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('calendar_find_free_slots'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: calendarResource,
+          request: calendarToolContracts.calendar_find_free_slots.req,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('calendar_create_event'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: calendarResource,
+          request: calendarToolContracts.calendar_create_event.req.omit({ idempotencyKey: true }),
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('calendar_update_event'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: calendarResource,
+          request: calendarToolContracts.calendar_update_event.req,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('calendar_delete_event'),
+      toolVersion: z.literal(1),
+      arguments: z
+        .object({
+          resource: calendarResource,
+          request: calendarToolContracts.calendar_delete_event.req,
+        })
+        .strict(),
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('notebook.create'),
+      toolVersion: z.literal(1),
+      arguments: notebookCreateArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('notebook.rename'),
+      toolVersion: z.literal(1),
+      arguments: notebookRenameArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
       toolId: z.literal('sticky.layout'),
       toolVersion: z.literal(1),
       arguments: stickyLayoutArgsSchema,
@@ -345,6 +601,14 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
 export const validNoteSequence = (steps: { toolId: string }[]) => {
   const notes = steps.filter((step) =>
     [
+      'mail.draft.create',
+      'mail.draft.update',
+      'mail.send',
+      'calendar_create_event',
+      'calendar_update_event',
+      'calendar_delete_event',
+      'notebook.create',
+      'notebook.rename',
       'note.create',
       'note.update',
       'task.create',
@@ -360,6 +624,14 @@ export const validNoteSequence = (steps: { toolId: string }[]) => {
     notes.length === 0 ||
     (notes.length === 1 &&
       [
+        'mail.draft.create',
+        'mail.draft.update',
+        'mail.send',
+        'calendar_create_event',
+        'calendar_update_event',
+        'calendar_delete_event',
+        'notebook.create',
+        'notebook.rename',
         'note.create',
         'note.update',
         'task.create',
@@ -382,15 +654,30 @@ export type EryaProposal = z.infer<typeof proposalSchema>;
 export const grantCreateSchema = z
   .object({
     level: z.enum(['L1', 'L2']),
-    tools: z.array(toolIdSchema).min(1).max(4),
+    tools: z.array(toolIdSchema).min(1).max(12),
     resources: z.array(resourceRefSchema).min(1).max(16),
     maxToolCalls: z.number().int().min(1).max(32),
     expiresAt: z.number().int().nonnegative(),
     idempotencyKey: id,
   })
   .strict();
+export const calendarRangeSchema = z
+  .object({
+    startAt: z.string().datetime({ offset: true }),
+    endAt: z.string().datetime({ offset: true }),
+  })
+  .strict()
+  .refine(
+    (r) =>
+      Date.parse(r.endAt) > Date.parse(r.startAt) &&
+      Date.parse(r.endAt) - Date.parse(r.startAt) <= 366 * 86400000,
+  );
 export const taskCreateSchema = z
   .object({
+    mailSource: mailSourceRefSchema.optional(),
+    workflowId: z.string().uuid().optional(),
+    workflowArtifacts: z.object({ noteId: id, taskId: id }).strict().optional(),
+    calendarRange: calendarRangeSchema.optional(),
     canvasMode: z.enum(['summary', 'layout']).optional(),
     modelRevision: z.string().uuid().optional(),
     goal: z.string().trim().min(1).max(4096),

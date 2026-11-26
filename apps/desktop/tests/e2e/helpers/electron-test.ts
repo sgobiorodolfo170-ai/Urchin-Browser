@@ -7,6 +7,9 @@ export const electron = {
     const options = args[0];
     const app = await _electron.launch({
       ...options,
+      ...(process.env.URCHIN_TEST_ELECTRON_BINARY
+        ? { executablePath: process.env.URCHIN_TEST_ELECTRON_BINARY }
+        : {}),
       env: { ...process.env, ...options?.env, URCHIN_NATIVE_EXIT_GUARD: '1' },
     });
     const originalClose = app.close.bind(app);

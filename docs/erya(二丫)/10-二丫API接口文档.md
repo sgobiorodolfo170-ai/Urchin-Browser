@@ -201,7 +201,7 @@ Grant 的 `limits` 显式包含最大操作次数、单任务成本和允许数�
 
 ### 日历8工具映射
 
-以下合同已在日历模块预备，尚未注册到助手；参数/返回以原zod schema为单一真源。审批与作用域由ToolInvocation外围承载，不把不支持的字段硬塞进原请求。
+以下原合同已在dev.309接入二丫有界日历协作；参数/返回以原zod schema为单一真源。审批与作用域由ToolInvocation外围承载，不把不支持的字段硬塞进原请求。
 
 | 预备toolId               | 领域通道                | 必要语义                                                                                              |
 | ------------------------ | ----------------------- | ----------------------------------------------------------------------------------------------------- |
@@ -232,7 +232,7 @@ Grant 的 `limits` 显式包含最大操作次数、单任务成本和允许数�
 | notebook.task.list/create/update                             | notebookId、taskId、text/done→任务及revision                                        | 不伪造dueDate/priority；更新CAS，任务删除待恢复设计                |
 | notebook.canvas.readSelection/createSticky/updateSticky/move | notebookId、对象ID、文字或几何参数→对象及revision                                   | 内容与布局差异分明；不可读取路径所指文件                           |
 | mail.message.readSelection                                   | 不透明mailRefIds→裁剪正文、来源、缓存时效、附件元数据                               | 账号/文件夹/UID/UIDVALIDITY与当前身份验证；阅读不自动标已读        |
-| mail.draft.create/get/update                                 | accountId、replySourceRef、To/CC/BCC、subject/body、attachmentRefs→draftId/revision | MAIL-02拟建邮箱本地草稿；保存需审批，更新CAS；初期不承诺IMAP同步   |
+| mail.draft.create/get/update                                 | accountId、replySourceRef、To/CC/BCC、subject/body、attachmentRefs→draftId/revision | MAIL-02已实现邮箱本地草稿（dev.309）；保存需审批，更新CAS；初期不承诺IMAP同步   |
 | mail.message.sendApproved                                    | draftId、expectedRevision、审批引用、操作键→发送尝试回执                            | 仅发送已批准最终快照；服务器接受/失败/未知区分，不普遍保证恰好一次 |
 | mail.message.setRead                                         | mailRef、seen→回读状态                                                              | 与读取分离，单独审批与恢复语义                                     |
 | resource.resolve/open                                        | 带领域与真实归属的resourceRef→可解析/失效/无权限及可信定位                          | 导航不扩大读取授权，不任意加载模型给的路径或URL                    |
@@ -349,3 +349,14 @@ CUT-01 合同验证另覆盖旧7个点式IPC通道及其生产者/消费者、�
 未实现delete会话/保留期配置合同前，设置页不能展示假按钮；DATA-ERYA需补erya.conversations.delete及消息保留策略管理，输入会话/作用域、expectedRevision、删除范围与操作键，返回清理状态/受影响附件和派生项；消息清理不自动删除用户独立产物。所有二丫设置由同页调用各专属合同，不能用uiSettings.update修改Grant或模型凭据。
 
 前端字段navigationDraft/eryaDraft、inputMode、IME composing及显隐计时为受控UI状态；导航提交与messages.send完全分离。原文档settings/消息布局配置提到的主窗口限制仍有效；新增overlay若有独立sender须按06注册最小白名单，不能放开全部窗口调用审批。
+
+
+### dev.309 受控协作实际接入边界
+
+原日历8个toolId保留，模型调用形状为`{resource,request}`：resource限定单个启用日历的内容修订，request复用上表原schema。创建请求的idempotencyKey由可信宿主填入operationId，模型不填写；读范围最多366日且必须处于本次用户选择范围，空calendarIds和跨日历请求拒绝。创建/修改/软删除的事件及原操作回执同主库事务发布，未知不重放。审批展示完整可写字段、原值、重复范围和当前冲突；读结果只在原读取授权与版本仍有效时显示，不额外写入任务快照，也不宣称运行后的工具结果自动反馈本次模型规划。
+
+笔记本名称新增notebook.create/rename；来源读取仍使用note/task/sticky的既有工具，文字批量布局为sticky.layout。邮箱工具为mail.read、mail.draft.get/create/update、mail.send，均限定精确profile资源；发送只接收已存草稿引用，不能在发送步骤改正文或收件人。To/CC/BCC、发件身份与完整正文另行审批，无附件。回复使用已在线核验的原Message-ID/References；旧原生inReplyToUid字段不再伪造Message-ID，不能单独产生可靠回复头。
+
+产品IPC新增mail.refreshSources（仅助手，明确账号/文件夹后在线登记最近50封元数据）、source.open/close（用户点击读取已核验来源，不外发）及workflow.start/next/retry/cancel（三项独立任务编排）。原生日历/笔记界面来源解析使用mail.source.read，入口限定可信非隐身主窗口的主frame，异步读取前后复核身份；ID失效/UIDVALIDITY变化/Message-ID不符或离线均不打开其他邮件。没有通用resource.open模型工具或任意路径/URL入口。
+
+三产物日程仅可关联本流程已核验的笔记ID、任务ID和原邮件ID；不是模型猜测的链接。单个流程最多三项写入，每步独立外发、审批与回执；只继续未完成阶段，未知先核查。进度通知为持久可见的阶段状态，不增加后台邮件或隐式双向同步。详见[22速记协作与并发保护](./22-速记协作与并发保护.md) Loop 31。

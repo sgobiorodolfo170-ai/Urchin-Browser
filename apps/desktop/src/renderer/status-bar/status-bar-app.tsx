@@ -1,3 +1,4 @@
+import { EryaWorkflowComposer } from '../erya/workflow-composer';
 /**
  * 底部悬浮状态栏渲染入口（独立透明子窗口加载 ?view=statusbar）。
  *
@@ -57,7 +58,8 @@ export function StatusBarRoot() {
     [groupIds, setGroupIds] = useState<string[]>([]),
     [groupConsent, setGroupConsent] = useState(false),
     [useModel, setUseModel] = useState(false),
-    [eryaError, setEryaError] = useState('');
+    [eryaError, setEryaError] = useState(''),
+    [workflowExpanded, setWorkflowExpanded] = useState(false);
   useEffect(() => {
     if (!eryaMode) return;
     let alive = true,
@@ -88,6 +90,27 @@ export function StatusBarRoot() {
     setConsent(false);
     setFolder('');
   }, [erya?.workspaceId]);
+  const mailTarget =
+    folder.startsWith('mail-account:') ||
+    folder.startsWith('mail-message:') ||
+    folder.startsWith('mail-draft:');
+  const [mailConsent, setMailConsent] = useState(false);
+  useEffect(() => {
+    setMailConsent(false);
+    setConsent(false);
+  }, [folder, erya?.workspaceId, erya?.model?.revision]);
+  const calendarTarget = folder.startsWith('calendar:');
+  const [calendarConsent, setCalendarConsent] = useState(false);
+  const [calendarStart, setCalendarStart] = useState(() => new Date().toISOString().slice(0, 10));
+  const [calendarEnd, setCalendarEnd] = useState(() =>
+    new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+  );
+  useEffect(() => {
+    setCalendarConsent(false);
+    setConsent(false);
+  }, [folder, calendarStart, calendarEnd, erya?.workspaceId, erya?.model?.revision]);
+  const notebookCreateTarget = folder === 'newbook:notebooks';
+  const notebookRenameTarget = folder.startsWith('rename:');
   const noteTarget = folder.startsWith('notebook:');
   const taskTarget = folder.startsWith('tasks:');
   const existingNoteTarget = folder.startsWith('note:');
@@ -99,19 +122,27 @@ export function StatusBarRoot() {
   const selectedSticky = stickyTarget
     ? erya?.stickies?.find((item) => item.id === folder.slice(7))
     : undefined;
-  const selectedTargetId = layoutTarget
-    ? folder.slice(7)
-    : groupTarget
-      ? folder.slice(8)
-      : stickyTarget || canvasTarget
-        ? folder.slice(7)
-        : existingNoteTarget || existingTaskTarget
-          ? folder.slice(5)
-          : taskTarget
-            ? folder.slice(6)
-            : noteTarget
-              ? folder.slice(9)
-              : folder;
+  const selectedTargetId = mailTarget
+    ? folder.slice(folder.indexOf(':') + 1)
+    : calendarTarget
+      ? folder.slice(9)
+      : notebookCreateTarget
+        ? 'notebooks'
+        : notebookRenameTarget
+          ? folder.slice(7)
+          : layoutTarget
+            ? folder.slice(7)
+            : groupTarget
+              ? folder.slice(8)
+              : stickyTarget || canvasTarget
+                ? folder.slice(7)
+                : existingNoteTarget || existingTaskTarget
+                  ? folder.slice(5)
+                  : taskTarget
+                    ? folder.slice(6)
+                    : noteTarget
+                      ? folder.slice(9)
+                      : folder;
   const selectedNote = existingNoteTarget
     ? erya?.notes?.find((note) => note.id === selectedTargetId)
     : undefined;
@@ -128,19 +159,28 @@ export function StatusBarRoot() {
   const groupSourceRevision = JSON.stringify(
     groupSources.map((item) => [item.id, item.revision, item.snapshotRevision]),
   );
-  const selectedFolderRevision = (
-    stickyTarget
-      ? erya?.stickies
-      : canvasTarget || groupTarget
-        ? erya?.notebooks
-        : existingTaskTarget
-          ? erya?.taskItems
-          : existingNoteTarget
-            ? erya?.notes
-            : noteTarget || taskTarget
+  const selectedFolderRevision = mailTarget
+    ? [
+        ...(erya?.mailTargets?.accounts ?? []),
+        ...(erya?.mailTargets?.messages ?? []),
+        ...(erya?.mailTargets?.drafts ?? []),
+      ].find((t) => t.id === selectedTargetId)?.revision
+    : calendarTarget
+      ? erya?.calendars?.find((c) => c.id === selectedTargetId)?.revision
+      : notebookCreateTarget
+        ? erya?.notebookCollectionRevision
+        : (stickyTarget
+            ? erya?.stickies
+            : canvasTarget || groupTarget
               ? erya?.notebooks
-              : erya?.folders
-  )?.find((f) => f.id === selectedTargetId)?.revision;
+              : existingTaskTarget
+                ? erya?.taskItems
+                : existingNoteTarget
+                  ? erya?.notes
+                  : noteTarget || taskTarget || notebookRenameTarget
+                    ? erya?.notebooks
+                    : erya?.folders
+          )?.find((f) => f.id === selectedTargetId)?.revision;
   const groupReady =
     groupIds.length >= 2 &&
     groupIds.length <= 4 &&
@@ -182,8 +222,13 @@ export function StatusBarRoot() {
     if (existingNoteTarget && (!noteConsent || !selectedNote)) throw Error('PERMISSION_DENIED');
     if (existingTaskTarget && (!taskConsent || !selectedTaskItem)) throw Error('PERMISSION_DENIED');
     if (stickyTarget && (!stickyConsent || !selectedSticky)) throw Error('PERMISSION_DENIED');
+    if (mailTarget && !mailConsent) throw Error('PERMISSION_DENIED');
+    if (calendarTarget && !calendarConsent) throw Error('PERMISSION_DENIED');
     if (groupTarget && (!groupConsent || !groupReady)) throw Error('PERMISSION_DENIED');
     setEryaError('');
+    setConsent(false);
+    if (mailTarget) setMailConsent(false);
+    if (calendarTarget) setCalendarConsent(false);
     try {
       setErya(
         await preview({
@@ -191,6 +236,24 @@ export function StatusBarRoot() {
           workspaceId: erya.workspaceId,
           goal,
           folderId: selectedTargetId,
+          ...(mailTarget
+            ? {
+                targetKind: folder.split(':')[0] as 'mail-account' | 'mail-message' | 'mail-draft',
+                mailConsent: true as const,
+              }
+            : {}),
+          ...(calendarTarget
+            ? {
+                targetKind: 'calendar' as const,
+                calendarConsent: true as const,
+                calendarRange: {
+                  startAt: new Date(calendarStart + 'T00:00:00').toISOString(),
+                  endAt: new Date(calendarEnd + 'T00:00:00').toISOString(),
+                },
+              }
+            : {}),
+          ...(notebookCreateTarget ? { targetKind: 'notebook-create' as const } : {}),
+          ...(notebookRenameTarget ? { targetKind: 'notebook-rename' as const } : {}),
           ...(noteTarget ? { targetKind: 'notebook' as const } : {}),
           ...(taskTarget ? { targetKind: 'tasks' as const } : {}),
           ...(canvasTarget ? { targetKind: 'canvas' as const } : {}),
@@ -313,7 +376,7 @@ export function StatusBarRoot() {
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
   const panelHeight = eryaMode
-    ? groupTarget
+    ? groupTarget || calendarTarget || mailTarget || workflowExpanded
       ? 420
       : existingNoteTarget || existingTaskTarget || stickyTarget
         ? 208
@@ -344,7 +407,11 @@ export function StatusBarRoot() {
   return (
     <>
       {eryaMode && (
-        <section className="erya-controls" aria-label="二丫本地预览授权">
+        <section
+          className="erya-controls"
+          aria-label="二丫本地预览授权"
+          style={{ maxHeight: panelHeight, overflowY: 'auto', boxSizing: 'border-box' }}
+        >
           <p>本地模式支持“收藏当前页”。模型模式需逐次确认外发；指令不会发往搜索引擎。</p>
           <label>
             <input
@@ -370,6 +437,34 @@ export function StatusBarRoot() {
               }}
             >
               <option value="">请选择目标</option>
+              {erya?.mailTargets?.accounts.map((a) => (
+                <option key={'mail-account:' + a.id} value={'mail-account:' + a.id}>
+                  邮件草稿：{a.title}
+                </option>
+              ))}
+              {erya?.mailTargets?.messages.map((a) => (
+                <option key={'mail-message:' + a.id} value={'mail-message:' + a.id}>
+                  所选邮件[{a.id.slice(0, 8)}]：{a.title}（缓存元数据，读取时核验）
+                </option>
+              ))}
+              {erya?.mailTargets?.drafts.map((a) => (
+                <option key={'mail-draft:' + a.id} value={'mail-draft:' + a.id}>
+                  已存邮件草稿[{a.id.slice(0, 8)}]：{a.title}
+                </option>
+              ))}
+              {erya?.calendars?.map((c) => (
+                <option key={'calendar:' + c.id} value={'calendar:' + c.id}>
+                  日历[{c.id.slice(0, 8)}]：{c.title}
+                </option>
+              ))}
+              {erya?.notebookCollectionRevision && (
+                <option value="newbook:notebooks">创建笔记本</option>
+              )}
+              {erya?.notebooks?.map((n) => (
+                <option key={'rename:' + n.id} value={'rename:' + n.id}>
+                  改名笔记本[{n.id.slice(0, 8)}]：{n.title}
+                </option>
+              ))}
               {erya?.notebooks?.map((n) => (
                 <option key={'layout:' + n.id} value={'layout:' + n.id}>
                   画布布局[{n.id.slice(0, 8)}]：{n.title}
@@ -421,6 +516,62 @@ export function StatusBarRoot() {
               ))}
             </select>
           </label>
+          {erya && (
+            <EryaWorkflowComposer
+              key={erya.workspaceId + ':' + (erya.model?.revision ?? 'none')}
+              data={erya}
+              onExpanded={setWorkflowExpanded}
+              expanded={workflowExpanded}
+              enabled={useModel && consent}
+              onResult={(next) => {
+                setErya(next);
+                setConsent(false);
+              }}
+            />
+          )}
+          {mailTarget && (
+            <label>
+              <input
+                type="checkbox"
+                aria-label="允许本次读取所选邮件目标"
+                checked={mailConsent}
+                onChange={(e) => setMailConsent(e.target.checked)}
+              />
+              允许本次读取所选邮件/草稿及发件身份；外发、保存和发送分别确认
+            </label>
+          )}
+          {calendarTarget && (
+            <fieldset>
+              <legend>日历读取范围（结束时间不含当天）</legend>
+              <label>
+                起始日期
+                <input
+                  aria-label="日历起始日期"
+                  type="date"
+                  value={calendarStart}
+                  onChange={(e) => setCalendarStart(e.target.value)}
+                />
+              </label>
+              <label>
+                结束日期
+                <input
+                  aria-label="日历结束日期"
+                  type="date"
+                  value={calendarEnd}
+                  onChange={(e) => setCalendarEnd(e.target.value)}
+                />
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="允许本次读取所选日历"
+                  checked={calendarConsent}
+                  onChange={(e) => setCalendarConsent(e.target.checked)}
+                />
+                允许本次读取所选日历及范围内日程；写入另行审批
+              </label>
+            </fieldset>
+          )}
           <label>
             <input
               aria-label="允许本次读取当前页"
@@ -497,6 +648,7 @@ export function StatusBarRoot() {
                         onChange={(e) => {
                           const checked = e.target.checked;
                           setGroupConsent(false);
+                          setCalendarConsent(false);
                           setConsent(false);
                           setGroupIds((ids) =>
                             checked ? [...ids, item.id] : ids.filter((id) => id !== item.id),
@@ -607,6 +759,10 @@ export function StatusBarRoot() {
             !!selectedFolderRevision &&
             consent &&
             (!(
+              mailTarget ||
+              calendarTarget ||
+              notebookCreateTarget ||
+              notebookRenameTarget ||
               noteTarget ||
               existingNoteTarget ||
               taskTarget ||
@@ -616,6 +772,12 @@ export function StatusBarRoot() {
               groupTarget
             ) ||
               useModel) &&
+            (!mailTarget || mailConsent) &&
+            (!calendarTarget ||
+              (calendarConsent &&
+                calendarStart !== '' &&
+                calendarEnd > calendarStart &&
+                Date.parse(calendarEnd) - Date.parse(calendarStart) <= 366 * 86400000)) &&
             (!existingNoteTarget || noteConsent) &&
             (!existingTaskTarget || taskConsent) &&
             (!stickyTarget || stickyConsent) &&

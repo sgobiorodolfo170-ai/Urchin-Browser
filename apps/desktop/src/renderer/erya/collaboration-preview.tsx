@@ -1,0 +1,174 @@
+import type { CalendarEventInput } from '@urchin/ipc-contract';
+import type { EryaPreviewData } from '../../shared/erya-preview-contract';
+type Approval = NonNullable<EryaPreviewData['tasks'][number]['approval']>;
+const textStyle = {
+  whiteSpace: 'pre-wrap' as const,
+  overflowWrap: 'anywhere' as const,
+  maxHeight: 180,
+  overflow: 'auto',
+};
+function DraftFields({ draft }: { draft: NonNullable<Approval['mailDetails']>['after'] }) {
+  return (
+    <>
+      <dl>
+        <dt>收件人 To</dt>
+        <dd>{draft.to.join('；')}</dd>
+        <dt>抄送 CC</dt>
+        <dd>{draft.cc.join('；') || '无'}</dd>
+        <dt>密送 BCC</dt>
+        <dd>{draft.bcc.join('；') || '无'}</dd>
+        <dt>主题</dt>
+        <dd>{draft.subject || '（无主题）'}</dd>
+      </dl>
+      <p>完整正文：</p>
+      <pre style={textStyle}>{draft.text}</pre>
+    </>
+  );
+}
+export function MailApprovalPreview({
+  approval,
+  onReadSource,
+  busy = false,
+}: {
+  approval: Approval;
+  onReadSource: (id: string) => void;
+  busy?: boolean;
+}) {
+  const details = approval.mailDetails;
+  if (!approval.valid || !details) return null;
+  return (
+    <section aria-label="邮件审批详情" style={{ overflowWrap: 'anywhere' }}>
+      <p>发件人：{details.sender}</p>
+      {details.before && (
+        <details>
+          <summary>查看原草稿</summary>
+          <DraftFields draft={details.before} />
+        </details>
+      )}
+      <h4>{approval.kind === 'mail-send' ? '待发送的完整草稿' : '拟保存的本地草稿'}</h4>
+      <DraftFields draft={details.after} />
+      <p>
+        无附件。
+        {approval.kind === 'mail-send'
+          ? '提交后以SMTP服务器接受为准，不代表最终送达；未知或部分接受不会自动重发。'
+          : '保存草稿不会发送邮件，发送需要另行批准。'}
+      </p>
+      {details.sourceId && (
+        <button type="button" disabled={busy} onClick={() => onReadSource(details.sourceId!)}>
+          读取回复来源（不外发）
+        </button>
+      )}
+    </section>
+  );
+}
+const status = { confirmed: '已确认', tentative: '暂定', cancelled: '已取消' };
+const relationNames = {
+  note: '笔记',
+  task: '任务',
+  email: '邮件',
+  project: '项目',
+  file: '文件',
+  contact: '联系人',
+};
+function EventFields({ event }: { event: CalendarEventInput }) {
+  const recurrence = event.recurrence;
+  return (
+    <>
+      <dl>
+        <dt>标题</dt>
+        <dd>{event.title}</dd>
+        <dt>{event.allDay ? '全天日期' : '开始与结束'}</dt>
+        <dd>
+          {event.allDay
+            ? `${event.startDate} 至 ${event.endDateExclusive}（结束日不含）`
+            : `${event.startAt} → ${event.endAt}`}
+        </dd>
+        <dt>时区</dt>
+        <dd>{event.timeZone}</dd>
+        <dt>地点</dt>
+        <dd>{event.location ?? '无'}</dd>
+        <dt>会议链接</dt>
+        <dd>{event.meetingUrl ?? '无'}</dd>
+        <dt>状态 / 可见性</dt>
+        <dd>
+          {status[event.status]} / {event.visibility === 'private' ? '仅自己' : '默认可见性'}
+        </dd>
+        <dt>重复规则</dt>
+        <dd>
+          {recurrence
+            ? `每${recurrence.interval}${{ daily: '天', weekly: '周', monthly: '月', yearly: '年' }[recurrence.frequency]}；起始${recurrence.startDate}；时区${recurrence.timeZone}；星期${recurrence.byWeekday.join('、') || '不限'}；${recurrence.count ? `${recurrence.count}次` : '无次数限制'}；${recurrence.endDate ? `至${recurrence.endDate}` : '无结束日期'}`
+            : '不重复'}
+        </dd>
+        <dt>提醒</dt>
+        <dd>
+          {event.reminders
+            .map(
+              (r) =>
+                `提前${r.minutesBefore}分钟 / ${r.method === 'notification' ? '系统通知' : '应用内'}`,
+            )
+            .join('；') || '无'}
+        </dd>
+        <dt>参与者（不发送邀请）</dt>
+        <dd>
+          {event.attendees
+            .map(
+              (a) =>
+                `${a.displayName} [${a.contactId}] / ${a.role === 'required' ? '必需' : '可选'} / ${{ needs_action: '未响应', accepted: '已接受', declined: '已拒绝', tentative: '暂定' }[a.responseStatus]}`,
+            )
+            .join('；') || '无'}
+        </dd>
+        <dt>关联</dt>
+        <dd>
+          {event.relations.map((r) => `${relationNames[r.type]} [${r.id}]`).join('；') || '无'}
+        </dd>
+      </dl>
+      <p>完整描述：</p>
+      <pre style={textStyle}>{event.description || '（空）'}</pre>
+    </>
+  );
+}
+export function CalendarApprovalPreview({ approval }: { approval: Approval }) {
+  const details = approval.calendarDetails;
+  if (!approval.valid || !details) return null;
+  return (
+    <section aria-label="日历审批详情" style={{ overflowWrap: 'anywhere' }}>
+      <p>
+        作用范围：
+        {details.scope
+          ? { single: '仅这一次', future: '本次及以后', series: '整个重复系列' }[details.scope]
+          : '单个日程'}
+        。不会发送邀请；应用完全退出时不保证提醒。
+      </p>
+      {details.before && (
+        <details open>
+          <summary>修改前 / 待删除日程（当前版本 {details.before.version}）</summary>
+          <EventFields event={details.before} />
+        </details>
+      )}
+      {details.event ? (
+        <>
+          <h4>拟提交的完整日程</h4>
+          <EventFields event={details.event} />
+          <h4>本次所选日历的冲突</h4>
+          {details.conflicts.length ? (
+            <ul>
+              {details.conflicts.map((e) => (
+                <li key={e.eventId}>
+                  {e.title} ·{' '}
+                  {e.allDay
+                    ? `${e.startDate} 至 ${e.endDateExclusive}（结束日不含）`
+                    : `${e.startAt} → ${e.endAt}`}{' '}
+                  · {e.timeZone}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p>未发现冲突；不代表其他日历或他人无冲突。</p>
+          )}
+        </>
+      ) : (
+        <p>将软删除上述日程，可在原生日历中手动恢复。</p>
+      )}
+    </section>
+  );
+}

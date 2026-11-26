@@ -6,6 +6,7 @@ import type { BookmarkSqlStore } from '../../src/main/bookmarks/sqlite-persisten
 const sqlite = createRequire(import.meta.url)('node:sqlite') as typeof import('node:sqlite');
 export function eryaNativeDatabase(path: string): IDatabase {
   const db = new sqlite.DatabaseSync(path);
+  let depth = 0;
   return {
     prepare(sql) {
       const s = db.prepare(sql);
@@ -22,14 +23,18 @@ export function eryaNativeDatabase(path: string): IDatabase {
     pragma: (sql) => db.prepare('PRAGMA ' + sql).all(),
     close: () => db.close(),
     transaction: (fn) => () => {
-      db.exec('BEGIN IMMEDIATE');
+      const level = depth++;
+      db.exec(level === 0 ? 'BEGIN IMMEDIATE' : `SAVEPOINT erya_test_${level}`);
       try {
         const result = fn();
-        db.exec('COMMIT');
+        db.exec(level === 0 ? 'COMMIT' : `RELEASE erya_test_${level}`);
         return result;
       } catch (error) {
-        db.exec('ROLLBACK');
+        db.exec(level === 0 ? 'ROLLBACK' : `ROLLBACK TO erya_test_${level}`);
+        if (level !== 0) db.exec(`RELEASE erya_test_${level}`);
         throw error;
+      } finally {
+        depth--;
       }
     },
   };

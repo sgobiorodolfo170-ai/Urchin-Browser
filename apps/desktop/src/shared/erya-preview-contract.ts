@@ -1,12 +1,17 @@
 /** 二丫产品的单通道UI合同；模型配置限可信助手，不开放任意工具、SQL或调用者身份。 */
 import { z } from 'zod';
+import { calendarEventSchema, calendarEventInputSchema } from '@urchin/ipc-contract';
 import {
   taskStateSchema,
   stickyGeometrySchema,
   canvasSelectionRefsSchema,
   selectedStickyListContextSchema,
   stickyLayoutArgsSchema,
+  calendarRangeSchema,
+  mailSourceRefSchema,
+  mailDraftInputSchema,
 } from './erya-contract';
+import { workflowInputSchema, workflowSchema } from './erya-workflow';
 import { modelSettingsSchema } from './erya-model-settings';
 import {
   memorySnapshotSchema,
@@ -19,6 +24,61 @@ const id = z.string().min(1).max(80),
 const scope = { workspaceId: id };
 const task = { ...scope, taskId: id, expectedRevision: rev };
 export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('mail.refreshSources'),
+      ...scope,
+      accountId: id,
+      folder: z
+        .string()
+        .trim()
+        .min(1)
+        .max(255)
+        .regex(/^[^\r\n\0]+$/),
+      confirmed: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('source.open'),
+      ...scope,
+      sourceId: z.string().regex(/^[a-f0-9]{64}$/),
+      confirmed: z.literal(true),
+    })
+    .strict(),
+  z.object({ action: z.literal('source.close'), ...scope }).strict(),
+  z
+    .object({
+      action: z.literal('workflow.start'),
+      ...scope,
+      input: workflowInputSchema,
+      consent: z.literal(true),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('workflow.next'),
+      ...scope,
+      workflowId: z.string().uuid(),
+      expectedRevision: rev,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('workflow.retry'),
+      ...scope,
+      workflowId: z.string().uuid(),
+      expectedRevision: rev,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('workflow.cancel'),
+      ...scope,
+      workflowId: z.string().uuid(),
+      expectedRevision: rev,
+    })
+    .strict(),
   z.object({ action: z.literal('memory.export'), ...scope }).strict(),
   z
     .object({
@@ -100,6 +160,12 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
       action: z.literal('send'),
       targetKind: z
         .enum([
+          'mail-account',
+          'mail-message',
+          'mail-draft',
+          'calendar',
+          'notebook-create',
+          'notebook-rename',
           'notebook',
           'note',
           'tasks',
@@ -110,6 +176,11 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
           'canvas-layout',
         ])
         .optional(),
+      mailSource: mailSourceRefSchema.optional(),
+      workflowId: z.string().uuid().optional(),
+      mailConsent: z.literal(true).optional(),
+      calendarConsent: z.literal(true).optional(),
+      calendarRange: calendarRangeSchema.optional(),
       stickySelection: canvasSelectionRefsSchema.optional(),
       stickyConsent: z.literal(true).optional(),
       taskConsent: z.literal(true).optional(),
@@ -163,6 +234,18 @@ export type EryaPreviewRequest = z.infer<typeof eryaPreviewRequestSchema>;
 export const eryaPreviewDataSchema = z
   .object({
     workspaceId: id,
+    workflows: z.array(workflowSchema).max(20).optional(),
+    sourceView: z
+      .object({
+        sourceId: z.string(),
+        valid: z.boolean(),
+        subject: z.string().max(512).optional(),
+        from: z.string().max(512).optional(),
+        text: z.string().max(16000).optional(),
+        verifiedAt: z.number().optional(),
+      })
+      .strict()
+      .optional(),
     memory: memorySnapshotSchema.optional(),
     memoryGuardBlocked: z.boolean().optional(),
     memoryBackup: memoryBackupSchema.optional(),
@@ -194,6 +277,29 @@ export const eryaPreviewDataSchema = z
       .strict()
       .nullable(),
     folders: z.array(z.object({ id, title: z.string().max(512), revision: id }).strict()).max(100),
+    mailTargets: z
+      .object({
+        accounts: z
+          .array(z.object({ id, title: z.string().max(512), revision: id }).strict())
+          .max(100),
+        messages: z
+          .array(
+            z
+              .object({ id, title: z.string().max(512), revision: id, cachedAt: z.number() })
+              .strict(),
+          )
+          .max(100),
+        drafts: z
+          .array(z.object({ id, title: z.string().max(512), revision: id }).strict())
+          .max(100),
+      })
+      .strict()
+      .optional(),
+    calendars: z
+      .array(z.object({ id, title: z.string().max(512), revision: id }).strict())
+      .max(100)
+      .optional(),
+    notebookCollectionRevision: id.optional(),
     notebooks: z
       .array(z.object({ id, title: z.string().max(512), revision: id }).strict())
       .max(100)
@@ -257,6 +363,22 @@ export const eryaPreviewDataSchema = z
             bookmarkCreated: z.boolean().optional(),
             noteCreated: z.boolean().optional(),
             noteUpdated: z.boolean().optional(),
+            readResult: z
+              .object({ valid: z.boolean(), content: z.string().max(16000).optional() })
+              .strict()
+              .optional(),
+            mailSourceId: z
+              .string()
+              .regex(/^[a-f0-9]{64}$/)
+              .optional(),
+            collaborationResult: z
+              .object({
+                type: z.enum(['notebook', 'calendar', 'mail-draft', 'mail-send']),
+                resourceId: id,
+                status: z.enum(['verified', 'smtp-accepted']),
+              })
+              .strict()
+              .optional(),
             layoutResult: z
               .object({ stickyIds: z.array(id).min(2).max(4) })
               .strict()
@@ -302,8 +424,35 @@ export const eryaPreviewDataSchema = z
                     'sticky-update',
                     'sticky-move',
                     'sticky-summary',
+                    'mail-draft',
+                    'mail-send',
+                    'calendar',
                     'canvas-layout',
+                    'notebook-create',
+                    'notebook-rename',
                   ])
+                  .optional(),
+                mailDetails: z
+                  .object({
+                    sender: z.string().max(512),
+                    after: mailDraftInputSchema,
+                    before: mailDraftInputSchema.nullable().optional(),
+                    sourceId: z
+                      .string()
+                      .regex(/^[a-f0-9]{64}$/)
+                      .nullable()
+                      .optional(),
+                  })
+                  .strict()
+                  .optional(),
+                calendarDetails: z
+                  .object({
+                    before: calendarEventSchema.nullable(),
+                    event: calendarEventInputSchema.optional(),
+                    scope: z.enum(['single', 'future', 'series']).optional(),
+                    conflicts: z.array(calendarEventSchema).max(100),
+                  })
+                  .strict()
                   .optional(),
                 beforeDone: z.boolean().optional(),
                 beforeGeometry: stickyGeometrySchema.optional(),
@@ -311,12 +460,19 @@ export const eryaPreviewDataSchema = z
                 placements: stickyLayoutArgsSchema.shape.items.optional(),
                 afterGeometry: stickyGeometrySchema.optional(),
                 afterDone: z.boolean().optional(),
-                content: z.string().max(16000).optional(),
+                content: z.string().max(65536).optional(),
                 beforeTitle: z.string().max(512).optional(),
                 beforeContent: z.string().max(16000).optional(),
                 valid: z.boolean().optional(),
               })
               .strict()
+              .refine(
+                (a) =>
+                  !a.valid ||
+                  !['mail-draft', 'mail-send'].includes(a.kind ?? '') ||
+                  a.mailDetails !== undefined,
+              )
+              .refine((a) => !a.valid || a.kind !== 'calendar' || a.calendarDetails !== undefined)
               .refine(
                 (approval) =>
                   approval.kind !== 'canvas-layout' ||

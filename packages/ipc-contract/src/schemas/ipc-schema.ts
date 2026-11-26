@@ -2886,6 +2886,21 @@ export const ipcSchema = {
   'mail.oauth.config.get': { req: mailOAuthConfigGetReqSchema, res: mailOAuthConfigGetResSchema },
   'mail.oauth.config.set': { req: mailOAuthConfigSetReqSchema, res: mailOAuthOkSchema },
   'mail.oauth.login': { req: mailOAuthLoginReqSchema, res: mailOAuthOkSchema },
+  'mail.source.read': {
+    req: z
+      .object({ sourceId: z.string().regex(/^[a-f0-9]{64}$/), confirmed: z.literal(true) })
+      .strict(),
+    res: z
+      .object({
+        sourceId: z.string(),
+        valid: z.boolean(),
+        subject: z.string().max(512).optional(),
+        from: z.string().max(512).optional(),
+        text: z.string().max(16000).optional(),
+        verifiedAt: z.number().optional(),
+      })
+      .strict(),
+  },
   'mail.account.list': { req: mailAccountListReqSchema, res: mailAccountListResSchema },
   'mail.account.add': { req: mailAccountAddReqSchema, res: mailAccountAddResSchema },
   'mail.account.setPassword': {

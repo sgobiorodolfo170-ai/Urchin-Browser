@@ -2,6 +2,108 @@
 import type { EryaToolId, EryaProposal } from '../../shared/erya-contract';
 import { modelPlanSchema } from '../../shared/erya-contract';
 export const ERYA_PROTOTYPE_MANIFEST = Object.freeze([
+  Object.freeze({
+    toolId: 'mail.read' as const,
+    toolVersion: 1 as const,
+    access: 'read' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'mail.draft.get' as const,
+    toolVersion: 1 as const,
+    access: 'read' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'mail.draft.create' as const,
+    toolVersion: 1 as const,
+    access: 'write' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'mail.draft.update' as const,
+    toolVersion: 1 as const,
+    access: 'write' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'mail.send' as const,
+    toolVersion: 1 as const,
+    access: 'write' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+
+  Object.freeze({
+    toolId: 'calendar_list_calendars' as const,
+    toolVersion: 1 as const,
+    access: 'read' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'calendar_list_events' as const,
+    toolVersion: 1 as const,
+    access: 'read' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'calendar_get_event' as const,
+    toolVersion: 1 as const,
+    access: 'read' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'calendar_check_conflicts' as const,
+    toolVersion: 1 as const,
+    access: 'read' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'calendar_find_free_slots' as const,
+    toolVersion: 1 as const,
+    access: 'read' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'calendar_create_event' as const,
+    toolVersion: 1 as const,
+    access: 'write' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'calendar_update_event' as const,
+    toolVersion: 1 as const,
+    access: 'write' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+  Object.freeze({
+    toolId: 'calendar_delete_event' as const,
+    toolVersion: 1 as const,
+    access: 'write' as const,
+    scope: 'profile' as const,
+    status: 'preview' as const,
+  }),
+
+  ...(['notebook.create', 'notebook.rename'] as const).map((toolId) =>
+    Object.freeze({
+      toolId,
+      toolVersion: 1 as const,
+      access: 'write' as const,
+      scope: 'profile' as const,
+      status: 'preview' as const,
+    }),
+  ),
   ...(
     ['sticky.read', 'sticky.create', 'sticky.update', 'sticky.move', 'sticky.layout'] as const
   ).map((toolId) =>

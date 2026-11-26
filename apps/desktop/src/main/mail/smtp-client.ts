@@ -33,6 +33,8 @@ export interface SendMailParams {
   text: string;
   html?: string;
   inReplyTo?: string;
+  references?: string;
+  messageId?: string;
   attachments?: {
     filename: string;
     contentType?: string;
@@ -76,6 +78,11 @@ export class SmtpClient {
 
   /** 发送邮件 */
   async sendMail(params: SendMailParams): Promise<string> {
+    return (await this.sendMailDetailed(params)).messageId;
+  }
+  async sendMailDetailed(
+    params: SendMailParams,
+  ): Promise<{ messageId: string; accepted: string[]; rejected: string[] }> {
     if (!this.transporter) {
       throw new IpcError(IpcErrorCode.STATE, 'SMTP 未连接', {});
     }
@@ -89,13 +96,23 @@ export class SmtpClient {
         text: params.text,
         html: params.html,
         inReplyTo: params.inReplyTo,
+        references: params.references,
+        messageId: params.messageId,
         attachments: params.attachments?.map((a) => ({
           filename: a.filename,
           contentType: a.contentType,
           content: Buffer.from(a.contentBase64, 'base64'),
         })),
-      })) as { messageId: string };
-      return info.messageId;
+      })) as { messageId: string; accepted?: unknown[]; rejected?: unknown[] };
+      return {
+        messageId: info.messageId,
+        accepted: (info.accepted ?? []).map((v) =>
+          typeof v === 'string' ? v : String((v as { address?: string }).address ?? ''),
+        ),
+        rejected: (info.rejected ?? []).map((v) =>
+          typeof v === 'string' ? v : String((v as { address?: string }).address ?? ''),
+        ),
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new IpcError(IpcErrorCode.INTERNAL, `邮件发送失败: ${msg}`, {});

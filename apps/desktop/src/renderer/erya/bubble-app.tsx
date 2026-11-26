@@ -1,3 +1,5 @@
+import { MailApprovalPreview, CalendarApprovalPreview } from './collaboration-preview';
+import { EryaMailSourcePanel } from './mail-source-panel';
 import { useEffect, useState } from 'react';
 import type { EryaPreviewData, EryaPreviewRequest } from '../../shared/erya-preview-contract';
 import { preview, previewError } from './preview-client';
@@ -19,6 +21,26 @@ const labels: Record<string, string> = {
   cancelled: '已停止',
   failed: '任务未完成',
 };
+const approvalAction = (kind?: string) =>
+  (
+    ({
+      'canvas-layout': '批量移动以下所选文字便签',
+      'sticky-create': '新增以下文字便签',
+      'sticky-summary': '创建以下总结便签',
+      'sticky-update': '修改以下文字便签',
+      'sticky-move': '移动以下文字便签',
+      'task-update': '修改以下任务文本',
+      'task-complete': '切换以下任务完成状态',
+      task: '创建以下任务',
+      'note-update': '修改以下笔记',
+      note: '创建以下笔记',
+      'notebook-create': '创建以下笔记本',
+      'notebook-rename': '修改以下笔记本名称',
+      calendar: '提交以下日程改动',
+      'mail-draft': '保存以下本地邮件草稿',
+      'mail-send': '发送以下已保存草稿',
+    }) as Record<string, string>
+  )[kind ?? ''] ?? '创建以下书签';
 export function EryaBubble() {
   const role =
     new URLSearchParams(location.search).get('view') === 'erya-user' ? 'user' : 'assistant';
@@ -88,27 +110,160 @@ export function EryaBubble() {
       <div className="erya-scroll">
         {role === 'assistant' && (
           <p className="erya-muted">
-            本地模式支持“收藏当前页”。模型模式须在地址栏明确选择，并逐次确认外发内容；创建书签或笔记另行批准。
+            本地模式支持“收藏当前页”。模型模式须在地址栏明确选择，并逐次确认外发内容；写入需另行批准，邮件发送单独确认。
           </p>
         )}
         {role === 'assistant' && data && (
           <EryaModelPanel
-            key={(data.model?.revision ?? 'none') + ':' + data.workspaceId}
+            key={'model:' + (data.model?.revision ?? 'none') + ':' + data.workspaceId}
             data={data}
             onChange={setData}
           />
         )}
         {role === 'assistant' && data && (
-          <EryaMemoryPanel key={data.workspaceId} data={data} onChange={setData} />
+          <EryaMemoryPanel key={'memory:' + data.workspaceId} data={data} onChange={setData} />
         )}
         {role === 'assistant' && data && (
-          <EryaMemoryRecoveryPanel key={data.workspaceId} data={data} onChange={setData} />
+          <EryaMemoryRecoveryPanel
+            key={'memory-recovery:' + data.workspaceId}
+            data={data}
+            onChange={setData}
+          />
+        )}
+        {role === 'assistant' && data && (
+          <EryaMailSourcePanel
+            key={'mail-sources:' + data.workspaceId}
+            data={data}
+            onChange={setData}
+          />
         )}
         {error && (
           <p role="alert" className="erya-error">
             {error}
           </p>
         )}
+        {role === 'assistant' && data?.sourceView && (
+          <section aria-label="邮件来源回读">
+            {data.sourceView.valid ? (
+              <>
+                <h3>{data.sourceView.subject}</h3>
+                <p>{data.sourceView.from}（本次在线核验，不外发）</p>
+                <pre
+                  style={{
+                    whiteSpace: 'pre-wrap',
+                    overflowWrap: 'anywhere',
+                    maxHeight: 240,
+                    overflow: 'auto',
+                  }}
+                >
+                  {data.sourceView.text}
+                </pre>
+              </>
+            ) : (
+              <p role="alert">邮件来源已失效或无法在线核验，未打开其他邮件。</p>
+            )}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void act({ action: 'source.close', workspaceId: data.workspaceId })}
+            >
+              收起邮件来源
+            </button>
+          </section>
+        )}
+        {role === 'assistant' &&
+          data?.workflows?.map((flow) => (
+            <section
+              key={flow.id}
+              aria-label="邮件跨模块流程"
+              style={{ overflowWrap: 'anywhere', minWidth: 0 }}
+            >
+              <h3>邮件 → 笔记、任务、日程</h3>
+              <p role="status">{flow.notice}</p>
+              <ol>
+                {flow.stages.map((stage) => (
+                  <li key={stage.kind}>
+                    {stage.kind === 'note' ? '笔记' : stage.kind === 'task' ? '任务' : '日程'}：
+                    {stage.status === 'verified'
+                      ? '已核验'
+                      : stage.status === 'active'
+                        ? '处理中'
+                        : stage.status === 'failed'
+                          ? '未完成'
+                          : stage.status === 'cancelled'
+                            ? '已停止'
+                            : '待准备'}
+                    {stage.artifactId && ` [${stage.artifactId}]`}
+                  </li>
+                ))}
+              </ol>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  void act({
+                    action: 'source.open',
+                    workspaceId: data.workspaceId,
+                    sourceId: flow.input.source.resourceId,
+                    confirmed: true,
+                  })
+                }
+              >
+                读取邮件来源（不外发）
+              </button>
+              {flow.status === 'active' && (
+                <>
+                  <button
+                    type="button"
+                    disabled={
+                      busy ||
+                      !['pending', 'verified'].includes(flow.stages[flow.index]?.status ?? '')
+                    }
+                    onClick={() =>
+                      void act({
+                        action: 'workflow.next',
+                        workspaceId: data.workspaceId,
+                        workflowId: flow.id,
+                        expectedRevision: flow.revision,
+                      })
+                    }
+                  >
+                    准备下一项
+                  </button>
+                  {['failed', 'cancelled'].includes(flow.stages[flow.index]?.status ?? '') && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void act({
+                          action: 'workflow.retry',
+                          workspaceId: data.workspaceId,
+                          workflowId: flow.id,
+                          expectedRevision: flow.revision,
+                        })
+                      }
+                    >
+                      重新规划未完成本步
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void act({
+                        action: 'workflow.cancel',
+                        workspaceId: data.workspaceId,
+                        workflowId: flow.id,
+                        expectedRevision: flow.revision,
+                      })
+                    }
+                  >
+                    停止后续步骤
+                  </button>
+                </>
+              )}
+            </section>
+          ))}
         {!data?.tasks.length && (
           <p className="erya-muted">
             {role === 'user' ? '从地址栏切换“二丫”模式开始。' : '发送后将在这里显示状态和确认卡。'}
@@ -181,6 +336,51 @@ export function EryaBubble() {
                     。重新打开速记可查看；已有未保存编辑请先保留。
                   </p>
                 )}
+                {task.readResult &&
+                  (task.readResult.valid ? (
+                    <section aria-label="日历读取结果">
+                      <p>本次授权范围的日历读取结果（空闲仅代表所选本地日历）：</p>
+                      <pre
+                        style={{
+                          whiteSpace: 'pre-wrap',
+                          overflowWrap: 'anywhere',
+                          maxHeight: 240,
+                          overflow: 'auto',
+                        }}
+                      >
+                        {task.readResult.content}
+                      </pre>
+                    </section>
+                  ) : (
+                    <p role="alert">日历读取版本或授权已失效，请重新读取。</p>
+                  ))}
+                {task.collaborationResult && (
+                  <p role="status">
+                    {task.collaborationResult.type === 'mail-send'
+                      ? 'SMTP服务器已接受（不代表送达）'
+                      : '已提交并核验'}
+                    ：{task.collaborationResult.resourceId}
+                    {task.collaborationResult.type === 'mail-draft'
+                      ? '。可在地址栏选择该已存草稿，另行准备修改或发送。'
+                      : ''}
+                  </p>
+                )}
+                {task.mailSourceId && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      void act({
+                        action: 'source.open',
+                        workspaceId: data.workspaceId,
+                        sourceId: task.mailSourceId!,
+                        confirmed: true,
+                      })
+                    }
+                  >
+                    读取此产物的邮件来源（不外发）
+                  </button>
+                )}
                 {task.layoutResult && (
                   <p>
                     已逐项核验 {task.layoutResult.stickyIds.length} 张便签：
@@ -191,24 +391,30 @@ export function EryaBubble() {
                 {task.approval && (
                   <div className="erya-approval">
                     <p>
-                      将在「{task.approval.folder}」
-                      {task.approval.kind === 'canvas-layout'
-                        ? '批量移动以下所选文字便签'
-                        : task.approval.kind?.startsWith('sticky-')
-                          ? '提交以下文字便签改动'
-                          : task.approval.kind === 'task-update'
-                            ? '修改以下任务文本'
-                            : task.approval.kind === 'task-complete'
-                              ? '切换以下任务完成状态'
-                              : task.approval.kind === 'task'
-                                ? '创建以下任务'
-                                : task.approval.kind === 'note-update'
-                                  ? '修改以下笔记'
-                                  : task.approval.kind === 'note'
-                                    ? '创建以下笔记'
-                                    : '创建以下书签'}
-                      ：
+                      将在「{task.approval.folder}」{approvalAction(task.approval.kind)}：
                     </p>
+                    {task.approval.kind === 'notebook-rename' && (
+                      <p>
+                        原名称：{task.approval.beforeTitle} → 新名称：{task.approval.title}
+                      </p>
+                    )}
+                    {task.approval.kind === 'calendar' && (
+                      <CalendarApprovalPreview approval={task.approval} />
+                    )}
+                    {['mail-send', 'mail-draft'].includes(task.approval.kind ?? '') && (
+                      <MailApprovalPreview
+                        approval={task.approval}
+                        busy={busy}
+                        onReadSource={(sourceId) =>
+                          void act({
+                            action: 'source.open',
+                            workspaceId: data.workspaceId,
+                            sourceId,
+                            confirmed: true,
+                          })
+                        }
+                      />
+                    )}
                     {task.approval.kind === 'note-update' && <p>修改后标题：</p>}
                     <b>{task.approval.title}</b>
                     <p className="erya-url">{task.approval.url}</p>
@@ -244,6 +450,19 @@ export function EryaBubble() {
                         <p>审批后的任务文本：</p>
                       </>
                     )}
+                    {['mail-send', 'mail-draft'].includes(task.approval.kind ?? '') &&
+                      task.approval.valid === false && (
+                        <p role="alert">
+                          目标版本或授权已失效，或草稿已有发送尝试。请核查原任务与发送记录，不能重新提交。
+                        </p>
+                      )}
+                    {task.approval.kind === 'calendar' && task.approval.valid === false && (
+                      <p role="alert">日历版本、范围或授权已变化，不能批准；请重新读取并核对。</p>
+                    )}
+                    {['notebook-create', 'notebook-rename'].includes(task.approval.kind ?? '') &&
+                      task.approval.valid === false && (
+                        <p role="alert">笔记本版本或授权已变化，不能批准；请重新发起。</p>
+                      )}
                     {task.approval.kind === 'task' && task.approval.valid === false && (
                       <p role="alert">目标笔记本版本已变化，不能继续批准。请停止并重新发起。</p>
                     )}
@@ -278,18 +497,21 @@ export function EryaBubble() {
                         <p>修改后的完整正文：</p>
                       </>
                     )}
-                    {task.approval.kind && task.approval.kind !== 'canvas-layout' && (
-                      <pre
-                        style={{
-                          whiteSpace: 'pre-wrap',
-                          overflowWrap: 'anywhere',
-                          maxHeight: 240,
-                          overflow: 'auto',
-                        }}
-                      >
-                        {task.approval.content}
-                      </pre>
-                    )}
+                    {task.approval.kind &&
+                      !['canvas-layout', 'calendar', 'mail-draft', 'mail-send'].includes(
+                        task.approval.kind,
+                      ) && (
+                        <pre
+                          style={{
+                            whiteSpace: 'pre-wrap',
+                            overflowWrap: 'anywhere',
+                            maxHeight: 240,
+                            overflow: 'auto',
+                          }}
+                        >
+                          {task.approval.content}
+                        </pre>
+                      )}
                     <div className="erya-actions">
                       <button
                         disabled={busy || task.approval.valid === false}
@@ -305,23 +527,33 @@ export function EryaBubble() {
                           })
                         }
                       >
-                        {task.approval.kind === 'canvas-layout'
-                          ? '确认批量移动所选便签'
-                          : task.approval.kind === 'sticky-summary'
-                            ? '确认创建总结便签'
-                            : task.approval.kind?.startsWith('sticky-')
-                              ? '确认提交便签改动'
-                              : task.approval.kind === 'task-update'
-                                ? '确认修改任务文本'
-                                : task.approval.kind === 'task-complete'
-                                  ? '确认切换完成状态'
-                                  : task.approval.kind === 'task'
-                                    ? '确认创建任务'
-                                    : task.approval.kind === 'note-update'
-                                      ? '确认修改笔记'
-                                      : task.approval.kind === 'note'
-                                        ? '确认创建笔记'
-                                        : '确认创建书签'}
+                        {task.approval.kind === 'mail-send'
+                          ? '确认发送此完整草稿'
+                          : task.approval.kind === 'mail-draft'
+                            ? '确认保存本地草稿'
+                            : task.approval.kind === 'calendar'
+                              ? '确认日程改动'
+                              : task.approval.kind === 'notebook-create'
+                                ? '确认创建笔记本'
+                                : task.approval.kind === 'notebook-rename'
+                                  ? '确认改名笔记本'
+                                  : task.approval.kind === 'canvas-layout'
+                                    ? '确认批量移动所选便签'
+                                    : task.approval.kind === 'sticky-summary'
+                                      ? '确认创建总结便签'
+                                      : task.approval.kind?.startsWith('sticky-')
+                                        ? '确认提交便签改动'
+                                        : task.approval.kind === 'task-update'
+                                          ? '确认修改任务文本'
+                                          : task.approval.kind === 'task-complete'
+                                            ? '确认切换完成状态'
+                                            : task.approval.kind === 'task'
+                                              ? '确认创建任务'
+                                              : task.approval.kind === 'note-update'
+                                                ? '确认修改笔记'
+                                                : task.approval.kind === 'note'
+                                                  ? '确认创建笔记'
+                                                  : '确认创建书签'}
                       </button>
                       <button
                         disabled={busy}

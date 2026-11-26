@@ -1,3 +1,4 @@
+import { EmailSourceReference } from '../mail/EmailSourceReference';
 import '../styles/productivity.css';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -520,10 +521,13 @@ export function CalendarDialog({
                       )}
                       {event.relations.map((relation) => (
                         <div key={`${relation.type}:${relation.id}`} className="text-xs">
-                          {(relation.type === 'note' || relation.type === 'task') &&
-                          relationOptions.some(
-                            (option) => option.type === relation.type && option.id === relation.id,
-                          ) ? (
+                          {relation.type === 'email' ? (
+                            <EmailSourceReference sourceId={relation.id} />
+                          ) : (relation.type === 'note' || relation.type === 'task') &&
+                            relationOptions.some(
+                              (option) =>
+                                option.type === relation.type && option.id === relation.id,
+                            ) ? (
                             <button
                               type="button"
                               className="text-primary"

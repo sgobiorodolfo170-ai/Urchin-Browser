@@ -1,3 +1,4 @@
+import { createServer as createNetServer, type Socket } from 'node:net';
 import { test, electron } from './helpers/electron-test';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
@@ -141,6 +142,9 @@ test('二丫产品预览：独立草稿、双角色气泡、审批前零写入�
     expect(await assistant.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+    expect(
+      await assistant.locator('.erya-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
     await expect(assistant.getByText('已创建并核验', { exact: true })).toBeVisible();
     await assistant.screenshot({ path: join(proof, 'dark-320.png') });
     expect(pageErrors).toEqual([]);
@@ -405,6 +409,9 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     expect(await assistant.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
       true,
     );
+    expect(
+      await assistant.locator('.erya-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
     await assistant.screenshot({ path: join(proof, 'verified-dark-320.png') });
     expect(errors).toEqual([]);
     console.log('[erya-model-proof]', proof);
@@ -412,6 +419,624 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     await app?.close();
     server.closeAllConnections();
     await new Promise<void>((r) => server.close(() => r()));
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('速记与画布协作：笔记本创建改名、批量布局和日历独立审批', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'erya-collaboration-ui-')),
+    proof = mkdtempSync(join(tmpdir(), 'erya-collaboration-proof-'));
+  let requests = 0;
+  const server = createServer((req, res) => {
+    if (req.url !== '/v1/chat/completions') {
+      res.setHeader('content-type', 'text/html');
+      res.end('<title>Collaboration acceptance</title><main>Explicit synthetic page</main>');
+      return;
+    }
+    let body = '';
+    req.on('data', (chunk: Buffer) => (body += chunk.toString()));
+    req.on('end', () => {
+      requests++;
+      const parsed = JSON.parse(body) as { messages: { content: string }[] };
+      const input = JSON.parse(parsed.messages[1]!.content) as {
+        contextRefs: { resourceType: string; resourceId: string }[];
+        selectedStickies?: { resource: unknown }[];
+      };
+      const resource = input.contextRefs.find(
+        (r) => r.resourceType !== 'tab' && r.resourceType !== 'sticky',
+      )!;
+      const toolId =
+        resource.resourceType === 'notebook-collection'
+          ? 'notebook.create'
+          : resource.resourceType === 'notebook-name'
+            ? 'notebook.rename'
+            : resource.resourceType === 'canvas'
+              ? 'sticky.layout'
+              : 'calendar_create_event';
+      const args =
+        toolId === 'notebook.create'
+          ? { resource, name: '协作验收' }
+          : toolId === 'notebook.rename'
+            ? { resource, name: '协作验收·改名' }
+            : toolId === 'sticky.layout'
+              ? {
+                  resource,
+                  items: input.selectedStickies!.map((s, i) => ({
+                    resource: s.resource,
+                    x: 400 + i * 300,
+                    y: 80,
+                  })),
+                }
+              : {
+                  resource,
+                  request: {
+                    event: {
+                      calendarId: resource.resourceId,
+                      title: '协作验收日程',
+                      startAt: '2026-11-26T15:00:00+08:00',
+                      endAt: '2026-11-26T16:00:00+08:00',
+                      timeZone: 'Asia/Shanghai',
+                    },
+                  },
+                };
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  schemaVersion: 1,
+                  steps: [{ toolId, toolVersion: 1, arguments: args }],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+      );
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('server');
+  const base = `http://127.0.0.1:${address.port}/`;
+  let app: ElectronApplication | undefined;
+  try {
+    ({ app } = await launch(root));
+    const main = await app.firstWindow();
+    await main.evaluate(
+      async (url) => window.urchin.invoke('tab.create', { windowId: 1, url, active: true }),
+      base,
+    );
+    const bar = await getStatusBarPage(app);
+    await expect(bar.getByLabel('地址栏', { exact: true })).toHaveValue(base);
+    await bar.getByLabel('切换二丫模式').click();
+    await bar.getByRole('button', { name: '显示两个气泡 / 恢复任务' }).click();
+    const assistant = await bubble(app, 'assistant');
+    const errors: string[] = [];
+    for (const page of [bar, assistant]) {
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => {
+        if (m.type() === 'error') errors.push(m.text());
+      });
+    }
+    await assistant.getByText('自定义 OpenAI 兼容提供商', { exact: true }).click();
+    await assistant.getByLabel('二丫模型API地址').fill(base + 'v1/');
+    await assistant.getByLabel('二丫模型ID').fill('fixture');
+    await assistant.getByLabel('二丫模型密钥').fill('synthetic');
+    await assistant.getByLabel('允许本机HTTP模型').check();
+    await assistant.getByRole('button', { name: '保存二丫模型配置' }).click();
+    await expect(
+      assistant.getByText('自定义 OpenAI 兼容提供商（已配置）', { exact: true }),
+    ).toBeVisible();
+    const state = async () => {
+      const result = (await main.evaluate(async () =>
+        window.urchin.invoke('settings.get', { key: 'notebook.state' }),
+      )) as {
+        value: {
+          notebooks: { id: string; name: string }[];
+          stickies: { id: string; text: string; x: number; y: number }[];
+        } | null;
+      };
+      return result.value;
+    };
+    const send = async (target: string, goal: string, extra?: () => Promise<void>) => {
+      await bar.getByLabel('本次使用二丫模型').check();
+      await bar.getByLabel('二丫写入目标').selectOption(target);
+      await extra?.();
+      await bar.getByLabel('允许本次读取当前页').check();
+      await bar.getByLabel('给二丫下达指令').fill(goal);
+      await bar.getByLabel('发送给二丫').click();
+      await expect(assistant.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
+      await assistant.getByLabel('确认本次外发内容').check();
+      await assistant.getByRole('button', { name: '同意本次外发' }).click();
+    };
+    await send('newbook:notebooks', '创建协作验收笔记本');
+    await expect(assistant.getByRole('button', { name: '确认创建笔记本' })).toBeVisible();
+    expect((await state())?.notebooks.some((n) => n.name === '协作验收') ?? false).toBe(false);
+    await assistant.getByRole('button', { name: '确认创建笔记本' }).click();
+    await expect
+      .poll(async () => (await state())?.notebooks.some((n) => n.name === '协作验收'))
+      .toBe(true);
+    const id = (await state())!.notebooks.find((n) => n.name === '协作验收')!.id;
+    await send('rename:' + id, '改名为协作验收·改名');
+    await expect(assistant.getByRole('button', { name: '确认改名笔记本' })).toBeVisible();
+    expect((await state())!.notebooks.find((n) => n.id === id)!.name).toBe('协作验收');
+    await assistant.getByRole('button', { name: '确认改名笔记本' }).click();
+    await expect
+      .poll(async () => (await state())!.notebooks.find((n) => n.id === id)!.name)
+      .toBe('协作验收·改名');
+    await main.evaluate(async (id) => {
+      const current = (await window.urchin.invoke('settings.get', { key: 'notebook.state' })) as {
+        value: Record<string, unknown>;
+        revision: string;
+      };
+      const sticky = (id2: string, text: string) => ({
+        id: id2,
+        notebookId: id,
+        text,
+        x: 10,
+        y: 20,
+        width: 240,
+        height: 180,
+        color: 'amber',
+        fontSize: 18,
+        createdAt: 1,
+        updatedAt: 1,
+      });
+      await window.urchin.invoke('settings.set', {
+        key: 'notebook.state',
+        expectedRevision: current.revision,
+        value: {
+          ...current.value,
+          stickies: [sticky('a', '来源一'), sticky('b', '来源二'), sticky('outside', '未选来源')],
+        },
+      });
+    }, id);
+    await send('layout:' + id, '水平排列所选两张文字便签', async () => {
+      await bar.getByLabel('选择来源便签[a]', { exact: true }).check();
+      await bar.getByLabel('选择来源便签[b]', { exact: true }).check();
+      await bar.getByLabel('允许本次读取所选便签组').check();
+    });
+    await expect(assistant.getByRole('table')).toContainText('400, 80');
+    await expect(assistant.getByRole('table')).toContainText('700, 80');
+    expect((await state())!.stickies.map((s) => s.x)).toEqual([10, 10, 10]);
+    await assistant.getByRole('table').scrollIntoViewIfNeeded();
+    await assistant.screenshot({ path: join(proof, 'layout-before-approval.png') });
+    await assistant.getByRole('button', { name: '确认批量移动所选便签' }).click();
+    await expect
+      .poll(async () => (await state())!.stickies.map((s) => s.x))
+      .toEqual([400, 700, 10]);
+    expect((await state())!.stickies.map((s) => s.text)).toEqual(['来源一', '来源二', '未选来源']);
+    await send(
+      'calendar:local-default',
+      '2026-11-26 15:00-16:00 Asia/Shanghai 创建协作验收日程',
+      async () => {
+        await bar.getByLabel('日历起始日期', { exact: true }).fill('2026-11-26');
+        await bar.getByLabel('日历结束日期', { exact: true }).fill('2026-11-27');
+        await bar.getByLabel('允许本次读取所选日历').check();
+      },
+    );
+    await expect(assistant.getByRole('button', { name: '确认日程改动' })).toBeVisible();
+    await expect(assistant.getByText(/不会发送邀请/)).toBeVisible();
+    const events = async () => {
+      const result = (await main.evaluate(async () =>
+        window.urchin.invoke('calendar.listEvents', {
+          startAt: '2026-11-26T00:00:00+08:00',
+          endAt: '2026-11-27T00:00:00+08:00',
+          calendarIds: ['local-default'],
+          includeDeleted: false,
+        }),
+      )) as { events: { title: string }[] };
+      return result.events;
+    };
+    expect(await events()).toHaveLength(0);
+    await assistant.getByRole('region', { name: '日历审批详情' }).scrollIntoViewIfNeeded();
+    await assistant.screenshot({ path: join(proof, 'calendar-before-approval.png') });
+    await assistant.getByRole('button', { name: '确认日程改动' }).click();
+    await expect.poll(events).toEqual([expect.objectContaining({ title: '协作验收日程' })]);
+    await app.evaluate(({ BrowserWindow, nativeTheme }) => {
+      nativeTheme.themeSource = 'dark';
+      BrowserWindow.getAllWindows()
+        .find((w) => w.webContents.getURL().includes('view=erya-assistant'))!
+        .setSize(320, 420);
+    });
+    await expect
+      .poll(() => assistant.evaluate(() => document.documentElement.dataset.theme))
+      .toBe('dark');
+    expect(await assistant.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    expect(
+      await assistant.locator('.erya-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await assistant.screenshot({ path: join(proof, 'collaboration-verified-dark-320.png') });
+    expect(requests).toBe(4);
+    expect(errors).toEqual([]);
+    console.log('[erya-collaboration-proof]', proof);
+  } finally {
+    await app?.close();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('邮件协作真实界面：稳定身份、三产物与独立SMTP审批', async () => {
+  test.setTimeout(120000);
+  const root = mkdtempSync(join(tmpdir(), 'erya-mail-ui-')),
+    proof = mkdtempSync(join(tmpdir(), 'erya-mail-proof-'));
+  const sockets = new Set<Socket>();
+  let smtpMessages = 0,
+    smtpBody = '',
+    requests = 0;
+  const mime =
+    'Message-ID: <meeting@example.invalid>\r\nReferences: <prior@example.invalid>\r\nFrom: Author <author@example.invalid>\r\nTo: sender@example.invalid\r\nSubject: Synthetic meeting\r\nDate: Thu, 26 Nov 2026 09:00:00 +0800\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nExplicit meeting 2026-11-26 15:00-16:00 Asia/Shanghai. Prepare slides.\r\n';
+  const imap = createNetServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => undefined);
+    socket.on('close', () => sockets.delete(socket));
+    socket.write('* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR] Synthetic server\r\n');
+    let buffer = '';
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString();
+      let end: number;
+      while ((end = buffer.indexOf('\r\n')) >= 0) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const space = line.indexOf(' '),
+          tag = line.slice(0, space),
+          cmd = line.slice(space + 1).toUpperCase();
+        const ok = () => socket.write(tag + ' OK done\r\n');
+        if (cmd.startsWith('CAPABILITY')) {
+          socket.write('* CAPABILITY IMAP4rev1 AUTH=PLAIN SASL-IR\r\n');
+          ok();
+        } else if (cmd.startsWith('SELECT') || cmd.startsWith('EXAMINE')) {
+          socket.write(
+            '* FLAGS (\\Seen)\r\n* 1 EXISTS\r\n* 0 RECENT\r\n* OK [UIDVALIDITY 123] stable\r\n* OK [UIDNEXT 8] next\r\n',
+          );
+          socket.write(tag + ' OK [READ-WRITE] selected\r\n');
+        } else if (cmd.includes('FETCH') && (cmd.includes('BODY') || cmd.includes('RFC822 '))) {
+          socket.write(`* 1 FETCH (UID 7 BODY[] {${Buffer.byteLength(mime)}}\r\n${mime})\r\n`);
+          ok();
+        } else if (cmd.includes('FETCH')) {
+          if (!cmd.startsWith('UID FETCH 8'))
+            socket.write(
+              '* 1 FETCH (UID 7 FLAGS () RFC822.SIZE 400 ENVELOPE ("Thu, 26 Nov 2026 09:00:00 +0800" "Synthetic meeting" (("Author" NIL "author" "example.invalid")) (("Author" NIL "author" "example.invalid")) (("Author" NIL "author" "example.invalid")) (("Sender" NIL "sender" "example.invalid")) NIL NIL NIL "<meeting@example.invalid>"))\r\n',
+            );
+          ok();
+        } else if (cmd.startsWith('LOGOUT')) {
+          socket.write('* BYE logout\r\n');
+          ok();
+          socket.end();
+        } else if (cmd.startsWith('NAMESPACE')) {
+          socket.write('* NAMESPACE (("" "/")) NIL NIL\r\n');
+          ok();
+        } else if (cmd.startsWith('LIST')) {
+          socket.write('* LIST (\\HasNoChildren) "/" "INBOX"\r\n');
+          ok();
+        } else if (cmd.startsWith('STATUS')) {
+          socket.write('* STATUS "INBOX" (MESSAGES 1 UIDNEXT 8 UIDVALIDITY 123 UNSEEN 1)\r\n');
+          ok();
+        } else ok();
+      }
+    });
+  });
+  const smtp = createNetServer((socket) => {
+    sockets.add(socket);
+    socket.on('error', () => undefined);
+    socket.on('close', () => sockets.delete(socket));
+    socket.write('220 localhost ESMTP synthetic\r\n');
+    let buffer = '',
+      inData = false;
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString();
+      for (;;) {
+        if (inData) {
+          const end = buffer.indexOf('\r\n.\r\n');
+          if (end < 0) return;
+          smtpBody = buffer.slice(0, end);
+          buffer = buffer.slice(end + 5);
+          inData = false;
+          smtpMessages++;
+          socket.write('250 2.0.0 accepted\r\n');
+          continue;
+        }
+        const end = buffer.indexOf('\r\n');
+        if (end < 0) return;
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        if (/^EHLO|^HELO/i.test(line))
+          socket.write('250-localhost\r\n250-AUTH PLAIN\r\n250 SIZE 2097152\r\n');
+        else if (/^AUTH /i.test(line)) socket.write('235 2.7.0 authenticated\r\n');
+        else if (/^DATA$/i.test(line)) {
+          inData = true;
+          socket.write('354 end with dot\r\n');
+        } else if (/^QUIT$/i.test(line)) {
+          socket.write('221 bye\r\n');
+          socket.end();
+        } else socket.write('250 2.1.0 OK\r\n');
+      }
+    });
+  });
+  const model = createServer((req, res) => {
+    if (req.url !== '/v1/chat/completions') {
+      res.setHeader('content-type', 'text/html');
+      res.end('<title>Mail collaboration acceptance</title><main>Synthetic page</main>');
+      return;
+    }
+    let body = '';
+    req.on('data', (b: Buffer) => (body += b.toString()));
+    req.on('end', () => {
+      requests++;
+      const raw = JSON.parse(body) as { messages: { content: string }[] };
+      const input = JSON.parse(raw.messages[1]!.content) as {
+        contextRefs: { resourceType: string; resourceId: string }[];
+        mailContext: { resource: unknown };
+        workflowArtifacts?: { noteId: string; taskId: string };
+      };
+      const resource =
+        input.contextRefs.find((r) =>
+          ['notebook', 'task-list', 'calendar'].includes(r.resourceType),
+        ) ?? input.contextRefs.find((r) => r.resourceType.startsWith('mail-'))!;
+      const toolId =
+        resource.resourceType === 'notebook'
+          ? 'note.create'
+          : resource.resourceType === 'task-list'
+            ? 'task.create'
+            : resource.resourceType === 'calendar'
+              ? 'calendar_create_event'
+              : resource.resourceType === 'mail-draft'
+                ? 'mail.send'
+                : 'mail.draft.create';
+      const args =
+        toolId === 'note.create'
+          ? {
+              resource,
+              title: 'Meeting facts',
+              content: 'Explicit meeting facts',
+              mailSource: input.mailContext.resource,
+            }
+          : toolId === 'task.create'
+            ? { resource, text: 'Prepare slides', mailSource: input.mailContext.resource }
+            : toolId === 'calendar_create_event'
+              ? {
+                  resource,
+                  request: {
+                    event: {
+                      calendarId: resource.resourceId,
+                      title: 'Explicit meeting',
+                      startAt: '2026-11-26T15:00:00+08:00',
+                      endAt: '2026-11-26T16:00:00+08:00',
+                      timeZone: 'Asia/Shanghai',
+                      relations: [
+                        {
+                          type: 'email',
+                          id: (input.mailContext.resource as { resourceId: string }).resourceId,
+                        },
+                        ...(input.workflowArtifacts
+                          ? [
+                              { type: 'note', id: input.workflowArtifacts.noteId },
+                              { type: 'task', id: input.workflowArtifacts.taskId },
+                            ]
+                          : []),
+                      ],
+                    },
+                  },
+                }
+              : toolId === 'mail.send'
+                ? { resource }
+                : {
+                    resource,
+                    draft: {
+                      to: ['recipient@example.invalid'],
+                      cc: [],
+                      bcc: ['hidden@example.invalid'],
+                      subject: 'Meeting reply',
+                      text: 'Approved reply text',
+                    },
+                  };
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          choices: [
+            {
+              finish_reason: 'stop',
+              message: {
+                content: JSON.stringify({
+                  schemaVersion: 1,
+                  steps: [{ toolId, toolVersion: 1, arguments: args }],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        }),
+      );
+    });
+  });
+  for (const server of [imap, smtp, model])
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server: typeof imap | typeof model) => {
+    const a = server.address();
+    if (!a || typeof a === 'string') throw Error('server');
+    return a.port;
+  };
+  const base = `http://127.0.0.1:${port(model)}/`;
+  let app: ElectronApplication | undefined;
+  try {
+    const launched = await launch(root);
+    app = launched.app;
+    const main = launched.main;
+    const account = (await main.evaluate(
+      async (params) => window.urchin.invoke('mail.account.add', params),
+      {
+        name: 'Synthetic sender',
+        email: 'sender@example.invalid',
+        imapHost: '127.0.0.1',
+        imapPort: port(imap),
+        imapSecure: false,
+        password: 'synthetic',
+        smtpHost: '127.0.0.1',
+        smtpPort: port(smtp),
+        smtpSecure: false,
+      },
+    )) as { account: { id: string } };
+    await main.evaluate(async () => {
+      const current = (await window.urchin.invoke('settings.get', { key: 'notebook.state' })) as {
+        revision: string;
+      };
+      await window.urchin.invoke('settings.set', {
+        key: 'notebook.state',
+        expectedRevision: current.revision,
+        value: {
+          version: 1,
+          notebooks: [{ id: 'nb', name: 'Workflow notebook', createdAt: 1 }],
+          notes: [],
+          tasks: [],
+          stickies: [],
+        },
+      });
+    });
+    await main.evaluate(
+      async (url) => window.urchin.invoke('tab.create', { windowId: 1, url, active: true }),
+      base,
+    );
+    const bar = await getStatusBarPage(app);
+    await expect(bar.getByLabel('地址栏', { exact: true })).toHaveValue(base);
+    await bar.getByLabel('切换二丫模式').click();
+    await bar.getByRole('button', { name: '显示两个气泡 / 恢复任务' }).click();
+    const assistant = await bubble(app, 'assistant');
+    const errors: string[] = [];
+    for (const page of [bar, assistant]) {
+      page.on('pageerror', (e) => errors.push(e.message));
+      page.on('console', (m) => {
+        if (m.type() === 'error') errors.push(m.text());
+      });
+    }
+    await assistant.getByText('自定义 OpenAI 兼容提供商', { exact: true }).click();
+    await assistant.getByLabel('二丫模型API地址').fill(base + 'v1/');
+    await assistant.getByLabel('二丫模型ID').fill('fixture');
+    await assistant.getByLabel('二丫模型密钥').fill('synthetic');
+    await assistant.getByLabel('允许本机HTTP模型').check();
+    await assistant.getByRole('button', { name: '保存二丫模型配置' }).click();
+    await expect(
+      assistant.getByText('自定义 OpenAI 兼容提供商（已配置）', { exact: true }),
+    ).toBeVisible();
+    await assistant.getByText('准备可选邮件来源', { exact: true }).click();
+    await assistant.getByLabel('邮件来源账户').selectOption(account.account.id);
+    await assistant.getByLabel('允许本次在线核验邮件元数据').check();
+    await assistant.getByRole('button', { name: '核验可选邮件' }).click();
+    await expect(
+      assistant.getByText('可选邮件元数据已更新；正文仍需本次读取许可。', { exact: true }),
+    ).toBeVisible();
+    expect(requests).toBe(0);
+    await bar.getByLabel('本次使用二丫模型').check();
+    await bar.getByText('邮件转笔记、任务与日程', { exact: true }).click();
+    const sourceOption = bar
+      .getByLabel('联动邮件来源')
+      .getByRole('option', { name: /Synthetic meeting/ });
+    await expect(sourceOption).toBeAttached();
+    const sourceId = (await sourceOption.getAttribute('value'))!;
+    await bar.getByLabel('联动邮件来源').selectOption(sourceId);
+    await bar.getByLabel('联动目标笔记本').selectOption('nb');
+    await bar.getByLabel('联动目标日历').selectOption('local-default');
+    await bar.getByLabel('联动日历起始日期', { exact: true }).fill('2026-11-26');
+    await bar.getByLabel('联动日历结束日期（不含当天）', { exact: true }).fill('2026-11-27');
+    await bar
+      .getByLabel('邮件联动需求')
+      .fill('Save meeting facts, prepare slides and arrange the explicit meeting');
+    await bar.getByLabel('允许本次读取当前页').check();
+    await bar.getByLabel('允许本次邮件联动读取').check();
+    await bar.getByRole('button', { name: '开始逐项准备' }).click();
+    const outbound = async () => {
+      await expect(assistant.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
+      await assistant.getByLabel('确认本次外发内容').check();
+      await assistant.getByRole('button', { name: '同意本次外发' }).click();
+    };
+    for (const name of ['确认创建笔记', '确认创建任务', '确认日程改动']) {
+      await outbound();
+      await expect(assistant.getByRole('button', { name, exact: true })).toBeVisible();
+      expect(smtpMessages).toBe(0);
+      await assistant.getByRole('button', { name, exact: true }).click();
+      if (name !== '确认日程改动')
+        await assistant.getByRole('button', { name: '准备下一项', exact: true }).click();
+    }
+    const flow = assistant.getByRole('region', { name: '邮件跨模块流程' });
+    await expect(flow.getByText(/笔记：已核验/)).toBeVisible();
+    await expect(flow.getByText(/任务：已核验/)).toBeVisible();
+    await expect(flow.getByText(/日程：已核验/)).toBeVisible();
+    await flow.getByRole('button', { name: '读取邮件来源（不外发）', exact: true }).click();
+    await expect(assistant.getByRole('region', { name: '邮件来源回读' })).toContainText(
+      'Explicit meeting 2026-11-26',
+    );
+    expect(requests).toBe(3);
+    await assistant.screenshot({ path: join(proof, 'linked-artifacts.png') });
+    const send = async (target: string, goal: string) => {
+      await bar.getByLabel('本次使用二丫模型').check();
+      await bar.getByLabel('二丫写入目标').selectOption(target);
+      await bar.getByLabel('允许本次读取所选邮件目标').check();
+      await bar.getByLabel('允许本次读取当前页').check();
+      await bar.getByLabel('给二丫下达指令').fill(goal);
+      await bar.getByLabel('发送给二丫').click();
+      await outbound();
+    };
+    await send(
+      'mail-message:' + sourceId,
+      'Prepare a reply draft with the explicitly supplied recipients',
+    );
+    await expect(assistant.getByRole('button', { name: '确认保存本地草稿' })).toBeVisible();
+    expect(smtpMessages).toBe(0);
+    await assistant.getByRole('button', { name: '确认保存本地草稿' }).click();
+    const draftOption = bar.getByRole('option', { name: /已存邮件草稿.*Meeting reply/ });
+    await expect(draftOption).toBeAttached();
+    const draftTarget = (await draftOption.getAttribute('value'))!;
+    await send(draftTarget, 'Submit the exact saved draft after separate approval');
+    await expect(assistant.getByRole('button', { name: '确认发送此完整草稿' })).toBeVisible();
+    await expect(assistant.getByText(/hidden@example.invalid/)).toBeVisible();
+    expect(smtpMessages).toBe(0);
+    await assistant.getByRole('region', { name: '邮件审批详情' }).scrollIntoViewIfNeeded();
+    await assistant.screenshot({ path: join(proof, 'smtp-before-approval.png') });
+    await assistant.getByRole('button', { name: '确认发送此完整草稿' }).click();
+    await expect(assistant.getByText(/SMTP服务器已接受（不代表送达）/)).toBeVisible();
+    expect(smtpMessages).toBe(1);
+    expect(smtpBody).toMatch(/In-Reply-To: <meeting@example.invalid>/i);
+    expect(smtpBody).toContain('<prior@example.invalid>');
+    expect(smtpBody).toMatch(/Message-ID: <[a-f0-9-]+@urchin.local>/i);
+    const stored = (await main.evaluate(async () =>
+      window.urchin.invoke('settings.get', { key: 'notebook.state' }),
+    )) as { value: { notes: { source: { id: string } }[]; tasks: { source: { id: string } }[] } };
+    expect(stored.value.notes).toHaveLength(1);
+    expect(stored.value.tasks).toHaveLength(1);
+    expect(stored.value.notes[0]!.source.id).toBe(sourceId);
+    expect(stored.value.tasks[0]!.source.id).toBe(sourceId);
+    await app.evaluate(({ BrowserWindow, nativeTheme }) => {
+      nativeTheme.themeSource = 'dark';
+      BrowserWindow.getAllWindows()
+        .find((w) => w.webContents.getURL().includes('view=erya-assistant'))!
+        .setSize(320, 420);
+    });
+    await expect
+      .poll(() => assistant.evaluate(() => document.documentElement.dataset.theme))
+      .toBe('dark');
+    expect(await assistant.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+    expect(
+      await assistant.locator('.erya-scroll').evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await assistant.screenshot({ path: join(proof, 'mail-verified-dark-320.png') });
+    expect(requests).toBe(5);
+    expect(errors).toEqual([]);
+    console.log('[erya-mail-proof]', proof);
+  } finally {
+    await app?.close();
+    for (const socket of sockets) socket.destroy();
+    model.closeAllConnections();
+    for (const server of [imap, smtp, model])
+      await new Promise<void>((r) => server.close(() => r()));
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

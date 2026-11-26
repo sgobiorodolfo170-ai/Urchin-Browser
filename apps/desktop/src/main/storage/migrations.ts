@@ -175,6 +175,16 @@ export const MIGRATIONS_MAIN: readonly Migration[] = [
       );
     `,
   },
+  {
+    version: 9,
+    up: `
+    CREATE TABLE mail_resource_refs (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE, folder TEXT NOT NULL, uid INTEGER NOT NULL, uid_validity TEXT NOT NULL, message_id TEXT NOT NULL, payload TEXT NOT NULL, cached_at INTEGER NOT NULL, UNIQUE(account_id,folder,uid,uid_validity,message_id));
+    CREATE TABLE mail_local_drafts (id TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES mail_accounts(id) ON DELETE CASCADE, revision TEXT NOT NULL, payload TEXT NOT NULL);
+    CREATE TABLE mail_send_attempts (operation_id TEXT PRIMARY KEY, draft_id TEXT NOT NULL, request_hash TEXT NOT NULL, phase TEXT NOT NULL CHECK(phase IN ('reserved','accepted','partial','failed','unknown')), payload TEXT NOT NULL);
+    CREATE TABLE erya_collaboration_workflows (id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, workspace_id TEXT NOT NULL, payload TEXT NOT NULL);
+    CREATE TABLE mail_collaboration_operations (operation_id TEXT PRIMARY KEY, request_hash TEXT NOT NULL, receipt TEXT NOT NULL);
+  `,
+  },
 ];
 
 /** Pi 库迁移列表（conversations/messages/providers/secrets_index） */

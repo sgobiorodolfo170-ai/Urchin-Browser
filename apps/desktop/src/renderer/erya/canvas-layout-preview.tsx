@@ -10,32 +10,34 @@ export function CanvasLayoutPreview({ approval }: { approval: Approval }) {
         将同时移动这{approval.sources!.length}
         张文字便签。正文、尺寸、颜色和未选对象保持不变；以下为世界坐标。
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th>便签</th>
-            <th>原坐标</th>
-            <th>新坐标</th>
-            <th>保持的尺寸</th>
-          </tr>
-        </thead>
-        <tbody>
-          {approval.sources!.map((source, index) => (
-            <tr key={source.resource.resourceId}>
-              <th style={{ overflowWrap: 'anywhere' }}>{source.resource.resourceId}</th>
-              <td>
-                {source.geometry.x}, {source.geometry.y}
-              </td>
-              <td>
-                {approval.placements![index]!.x}, {approval.placements![index]!.y}
-              </td>
-              <td>
-                {source.geometry.width} × {source.geometry.height}
-              </td>
+      <div style={{ maxWidth: '100%', overflowX: 'auto' }}>
+        <table>
+          <thead>
+            <tr>
+              <th>便签</th>
+              <th>原坐标</th>
+              <th>新坐标</th>
+              <th>保持的尺寸</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {approval.sources!.map((source, index) => (
+              <tr key={source.resource.resourceId}>
+                <th style={{ overflowWrap: 'anywhere' }}>{source.resource.resourceId}</th>
+                <td>
+                  {source.geometry.x}, {source.geometry.y}
+                </td>
+                <td>
+                  {approval.placements![index]!.x}, {approval.placements![index]!.y}
+                </td>
+                <td>
+                  {source.geometry.width} × {source.geometry.height}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {approval.sources!.map((source) => (
         <details key={source.resource.resourceId}>
           <summary>便签 [{source.resource.resourceId}] 原文（保持不变）</summary>

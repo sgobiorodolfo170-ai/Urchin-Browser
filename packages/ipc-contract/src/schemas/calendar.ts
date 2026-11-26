@@ -270,7 +270,7 @@ export const calendarChannels = {
   },
 } as const;
 
-/** 仅日历契约预备，不注册到任何 AI 助手或决定其工具架构。 */
+/** 日历原合同单一真源；二丫有界网关复用，权限与审批由宿主独立控制。 */
 export const calendarToolContracts = {
   calendar_list_calendars: calendarChannels['calendar.listCalendars'],
   calendar_list_events: calendarChannels['calendar.listEvents'],

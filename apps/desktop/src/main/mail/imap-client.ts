@@ -34,6 +34,8 @@ export interface ImapEnvelope {
 
 /** IMAP 邮件摘要（与 ipc-contract MailMessageSummary 对齐） */
 export interface ImapMessageSummary {
+  uidValidity?: string;
+  messageId?: string;
   uid: number;
   envelope: ImapEnvelope;
   flags: string[];
@@ -42,6 +44,9 @@ export interface ImapMessageSummary {
 
 /** IMAP 邮件正文（与 ipc-contract MailMessageFetchRes 对齐 + 附件内容供 cid 重写） */
 export interface ImapMessageBody {
+  uidValidity?: string;
+  messageId?: string;
+  references?: string;
   uid: number;
   html?: string;
   text?: string;
@@ -176,6 +181,8 @@ export class ImapClient {
           : '';
         messages.push({
           uid: msg.uid,
+          uidValidity: client.mailbox ? String(client.mailbox.uidValidity) : undefined,
+          messageId: env?.messageId,
           envelope: {
             subject: env?.subject ?? '(无主题)',
             from: fromAddr,
@@ -197,12 +204,19 @@ export class ImapClient {
   }
 
   /** 拉取邮件完整正文 */
-  async fetchMessage(folder: string, uid: number): Promise<ImapMessageBody> {
+  async fetchMessage(
+    folder: string,
+    uid: number,
+    expected?: { uidValidity: string; messageId: string },
+  ): Promise<ImapMessageBody> {
     this.ensureConnected();
     const client = this.client!;
 
     const lock = await client.getMailboxLock(folder);
     try {
+      const uidValidity = client.mailbox ? String(client.mailbox.uidValidity) : '';
+      if (expected && expected.uidValidity !== uidValidity)
+        throw new IpcError(IpcErrorCode.STATE, '邮件文件夹身份已变化');
       // 关键：第 3 参数 options.uid=true 才表示首参按 UID 解释；
       // 第 2 参数 query 里的 uid:true 仅表示「结果中包含 UID」字段。
       // 此前误把 uid:true 放在 query 中，导致 UID 被当作序号解释（生产 bug：
@@ -215,12 +229,19 @@ export class ImapClient {
       const source =
         msg.source instanceof Buffer ? msg.source : Buffer.from(msg.source as Uint8Array);
 
+      if (expected && source.byteLength > 2 * 1024 * 1024)
+        throw new IpcError(IpcErrorCode.VALIDATION, '所选邮件超过2MiB读取上限');
       // 延迟加载 postal-mime（减少首屏开销）
       const { default: PostalMime } = await import('postal-mime');
       const parsed = await PostalMime.parse(source);
 
+      if (expected && parsed.messageId !== expected.messageId)
+        throw new IpcError(IpcErrorCode.STATE, '邮件身份已变化');
       return {
         uid,
+        uidValidity,
+        messageId: parsed.messageId,
+        references: parsed.references,
         html: parsed.html ?? undefined,
         text: parsed.text ?? undefined,
         attachments: (parsed.attachments ?? []).map((a): MailAttachmentContent => {
@@ -290,6 +311,8 @@ export class ImapClient {
           : '';
         messages.push({
           uid: msg.uid,
+          uidValidity: client.mailbox ? String(client.mailbox.uidValidity) : undefined,
+          messageId: env?.messageId,
           envelope: {
             subject: env?.subject ?? '(无主题)',
             from: fromAddr,

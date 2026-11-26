@@ -153,6 +153,16 @@ function normalizeLayout(raw: unknown): NotebookLayout | null {
  * 2. 页面/任务/便利贴只保留挂在有效笔记本上的条目，并去重
  * 3. active / expanded / viewports / layout 收敛到当前有效集合
  */
+function mailSource(
+  raw: unknown,
+): { source: { type: 'email'; id: string } } | Record<string, never> {
+  return isRecord(raw) &&
+    raw.type === 'email' &&
+    typeof raw.id === 'string' &&
+    /^[a-f0-9]{64}$/.test(raw.id)
+    ? { source: { type: 'email', id: raw.id } }
+    : {};
+}
 export function normalizeNotebookState(raw: unknown, now = Date.now()): NotebookState {
   const obj = isRecord(raw) ? raw : {};
   const fallback = createDefaultState(now);
@@ -170,6 +180,11 @@ export function normalizeNotebookState(raw: unknown, now = Date.now()): Notebook
       id,
       name: asString(item.name).trim() || '未命名笔记本',
       createdAt: asInt(item.createdAt, now),
+      ...(typeof item.updatedAt === 'number' &&
+      Number.isSafeInteger(item.updatedAt) &&
+      item.updatedAt >= 0
+        ? { updatedAt: item.updatedAt }
+        : {}),
     });
   }
   let seededDefault = false;
@@ -196,6 +211,7 @@ export function normalizeNotebookState(raw: unknown, now = Date.now()): Notebook
       notebookId,
       title: asString(item.title),
       content: asString(item.content),
+      ...mailSource(item.source),
       createdAt,
       updatedAt: asInt(item.updatedAt, createdAt),
     });
@@ -225,6 +241,7 @@ export function normalizeNotebookState(raw: unknown, now = Date.now()): Notebook
       notebookId,
       text,
       done: asBoolean(item.done, false),
+      ...mailSource(item.source),
       createdAt: asInt(item.createdAt, now),
       ...(typeof item.updatedAt === 'number' &&
       Number.isSafeInteger(item.updatedAt) &&

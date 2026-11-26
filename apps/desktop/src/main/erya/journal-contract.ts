@@ -18,7 +18,13 @@ export const operationIntentSchema = z
       (r) =>
         [
           'bookmark-folder',
+          'mail-account',
+          'mail-message',
+          'mail-draft',
+          'calendar',
           'notebook',
+          'notebook-collection',
+          'notebook-name',
           'note',
           'task-list',
           'task-item',

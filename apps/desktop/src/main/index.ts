@@ -1539,6 +1539,7 @@ void app.whenReady().then(async () => {
           leftWidth: state.leftWidth,
           rightWidth: state.rightWidth,
           bottomHeight: state.bottomHeight,
+          bookmarksBarHeight: state.bookmarksBarHeight,
         };
       },
       onLoadOverlay: async (win, windowId) => {

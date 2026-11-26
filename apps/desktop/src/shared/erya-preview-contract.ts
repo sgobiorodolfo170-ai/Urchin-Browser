@@ -148,9 +148,10 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
-      action: z.literal('bubble.settings'),
+      action: z.literal('bubble.resize'),
       ...scope,
-      durationSeconds: z.number().int().min(3).max(300),
+      width: z.number().min(80).max(640),
+      height: z.number().min(40).max(1200),
     })
     .strict(),
   z
@@ -194,7 +195,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('show'), ...scope }).strict(),
-  z.object({ action: z.literal('hide'), ...scope, role: z.enum(['user', 'assistant']) }).strict(),
+  z.object({ action: z.literal('hide'), ...scope, role: z.literal('assistant') }).strict(),
   z
     .object({
       action: z.literal('send'),
@@ -294,7 +295,7 @@ export const eryaPreviewDataSchema = z
     reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     providers: eryaProviderSnapshotSchema.optional(),
     chats: z.array(eryaChatMessageSchema).max(256).optional(),
-    bubbleDurationSeconds: z.number().int().min(3).max(300).optional(),
+    bubbleSizeLimit: z.object({ width: z.number(), height: z.number() }).strict().optional(),
     latestInteraction: z.enum(['chat', 'task']).optional(),
     chatBusy: z.boolean().optional(),
     model: z

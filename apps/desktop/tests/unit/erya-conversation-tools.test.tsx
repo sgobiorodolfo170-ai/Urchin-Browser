@@ -20,7 +20,6 @@ function snapshot(): EryaPreviewData {
     folders: [],
     tasks: [],
     recoverable: [],
-    bubbleDurationSeconds: 3,
     chats: Array.from({ length: 40 }, (_, i) => ({
       id: crypto.randomUUID(),
       prompt: '问题' + i,
@@ -99,21 +98,14 @@ describe('二丫会话工具', () => {
     expect(api.mock.calls.some(([r]) => r.action === 'hide')).toBe(false);
     fireEvent.mouseLeave(view.container.querySelector('main')!);
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(3000);
+      await vi.advanceTimersByTimeAsync(5000);
     });
     expect(api).toHaveBeenCalledWith({ action: 'hide', workspaceId: 'default', role: 'assistant' });
   });
-  it('saves bubble duration from the 二丫 settings page', async () => {
-    const data = snapshot(),
-      api = install(data);
+  it('explains automatic reading time without a fixed-duration setting', async () => {
+    install(snapshot());
     render(<AiSection />);
-    fireEvent.change(await screen.findByLabelText('气泡自动消失时间'), { target: { value: '30' } });
-    await waitFor(() =>
-      expect(api).toHaveBeenCalledWith({
-        action: 'bubble.settings',
-        workspaceId: 'default',
-        durationSeconds: 30,
-      }),
-    );
+    expect(await screen.findByText(/按回复文本长度自动估算阅读时间/)).toBeVisible();
+    expect(screen.queryByLabelText('气泡自动消失时间')).toBeNull();
   });
 });

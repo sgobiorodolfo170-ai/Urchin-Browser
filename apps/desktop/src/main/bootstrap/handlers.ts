@@ -1152,7 +1152,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
 
   // UI 域 handler：悬浮层上报建议/提示展开高度（悬浮层 → 主进程，重定位窗口）
   registerHandler(ipcMain, 'ui.statusbar.setExpanded', (req, callCtx) => {
-    ctx.statusBars?.setExpanded(callCtx.event.sender, req.panelHeight);
+    ctx.statusBars?.setExpanded(callCtx.event.sender, req.panelHeight, req.pagePanel);
     return { ok: true as const };
   });
 

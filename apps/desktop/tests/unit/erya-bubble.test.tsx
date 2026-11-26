@@ -310,16 +310,6 @@ describe('Erya distinct role bubbles', () => {
     await screen.findByText('任务已完成并核验');
     expect(screen.queryByText('已创建并核验')).toBeNull();
   });
-  it('keeps user messages separate from assistant approval controls', async () => {
-    history.replaceState({}, '', '/?view=erya-user');
-    const invoke = vi.fn().mockResolvedValue({ ok: true, data: data() });
-    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
-    render(<EryaBubble />);
-    await screen.findByText('收藏当前页');
-    expect(screen.queryByText('Synthetic bookmark')).toBeNull();
-    expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
-    expect(screen.queryByRole('button', { name: '隐藏用户气泡' })).toBeNull();
-  });
   it('keeps permission cards out of the assistant reply bubble', async () => {
     const snapshot = data();
     const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
@@ -351,7 +341,9 @@ describe('Erya distinct role bubbles', () => {
     Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
     render(<ApprovalSurface />);
     await screen.findByText('Synthetic bookmark');
-    expect(invoke.mock.calls.every(([req]) => req.action === 'context')).toBe(true);
+    expect(
+      invoke.mock.calls.every(([req]) => ['context', 'bubble.resize'].includes(req.action)),
+    ).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '确认创建书签' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull());
     expect(invoke).toHaveBeenCalledWith(

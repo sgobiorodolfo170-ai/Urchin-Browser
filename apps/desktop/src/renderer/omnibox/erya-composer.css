@@ -236,3 +236,29 @@
 .erya-context-popup {
   pointer-events: none;
 }
+
+.erya-history-popup {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  height: auto;
+  max-height: none;
+  min-height: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  z-index: 100;
+  color: var(--color-text);
+}
+.erya-history-popup header {
+  flex-shrink: 0;
+  padding-bottom: 8px;
+}
+.erya-history-popup header button {
+  padding: 6px;
+  border-radius: 6px;
+}
+.erya-history-scroll {
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+}

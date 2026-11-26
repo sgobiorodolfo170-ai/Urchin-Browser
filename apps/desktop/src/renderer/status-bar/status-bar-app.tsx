@@ -50,6 +50,7 @@ export function StatusBarRoot() {
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findMatches, setFindMatches] = useState<number | null>(null);
+  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [toolsExpanded, setToolsExpanded] = useState(false);
   const [controlsExpanded, setControlsExpanded] = useState(false);
   const [eryaMode, setEryaMode] = useState(false),
@@ -463,10 +464,12 @@ export function StatusBarRoot() {
 
   // 上报额外面板高度，主进程据此调整窗口高度（向上展开）
   useEffect(() => {
-    void window.urchin.invoke('ui.statusbar.setExpanded', { panelHeight }).catch((e) => {
-      log.error('statusbar setExpanded failed:', e);
-    });
-  }, [panelHeight]);
+    void window.urchin
+      .invoke('ui.statusbar.setExpanded', { panelHeight, pagePanel: eryaMode && historyExpanded })
+      .catch((e) => {
+        log.error('statusbar setExpanded failed:', e);
+      });
+  }, [panelHeight, eryaMode, historyExpanded]);
 
   const handleAction = (action: StatusBarAction): void => {
     void window.urchin.invoke('ui.statusbar.action', action).catch((e) => {
@@ -745,7 +748,7 @@ export function StatusBarRoot() {
             )
           }
         >
-          显示两个气泡 / 恢复任务
+          显示回复气泡 / 恢复任务
         </button>
         <button onClick={toggleErya}>返回地址输入</button>
       </div>
@@ -827,6 +830,7 @@ export function StatusBarRoot() {
           data: erya,
           onDataChange: setErya,
           onToolsExpanded: setToolsExpanded,
+          onHistoryExpanded: setHistoryExpanded,
           controls: eryaControls,
           controlsExpanded,
           onControlsExpanded: setControlsExpanded,

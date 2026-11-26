@@ -865,6 +865,7 @@ export type UiStatusBarActionRes = z.infer<typeof uiStatusBarActionResSchema>;
 export const uiStatusBarSetExpandedReqSchema = z.object({
   /** 悬浮层内容在卡片之上额外需要的高度（建议/提示），0 表示仅基础卡片区 */
   panelHeight: z.number().min(0).max(640),
+  pagePanel: z.boolean().optional(),
   /** 地址栏是否折叠为悬浮球：折叠时窗口缩为球大小，展开时恢复整条地址栏 */
   collapsed: z.boolean().default(false),
 });

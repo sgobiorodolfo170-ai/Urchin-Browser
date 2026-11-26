@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { FileText, ChevronRight, ChevronDown, X } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 import { ERYA_CHAT_SYSTEM } from '../../shared/erya-chat';
@@ -45,12 +46,14 @@ export function EryaConversationTools({
   label,
   onChange,
   onExpanded,
+  onHistoryExpanded,
 }: {
   data?: EryaPreviewData | null;
   draft: string;
   label?: string;
   onChange?: (data: EryaPreviewData) => void;
   onExpanded?: (expanded: boolean) => void;
+  onHistoryExpanded?: (expanded: boolean) => void;
 }) {
   const [open, setOpen] = useState<'model' | 'history' | null>(null);
   const [providerId, setProviderId] = useState('');
@@ -61,6 +64,35 @@ export function EryaConversationTools({
     onExpanded?.(!!open || contextOpen);
     return () => onExpanded?.(false);
   }, [open, contextOpen, onExpanded]);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [historyStyle, setHistoryStyle] = useState<CSSProperties>({});
+  useEffect(() => {
+    onHistoryExpanded?.(open === 'history');
+    return () => onHistoryExpanded?.(false);
+  }, [open, onHistoryExpanded]);
+  useLayoutEffect(() => {
+    if (open !== 'history') return;
+    const composer = rootRef.current?.closest('.erya-composer');
+    if (!composer) return;
+    const measure = () => {
+      const bounds = composer.getBoundingClientRect();
+      setHistoryStyle({
+        left: bounds.left,
+        width: bounds.width,
+        bottom: window.innerHeight - bounds.top + 8,
+        top: 8,
+      });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(composer);
+    return () => {
+      window.removeEventListener('resize', measure);
+      observer?.disconnect();
+    };
+  }, [open]);
   const parts = contextParts(data, draft);
   const total = parts.reduce((n, p) => n + p.chars, 0);
   const providers = data?.providers?.config.providers ?? [];
@@ -88,6 +120,7 @@ export function EryaConversationTools({
   };
   return (
     <div
+      ref={rootRef}
       className="erya-conversation-tools"
       onKeyDown={(e) => {
         if (e.key === 'Escape' && (open || contextOpen)) {
@@ -232,55 +265,58 @@ export function EryaConversationTools({
           )}
         </div>
       )}
-      {open === 'history' && (
-        <section
-          className="erya-tools-popup erya-history-popup"
-          role="dialog"
-          aria-label="完整会话"
-        >
-          <header>
-            <strong>完整会话</strong>
-            <button type="button" aria-label="关闭完整会话" onClick={() => setOpen(null)}>
-              <X size={16} />
-            </button>
-          </header>
-          <div className="erya-history-scroll">
-            {!data?.chats?.length && !data?.tasks.length && <p>暂无会话</p>}
-            {data?.chats?.map((m) => (
-              <article key={m.id}>
-                <b>你</b>
-                <p>{m.prompt}</p>
-                <b>二丫</b>
-                <p>
-                  {m.response ??
-                    m.error ??
-                    (m.state === 'awaiting_approval'
-                      ? '等待外发确认'
-                      : m.state === 'running'
-                        ? '正在回复…'
-                        : '已取消')}
-                </p>
-              </article>
-            ))}
-            {data?.tasks.map((t) => (
-              <article key={t.id}>
-                <b>你 · 协作任务</b>
-                <p>{t.goal}</p>
-                <b>二丫</b>
-                <p>{t.state}</p>
-                {t.noteResult && <p>{t.noteResult.title}</p>}
-                {t.approval && (
+      {open === 'history' &&
+        createPortal(
+          <section
+            style={historyStyle}
+            className="erya-tools-popup erya-history-popup"
+            role="dialog"
+            aria-label="完整会话"
+          >
+            <header>
+              <strong>完整会话</strong>
+              <button type="button" aria-label="关闭完整会话" onClick={() => setOpen(null)}>
+                <X size={16} />
+              </button>
+            </header>
+            <div className="erya-history-scroll">
+              {!data?.chats?.length && !data?.tasks.length && <p>暂无会话</p>}
+              {data?.chats?.map((m) => (
+                <article key={m.id}>
+                  <b>你</b>
+                  <p>{m.prompt}</p>
+                  <b>二丫</b>
                   <p>
-                    {t.approval.title}
-                    {'\n'}
-                    {t.approval.content}
+                    {m.response ??
+                      m.error ??
+                      (m.state === 'awaiting_approval'
+                        ? '等待外发确认'
+                        : m.state === 'running'
+                          ? '正在回复…'
+                          : '已取消')}
                   </p>
-                )}
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
+                </article>
+              ))}
+              {data?.tasks.map((t) => (
+                <article key={t.id}>
+                  <b>你 · 协作任务</b>
+                  <p>{t.goal}</p>
+                  <b>二丫</b>
+                  <p>{t.state}</p>
+                  {t.noteResult && <p>{t.noteResult.title}</p>}
+                  {t.approval && (
+                    <p>
+                      {t.approval.title}
+                      {'\n'}
+                      {t.approval.content}
+                    </p>
+                  )}
+                </article>
+              ))}
+            </div>
+          </section>,
+          document.body,
+        )}
       {error && (
         <p role="alert" className="erya-composer-error">
           {error}

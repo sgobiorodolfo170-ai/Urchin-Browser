@@ -196,3 +196,32 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* 回复本身即气泡，去掉嵌套消息框；边缘可拖动，正文仍可选中复制。 */
+.erya-bubble {
+  display: block;
+  width: max-content;
+  min-width: 80px;
+  height: auto;
+  padding: 14px;
+  box-sizing: border-box;
+  -webkit-app-region: drag;
+}
+.erya-bubble .erya-scroll {
+  padding: 0;
+  overflow: auto;
+  -webkit-app-region: no-drag;
+}
+.erya-bubble .erya-message {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.erya-bubble .erya-message p {
+  margin: 0;
+}
+.erya-bubble button,
+.erya-bubble input {
+  -webkit-app-region: no-drag;
+}

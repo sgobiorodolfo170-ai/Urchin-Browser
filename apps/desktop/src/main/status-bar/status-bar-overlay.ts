@@ -86,7 +86,12 @@ export interface StatusBarOverlayOptions {
   /** 主窗口 preload 脚本路径（子窗口复用，file/urchin 下暴露 window.urchin） */
   preloadPath: string;
   /** 读取布局尺寸（左/右侧栏宽度 + 底部状态栏区域高度） */
-  getLayout: () => { leftWidth: number; rightWidth: number; bottomHeight: number };
+  getLayout: () => {
+    leftWidth: number;
+    rightWidth: number;
+    bottomHeight: number;
+    bookmarksBarHeight?: number;
+  };
   /** 加载悬浮层页面（dev: dev server + ?view=statusbar；prod: loadFile + query） */
   onLoad: (win: BrowserWindow) => Promise<void>;
   /** 悬浮层用户动作转发（主进程转发给主渲染进程并处理焦点等） */
@@ -150,6 +155,15 @@ export function computeStatusBarBounds(params: {
   // 底部对齐内容区底（contentBounds 下缘 - 外框）；悬浮层下缘贴内容区底
   const y = Math.round(contentBounds.y + contentBounds.height - frame - height);
   return { x, y, width, height };
+}
+
+/** 完整会话面板仅占网页区；标题栏和动态展开的书签栏留在上方。 */
+export function computeConversationPanelBounds(
+  content: { y: number; height: number },
+  bookmarksBarHeight: number,
+) {
+  const top = WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + Math.max(0, bookmarksBarHeight);
+  return { y: content.y + top, height: Math.max(1, content.height - top - WINDOW_FRAME_WIDTH) };
 }
 
 /**
@@ -222,6 +236,7 @@ export class StatusBarOverlay {
   private win: BrowserWindow | null = null;
   private state: StatusBarState = { ...DEFAULT_STATUS_BAR_STATE };
   private panelHeight = 0;
+  private pagePanel = false;
   private collapsed = false;
   /** 标题栏吸附态：卡片已吸附入标题栏带、不跟随球移动（2026-11-13；折叠时解除） */
   private snapped = false;
@@ -250,8 +265,9 @@ export class StatusBarOverlay {
   }
 
   /** 悬浮层上报额外面板高度（IPC ui.statusbar.setExpanded） */
-  setExpanded(panelHeight: number): void {
+  setExpanded(panelHeight: number, pagePanel = false): void {
     this.panelHeight = panelHeight;
+    this.pagePanel = pagePanel;
     this.reposition();
   }
 
@@ -510,6 +526,11 @@ export class StatusBarOverlay {
     });
     this.snapped = placement.snapped;
     bounds.y = placement.y;
+    if (this.pagePanel) {
+      const page = computeConversationPanelBounds(contentBounds, layout.bookmarksBarHeight ?? 0);
+      bounds.y = page.y;
+      bounds.height = page.height;
+    }
     // Y 不夹取在父窗口内容区内（2026-11-13 用户指令）：地址栏是 owned 子窗口，
     // 跟随球 Y 定位到窗外仍可交互（向上出窗已被标题栏吸附拦截入位，向下仍可出窗）；
     // X 方向仍锚定窗口布局（不随球横移），水平避让逻辑不变。

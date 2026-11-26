@@ -46,6 +46,7 @@ export interface StatusBarWindowRegistryOptions {
     leftWidth: number;
     rightWidth: number;
     bottomHeight: number;
+    bookmarksBarHeight?: number;
   };
   onLoadOverlay: (win: BrowserWindow, windowId: number) => Promise<void>;
   onLoadBall: (win: BrowserWindow, windowId: number) => Promise<void>;
@@ -119,9 +120,9 @@ export class StatusBarWindowRegistry {
     return entry?.overlay.getState() ?? entry?.pendingStatusBarState ?? DEFAULT_STATUS_BAR_STATE;
   }
 
-  setExpanded(sender: unknown, panelHeight: number): void {
+  setExpanded(sender: unknown, panelHeight: number, pagePanel = false): void {
     const entry = this.entryForSender(sender);
-    entry?.overlay.setExpanded(panelHeight);
+    entry?.overlay.setExpanded(panelHeight, pagePanel);
   }
 
   setCollapsed(sender: unknown, collapsed: boolean): void {

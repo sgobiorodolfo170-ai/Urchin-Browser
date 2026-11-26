@@ -52,6 +52,7 @@ export interface OmniboxProps {
     controlsExpanded?: boolean;
     onControlsExpanded?: (expanded: boolean) => void;
     onToolsExpanded?: (expanded: boolean) => void;
+    onHistoryExpanded?: (expanded: boolean) => void;
     modelLabel?: string;
     data?: EryaPreviewData | null;
     onDataChange?: (data: EryaPreviewData) => void;
@@ -384,6 +385,7 @@ export function Omnibox({
           <textarea
             ref={composerRef}
             aria-label="给二丫下达指令"
+            disabled={erya.scope === 'pending'}
             placeholder="提出问题或后续修改要求…"
             rows={3}
             maxLength={4096}
@@ -498,6 +500,7 @@ export function Omnibox({
               label={erya.modelLabel}
               onChange={erya.onDataChange}
               onExpanded={erya.onToolsExpanded}
+              onHistoryExpanded={erya.onHistoryExpanded}
             />
             <button
               type="button"

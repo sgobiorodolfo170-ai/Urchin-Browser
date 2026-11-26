@@ -1,3 +1,4 @@
+import { bubbleReadingMs } from '../../src/shared/erya-bubble';
 import { createServer as createNetServer, type Socket } from 'node:net';
 import { test, electron } from './helpers/electron-test';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
@@ -80,7 +81,15 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
       res.setHeader('content-type', 'application/json');
       res.end(
         JSON.stringify({
-          choices: [{ message: { content: '你好，我是二丫。普通对话已经可以发送。' } }],
+          choices: [
+            {
+              message: {
+                content: body.includes('长回复')
+                  ? '这是一段用于核对气泡尺寸的较长回复。\n'.repeat(12)
+                  : '你好，我是二丫。普通对话已经可以发送。',
+              },
+            },
+          ],
           usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
         }),
       );
@@ -101,6 +110,7 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await bar.getByLabel('切换二丫模式').click();
     const input = bar.getByLabel('给二丫下达指令');
     await input.fill('你好二丫');
+
     await expect(bar.getByLabel('发送给二丫')).toBeEnabled();
     await bar.getByLabel('发送给二丫').click();
     await expect(bar.getByRole('alert')).toContainText('普通对话需要启用模型');
@@ -123,9 +133,8 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await input.click();
     await bar.getByLabel('发送给二丫').click();
     await expect(input).toHaveValue('');
-    const assistant = await bubble(app, 'assistant'),
-      user = await bubble(app, 'user');
-    await expect(user.getByRole('article', { name: '普通对话提问' })).toContainText('你好二丫');
+    const assistant = await bubble(app, 'assistant');
+    expect(app.windows().some((w) => w.url().includes('view=erya-user'))).toBe(false);
     await expect(bar.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
     expect(bodies).toHaveLength(0);
     await bar.getByLabel('确认本次外发内容').check();
@@ -139,6 +148,9 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     expect(bodies[0]).not.toContain('contextRefs');
     await expect(assistant.getByRole('button', { name: '隐藏二丫气泡' })).toHaveCount(0);
     await expect(assistant.locator('header')).toHaveCount(0);
+    await main.evaluate(() =>
+      window.urchin.invoke('ui.layout.setState', { bookmarksBarHeight: 36 }),
+    );
     await bar.getByLabel('查看完整会话').click();
     await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toContainText(
       '你好二丫',
@@ -146,20 +158,62 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toContainText(
       '普通对话已经可以发送',
     );
+    await expect
+      .poll(async () => {
+        const history = await bar
+          .getByRole('dialog', { name: '完整会话', exact: true })
+          .boundingBox();
+        const composer = await bar
+          .getByRole('dialog', { name: '二丫对话输入框', exact: true })
+          .boundingBox();
+        return (
+          !!history &&
+          !!composer &&
+          Math.abs(history.width - composer.width) < 1 &&
+          Math.abs(history.x - composer.x) < 1 &&
+          history.y + history.height <= composer.y
+        );
+      })
+      .toBe(true);
+    const nativeGeometry = await app.evaluate(({ BrowserWindow }) => {
+      const bar = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().includes('view=statusbar'),
+      )!;
+      return { bar: bar.getBounds(), parent: bar.getParentWindow()!.getContentBounds() };
+    });
+    expect(nativeGeometry.bar.y).toBeGreaterThanOrEqual(nativeGeometry.parent.y + 76);
     await bar.screenshot({ path: join(proof, 'conversation.png') });
     await bar.getByLabel('关闭完整会话').click();
+    await main.evaluate(() =>
+      window.urchin.invoke('ui.layout.setState', { bookmarksBarHeight: 0 }),
+    );
+    const replyBox = await assistant.locator('main').boundingBox();
+    expect(replyBox!.height).toBeLessThan(120);
+    expect(
+      await assistant.locator('article').evaluate((el) => getComputedStyle(el).borderTopWidth),
+    ).toBe('0px');
+    await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) =>
+        w.webContents.getURL().includes('view=erya-assistant'),
+      )!;
+      const parent = win.getParentWindow()!.getBounds();
+      win.setPosition(parent.x - 120, parent.y + 80);
+    });
+    await expect
+      .poll(() =>
+        app!.evaluate(({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows().find((w) =>
+            w.webContents.getURL().includes('view=erya-assistant'),
+          )!;
+          return win.getBounds().x < win.getParentWindow()!.getBounds().x;
+        }),
+      )
+      .toBe(true);
     await assistant.screenshot({ path: join(proof, 'chat-reply.png') });
     await assistant.locator('main').hover();
-    await main.evaluate(async () => {
-      const api = window.urchin as unknown as Pick<UrchinApi, 'erya'>;
-      const result = await api.erya({
-        action: 'bubble.settings',
-        workspaceId: 'default',
-        durationSeconds: 3,
-      });
-      if (!result.ok) throw Error(result.code);
-    });
-    await new Promise((resolve) => setTimeout(resolve, 3500));
+    await new Promise((resolve) =>
+      setTimeout(resolve, bubbleReadingMs('你好，我是二丫。普通对话已经可以发送。') + 500),
+    );
     const assistantVisible = () =>
       app!.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()
@@ -180,6 +234,18 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await expect(bar.locator('.erya-permissions pre')).toContainText('普通对话已经可以发送');
     await bar.getByRole('button', { name: '拒绝本次外发', exact: true }).click();
     expect(bodies).toHaveLength(1);
+    await input.fill('请给我长回复');
+    await expect(bar.getByLabel('发送给二丫')).toBeEnabled();
+    await bar.getByLabel('发送给二丫').click();
+    await bar.getByLabel('确认本次外发内容').check();
+    await bar.getByRole('button', { name: '同意本次外发', exact: true }).click();
+    await expect(assistant.getByRole('article', { name: '普通对话回复' })).toContainText(
+      '较长回复',
+    );
+    await expect
+      .poll(async () => (await assistant.locator('main').boundingBox())!.height)
+      .toBeGreaterThan(replyBox!.height);
+    await assistant.screenshot({ path: join(proof, 'long-reply.png') });
     expect(errors).toEqual([]);
     console.log('[erya-chat-proof]', proof);
   } finally {
@@ -264,12 +330,10 @@ test('二丫产品预览：独立草稿、双角色气泡、审批前零写入�
     await bar.getByLabel('发送给二丫').click();
     await expect(input).toHaveValue('');
     await expect(input).toBeFocused();
-    const user = await bubble(app, 'user'),
-      assistant = await bubble(app, 'assistant');
-    await expect(user).toHaveTitle('二丫 · 用户气泡');
-    await expect(assistant).toHaveTitle('二丫 · 助手气泡');
+    const assistant = await bubble(app, 'assistant');
+    expect(app.windows().some((w) => w.url().includes('view=erya-user'))).toBe(false);
+    await expect(assistant).toHaveTitle('二丫 · 回复');
     await expect(assistant.locator('vite-error-overlay')).toHaveCount(0);
-    await expect(user.getByText('收藏当前页', { exact: true })).toBeVisible();
     await expect(assistant.getByText('请确认创建书签', { exact: true })).toBeVisible();
     await expect(assistant.getByRole('button', { name: '确认创建书签' })).toBeVisible();
     const count = async () =>

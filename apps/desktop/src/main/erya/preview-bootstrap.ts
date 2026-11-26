@@ -770,7 +770,7 @@ export function installEryaPreview(
       reportedTokens: storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0,
       model: models.read(),
       chats: b.group.chat?.messages,
-      bubbleDurationSeconds: storage!.mainStore.get<number>('erya.bubbleDurationSeconds') ?? 15,
+      bubbleSizeLimit: windows.limits(b.sender),
       chatBusy: b.group.chat?.busy ?? false,
       latestInteraction: b.group.latestInteraction,
       providers:
@@ -1721,9 +1721,9 @@ export function installEryaPreview(
         b.group.chat.start(req.prompt, req.idempotencyKey, () => !!resolve(b));
         b.group.latestInteraction = 'chat';
       }
-      if (req.action === 'bubble.settings') {
-        if (!canManageSettings(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
-        storage!.mainStore.set('erya.bubbleDurationSeconds', req.durationSeconds);
+      if (req.action === 'bubble.resize') {
+        if (!windows.owner(b.sender) || !resolve(b)) throw Error('PERMISSION_DENIED');
+        windows.resize(b.sender, req.width, req.height);
       }
       if (req.action === 'model.select') {
         if (!isComposer(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
@@ -1784,7 +1784,7 @@ export function installEryaPreview(
           if (!resolve(b)) throw Error('PERMISSION_DENIED');
         }
       }
-      if (req.action === 'hide') windows.hide(b.parentId, req.role);
+      if (req.action === 'hide') windows.hide(b.parentId);
       if (req.action === 'show') await windows.show(b.parentId);
       if (req.action === 'claim') {
         if (

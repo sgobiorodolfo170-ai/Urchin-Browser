@@ -109,6 +109,7 @@ vi.mock('electron', () => ({
     removeHandler: (name: string) => h.handlers.delete(name),
   },
   nativeTheme: { shouldUseDarkColors: false },
+  screen: { getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }) },
   BrowserWindow: NativeWindow,
 }));
 vi.mock('../../src/main/erya/journal-client', () => ({
@@ -308,15 +309,24 @@ describe('Erya product controller with real SQL and execution', () => {
         data: { model: { settings: { model: 'model-one' } } },
       });
       expect(
-        await f.request({ action: 'bubble.settings', workspaceId: 'default', durationSeconds: 30 }),
+        await f.request({
+          action: 'bubble.resize',
+          workspaceId: 'default',
+          width: 240,
+          height: 100,
+        }),
       ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
       expect(
-        await assistant({ action: 'bubble.settings', workspaceId: 'default', durationSeconds: 30 }),
-      ).toMatchObject({ ok: true, data: { bubbleDurationSeconds: 30 } });
-      expect(await f.request({ action: 'context' })).toMatchObject({
-        ok: true,
-        data: { bubbleDurationSeconds: 30 },
-      });
+        await assistant({
+          action: 'bubble.resize',
+          workspaceId: 'default',
+          width: 240,
+          height: 100,
+        }),
+      ).toMatchObject({ ok: true });
+      expect(NativeWindow.created.every((w) => !w.webContents.url.includes('erya-user'))).toBe(
+        true,
+      );
     } finally {
       await f.cleanup();
     }

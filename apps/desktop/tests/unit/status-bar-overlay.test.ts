@@ -8,6 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   computeStatusBarBounds,
+  computeConversationPanelBounds,
   computeStatusBarPanelHeight,
   computeTitleBarSnapY,
   resolveBarVerticalPlacement,
@@ -244,4 +245,12 @@ describe('status-bar-overlay 标题栏吸附（2026-11-13 用户指令）', () =
     expect(r.snapped).toBe(false);
     expect(r.y).toBe(ball.y + ball.height / 2 - 28); // 卡片中心对齐球心（偏移 28 = 56 − 8 − 40/2）
   });
+});
+
+it('starts the conversation panel below the title bar and expanded bookmarks bar', () => {
+  const closed = computeConversationPanelBounds({ y: 100, height: 900 }, 0);
+  const expanded = computeConversationPanelBounds({ y: 100, height: 900 }, 36);
+  expect(expanded.y - closed.y).toBe(36);
+  expect(closed.height - expanded.height).toBe(36);
+  expect(expanded.y + expanded.height).toBe(closed.y + closed.height);
 });

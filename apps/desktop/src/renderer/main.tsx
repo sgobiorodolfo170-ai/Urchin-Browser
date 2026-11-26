@@ -30,7 +30,7 @@ const isStatusBarView = view === 'statusbar';
 const isBallView = view === 'statusbar-ball';
 const isClipperView = view === 'clipper';
 const isTranslateCardView = view === 'translate-card';
-const isEryaView = view === 'erya-user' || view === 'erya-assistant';
+const isEryaView = view === 'erya-assistant';
 
 // 主窗口入口：按 locale 设置浏览器名标题（子窗口 statusbar/ball/clipper/
 // translate-card 各自在组件内设独立标题，不在此处覆盖）。index.html 静态

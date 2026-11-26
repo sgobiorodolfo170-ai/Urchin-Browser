@@ -48,6 +48,25 @@ export function EryaTaskApprovals({
   };
   return (
     <>
+      {data.sourceView && (
+        <section aria-label="邮件来源回读">
+          {data.sourceView.valid ? (
+            <>
+              <h3>{data.sourceView.subject}</h3>
+              <p>{data.sourceView.from}（本次在线核验，不外发）</p>
+              <pre>{data.sourceView.text}</pre>
+            </>
+          ) : (
+            <p role="alert">邮件来源已失效或无法在线核验。</p>
+          )}
+          <button
+            disabled={busy}
+            onClick={() => void act({ action: 'source.close', workspaceId: data.workspaceId })}
+          >
+            收起邮件来源
+          </button>
+        </section>
+      )}
       {data.tasks
         .filter((task) => task.state === 'awaiting_approval' && task.approval)
         .map((task) => (

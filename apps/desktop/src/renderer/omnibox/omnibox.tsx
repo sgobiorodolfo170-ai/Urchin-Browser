@@ -1,3 +1,5 @@
+import { EryaConversationTools } from '../erya/conversation-tools';
+import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 /**
  * M4 Omnibox · 地址栏与独立二丫指令草稿
  *
@@ -49,7 +51,10 @@ export interface OmniboxProps {
     controls?: ReactNode;
     controlsExpanded?: boolean;
     onControlsExpanded?: (expanded: boolean) => void;
+    onToolsExpanded?: (expanded: boolean) => void;
     modelLabel?: string;
+    data?: EryaPreviewData | null;
+    onDataChange?: (data: EryaPreviewData) => void;
     error?: string;
     active: boolean;
     scope: string;
@@ -486,9 +491,14 @@ export function Omnibox({
               <Network size={14} />
               Agent 集群
             </button>
-            <span className="erya-composer-model" title={erya.modelLabel ?? '本地模式'}>
-              {erya.modelLabel ?? '本地模式'}
-            </span>
+            <EryaConversationTools
+              key={erya.scope}
+              data={erya.data}
+              draft={aiDraft}
+              label={erya.modelLabel}
+              onChange={erya.onDataChange}
+              onExpanded={erya.onToolsExpanded}
+            />
             <button
               type="button"
               aria-label="关闭二丫对话框"

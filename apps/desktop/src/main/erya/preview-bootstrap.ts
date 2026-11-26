@@ -52,6 +52,7 @@ import type { memorySelectionSchema } from '../../shared/erya-memory';
 import { SecretStoreImpl } from '../storage/secret-store';
 import { ElectronSafeStorage } from '../storage/electron-safe-storage';
 interface Group {
+  latestInteraction?: 'chat' | 'task';
   chat?: EryaChatSession;
   sourceView?: EryaPreviewData['sourceView'];
   memoryEpoch?: number;
@@ -729,6 +730,10 @@ export function installEryaPreview(
       });
     }
   };
+  const isComposer = (b: ReturnType<typeof bind>) =>
+    !windows.owner(b.sender) &&
+    b.sender !== ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents &&
+    ctx.statusBars?.resolveWindowId(b.sender) === b.parentId;
   const canManageSettings = (b: ReturnType<typeof bind>) =>
     windows.owner(b.sender)?.role === 'assistant' ||
     ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents === b.sender;
@@ -757,20 +762,29 @@ export function installEryaPreview(
     const result: EryaPreviewData = {
       workspaceId: b.owner.workspaceId,
       workflows: workflowStore.list(b.owner),
-      sourceView: windows.owner(b.sender)?.role === 'assistant' ? b.group.sourceView : undefined,
+      sourceView:
+        windows.owner(b.sender)?.role === 'assistant' || isComposer(b)
+          ? b.group.sourceView
+          : undefined,
       mode: 'local-bookmark-preview',
       reportedTokens: storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0,
       model: models.read(),
       chats: b.group.chat?.messages,
+      bubbleDurationSeconds: storage!.mainStore.get<number>('erya.bubbleDurationSeconds') ?? 15,
       chatBusy: b.group.chat?.busy ?? false,
+      latestInteraction: b.group.latestInteraction,
       providers:
-        ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents === b.sender
+        ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents === b.sender ||
+        isComposer(b)
           ? models.catalog()
           : undefined,
       memory,
       memoryGuardBlocked,
       memorySelection: canManageSettings(b) ? b.group.memorySelection : undefined,
-      outbound: windows.owner(b.sender)?.role === 'assistant' ? b.group.gate.pending : null,
+      outbound:
+        windows.owner(b.sender)?.role === 'assistant' || isComposer(b)
+          ? b.group.gate.pending
+          : null,
       theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
       page:
         page && tab
@@ -805,7 +819,7 @@ export function installEryaPreview(
               s.proposal.toolId.startsWith('calendar_') &&
               !isEryaWriteTool(s.proposal.toolId),
           );
-          if (read && windows.owner(b.sender)?.role === 'assistant') {
+          if (read && (windows.owner(b.sender)?.role === 'assistant' || isComposer(b))) {
             try {
               const grant = t.input.grantIds
                 .map((id) => state?.grants.find((g) => g.id === id))
@@ -983,7 +997,8 @@ export function installEryaPreview(
               step?.proposal.toolId === 'mail.draft.update' ||
               step?.proposal.toolId === 'mail.send'
                 ? (() => {
-                    if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                    if (windows.owner(b.sender)?.role !== 'assistant' && !isComposer(b))
+                      return null;
                     const p = step.proposal;
                     let valid = false,
                       content = '';
@@ -1079,7 +1094,8 @@ export function installEryaPreview(
                     ('event' in step.proposal.arguments.request ||
                       step.proposal.toolId === 'calendar_delete_event')
                   ? (() => {
-                      if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                      if (windows.owner(b.sender)?.role !== 'assistant' && !isComposer(b))
+                        return null;
                       const p = step.proposal as import('./runtime').CalendarWrite;
                       let valid = false,
                         content = '',
@@ -1142,7 +1158,8 @@ export function installEryaPreview(
                   : step?.proposal.toolId === 'notebook.create' ||
                       step?.proposal.toolId === 'notebook.rename'
                     ? (() => {
-                        if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                        if (windows.owner(b.sender)?.role !== 'assistant' && !isComposer(b))
+                          return null;
                         const proposal = step.proposal,
                           args = proposal.arguments;
                         const before = notebooks.find((n) => n.id === args.resource.resourceId);
@@ -1180,7 +1197,8 @@ export function installEryaPreview(
                       })()
                     : step?.proposal.toolId === 'sticky.layout'
                       ? (() => {
-                          if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                          if (windows.owner(b.sender)?.role !== 'assistant' && !isComposer(b))
+                            return null;
                           const args = step.proposal.arguments,
                             refs = t.input.contextRefs.filter(
                               (ref) => ref.resourceType === 'sticky',
@@ -1244,7 +1262,8 @@ export function installEryaPreview(
                           step?.proposal.toolId === 'sticky.update' ||
                           step?.proposal.toolId === 'sticky.move'
                         ? (() => {
-                            if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                            if (windows.owner(b.sender)?.role !== 'assistant' && !isComposer(b))
+                              return null;
                             const proposal = step.proposal,
                               args = proposal.arguments;
                             const parentId =
@@ -1392,7 +1411,8 @@ export function installEryaPreview(
                         : step?.proposal.toolId === 'task.update' ||
                             step?.proposal.toolId === 'task.complete'
                           ? (() => {
-                              if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                              if (windows.owner(b.sender)?.role !== 'assistant' && !isComposer(b))
+                                return null;
                               const proposal = step.proposal,
                                 args = proposal.arguments;
                               let text = '',
@@ -1490,7 +1510,11 @@ export function installEryaPreview(
                             : step?.proposal.toolId === 'note.update'
                               ? (() => {
                                   const proposal = step.proposal;
-                                  if (windows.owner(b.sender)?.role !== 'assistant') return null;
+                                  if (
+                                    windows.owner(b.sender)?.role !== 'assistant' &&
+                                    !isComposer(b)
+                                  )
+                                    return null;
                                   let beforeTitle = '',
                                     beforeContent = '',
                                     valid = false;
@@ -1695,6 +1719,37 @@ export function installEryaPreview(
         await windows.show(b.parentId);
         if (models.read()?.revision !== req.modelRevision) throw Error('REVISION_CONFLICT');
         b.group.chat.start(req.prompt, req.idempotencyKey, () => !!resolve(b));
+        b.group.latestInteraction = 'chat';
+      }
+      if (req.action === 'bubble.settings') {
+        if (!canManageSettings(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
+        storage!.mainStore.set('erya.bubbleDurationSeconds', req.durationSeconds);
+      }
+      if (req.action === 'model.select') {
+        if (!isComposer(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
+        if (b.group.chat?.busy || b.group.gate.pending) throw Error('STATE');
+        const catalog = models.catalog();
+        if (catalog.revision !== req.expectedRevision) throw Error('REVISION_CONFLICT');
+        const provider = catalog.config.providers.find((p) => p.id === req.providerId);
+        const key =
+          provider?.keys.find((k) => k.id === catalog.config.selection?.keyId && k.hasCredential) ??
+          provider?.keys.find((k) => k.hasCredential);
+        if (
+          !provider ||
+          !key ||
+          !provider.models.some((m) => m.id === req.modelId && m.model.trim())
+        )
+          throw Error('MODEL_NOT_CONFIGURED');
+        for (const g of groups.values()) g.gate.invalidate();
+        await models.saveCatalog(
+          {
+            ...catalog.config,
+            selection: { providerId: provider.id, modelId: req.modelId, keyId: key.id },
+          },
+          [],
+          req.expectedRevision,
+          () => !!resolve(b),
+        );
       }
       if (req.action === 'providers.save') {
         if (
@@ -1715,8 +1770,10 @@ export function installEryaPreview(
       }
       if (req.action === 'model.save' || req.action === 'outbound.decide') {
         if (
-          !canManageSettings(b) ||
-          (req.action === 'outbound.decide' && windows.owner(b.sender)?.role !== 'assistant')
+          (req.action === 'model.save' && !canManageSettings(b)) ||
+          (req.action === 'outbound.decide' &&
+            windows.owner(b.sender)?.role !== 'assistant' &&
+            !isComposer(b))
         )
           throw Error('PERMISSION_DENIED');
         if (req.action === 'outbound.decide')
@@ -1933,6 +1990,7 @@ export function installEryaPreview(
         }
       }
       if (req.action === 'send') {
+        b.group.latestInteraction = 'task';
         if (b.group.chat?.busy) throw Error('STATE');
         if (
           (req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout') &&

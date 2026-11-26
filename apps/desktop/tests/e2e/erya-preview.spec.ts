@@ -114,15 +114,22 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await expect(bar.getByLabel('本次使用二丫模型')).toBeChecked();
     await expect(bar.getByLabel('二丫写入目标')).toHaveValue('');
     await expect(bar.getByLabel('允许本次读取当前页')).not.toBeChecked();
+    await bar.getByLabel('选择二丫模型').click();
+    await expect(bar.getByRole('menu', { name: '提供商', exact: true })).toBeVisible();
+    await bar.getByRole('menuitem', { name: 'Fixture provider' }).click();
+    await bar.getByRole('menuitemradio', { name: 'chat-model' }).click();
+    await bar.getByLabel('上下文使用情况').hover();
+    await expect(bar.getByRole('tooltip')).toContainText('当前上下文构成');
+    await input.click();
     await bar.getByLabel('发送给二丫').click();
     await expect(input).toHaveValue('');
     const assistant = await bubble(app, 'assistant'),
       user = await bubble(app, 'user');
     await expect(user.getByRole('article', { name: '普通对话提问' })).toContainText('你好二丫');
-    await expect(assistant.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
+    await expect(bar.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
     expect(bodies).toHaveLength(0);
-    await assistant.getByLabel('确认本次外发内容').check();
-    await assistant.getByRole('button', { name: '同意本次外发', exact: true }).click();
+    await bar.getByLabel('确认本次外发内容').check();
+    await bar.getByRole('button', { name: '同意本次外发', exact: true }).click();
     await expect(assistant.getByRole('article', { name: '普通对话回复' })).toContainText(
       '你好，我是二丫。普通对话已经可以发送。',
     );
@@ -130,15 +137,48 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     expect(authorizations).toEqual(['Bearer synthetic-chat-key']);
     expect(bodies[0]).toContain('你好二丫');
     expect(bodies[0]).not.toContain('contextRefs');
+    await expect(assistant.getByRole('button', { name: '隐藏二丫气泡' })).toHaveCount(0);
+    await expect(assistant.locator('header')).toHaveCount(0);
+    await bar.getByLabel('查看完整会话').click();
+    await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toContainText(
+      '你好二丫',
+    );
+    await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toContainText(
+      '普通对话已经可以发送',
+    );
+    await bar.screenshot({ path: join(proof, 'conversation.png') });
+    await bar.getByLabel('关闭完整会话').click();
     await assistant.screenshot({ path: join(proof, 'chat-reply.png') });
+    await assistant.locator('main').hover();
+    await main.evaluate(async () => {
+      const api = window.urchin as unknown as Pick<UrchinApi, 'erya'>;
+      const result = await api.erya({
+        action: 'bubble.settings',
+        workspaceId: 'default',
+        durationSeconds: 3,
+      });
+      if (!result.ok) throw Error(result.code);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 3500));
+    const assistantVisible = () =>
+      app!.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()
+          .find((w) => w.webContents.getURL().includes('view=erya-assistant'))
+          ?.isVisible(),
+      );
+    expect(await assistantVisible()).toBe(true);
+    await assistant.mouse.move(-20, -20);
+    await bar.getByLabel('给二丫下达指令').hover();
+    await expect.poll(assistantVisible).toBe(false);
+
     await expect(bar.getByLabel('发送给二丫')).toBeDisabled(); // 空草稿不能发送。
     await input.fill('继续聊');
     await expect(bar.getByLabel('发送给二丫')).toBeEnabled();
     await bar.getByLabel('发送给二丫').click();
-    await expect(assistant.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
-    await assistant.getByText('查看完整待发内容', { exact: true }).click();
-    await expect(assistant.locator('pre')).toContainText('普通对话已经可以发送');
-    await assistant.getByRole('button', { name: '拒绝本次外发', exact: true }).click();
+    await expect(bar.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
+    await bar.getByText('查看完整待发内容', { exact: true }).click();
+    await expect(bar.locator('.erya-permissions pre')).toContainText('普通对话已经可以发送');
+    await bar.getByRole('button', { name: '拒绝本次外发', exact: true }).click();
     expect(bodies).toHaveLength(1);
     expect(errors).toEqual([]);
     console.log('[erya-chat-proof]', proof);

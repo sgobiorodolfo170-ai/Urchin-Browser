@@ -270,6 +270,57 @@ describe('Erya product controller with real SQL and execution', () => {
       await f.cleanup();
     }
   });
+  it('selects configured models only from the composer and validates bubble preferences', async () => {
+    const f = await fixture();
+    try {
+      const assistant = await f.assistant();
+      await assistant({
+        action: 'model.save',
+        workspaceId: 'default',
+        expectedRevision: null,
+        settings: {
+          endpoint: 'https://example.invalid/v1/',
+          model: 'model-one',
+          allowLoopbackHttp: false,
+          maxOutputTokens: 1024,
+          timeoutMs: 15000,
+        },
+        credential: 'synthetic-key',
+      });
+      const context = await f.request({ action: 'context' });
+      if (!context.ok || !context.data.providers?.config.selection) throw Error('catalog');
+      const catalog = context.data.providers,
+        selection = catalog.config.selection!;
+      const request = {
+        action: 'model.select' as const,
+        workspaceId: 'default',
+        expectedRevision: catalog.revision,
+        providerId: selection.providerId,
+        modelId: selection.modelId,
+      };
+      expect(await assistant(request)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(await f.request({ ...request, expectedRevision: randomUUID() })).toMatchObject({
+        ok: false,
+        code: 'REVISION_CONFLICT',
+      });
+      expect(await f.request(request)).toMatchObject({
+        ok: true,
+        data: { model: { settings: { model: 'model-one' } } },
+      });
+      expect(
+        await f.request({ action: 'bubble.settings', workspaceId: 'default', durationSeconds: 30 }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(
+        await assistant({ action: 'bubble.settings', workspaceId: 'default', durationSeconds: 30 }),
+      ).toMatchObject({ ok: true, data: { bubbleDurationSeconds: 30 } });
+      expect(await f.request({ action: 'context' })).toMatchObject({
+        ok: true,
+        data: { bubbleDurationSeconds: 30 },
+      });
+    } finally {
+      await f.cleanup();
+    }
+  });
   it('allows settings in the registered main renderer and rejects a changed URL or subframe', async () => {
     const f = await fixture();
     try {
@@ -1822,7 +1873,7 @@ describe('Erya product controller with real SQL and execution', () => {
           });
           return;
         }
-        expect(prepared.data.tasks[0]!.approval).toBeNull();
+        expect(prepared.data.tasks[0]!.approval).not.toBeNull();
         const current = await assistant({ action: 'context' });
         if (!current.ok) throw Error(current.code);
         const task = current.data.tasks[0]!;
@@ -2221,7 +2272,7 @@ describe('Erya product controller with real SQL and execution', () => {
           });
           return;
         }
-        expect(prepared.data.tasks[0]!.approval).toBeNull();
+        expect(prepared.data.tasks[0]!.approval).not.toBeNull();
         const current = await assistant({ action: 'context' });
         if (!current.ok) throw Error(current.code);
         const task = current.data.tasks[0]!;
@@ -2572,7 +2623,7 @@ describe('Erya product controller with real SQL and execution', () => {
           expect(prepared.data.tasks[0]).toMatchObject({ state: 'completed', approval: null });
           return;
         }
-        expect(prepared.data.tasks[0]!.approval).toBeNull();
+        expect(prepared.data.tasks[0]!.approval).not.toBeNull();
         const current = await assistant({ action: 'context' });
         if (!current.ok) throw Error(current.code);
         const task = current.data.tasks[0]!;
@@ -2876,7 +2927,7 @@ describe('Erya product controller with real SQL and execution', () => {
           expect(prepared.data.tasks[0]).toMatchObject({ state: 'completed', approval: null });
           return;
         }
-        expect(prepared.data.tasks[0]!.approval).toBeNull();
+        expect(prepared.data.tasks[0]!.approval).not.toBeNull();
         const current = await assistant({ action: 'context' });
         if (!current.ok) throw Error(current.code);
         const task = current.data.tasks[0]!;
@@ -3125,7 +3176,10 @@ describe('Erya product controller with real SQL and execution', () => {
           approve: true,
         });
         const planned = await pending;
-        expect(JSON.stringify(planned)).not.toContain('EXPLICIT_SELECTED_BODY');
+        if (!planned.ok) throw Error(planned.code);
+        expect(JSON.stringify(planned)).not.toContain('UNSELECTED_PRIVATE_BODY');
+        if (planned.data.tasks[0]?.state === 'awaiting_approval')
+          expect(planned.data.tasks[0].approval?.beforeContent).toBe('EXPLICIT_SELECTED_BODY');
         const ready = await assistant({ action: 'context' });
         if (!ready.ok) throw Error(ready.code);
         const task = ready.data.tasks[0]!;
@@ -3685,10 +3739,9 @@ describe('Erya product controller with real SQL and execution', () => {
           return c.data;
         });
         expect(snapshot.outbound!.body).toContain('selected-preference');
-        expect(await f.request({ action: 'context' })).toMatchObject({
-          ok: true,
-          data: { outbound: null },
-        });
+        const composerContext = await f.request({ action: 'context' });
+        if (!composerContext.ok) throw Error(composerContext.code);
+        expect(composerContext.data.outbound?.payloadHash).toBe(snapshot.outbound!.payloadHash);
         if (mode === 'memory-expire') {
           const later = Date.now() + 20000;
           vi.spyOn(Date, 'now').mockReturnValue(later);
@@ -3863,7 +3916,10 @@ describe('Erya product controller with real SQL and execution', () => {
         payloadHash: ticket.payloadHash,
         approve: true,
       };
-      expect(await f.request(decision)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(await f.request({ ...decision, payloadHash: 'b'.repeat(64) })).toMatchObject({
+        ok: false,
+        code: 'REVISION_CONFLICT',
+      });
       expect(await assistant({ ...decision, payloadHash: 'b'.repeat(64) })).toMatchObject({
         ok: false,
         code: 'REVISION_CONFLICT',

@@ -1,6 +1,7 @@
 /** 普通问答不需要网页或业务目标；逐次确认精确外发内容，不赋予任何工具权限。 */
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { ERYA_CHAT_SYSTEM } from '../../shared/erya-chat';
 import type { EryaChatMessage } from '../../shared/erya-chat';
 import type { EryaModelSettingsStore } from './model-settings';
 import type { EryaOutboundGate } from './outbound-gate';
@@ -54,7 +55,6 @@ export class EryaChatSession {
         { role: 'assistant', content: m.response! },
       ]);
     const message: EryaChatMessage = { id: randomUUID(), prompt, state: 'awaiting_approval' };
-    if (this.messages.length >= 32) this.messages.shift();
     this.messages.push(message);
     this.receipts.set(key, hash);
     const valid = () => {
@@ -87,8 +87,7 @@ export class EryaChatSession {
           messages: [
             {
               role: 'system',
-              content:
-                '你是二丫，一位中文 AI 助手。直接回答用户的问题。当前为普通对话，没有网页读取或业务操作工具；不要声称已读取页面、创建文件或执行操作。',
+              content: ERYA_CHAT_SYSTEM,
             },
             ...history,
             { role: 'user', content: message.prompt },

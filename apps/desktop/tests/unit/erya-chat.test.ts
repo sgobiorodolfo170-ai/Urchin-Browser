@@ -135,6 +135,27 @@ describe('二丫普通对话', () => {
       await f.close();
     }
   });
+  it('retains earlier turns beyond 32 while sending only the recent four completed turns', async () => {
+    const f = await fixture();
+    try {
+      for (let i = 0; i < 40; i++)
+        f.chat.messages.push({
+          id: randomUUID(),
+          prompt: 'question-' + i,
+          response: 'answer-' + i,
+          state: 'completed',
+        });
+      f.chat.start('new question', randomUUID(), () => true);
+      expect(f.chat.messages).toHaveLength(41);
+      expect(f.chat.messages[0]?.prompt).toBe('question-0');
+      expect(f.gate.pending?.body).toContain('question-36');
+      expect(f.gate.pending?.body).not.toContain('question-35');
+      f.chat.abort();
+      await vi.waitFor(() => expect(f.chat.messages.at(-1)?.state).toBe('cancelled'));
+    } finally {
+      await f.close();
+    }
+  });
   it('refuses missing model setup and cancels safely on close', async () => {
     const f = await fixture();
     try {

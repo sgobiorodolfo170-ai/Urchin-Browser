@@ -318,10 +318,7 @@ describe('Erya distinct role bubbles', () => {
     await screen.findByText('收藏当前页');
     expect(screen.queryByText('Synthetic bookmark')).toBeNull();
     expect(screen.queryByRole('button', { name: '确认创建书签' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '隐藏用户气泡' }));
-    await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith({ action: 'hide', workspaceId: 'default', role: 'user' }),
-    );
+    expect(screen.queryByRole('button', { name: '隐藏用户气泡' })).toBeNull();
   });
   it('keeps permission cards out of the assistant reply bubble', async () => {
     const snapshot = data();

@@ -48,6 +48,32 @@ export function AiSection() {
             记忆与协作来源范围：{data.workspaceId === 'default' ? '默认工作区' : '当前工作区'}
             。切换工作区后请重新进入此页。
           </p>
+          <section aria-label="回复气泡">
+            <h2 className="mb-3 text-base font-medium">回复气泡</h2>
+            <label>
+              自动消失时间（秒）
+              <select
+                aria-label="气泡自动消失时间"
+                value={data.bubbleDurationSeconds ?? 15}
+                onChange={(e) => {
+                  void preview({
+                    action: 'bubble.settings',
+                    workspaceId: data.workspaceId,
+                    durationSeconds: Number(e.target.value),
+                  })
+                    .then(setData)
+                    .catch((reason) => setError(previewError(reason)));
+                }}
+              >
+                {[3, 5, 10, 15, 30, 60, 120, 300].map((seconds) => (
+                  <option key={seconds} value={seconds}>
+                    {seconds} 秒
+                  </option>
+                ))}
+              </select>
+            </label>
+            <p>鼠标停留在回复气泡上时暂停计时，移开后重新计时。</p>
+          </section>
           <section aria-label="模型提供商">
             <h2 className="mb-3 text-base font-medium">模型提供商</h2>
             <EryaProviderSettings data={data} onChange={setData} />

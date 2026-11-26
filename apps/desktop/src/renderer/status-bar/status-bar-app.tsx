@@ -50,6 +50,7 @@ export function StatusBarRoot() {
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findMatches, setFindMatches] = useState<number | null>(null);
+  const [toolsExpanded, setToolsExpanded] = useState(false);
   const [controlsExpanded, setControlsExpanded] = useState(false);
   const [eryaMode, setEryaMode] = useState(false),
     [erya, setErya] = useState<EryaPreviewData | null>(null),
@@ -443,10 +444,11 @@ export function StatusBarRoot() {
   const suggestionsOpen = focused && displayState.suggestions.length > 0;
   const toast = suggestionsOpen ? null : displayState.toast;
   const hasPermissions =
+    !!erya?.sourceView ||
     !!erya?.outbound ||
     !!erya?.tasks.some((task) => task.state === 'awaiting_approval' && task.approval);
   const panelHeight = eryaMode
-    ? controlsExpanded || hasPermissions
+    ? controlsExpanded || hasPermissions || toolsExpanded
       ? 480
       : 200
     : findOpen
@@ -822,6 +824,9 @@ export function StatusBarRoot() {
                 />
               </>
             ) : undefined,
+          data: erya,
+          onDataChange: setErya,
+          onToolsExpanded: setToolsExpanded,
           controls: eryaControls,
           controlsExpanded,
           onControlsExpanded: setControlsExpanded,

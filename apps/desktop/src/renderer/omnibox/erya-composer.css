@@ -160,3 +160,79 @@
 .erya-permissions button:disabled {
   opacity: 0.45;
 }
+
+.erya-conversation-tools {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+.erya-conversation-tools .erya-composer-model {
+  flex: 0 1 auto;
+  max-width: 180px;
+}
+.erya-tools-popup {
+  position: absolute;
+  z-index: 5;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: min(430px, 65vw);
+  max-height: 300px;
+  overflow: auto;
+  padding: 12px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 14%);
+  font-size: 12px;
+  white-space: normal;
+}
+.erya-tools-popup p {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.erya-model-menu {
+  display: flex;
+  gap: 8px;
+}
+.erya-model-menu > div {
+  flex: 1;
+  min-width: 0;
+}
+.erya-model-menu button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.erya-model-menu [aria-checked='true'],
+.erya-model-menu [aria-expanded='true'] {
+  background: var(--color-surface-secondary);
+  color: var(--color-primary);
+}
+.erya-context-anchor {
+  display: flex;
+}
+.erya-history-popup header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.erya-history-popup article {
+  border-bottom: 1px solid var(--color-border);
+  padding: 10px 0;
+}
+.erya-history-popup p {
+  white-space: pre-wrap;
+  user-select: text;
+}
+.erya-composer:has(.erya-tools-popup) {
+  overflow: visible;
+}
+.erya-context-popup {
+  pointer-events: none;
+}

@@ -139,6 +139,22 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('context') }).strict(),
   z
     .object({
+      action: z.literal('model.select'),
+      ...scope,
+      expectedRevision: z.string().uuid().nullable(),
+      providerId: z.string().uuid(),
+      modelId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('bubble.settings'),
+      ...scope,
+      durationSeconds: z.number().int().min(3).max(300),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('chat.send'),
       ...scope,
       modelRevision: z.string().uuid(),
@@ -277,7 +293,9 @@ export const eryaPreviewDataSchema = z
     mode: z.literal('local-bookmark-preview'),
     reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     providers: eryaProviderSnapshotSchema.optional(),
-    chats: z.array(eryaChatMessageSchema).max(32).optional(),
+    chats: z.array(eryaChatMessageSchema).max(256).optional(),
+    bubbleDurationSeconds: z.number().int().min(3).max(300).optional(),
+    latestInteraction: z.enum(['chat', 'task']).optional(),
     chatBusy: z.boolean().optional(),
     model: z
       .object({ revision: z.string().uuid(), settings: modelSettingsSchema })

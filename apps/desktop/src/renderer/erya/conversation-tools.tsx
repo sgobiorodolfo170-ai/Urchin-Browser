@@ -142,7 +142,9 @@ export function EryaConversationTools({
       <div
         className="erya-context-anchor"
         onMouseEnter={() => setContextOpen(true)}
-        onMouseLeave={() => setContextOpen(false)}
+        onMouseLeave={(e) => {
+          if (!e.currentTarget.contains(document.activeElement)) setContextOpen(false);
+        }}
       >
         <button
           type="button"

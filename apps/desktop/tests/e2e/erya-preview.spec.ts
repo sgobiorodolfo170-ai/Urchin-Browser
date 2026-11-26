@@ -128,6 +128,7 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await expect(bar.getByRole('menu', { name: '提供商', exact: true })).toBeVisible();
     await bar.getByRole('menuitem', { name: 'Fixture provider' }).click();
     await bar.getByRole('menuitemradio', { name: 'chat-model' }).click();
+    await bar.getByLabel('上下文使用情况').focus();
     await bar.getByLabel('上下文使用情况').hover();
     await expect(bar.getByRole('tooltip')).toContainText('当前上下文构成');
     await input.click();
@@ -182,6 +183,13 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     expect(
       Math.abs(composerGeometry!.y + composerGeometry!.height - addressGeometry!.y),
     ).toBeLessThan(1);
+    await expect(bar.locator('.erya-history-message small')).toHaveCount(0);
+    expect(
+      await bar.locator('.erya-history-popup').evaluate((el) => getComputedStyle(el).boxShadow),
+    ).toContain('inset');
+    expect(
+      await assistant.locator('main').evaluate((el) => getComputedStyle(el).boxShadow),
+    ).toContain('inset');
     const userMessage = await bar.locator('.erya-history-user').first().boundingBox();
     const assistantMessage = await bar.locator('.erya-history-assistant').first().boundingBox();
     expect(userMessage!.x).toBeGreaterThan(assistantMessage!.x);

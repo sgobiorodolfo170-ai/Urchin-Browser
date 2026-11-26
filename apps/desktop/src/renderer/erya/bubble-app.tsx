@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { EryaPreviewData, EryaPreviewRequest } from '../../shared/erya-preview-contract';
 import { preview, previewError } from './preview-client';
 import './erya.css';
+import './raised-surface.css';
 const labels: Record<string, string> = {
   draft: '已接收',
   planning: '正在准备',

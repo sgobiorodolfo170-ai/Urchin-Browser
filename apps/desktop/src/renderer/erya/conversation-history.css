@@ -24,12 +24,6 @@
   padding: 9px 12px;
   overflow-wrap: anywhere;
 }
-.erya-history-message small {
-  display: block;
-  color: var(--color-text-secondary);
-  font-size: 11px;
-  margin-bottom: 4px;
-}
 .erya-history-message p {
   margin: 0;
   white-space: pre-wrap;

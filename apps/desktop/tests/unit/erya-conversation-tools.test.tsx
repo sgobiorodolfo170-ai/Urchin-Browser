@@ -75,9 +75,13 @@ describe('二丫会话工具', () => {
     fireEvent.click(screen.getByLabelText('查看完整会话'));
     expect(screen.getByText('问题0')).toBeVisible();
     expect(screen.getByText('回复39')).toBeVisible();
+    expect(document.querySelectorAll('.erya-history-message small')).toHaveLength(0);
     fireEvent.mouseEnter(screen.getByLabelText('上下文使用情况').parentElement!);
     expect(screen.getByRole('tooltip')).toHaveTextContent('最近 4 轮已完成对话');
     expect(contextParts(data, '当前输入').at(-1)?.chars).toBe(4);
+    act(() => screen.getByLabelText('上下文使用情况').focus());
+    fireEvent.mouseLeave(screen.getByLabelText('上下文使用情况').parentElement!);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('当前上下文构成');
   });
   it('previews nearby prompt bars and jumps to the exact turn without sending a request', () => {
     const data = snapshot(),

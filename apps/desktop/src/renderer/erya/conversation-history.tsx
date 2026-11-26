@@ -2,12 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { createPortal } from 'react-dom';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 import './conversation-history.css';
+import './raised-surface.css';
 
 interface Turn {
   id: string;
   prompt: string;
   reply: string;
-  task?: boolean;
 }
 export function EryaConversationHistory({ data }: { data?: EryaPreviewData | null }) {
   const turns: Turn[] = [
@@ -29,7 +29,6 @@ export function EryaConversationHistory({ data }: { data?: EryaPreviewData | nul
       reply: [t.state, t.noteResult?.title, t.approval?.title, t.approval?.content]
         .filter(Boolean)
         .join('\n'),
-      task: true,
     })),
   ];
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -112,12 +111,10 @@ export function EryaConversationHistory({ data }: { data?: EryaPreviewData | nul
               else turnRefs.current.delete(turn.id);
             }}
           >
-            <div className="erya-history-message erya-history-user">
-              <small>{turn.task ? '你 · 协作任务' : '你'}</small>
+            <div className="erya-history-message erya-history-user" aria-label="用户消息">
               <p>{turn.prompt}</p>
             </div>
-            <div className="erya-history-message erya-history-assistant">
-              <small>二丫</small>
+            <div className="erya-history-message erya-history-assistant" aria-label="二丫回复">
               <p>{turn.reply}</p>
             </div>
           </article>

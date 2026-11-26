@@ -1,0 +1,27 @@
+/* 会话与回复共用凸起边缘：上沿受光，下沿压暗，内侧倒角不依赖窗外阴影。 */
+html body .erya-bubble,
+html body .erya-history-popup {
+  --erya-edge-light: rgb(255 255 255 / 80%);
+  --erya-edge-shade: rgb(15 23 42 / 16%);
+  background: linear-gradient(
+    165deg,
+    color-mix(in srgb, var(--color-surface, #fafafa) 94%, white),
+    var(--color-surface, #fafafa) 60%
+  );
+  border: 1px solid color-mix(in srgb, var(--color-border, #ccd5df) 85%, #64748b);
+  border-top-color: color-mix(in srgb, var(--color-border, #ccd5df) 25%, white);
+  border-left-color: color-mix(in srgb, var(--color-border, #ccd5df) 45%, white);
+  border-bottom-color: color-mix(in srgb, var(--color-border, #ccd5df) 72%, #475569);
+  box-shadow:
+    inset 0 2px 2px var(--erya-edge-light),
+    inset 1px 0 1px var(--erya-edge-light),
+    inset 0 -3px 4px var(--erya-edge-shade),
+    0 4px 12px rgb(15 23 42 / 16%);
+}
+html[data-theme='dark'] body .erya-bubble,
+html[data-theme='dark'] body .erya-history-popup {
+  --erya-edge-light: rgb(255 255 255 / 16%);
+  --erya-edge-shade: rgb(0 0 0 / 42%);
+  border-top-color: color-mix(in srgb, var(--color-border, #46505e) 75%, white);
+  border-left-color: color-mix(in srgb, var(--color-border, #46505e) 85%, white);
+}

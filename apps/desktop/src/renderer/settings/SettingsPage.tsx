@@ -151,7 +151,7 @@ export function SettingsPage({ initialTab }: SettingsPageProps = {}) {
         <div className="flex-1" />
         <div className="px-4">
           <p className="mb-2 text-center text-xs text-text-secondary">
-            {activeTab === 'ai' ? '二丫设置按分组确认' : '设置自动保存'}
+            {activeTab === 'ai' ? '模型配置自动保存' : '设置自动保存'}
           </p>
           <Button
             variant="secondary"

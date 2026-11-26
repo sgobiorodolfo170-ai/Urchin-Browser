@@ -54,24 +54,9 @@ describe('Erya model product controls', () => {
     expect(screen.getByLabelText('确认本次外发内容')).not.toBeChecked();
     expect(screen.getByRole('button', { name: '同意本次外发' })).toBeDisabled();
   });
-  it('saves separate credentials without network confirmation and clears the password after success', async () => {
-    const invoke = vi.fn().mockResolvedValue({ ok: true, data });
-    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+  it('keeps configuration controls out of the output panel', () => {
     render(<EryaModelPanel data={{ ...data, outbound: null }} onChange={vi.fn()} />);
-    fireEvent.change(screen.getByLabelText('二丫模型API地址'), {
-      target: { value: 'https://example.invalid/v1/' },
-    });
-    fireEvent.change(screen.getByLabelText('二丫模型ID'), { target: { value: 'selected' } });
-    fireEvent.change(screen.getByLabelText('二丫模型密钥'), { target: { value: 'synthetic-key' } });
-    fireEvent.click(screen.getByRole('button', { name: '保存二丫模型配置' }));
-    await waitFor(() => expect(screen.getByLabelText('二丫模型密钥')).toHaveValue(''));
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith(
-      expect.objectContaining({
-        action: 'model.save',
-        expectedRevision: null,
-        credential: 'synthetic-key',
-      }),
-    );
+    expect(screen.queryByLabelText('二丫模型API地址')).not.toBeInTheDocument();
+    expect(screen.queryByText('保存二丫模型配置')).not.toBeInTheDocument();
   });
 });

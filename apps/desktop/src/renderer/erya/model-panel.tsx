@@ -4,47 +4,13 @@ import { preview, previewError } from './preview-client';
 export function EryaModelPanel({
   data,
   onChange,
-  settingsOnly = false,
 }: {
   data: EryaPreviewData;
   onChange: (data: EryaPreviewData) => void;
-  settingsOnly?: boolean;
 }) {
-  const [endpoint, setEndpoint] = useState(data.model?.settings.endpoint ?? 'https://'),
-    [model, setModel] = useState(data.model?.settings.model ?? ''),
-    [local, setLocal] = useState(data.model?.settings.allowLoopbackHttp ?? false),
-    [maxOutputTokens, setMaxOutputTokens] = useState(data.model?.settings.maxOutputTokens ?? 1024),
-    [timeoutMs, setTimeoutMs] = useState(data.model?.settings.timeoutMs ?? 15000),
-    [credential, setCredential] = useState(''),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(''),
-    [confirmedTicket, setConfirmedTicket] = useState('');
-  const save = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      onChange(
-        await preview({
-          action: 'model.save',
-          workspaceId: data.workspaceId,
-          expectedRevision: data.model?.revision ?? null,
-          settings: {
-            endpoint,
-            model,
-            allowLoopbackHttp: local,
-            maxOutputTokens,
-            timeoutMs,
-          },
-          credential,
-        }),
-      );
-      setCredential('');
-    } catch (e) {
-      setError(previewError(e));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [confirmedTicket, setConfirmedTicket] = useState('');
   const decide = async (approve: boolean) => {
     const ticket = data.outbound;
     if (!ticket) return;
@@ -69,13 +35,13 @@ export function EryaModelPanel({
   };
   return (
     <section className="erya-model" aria-label="二丫模型与外发">
-      {!settingsOnly && data.model && (
+      {data.model && (
         <p>
           已回报用量：{data.reportedTokens ?? 0}{' '}
           tokens。失败或取消也可能收费，此数不是账单或金额上限。
         </p>
       )}
-      {!settingsOnly && data.outbound && (
+      {data.outbound && (
         <article className="erya-message" aria-label="本次外发确认">
           <strong>允许本次发送给模型？</strong>
           <p className="erya-url">{data.outbound.endpoint}</p>
@@ -109,85 +75,6 @@ export function EryaModelPanel({
           </div>
         </article>
       )}
-      <details open={settingsOnly || undefined}>
-        <summary>自定义 OpenAI 兼容提供商{data.model ? '（已配置）' : ''}</summary>
-        <p>二丫独立配置，不继承 Pi。保存不会发起请求；每次外发另行确认。费用以服务商为准。</p>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!busy) void save();
-          }}
-        >
-          <label>
-            API 基础地址（以 /v1/ 等兼容路径结尾）
-            <input
-              aria-label="二丫模型API地址"
-              type="url"
-              required
-              value={endpoint}
-              onChange={(e) => setEndpoint(e.target.value)}
-            />
-          </label>
-          <label>
-            模型 ID
-            <input
-              aria-label="二丫模型ID"
-              required
-              maxLength={128}
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-            />
-          </label>
-          <label>
-            API 密钥
-            <input
-              aria-label="二丫模型密钥"
-              type="password"
-              autoComplete="off"
-              required
-              maxLength={8192}
-              value={credential}
-              onChange={(e) => setCredential(e.target.value)}
-            />
-          </label>
-          <label>
-            最大输出 tokens
-            <input
-              aria-label="二丫最大输出tokens"
-              type="number"
-              min={128}
-              max={4096}
-              required
-              value={maxOutputTokens}
-              onChange={(e) => setMaxOutputTokens(Number(e.target.value))}
-            />
-          </label>
-          <label>
-            单次请求超时（毫秒）
-            <input
-              aria-label="二丫请求超时"
-              type="number"
-              min={100}
-              max={60000}
-              required
-              value={timeoutMs}
-              onChange={(e) => setTimeoutMs(Number(e.target.value))}
-            />
-          </label>
-          <label>
-            <input
-              aria-label="允许本机HTTP模型"
-              type="checkbox"
-              checked={local}
-              onChange={(e) => setLocal(e.target.checked)}
-            />
-            允许本机 HTTP（仅回环IP）
-          </label>
-          <button disabled={busy || !credential || !model} type="submit">
-            保存二丫模型配置
-          </button>
-        </form>
-      </details>
       {error && (
         <p role="alert" className="erya-error">
           {error}

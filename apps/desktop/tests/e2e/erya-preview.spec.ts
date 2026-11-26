@@ -2,7 +2,7 @@ import { createServer as createNetServer, type Socket } from 'node:net';
 import { test, electron } from './helpers/electron-test';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
-import { mkdtempSync, rmSync, mkdirSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, mkdirSync, readFileSync, existsSync, readdirSync } from 'node:fs';
 import { build } from 'esbuild';
 import { createRequire } from 'node:module';
 import { execFile } from 'node:child_process';
@@ -29,6 +29,39 @@ async function launch(root: string) {
   const main = await app.firstWindow();
   await waitForShellReady(main);
   return { app, main };
+}
+async function configureModel(main: Page, endpoint: string, model: string, credential: string) {
+  const result = await main.evaluate(
+    async ({ endpoint, model, credential }) => {
+      const api = window.urchin as unknown as Pick<UrchinApi, 'erya'>;
+      const context = await api.erya({ action: 'context' });
+      if (!context.ok) throw Error(context.code);
+      const providerId = crypto.randomUUID(),
+        keyId = crypto.randomUUID(),
+        modelId = crypto.randomUUID();
+      return api.erya({
+        action: 'providers.save',
+        workspaceId: context.data.workspaceId,
+        expectedRevision: context.data.providers?.revision ?? null,
+        config: {
+          providers: [
+            {
+              id: providerId,
+              name: 'Fixture provider',
+              endpoint,
+              allowLoopbackHttp: true,
+              keys: [{ id: keyId, name: 'Key 1', hasCredential: false }],
+              models: [{ id: modelId, model, maxOutputTokens: 1024, timeoutMs: 15000 }],
+            },
+          ],
+          selection: { providerId, keyId, modelId },
+        },
+        credentials: [{ keyId, credential }],
+      });
+    },
+    { endpoint, model, credential },
+  );
+  expect(result.ok).toBe(true);
 }
 async function bubble(app: ElectronApplication, role: string) {
   let page: Page | undefined;
@@ -319,29 +352,16 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
       if (m.type() === 'error') errors.push(m.text());
     });
     await expect(assistant).toHaveTitle('二丫 · 助手气泡');
-    await assistant.getByText('自定义 OpenAI 兼容提供商', { exact: true }).click();
-    await assistant.getByLabel('二丫模型API地址').fill(base + 'v1/');
-    await assistant.getByLabel('二丫模型ID').fill('fixture-model');
-    await assistant.getByLabel('二丫模型密钥').fill('synthetic-ui-key');
-    await assistant.getByLabel('允许本机HTTP模型').check();
-    await assistant.getByRole('button', { name: '保存二丫模型配置' }).click();
-    await expect(
-      assistant.getByText('自定义 OpenAI 兼容提供商（已配置）', { exact: true }),
-    ).toBeVisible();
+    await expect(assistant.getByText('保存二丫模型配置')).toHaveCount(0);
+    await expect(assistant.getByText('记忆快照与恢复')).toHaveCount(0);
+    await configureModel(main, base + 'v1', 'fixture-model', 'synthetic-ui-key');
     expect(requests).toBe(0);
     await expect(bar.getByLabel('本次使用二丫模型')).toBeEnabled();
     await expect(bar.getByLabel('本次使用二丫模型')).not.toBeChecked();
-    const config = (await assistant.evaluate(
-      async () =>
-        await (window.urchin as unknown as Pick<UrchinApi, 'erya'>).erya({ action: 'context' }),
-    )) as { ok: true; data: { model: { revision: string } } };
+    const secretsDir = join(root, 'data', 'data', 'secrets', 'erya');
     const secret = join(
-      root,
-      'data',
-      'data',
-      'secrets',
-      'erya',
-      'model-' + config.data.model.revision + '.enc',
+      secretsDir,
+      readdirSync(secretsDir).find((name) => name.startsWith('key-') && name.endsWith('.enc'))!,
     );
     expect(existsSync(secret)).toBe(true);
     expect(readFileSync(secret).includes(Buffer.from('synthetic-ui-key'))).toBe(false);
@@ -367,21 +387,42 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     await assistant.getByRole('button', { name: '拒绝本次外发' }).click();
     await expect(bar.getByLabel('给二丫下达指令')).toHaveValue('');
     expect(requests).toBe(0);
-    await assistant.getByText(/本地确认记忆（/).click();
-    await assistant.getByLabel('记忆内容').fill('USER_CONFIRMED_MEMORY');
-    await assistant.getByLabel('确认将上述内容保存为本地记忆').check();
-    await assistant.getByRole('button', { name: '保存确认记忆' }).click();
-    await expect(assistant.getByText('USER_CONFIRMED_MEMORY', { exact: true })).toBeVisible();
-    await assistant.getByRole('button', { name: '纠正记忆', exact: true }).click();
-    await expect(assistant.getByRole('button', { name: '确认纠正记忆' })).toBeDisabled();
-    await assistant.getByLabel('记忆有效期').selectOption('7');
-    await assistant.getByLabel('确认将上述内容保存为本地记忆').check();
-    await assistant.getByRole('button', { name: '确认纠正记忆' }).click();
-    await expect(assistant.getByText(/有效至 .*已纠正/)).toBeVisible();
-    await expect(assistant.getByLabel('本次使用记忆：USER_CONFIRMED_MEMORY')).not.toBeChecked();
-    await assistant.getByLabel('本次使用记忆：USER_CONFIRMED_MEMORY').check();
-    await assistant.getByRole('button', { name: '确认下一次使用所选1条记忆' }).click();
-    await expect(assistant.getByText(/已授权下一次使用：1条/)).toBeVisible();
+    const selectedMemory = await main.evaluate(async () => {
+      const api = window.urchin as unknown as Pick<UrchinApi, 'erya'>;
+      const context = await api.erya({ action: 'context' });
+      if (!context.ok || !context.data.memory) throw Error('memory');
+      const saved = await api.erya({
+        action: 'memory.save',
+        workspaceId: 'default',
+        expectedRevision: context.data.memory.revision,
+        content: 'USER_CONFIRMED_MEMORY',
+        confirmed: true,
+      });
+      if (!saved.ok || !saved.data.memory) throw Error('memory save');
+      const corrected = await api.erya({
+        action: 'memory.correct',
+        workspaceId: 'default',
+        expectedRevision: saved.data.memory.revision,
+        memoryId: saved.data.memory.items[0]!.id,
+        content: 'USER_CONFIRMED_MEMORY',
+        expiresAt: Date.now() + 7 * 86400000,
+        confirmed: true,
+      });
+      if (!corrected.ok || !corrected.data.memory) throw Error('memory correct');
+      return api.erya({
+        action: 'memory.select',
+        workspaceId: 'default',
+        selection: {
+          revision: corrected.data.memory.revision,
+          ids: [corrected.data.memory.items[0]!.id],
+        },
+        confirmed: true,
+      });
+    });
+    expect(selectedMemory).toMatchObject({
+      ok: true,
+      data: { memorySelection: { ids: [expect.any(String)] } },
+    });
     await send();
     await assistant.getByText('查看完整待发内容', { exact: true }).click();
     await expect(assistant.locator('pre')).toContainText('USER_CONFIRMED_MEMORY');
@@ -403,9 +444,19 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     await assistant.getByRole('button', { name: '确认创建书签' }).click();
     await expect(assistant.getByText('已创建并核验', { exact: true })).toBeVisible();
     expect(await count()).toBe(1);
-    await assistant.getByRole('button', { name: '删除记忆', exact: true }).click();
-    await assistant.getByRole('button', { name: '确认删除记忆', exact: true }).click();
-    await expect(assistant.getByText('USER_CONFIRMED_MEMORY', { exact: true })).toHaveCount(0);
+    const removedMemory = await main.evaluate(async () => {
+      const api = window.urchin as unknown as Pick<UrchinApi, 'erya'>;
+      const context = await api.erya({ action: 'context' });
+      if (!context.ok || !context.data.memory) throw Error('memory');
+      return api.erya({
+        action: 'memory.delete',
+        workspaceId: 'default',
+        expectedRevision: context.data.memory.revision,
+        memoryId: context.data.memory.items[0]!.id,
+        confirmed: true,
+      });
+    });
+    expect(removedMemory).toMatchObject({ ok: true, data: { memory: { items: [] } } });
     await app.evaluate(({ BrowserWindow, nativeTheme }) => {
       nativeTheme.themeSource = 'dark';
       BrowserWindow.getAllWindows()
@@ -532,15 +583,7 @@ test('速记与画布协作：笔记本创建改名、批量布局和日历独�
         if (m.type() === 'error') errors.push(m.text());
       });
     }
-    await assistant.getByText('自定义 OpenAI 兼容提供商', { exact: true }).click();
-    await assistant.getByLabel('二丫模型API地址').fill(base + 'v1/');
-    await assistant.getByLabel('二丫模型ID').fill('fixture');
-    await assistant.getByLabel('二丫模型密钥').fill('synthetic');
-    await assistant.getByLabel('允许本机HTTP模型').check();
-    await assistant.getByRole('button', { name: '保存二丫模型配置' }).click();
-    await expect(
-      assistant.getByText('自定义 OpenAI 兼容提供商（已配置）', { exact: true }),
-    ).toBeVisible();
+    await configureModel(main, base + 'v1', 'fixture', 'synthetic');
     const state = async () => {
       const result = (await main.evaluate(async () =>
         window.urchin.invoke('settings.get', { key: 'notebook.state' }),
@@ -927,22 +970,19 @@ test('邮件协作真实界面：稳定身份、三产物与独立SMTP审批', a
         if (m.type() === 'error') errors.push(m.text());
       });
     }
-    await assistant.getByText('自定义 OpenAI 兼容提供商', { exact: true }).click();
-    await assistant.getByLabel('二丫模型API地址').fill(base + 'v1/');
-    await assistant.getByLabel('二丫模型ID').fill('fixture');
-    await assistant.getByLabel('二丫模型密钥').fill('synthetic');
-    await assistant.getByLabel('允许本机HTTP模型').check();
-    await assistant.getByRole('button', { name: '保存二丫模型配置' }).click();
-    await expect(
-      assistant.getByText('自定义 OpenAI 兼容提供商（已配置）', { exact: true }),
-    ).toBeVisible();
-    await assistant.getByText('准备可选邮件来源', { exact: true }).click();
-    await assistant.getByLabel('邮件来源账户').selectOption(account.account.id);
-    await assistant.getByLabel('允许本次在线核验邮件元数据').check();
-    await assistant.getByRole('button', { name: '核验可选邮件' }).click();
-    await expect(
-      assistant.getByText('可选邮件元数据已更新；正文仍需本次读取许可。', { exact: true }),
-    ).toBeVisible();
+    await configureModel(main, base + 'v1', 'fixture', 'synthetic');
+    const refreshed = await main.evaluate(
+      async (accountId) =>
+        (window.urchin as unknown as Pick<UrchinApi, 'erya'>).erya({
+          action: 'mail.refreshSources',
+          workspaceId: 'default',
+          accountId,
+          folder: 'INBOX',
+          confirmed: true,
+        }),
+      account.account.id,
+    );
+    expect(refreshed.ok).toBe(true);
     expect(requests).toBe(0);
     await bar.getByLabel('本次使用二丫模型').check();
     await bar.getByText('邮件转笔记、任务与日程', { exact: true }).click();

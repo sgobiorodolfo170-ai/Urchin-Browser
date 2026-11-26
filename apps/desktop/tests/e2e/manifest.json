@@ -345,10 +345,12 @@
       "spec": "settings-page.spec.ts",
       "area": "设置",
       "tests": 1,
-      "durationSec": 4,
+      "durationSec": 20,
       "triggers": [
         "apps/desktop/src/main/settings/**",
         "apps/desktop/src/renderer/settings/**",
+        "apps/desktop/src/renderer/erya/provider-settings.tsx",
+        "apps/desktop/src/shared/erya-providers.ts",
         "apps/desktop/src/renderer/components/**"
       ],
       "deps": "none",
@@ -528,6 +530,7 @@
         "apps/desktop/src/main/erya/**",
         "apps/desktop/src/shared/erya-preview-contract.ts",
         "apps/desktop/src/shared/erya-model-settings.ts",
+        "apps/desktop/src/shared/erya-providers.ts",
         "apps/desktop/src/preload/index.ts",
         "apps/desktop/src/renderer/erya/**",
         "apps/desktop/src/renderer/omnibox/**",

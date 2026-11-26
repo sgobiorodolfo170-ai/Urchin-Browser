@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { EryaPreviewData } from '../../../shared/erya-preview-contract';
-import { EryaModelPanel } from '../../erya/model-panel';
+import { EryaProviderSettings } from '../../erya/provider-settings';
 import { EryaMemoryPanel } from '../../erya/memory-panel';
 import { EryaMemoryRecoveryPanel } from '../../erya/memory-recovery-panel';
 import { EryaMailSourcePanel } from '../../erya/mail-source-panel';
@@ -31,7 +31,7 @@ export function AiSection() {
     <section className="erya-settings">
       <h1 className="mb-2 text-2xl font-semibold">二丫</h1>
       <p className="mb-6 text-sm text-text-secondary">
-        管理二丫的模型提供商、记忆与协作来源。配置按各分组的保存或确认按钮生效。
+        管理二丫的模型提供商、记忆与协作来源。模型提供商自动保存；记忆和协作操作仍需单独确认。
       </p>
       {error ? (
         <div role="alert">
@@ -50,12 +50,7 @@ export function AiSection() {
           </p>
           <section className="rounded-md border border-border p-5" aria-label="模型提供商">
             <h2 className="mb-3 text-base font-medium">模型提供商</h2>
-            <EryaModelPanel
-              key={data.model?.revision ?? 'none'}
-              data={data}
-              onChange={setData}
-              settingsOnly
-            />
+            <EryaProviderSettings data={data} onChange={setData} />
           </section>
           <section className="rounded-md border border-border p-5" aria-label="记忆管理">
             <h2 className="mb-3 text-base font-medium">记忆管理</h2>

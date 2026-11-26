@@ -1,12 +1,9 @@
 import { MailApprovalPreview, CalendarApprovalPreview } from './collaboration-preview';
-import { EryaMailSourcePanel } from './mail-source-panel';
 import { useEffect, useState } from 'react';
 import type { EryaPreviewData, EryaPreviewRequest } from '../../shared/erya-preview-contract';
 import { preview, previewError } from './preview-client';
 import './erya.css';
 import { EryaModelPanel } from './model-panel';
-import { EryaMemoryPanel } from './memory-panel';
-import { EryaMemoryRecoveryPanel } from './memory-recovery-panel';
 import { NoteChangePreview } from './note-diff';
 import { CanvasChangePreview } from './canvas-preview';
 import { CanvasLayoutPreview } from './canvas-layout-preview';
@@ -116,23 +113,6 @@ export function EryaBubble() {
         {role === 'assistant' && data && (
           <EryaModelPanel
             key={'model:' + (data.model?.revision ?? 'none') + ':' + data.workspaceId}
-            data={data}
-            onChange={setData}
-          />
-        )}
-        {role === 'assistant' && data && (
-          <EryaMemoryPanel key={'memory:' + data.workspaceId} data={data} onChange={setData} />
-        )}
-        {role === 'assistant' && data && (
-          <EryaMemoryRecoveryPanel
-            key={'memory-recovery:' + data.workspaceId}
-            data={data}
-            onChange={setData}
-          />
-        )}
-        {role === 'assistant' && data && (
-          <EryaMailSourcePanel
-            key={'mail-sources:' + data.workspaceId}
             data={data}
             onChange={setData}
           />

@@ -259,6 +259,21 @@ describe('Erya product controller with real SQL and execution', () => {
         ok: true,
         data: { model: { settings: { model: 'settings-test' } }, memory: { revision: 0 } },
       });
+      if (!model.ok || !model.data.providers) throw Error('missing provider catalog');
+      const request = {
+        action: 'providers.save' as const,
+        workspaceId: 'default',
+        expectedRevision: model.data.providers.revision,
+        config: model.data.providers.config,
+        credentials: [],
+      };
+      expect(await f.request(request)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      const assistant = await f.assistant();
+      expect(await assistant(request)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(await f.request(request, event)).toMatchObject({
+        ok: true,
+        data: { model: { settings: { model: 'settings-test' } } },
+      });
       expect(
         await f.request(
           {

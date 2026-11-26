@@ -758,6 +758,10 @@ export function installEryaPreview(
       mode: 'local-bookmark-preview',
       reportedTokens: storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0,
       model: models.read(),
+      providers:
+        ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents === b.sender
+          ? models.catalog()
+          : undefined,
       memory,
       memoryGuardBlocked,
       memorySelection: canManageSettings(b) ? b.group.memorySelection : undefined,
@@ -1607,7 +1611,11 @@ export function installEryaPreview(
       if (!checkedRequest.success) throw Error('VALIDATION');
       const req = checkedRequest.data,
         b = bind(event);
-      if (req.action !== 'memory.restore' && Buffer.byteLength(JSON.stringify(raw)) > 65536)
+      if (
+        req.action !== 'memory.restore' &&
+        req.action !== 'providers.save' &&
+        Buffer.byteLength(JSON.stringify(raw)) > 65536
+      )
         throw Error('VALIDATION');
       if ('workspaceId' in req && req.workspaceId !== b.owner.workspaceId)
         throw Error('PERMISSION_DENIED');
@@ -1665,6 +1673,23 @@ export function installEryaPreview(
             g.memoryEpoch = (g.memoryEpoch ?? 0) + 1;
             g.gate.invalidate();
           }
+      }
+      if (req.action === 'providers.save') {
+        if (
+          ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents !== b.sender ||
+          !resolve(b)
+        )
+          throw Error('PERMISSION_DENIED');
+        for (const g of groups.values()) g.gate.invalidate();
+        const saved = await models.saveCatalog(
+          req.config,
+          req.credentials,
+          req.expectedRevision,
+          () => !!resolve(b),
+        );
+        const snapshot = await data(b);
+        if (snapshot.providers?.revision !== saved.revision) throw Error('REVISION_CONFLICT');
+        return eryaPreviewResultSchema.parse({ ok: true, data: snapshot });
       }
       if (req.action === 'model.save' || req.action === 'outbound.decide') {
         if (

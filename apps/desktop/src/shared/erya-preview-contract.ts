@@ -14,6 +14,11 @@ import {
 import { workflowInputSchema, workflowSchema } from './erya-workflow';
 import { modelSettingsSchema } from './erya-model-settings';
 import {
+  eryaProviderConfigSchema,
+  eryaProviderSnapshotSchema,
+  eryaCredentialChangesSchema,
+} from './erya-providers';
+import {
   memorySnapshotSchema,
   memoryTextSchema,
   memorySelectionSchema,
@@ -131,6 +136,15 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('context') }).strict(),
+  z
+    .object({
+      action: z.literal('providers.save'),
+      ...scope,
+      expectedRevision: z.string().uuid().nullable(),
+      config: eryaProviderConfigSchema,
+      credentials: eryaCredentialChangesSchema,
+    })
+    .strict(),
   z
     .object({
       action: z.literal('model.save'),
@@ -252,6 +266,7 @@ export const eryaPreviewDataSchema = z
     memorySelection: memorySelectionSchema.optional(),
     mode: z.literal('local-bookmark-preview'),
     reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
+    providers: eryaProviderSnapshotSchema.optional(),
     model: z
       .object({ revision: z.string().uuid(), settings: modelSettingsSchema })
       .strict()
@@ -553,6 +568,7 @@ export const eryaPreviewResultSchema = z.discriminatedUnion('ok', [
         'NO_PAGE',
         'NO_FOLDER',
         'SOURCE_LIMIT',
+        'CREDENTIAL_STORAGE_UNAVAILABLE',
       ]),
     })
     .strict(),

@@ -61,6 +61,7 @@ type TranslateState =
   | { status: 'error'; message: string };
 
 export interface MessageDetailProps {
+  tabId?: number;
   message: MailMessageSummary | null;
   body: MailMessageBody | null;
   loading: boolean;
@@ -126,6 +127,7 @@ export function MessageDetail({
   body,
   loading,
   accountId,
+  tabId,
   onOpenWebLink,
 }: MessageDetailProps) {
   const [translate, setTranslate] = useState<TranslateState>({ status: 'idle' });
@@ -318,6 +320,7 @@ export function MessageDetail({
               <iframe
                 key={displayContentUrl}
                 title="邮件内容"
+                name={tabId ? `urchin-mail-tab-${tabId}` : undefined}
                 src={displayContentUrl}
                 sandbox=""
                 className="h-full w-full border-0 bg-white"

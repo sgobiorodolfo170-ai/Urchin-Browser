@@ -96,7 +96,9 @@ describe('sanitizeMailHtml', () => {
   });
 
   it('should neutralize javascript: href/src', () => {
-    expect(sanitizeMailHtml('<a href="javascript:alert(1)">x</a>')).toBe('<a href="#">x</a>');
+    expect(sanitizeMailHtml('<a href="javascript:alert(1)">x</a>')).toBe(
+      '<a href="#" target="_self">x</a>',
+    );
     expect(sanitizeMailHtml("<img src='javascript:alert(1)'>")).toBe("<img src='#'>");
   });
 
@@ -128,5 +130,25 @@ describe('prepareMailHtml', () => {
     expect(out).toContain('data:image/png;base64,aGVsbG8=');
     expect(out).not.toContain('onclick');
     expect(out).not.toContain('<script');
+  });
+});
+
+describe('mail anchor targets', () => {
+  it.each(['_blank', '_top', '_parent', 'named-frame'])(
+    'routes %s through the mail frame without popup privileges',
+    (target) => {
+      expect(
+        sanitizeMailHtml(`<a href="https://example.invalid/" target="${target}" download>link</a>`),
+      ).toBe('<a href="urchin://mail-link/#https://example.invalid/" target="_self">link</a>');
+    },
+  );
+  it('preserves quoted attribute contents and encoded query parameters', () => {
+    expect(
+      sanitizeMailHtml(
+        '<a title="a > b target=_blank" href="https://example.invalid/?a=1&amp;b=2" TARGET=_blank>link</a>',
+      ),
+    ).toBe(
+      '<a title="a > b target=_blank" href="urchin://mail-link/#https://example.invalid/?a=1&amp;b=2" target="_self">link</a>',
+    );
   });
 });

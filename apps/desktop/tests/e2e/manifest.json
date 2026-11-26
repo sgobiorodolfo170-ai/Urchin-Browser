@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-25",
+  "updated": "2026-11-27",
   "note": "E2E 按需选择单一真源：每个 spec 一条。durationSec 为本机 2026-11-10 全量实测（JSON reporter 单 spec 合计，含 Electron 启动开销）；pi-agent 两条因缺 OPENCODE_API_KEY 全量时 skip，durationSec 为真实 agent 场景的保守估计（timeout 900s）。ciRuns = CI 上会真实执行（false 表示当前 CI 环境缺依赖而 skip）。规则见 docs/E2E用例选择表.md。",
   "specs": [
     {
@@ -542,6 +542,22 @@
       "ciRuns": true,
       "alwaysRecommend": false,
       "note": "真实产品：本地收藏/双气泡/恢复认领；独立DPAPI模型配置、逐次外发确认、拒绝零网络和分离书签审批；320DIP暗色布局；笔记本创建/改名、所选文字批量布局、日历独立审批与回读；本机IMAP/SMTP邮件来源、三产物联动、完整草稿独立发送审批与原回复头"
+    },
+    {
+      "spec": "mail-links.spec.ts",
+      "area": "邮箱",
+      "tests": 1,
+      "durationSec": 15,
+      "triggers": [
+        "apps/desktop/src/main/mail/**",
+        "apps/desktop/src/main/index.ts",
+        "apps/desktop/src/renderer/mail/**",
+        "apps/desktop/src/renderer/content/ContentArea.tsx"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "离线HTML邮件真实sandbox iframe：普通/_blank/命名/_top链接单次新标签打开，保留原邮件，阻断本地协议"
     }
   ]
 }

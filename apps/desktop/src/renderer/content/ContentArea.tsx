@@ -180,7 +180,7 @@ export function ContentArea({
             ) : isMailTab ? (
               /* M25 邮箱模块：IMAP 收信 + 邮件阅读（ADR-010）。
                * 引擎在主进程（imapflow），UI 在渲染进程，IPC 走 zod 契约。 */
-              <MailView onOpenWebLink={onOpenWebLink} />
+              <MailView tabId={activeTab?.id} onOpenWebLink={onOpenWebLink} />
             ) : isNotebookTab ? (
               /* M27 笔记 / 便利贴：三区（导航 / 笔记任务 / 无限画布）。
                * 状态持久化到 settings 键 notebook.state。 */

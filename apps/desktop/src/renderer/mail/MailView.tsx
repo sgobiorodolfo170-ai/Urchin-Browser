@@ -95,10 +95,11 @@ interface MailMessageBody {
 type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'error';
 
 export interface MailViewProps {
+  readonly tabId?: number;
   readonly onOpenWebLink: (url: string) => Promise<void>;
 }
 
-export function MailView({ onOpenWebLink }: MailViewProps) {
+export function MailView({ onOpenWebLink, tabId }: MailViewProps) {
   const [preferences, setPreferences] = useState(defaultMailPreferences);
   const preferencesRef = useRef(preferences);
   preferencesRef.current = preferences;
@@ -862,6 +863,7 @@ export function MailView({ onOpenWebLink }: MailViewProps) {
             body={messageBody}
             loading={loadingBody}
             accountId={selectedAccount?.id}
+            tabId={tabId}
             onOpenWebLink={onOpenWebLink}
           />
         )}

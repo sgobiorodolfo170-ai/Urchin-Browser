@@ -68,12 +68,14 @@ describe('MessageDetail links', () => {
     const { container } = render(
       <MessageDetail
         message={message}
+        tabId={42}
         body={{ uid: 1, contentUrl: 'urchin://mail-content/token', attachments: [] }}
         loading={false}
         onOpenWebLink={vi.fn()}
       />,
     );
     expect(container.querySelector('iframe')).toHaveAttribute('sandbox', '');
+    expect(container.querySelector('iframe')).toHaveAttribute('name', 'urchin-mail-tab-42');
   });
 });
 

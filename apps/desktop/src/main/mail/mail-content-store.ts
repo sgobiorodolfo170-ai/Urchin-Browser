@@ -11,6 +11,7 @@
  * - token 为 UUID，不可枚举；过期自动清理。
  */
 import { randomUUID } from 'node:crypto';
+import { normalizeMailLinkTargets } from './mail-html';
 
 /** 默认内容有效期：10 分钟（阅读窗口足够，过期后重新 fetch 即可） */
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
@@ -37,7 +38,10 @@ export class MailContentStore {
       this.sweep();
     }
     const token = randomUUID();
-    this.entries.set(token, { html, expiresAt: Date.now() + this.ttlMs });
+    this.entries.set(token, {
+      html: normalizeMailLinkTargets(html),
+      expiresAt: Date.now() + this.ttlMs,
+    });
     return token;
   }
 

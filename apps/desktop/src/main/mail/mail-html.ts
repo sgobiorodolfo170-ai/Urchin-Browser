@@ -42,9 +42,36 @@ export function rewriteCidImages(
   return out;
 }
 
-/** 剥离危险元素（见模块注释的安全模型：sandbox 兜底，此处做第二层） */
+/** 所有锚点留在当前框架发起导航，由主进程统一转交浏览器标签；不需要 allow-popups。 */
+export function normalizeMailLinkTargets(html: string): string {
+  return html.replace(/<a\b(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi, (tag) => {
+    const cleaned = tag.replace(
+      /\s+([^\s"'<>/=]+)(?:\s*=\s*("([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g,
+      (
+        attribute: string,
+        name: string,
+        _raw: string | undefined,
+        double: string | undefined,
+        single: string | undefined,
+        unquoted: string | undefined,
+      ) => {
+        const lower = name.toLowerCase();
+        if (['target', 'download'].includes(lower)) return '';
+        const value = double ?? single ?? unquoted;
+        // HTML 实体由浏览器解析；保留原引号，避免嵌套参数被提前解码或破坏。
+        if (lower === 'href' && value && /^\s*https?:\/\//i.test(value)) {
+          const quote = single !== undefined ? "'" : '"';
+          return ` href=${quote}urchin://mail-link/#${value.trim()}${quote}`;
+        }
+        return attribute;
+      },
+    );
+    return cleaned.replace(/\s*\/?>$/, ' target="_self">');
+  });
+}
+/** 剥离危险元素（sandbox 与 CSP 仍在浏览器侧阻断脚本、表单）。 */
 export function sanitizeMailHtml(html: string): string {
-  return (
+  return normalizeMailLinkTargets(
     html
       // script 标签（含内容与自闭合）
       .replace(/<script[\s\S]*?<\/script\s*>/gi, '')
@@ -59,7 +86,7 @@ export function sanitizeMailHtml(html: string): string {
       .replace(/\son\w+\s*=\s*'[^']*'/gi, '')
       .replace(/\son\w+\s*=\s*[^\s>]+/gi, '')
       // javascript: / vbscript: 协议链接
-      .replace(/(href|src)\s*=\s*(["'])\s*(javascript|vbscript):[^"']*\2/gi, '$1=$2#$2')
+      .replace(/(href|src)\s*=\s*(["'])\s*(javascript|vbscript):[^"']*\2/gi, '$1=$2#$2'),
   );
 }
 

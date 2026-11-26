@@ -1,3 +1,4 @@
+import { installMailLinkNavigation } from './mail/mail-link-navigation';
 /**
  * Urchin Browser · 主进程入口
  *
@@ -1328,6 +1329,35 @@ void app.whenReady().then(async () => {
   }
   const mainWindow = windowManager.createWindow(mainWindowOpts);
   markStartup('main:window-created');
+  const attachMailLinks = (windowId: number) => {
+    const managed = windowManager.getWindow(windowId);
+    if (!managed) return;
+    const contents = managed.browserWindow.webContents as unknown as Electron.WebContents;
+    const dispose = installMailLinkNavigation(
+      contents,
+      (tabId, url) => {
+        const source = tabManager.getTab(tabId);
+        if (
+          source?.windowId !== windowId ||
+          new URL(source.url).hostname !== 'mail' ||
+          !source.url.startsWith('urchin:')
+        )
+          return;
+        if (tabManager.getActiveTabInPane(windowId, source.paneId)?.id !== source.id) return;
+        tabManager.create({
+          windowId,
+          url,
+          active: true,
+          workspaceId: source.workspaceId,
+          paneId: source.paneId,
+        });
+      },
+      () => log.error('Failed to open HTML mail link'),
+    );
+    managed.browserWindow.once('closed', dispose);
+  };
+  attachMailLinks(mainWindow.id);
+  windowManager.on('window-created', attachMailLinks);
 
   // 追踪主窗口几何变更（resize/move 防抖 500ms，maximize/close 立即），
   // 落盘 window.bounds 供下次启动恢复。仅主窗口追踪：拖出的新窗口/

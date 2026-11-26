@@ -129,7 +129,10 @@ export function installEryaPreview(
     if (parentId === undefined) return null;
     const parent = ctx.windowManager.getWindow(parentId);
     if (!parent || parent.isIncognito || sender.isDestroyed()) return null;
-    const expected = surfaceUrl(parentId, bubble ? 'erya-' + bubble.role : 'statusbar');
+    const isMain = sender === parent.browserWindow.webContents;
+    const expected = isMain
+      ? base().href
+      : surfaceUrl(parentId, bubble ? 'erya-' + bubble.role : 'statusbar');
     const actual = new URL(sender.getURL());
     actual.hash = '';
     if (actual.href !== expected) return null;
@@ -723,11 +726,14 @@ export function installEryaPreview(
       });
     }
   };
+  const canManageSettings = (b: ReturnType<typeof bind>) =>
+    windows.owner(b.sender)?.role === 'assistant' ||
+    ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents === b.sender;
   const data = async (b: ReturnType<typeof bind>): Promise<EryaPreviewData> => {
     syncWorkflows(b);
     let memory: EryaPreviewData['memory'],
       memoryGuardBlocked = false;
-    if (windows.owner(b.sender)?.role === 'assistant') {
+    if (canManageSettings(b)) {
       try {
         memory = memories.read(b.owner.workspaceId);
       } catch {
@@ -754,8 +760,7 @@ export function installEryaPreview(
       model: models.read(),
       memory,
       memoryGuardBlocked,
-      memorySelection:
-        windows.owner(b.sender)?.role === 'assistant' ? b.group.memorySelection : undefined,
+      memorySelection: canManageSettings(b) ? b.group.memorySelection : undefined,
       outbound: windows.owner(b.sender)?.role === 'assistant' ? b.group.gate.pending : null,
       theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
       page:
@@ -1611,8 +1616,7 @@ export function installEryaPreview(
         req.action === 'memory.restore' ||
         req.action === 'memory.startFresh'
       ) {
-        if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
-          throw Error('PERMISSION_DENIED');
+        if (!canManageSettings(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
         if (req.action === 'memory.export')
           return eryaPreviewResultSchema.parse({
             ok: true,
@@ -1632,8 +1636,7 @@ export function installEryaPreview(
           }
       }
       if (req.action === 'memory.select') {
-        if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
-          throw Error('PERMISSION_DENIED');
+        if (!canManageSettings(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
         memories.select(b.owner.workspaceId, req.selection);
         b.group.gate.invalidate();
         b.group.memorySelection = req.selection.ids.length ? req.selection : undefined;
@@ -1644,8 +1647,7 @@ export function installEryaPreview(
         req.action === 'memory.delete' ||
         req.action === 'memory.correct'
       ) {
-        if (windows.owner(b.sender)?.role !== 'assistant' || !resolve(b))
-          throw Error('PERMISSION_DENIED');
+        if (!canManageSettings(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
         memories.change(
           b.owner.workspaceId,
           req.expectedRevision,
@@ -1665,7 +1667,11 @@ export function installEryaPreview(
           }
       }
       if (req.action === 'model.save' || req.action === 'outbound.decide') {
-        if (windows.owner(b.sender)?.role !== 'assistant') throw Error('PERMISSION_DENIED');
+        if (
+          !canManageSettings(b) ||
+          (req.action === 'outbound.decide' && windows.owner(b.sender)?.role !== 'assistant')
+        )
+          throw Error('PERMISSION_DENIED');
         if (req.action === 'outbound.decide')
           b.group.gate.decide(req.ticketId, req.payloadHash, req.approve);
         else {
@@ -1698,7 +1704,7 @@ export function installEryaPreview(
         await windows.show(b.parentId);
       }
       if (req.action === 'mail.refreshSources') {
-        if (windows.owner(b.sender)?.role !== 'assistant' || !ctx.mailManager || !mailCatalog)
+        if (!canManageSettings(b) || !ctx.mailManager || !mailCatalog)
           throw Error('PERMISSION_DENIED');
         mailCatalog.account(req.accountId);
         await ctx.mailManager.refreshCollaborationReferences(req.accountId, req.folder);

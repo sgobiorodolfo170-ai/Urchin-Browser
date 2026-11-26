@@ -151,6 +151,7 @@ async function fixture(mailManager?: import('../../src/main/mail/mail-manager').
   const manager = new BookmarkManager(new SqliteBookmarkPersistence(sql)),
     folder = manager.create({ title: 'Synthetic folder' });
   const parent = new NativeWindow();
+  parent.webContents.url = pathToFileURL(join(root, 'renderer', 'index.html')).href;
   h.parent = parent;
   const bar = new Contents();
   bar.url = pathToFileURL(join(root, 'renderer', 'index.html')).href + '?view=statusbar&windowId=1';
@@ -175,7 +176,10 @@ async function fixture(mailManager?: import('../../src/main/mail/mail-manager').
     storageLayer: { mainStore },
     bookmarkManager: manager,
     windowManager: wm,
-    statusBars: { resolveWindowId: (sender: unknown) => (sender === bar ? 1 : undefined) },
+    statusBars: {
+      resolveWindowId: (sender: unknown) =>
+        sender === bar || sender === parent.webContents ? 1 : undefined,
+    },
     tabManager: {
       getTab: (id: number) => (id === 1 ? tab : undefined),
       getActiveTabInPane: () => tab,
@@ -228,6 +232,73 @@ async function fixture(mailManager?: import('../../src/main/mail/mail-manager').
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it('allows settings in the registered main renderer and rejects a changed URL or subframe', async () => {
+    const f = await fixture();
+    try {
+      const sender = f.ctx.windowManager.getWindow(1)!.browserWindow
+        .webContents as unknown as Contents;
+      const event = { sender, senderFrame: sender.mainFrame };
+      expect(await f.request({ action: 'context' }, event)).toMatchObject({ ok: true });
+      const model = await f.request(
+        {
+          action: 'model.save',
+          workspaceId: 'default',
+          expectedRevision: null,
+          settings: {
+            endpoint: 'https://example.invalid/v1/',
+            model: 'settings-test',
+            allowLoopbackHttp: false,
+            maxOutputTokens: 1024,
+            timeoutMs: 15000,
+          },
+          credential: 'synthetic-test-key',
+        },
+        event,
+      );
+      expect(model).toMatchObject({
+        ok: true,
+        data: { model: { settings: { model: 'settings-test' } }, memory: { revision: 0 } },
+      });
+      expect(
+        await f.request(
+          {
+            action: 'memory.save',
+            workspaceId: 'default',
+            expectedRevision: 0,
+            content: 'settings memory',
+            confirmed: true,
+          },
+          event,
+        ),
+      ).toMatchObject({ ok: true, data: { memory: { revision: 1 } } });
+      expect(
+        await f.request({ action: 'memory.export', workspaceId: 'default' }, event),
+      ).toMatchObject({ ok: true });
+      expect(
+        await f.request(
+          {
+            action: 'outbound.decide',
+            workspaceId: 'default',
+            ticketId: randomUUID(),
+            payloadHash: 'a'.repeat(64),
+            approve: true,
+          },
+          event,
+        ),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(await f.request({ action: 'context' }, { sender, senderFrame: {} })).toMatchObject({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+      });
+      sender.url += '?view=statusbar&windowId=1';
+      expect(await f.request({ action: 'context' }, event)).toMatchObject({
+        ok: false,
+        code: 'PERMISSION_DENIED',
+      });
+    } finally {
+      await f.cleanup();
+    }
+  });
   it.each(['complete', 'calendar-failure', 'cancel', 'source-lost', 'ack-lost'] as const)(
     'resumes only unfinished linked mail artifacts with individual approval: %s',
     async (mode) => {

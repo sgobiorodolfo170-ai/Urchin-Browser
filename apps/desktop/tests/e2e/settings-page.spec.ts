@@ -51,6 +51,22 @@ test.describe('设置页', () => {
     });
     await expect(window.getByText('界面语言', { exact: true })).toBeVisible();
 
+    await window.getByRole('button', { name: '二丫', exact: true }).click();
+    await expect(window.getByRole('heading', { name: '二丫', exact: true })).toBeVisible();
+    await expect(window.getByRole('heading', { name: '模型提供商', exact: true })).toBeVisible();
+    await expect(window.getByRole('heading', { name: '记忆管理', exact: true })).toBeVisible();
+    await expect(window.getByRole('heading', { name: '协作来源', exact: true })).toBeVisible();
+    await window.getByLabel('二丫模型API地址').fill('https://example.invalid/v1/');
+    await window.getByLabel('二丫模型ID').fill('settings-fixture');
+    await window.getByLabel('二丫模型密钥').fill('synthetic-test-key');
+    await window.getByRole('button', { name: '保存二丫模型配置', exact: true }).click();
+    await expect(window.getByLabel('二丫模型密钥')).toHaveValue('');
+    await expect(window.getByText('自定义 OpenAI 兼容提供商（已配置）')).toBeVisible();
+    await window.getByRole('button', { name: '通用', exact: true }).click();
+    await window.getByRole('button', { name: '二丫', exact: true }).click();
+    await expect(window.getByLabel('二丫模型ID')).toHaveValue('settings-fixture');
+    await expect(window.getByLabel('二丫模型密钥')).toHaveValue('');
+
     // 选项卡切换：剪藏（含固定保存位置说明）/ 数据（含浏览器导入与 Cookie 开关）/ 隐私与安全
     await window.getByRole('button', { name: '剪藏', exact: true }).click();
     await expect(window.getByRole('heading', { name: '剪藏' })).toBeVisible();

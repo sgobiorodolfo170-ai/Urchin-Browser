@@ -3,7 +3,7 @@
  *
  * 覆盖：
  * 1. 挂载时加载设置 + Provider 列表
- * 2. 选项卡切换（通用 / 操作 / AI 助手 / 隐私 / 建议与反馈 / 关于）
+ * 2. 选项卡切换（通用 / 操作 / 二丫 / 隐私 / 建议与反馈 / 关于）
  * 3. 字段修改触发 800ms debounce 自动保存（settings.set + 事件广播 + toast）
  * 4. 重置默认（confirm 确认后写入 DEFAULTS）
  * 5. 加载失败错误分支
@@ -157,9 +157,8 @@ describe('SettingsPage', () => {
     render(<SettingsPage />);
     await waitFor(() => expect(screen.getAllByText('通用').length).toBeGreaterThan(0));
 
-    // AI 助手选项卡（占位）
-    clickTab('AI 助手');
-    expect(screen.getByText(/此页尚未提供原生 AI 助手设置/)).toBeTruthy();
+    clickTab('二丫');
+    expect(screen.getByRole('heading', { name: '二丫' })).toBeTruthy();
 
     // 帮助手册选项卡（全部操作说明）
     clickTab('帮助手册');

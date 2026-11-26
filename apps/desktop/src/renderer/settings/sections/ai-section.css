@@ -1,0 +1,62 @@
+.erya-settings details > summary {
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 500;
+}
+.erya-settings label {
+  display: block;
+  margin: 12px 0;
+}
+.erya-settings p {
+  overflow-wrap: anywhere;
+}
+.erya-settings details p {
+  margin: 10px 0;
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+.erya-settings input:not([type='checkbox']),
+.erya-settings textarea,
+.erya-settings select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+.erya-settings textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+.erya-settings input[type='checkbox'] {
+  margin-right: 8px;
+}
+.erya-settings button {
+  margin: 6px 8px 6px 0;
+  padding: 7px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface-secondary);
+  color: var(--color-text);
+}
+.erya-settings button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.erya-settings :is(button, input, textarea, select, summary):focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.erya-settings [role='alert'] {
+  color: var(--color-error);
+}
+.erya-settings .erya-message {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}

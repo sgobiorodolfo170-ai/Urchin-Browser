@@ -4,7 +4,7 @@
  * 设计：
  * - 左侧选项卡导航，右侧内容区
  * - 自动保存：字段变更后立即写入（debounce 800ms，与主流浏览器设置页对齐）
- * - 选项卡：通用 / 剪藏 / 操作 / AI 助手 / 数据 / 默认应用 / 帮助手册 / 隐私与安全 / 建议与反馈 / 关于 / 运行日志
+ * - 选项卡：通用 / 剪藏 / 操作 / 二丫 / 数据 / 默认应用 / 帮助手册 / 隐私与安全 / 建议与反馈 / 关于 / 运行日志
  *
  * 通过主窗口已有的 window.urchin.invoke('settings.*') 读写设置。
  */
@@ -51,7 +51,7 @@ const TABS: readonly TabDef[] = [
   { key: 'general', label: '通用' },
   { key: 'clipper', label: '剪藏' },
   { key: 'ops', label: '操作' },
-  { key: 'ai', label: 'AI 助手' },
+  { key: 'ai', label: '二丫' },
   { key: 'data', label: '数据' },
   { key: 'files', label: '默认应用' },
   { key: 'help', label: '帮助手册' },
@@ -150,7 +150,9 @@ export function SettingsPage({ initialTab }: SettingsPageProps = {}) {
         ))}
         <div className="flex-1" />
         <div className="px-4">
-          <p className="mb-2 text-center text-xs text-text-secondary">设置自动保存</p>
+          <p className="mb-2 text-center text-xs text-text-secondary">
+            {activeTab === 'ai' ? '二丫设置按分组确认' : '设置自动保存'}
+          </p>
           <Button
             variant="secondary"
             size="sm"

@@ -1,3 +1,4 @@
+import { EryaConversationHistory } from './conversation-history';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { FileText, ChevronRight, ChevronDown, X } from 'lucide-react';
@@ -279,41 +280,7 @@ export function EryaConversationTools({
                 <X size={16} />
               </button>
             </header>
-            <div className="erya-history-scroll">
-              {!data?.chats?.length && !data?.tasks.length && <p>暂无会话</p>}
-              {data?.chats?.map((m) => (
-                <article key={m.id}>
-                  <b>你</b>
-                  <p>{m.prompt}</p>
-                  <b>二丫</b>
-                  <p>
-                    {m.response ??
-                      m.error ??
-                      (m.state === 'awaiting_approval'
-                        ? '等待外发确认'
-                        : m.state === 'running'
-                          ? '正在回复…'
-                          : '已取消')}
-                  </p>
-                </article>
-              ))}
-              {data?.tasks.map((t) => (
-                <article key={t.id}>
-                  <b>你 · 协作任务</b>
-                  <p>{t.goal}</p>
-                  <b>二丫</b>
-                  <p>{t.state}</p>
-                  {t.noteResult && <p>{t.noteResult.title}</p>}
-                  {t.approval && (
-                    <p>
-                      {t.approval.title}
-                      {'\n'}
-                      {t.approval.content}
-                    </p>
-                  )}
-                </article>
-              ))}
-            </div>
+            <EryaConversationHistory data={data} />
           </section>,
           document.body,
         )}

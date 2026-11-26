@@ -1,0 +1,165 @@
+.erya-history-body {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.erya-history-body .erya-history-scroll {
+  position: relative;
+  padding: 8px 0 12px;
+  margin-right: 44px;
+  min-width: 0;
+  scroll-padding-top: 8px;
+}
+.erya-history-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 0 16px;
+}
+.erya-history-message {
+  max-width: 82%;
+  min-width: 64px;
+  border-radius: 14px;
+  padding: 9px 12px;
+  overflow-wrap: anywhere;
+}
+.erya-history-message small {
+  display: block;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+.erya-history-message p {
+  margin: 0;
+  white-space: pre-wrap;
+  user-select: text;
+}
+.erya-history-user {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
+  border-bottom-right-radius: 4px;
+}
+.erya-history-assistant {
+  align-self: flex-start;
+  background: var(--color-surface-secondary);
+  border-bottom-left-radius: 4px;
+}
+.erya-prompt-rail {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: min(65%, 280px);
+  min-height: 80px;
+  z-index: 2;
+}
+.erya-prompt-bars {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.erya-prompt-bar {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  border: 0;
+  cursor: pointer;
+}
+.erya-prompt-bar span {
+  display: block;
+  height: 2px;
+  border-radius: 4px;
+  background: var(--color-text-secondary);
+  opacity: 0.45;
+}
+.erya-prompt-bar[aria-current] span {
+  background: var(--color-primary);
+  opacity: 1;
+  height: 3px;
+}
+.erya-prompt-lens {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  width: 96px;
+  padding: 5px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  box-shadow: 0 3px 16px rgb(0 0 0 / 14%);
+  background: var(--color-surface);
+}
+.erya-prompt-lens button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 22px;
+  padding: 3px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.erya-prompt-lens button:hover,
+.erya-prompt-lens button:focus-visible {
+  background: var(--color-surface-secondary);
+  outline: 1px solid var(--color-primary);
+}
+.erya-prompt-lens small {
+  width: 21px;
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--color-text-secondary);
+}
+.erya-prompt-lens span {
+  display: block;
+  max-width: 48px;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--color-text-secondary);
+}
+.erya-prompt-lens [aria-current] span {
+  background: var(--color-primary);
+}
+.erya-prompt-preview {
+  position: fixed;
+  width: 224px;
+  max-height: 240px;
+  overflow: auto;
+  z-index: 110;
+  box-sizing: border-box;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 14%);
+  font-size: 12px;
+  pointer-events: auto;
+}
+.erya-prompt-preview small {
+  color: var(--color-text-secondary);
+}
+.erya-prompt-preview p {
+  margin: 8px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .erya-prompt-lens {
+    animation: erya-prompt-expand 100ms ease-out;
+  }
+  @keyframes erya-prompt-expand {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}

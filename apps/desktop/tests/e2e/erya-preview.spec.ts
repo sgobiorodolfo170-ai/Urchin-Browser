@@ -175,6 +175,24 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
         );
       })
       .toBe(true);
+    const composerGeometry = await bar
+      .getByRole('dialog', { name: '二丫对话输入框', exact: true })
+      .boundingBox();
+    const addressGeometry = await bar.locator('.status-bar-card').boundingBox();
+    expect(
+      Math.abs(composerGeometry!.y + composerGeometry!.height - addressGeometry!.y),
+    ).toBeLessThan(1);
+    const userMessage = await bar.locator('.erya-history-user').first().boundingBox();
+    const assistantMessage = await bar.locator('.erya-history-assistant').first().boundingBox();
+    expect(userMessage!.x).toBeGreaterThan(assistantMessage!.x);
+    await bar.getByRole('button', { name: '定位第 1 条提示词', exact: true }).hover();
+    await expect(bar.getByLabel('放大提示词定位')).toBeVisible();
+    await expect(bar.getByRole('tooltip', { name: '提示词预览' })).toContainText('你好二丫');
+    const previewBounds = await bar.getByRole('tooltip', { name: '提示词预览' }).boundingBox();
+    const historyBounds = await bar
+      .getByRole('dialog', { name: '完整会话', exact: true })
+      .boundingBox();
+    expect(previewBounds!.x).toBeGreaterThan(historyBounds!.x + historyBounds!.width);
     const nativeGeometry = await app.evaluate(({ BrowserWindow }) => {
       const bar = BrowserWindow.getAllWindows().find((w) =>
         w.webContents.getURL().includes('view=statusbar'),
@@ -246,6 +264,16 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
       .poll(async () => (await assistant.locator('main').boundingBox())!.height)
       .toBeGreaterThan(replyBox!.height);
     await assistant.screenshot({ path: join(proof, 'long-reply.png') });
+    await bar.getByLabel('查看完整会话').click();
+    await bar.getByRole('button', { name: '定位第 3 条提示词', exact: true }).hover();
+    await expect(bar.getByRole('tooltip', { name: '提示词预览' })).toContainText('长回复');
+    await bar.getByRole('button', { name: '跳转第 3 条提示词', exact: true }).click();
+    await expect
+      .poll(() => bar.locator('.erya-history-scroll').evaluate((el) => el.scrollTop))
+      .toBeGreaterThan(0);
+    await bar.screenshot({ path: join(proof, 'prompt-navigation.png') });
+    await bar.getByLabel('关闭完整会话').click();
+
     expect(errors).toEqual([]);
     console.log('[erya-chat-proof]', proof);
   } finally {

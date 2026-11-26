@@ -19,7 +19,7 @@
  * CARD_HEIGHT = 40px），地址栏被拖到标题栏上（卡片触及标题栏带）即吸附入位、
  * 此后不再跟随球移动；点击悬浮球折叠地址栏解除吸附，再次展开回到与球同行。
  */
-import { BrowserWindow, Menu, clipboard } from 'electron';
+import { BrowserWindow, Menu, clipboard, screen } from 'electron';
 import {
   computeStatusBarCardWidth,
   STATUS_BAR_SHADOW_PAD as SHADOW_PAD,
@@ -530,6 +530,10 @@ export class StatusBarOverlay {
       const page = computeConversationPanelBounds(contentBounds, layout.bookmarksBarHeight ?? 0);
       bounds.y = page.y;
       bounds.height = page.height;
+      // 为提示词预览预留透明区域，聊天面板和输入框仍保持原宽度。
+      const area = screen.getDisplayMatching(bounds).workArea;
+      bounds.width = Math.min(bounds.width + 248, area.width);
+      bounds.x = Math.max(area.x, Math.min(bounds.x, area.x + area.width - bounds.width));
     }
     // Y 不夹取在父窗口内容区内（2026-11-13 用户指令）：地址栏是 owned 子窗口，
     // 跟随球 Y 定位到窗外仍可交互（向上出窗已被标题栏吸附拦截入位，向下仍可出窗）；

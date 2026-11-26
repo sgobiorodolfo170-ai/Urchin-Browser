@@ -79,6 +79,29 @@ describe('二丫会话工具', () => {
     expect(screen.getByRole('tooltip')).toHaveTextContent('最近 4 轮已完成对话');
     expect(contextParts(data, '当前输入').at(-1)?.chars).toBe(4);
   });
+  it('previews nearby prompt bars and jumps to the exact turn without sending a request', () => {
+    const data = snapshot(),
+      api = install(data);
+    render(<EryaConversationTools data={data} draft="" />);
+    fireEvent.click(screen.getByLabelText('查看完整会话'));
+    const turn = screen.getByRole('article', { name: '第 21 轮会话' });
+    const scroll = vi.fn();
+    turn.scrollIntoView = scroll;
+    fireEvent.focus(screen.getByRole('button', { name: '定位第 20 条提示词' }));
+    expect(screen.getByLabelText('放大提示词定位').querySelectorAll('button')).toHaveLength(5);
+    expect(screen.getByRole('tooltip', { name: '提示词预览' })).toHaveTextContent('问题19');
+    fireEvent.mouseEnter(screen.getByRole('button', { name: '跳转第 21 条提示词' }));
+    expect(screen.getByRole('tooltip', { name: '提示词预览' })).toHaveTextContent('问题20');
+    fireEvent.click(screen.getByRole('button', { name: '跳转第 21 条提示词' }));
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    expect(screen.getByRole('button', { name: '定位第 21 条提示词' })).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    expect(turn.querySelector('.erya-history-user')).toHaveTextContent('问题20');
+    expect(turn.querySelector('.erya-history-assistant')).toHaveTextContent('回复20');
+    expect(api).not.toHaveBeenCalled();
+  });
   it('shows only the current reply, pauses expiry on hover and hides after leaving', async () => {
     vi.useFakeTimers();
     const data = snapshot(),

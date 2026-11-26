@@ -28,7 +28,7 @@ export function StatusBar({ state, focused, onAction, onFocusChange, erya }: Sta
   const toast = suggestionsOpen ? null : state.toast;
 
   return (
-    <div className="flex h-full flex-col justify-end p-2">
+    <div className="status-bar-host flex h-full flex-col justify-end p-2">
       {!state.collapsed && toast && (
         <div className="mb-1 flex items-center justify-center gap-1.5">
           <div className="flex max-w-full items-center gap-1.5 truncate rounded-md border border-border bg-surface-secondary px-3 py-1.5 text-xs text-text shadow-md">

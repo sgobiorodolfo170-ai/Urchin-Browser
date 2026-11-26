@@ -4,7 +4,7 @@
 }
 .erya-composer {
   position: absolute;
-  bottom: calc(100% + 8px);
+  bottom: calc(100% + 1px);
   left: 0;
   right: 0;
   z-index: 60;
@@ -222,10 +222,6 @@
   justify-content: space-between;
   align-items: center;
 }
-.erya-history-popup article {
-  border-bottom: 1px solid var(--color-border);
-  padding: 10px 0;
-}
 .erya-history-popup p {
   white-space: pre-wrap;
   user-select: text;
@@ -261,4 +257,8 @@
   min-height: 0;
   flex: 1;
   overflow: auto;
+}
+
+body:has(.erya-history-popup) .status-bar-host {
+  width: calc(100% - 248px);
 }

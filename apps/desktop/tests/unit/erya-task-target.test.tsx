@@ -1,9 +1,12 @@
+import type { ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StatusBarRoot } from '../../src/renderer/status-bar/status-bar-app';
-import type { EryaPreviewData } from '../../src/shared/erya-preview-contract';
+import type { EryaPreviewData, EryaPreviewRequest } from '../../src/shared/erya-preview-contract';
 import { modelSettingsSchema } from '../../src/shared/erya-model-settings';
-const h = vi.hoisted(() => ({ preview: vi.fn() }));
+const h = vi.hoisted(() => ({
+  preview: vi.fn<(request: EryaPreviewRequest) => Promise<EryaPreviewData>>(),
+}));
 vi.mock('../../src/renderer/erya/preview-client', () => ({
   preview: h.preview,
   previewError: String,
@@ -12,13 +15,22 @@ vi.mock('../../src/renderer/status-bar/status-bar', () => ({
   StatusBar: ({
     erya,
   }: {
-    erya: { onToggle(): void; canSend: boolean; onSend(goal: string, key: string): Promise<void> };
+    erya: {
+      active: boolean;
+      controls?: ReactNode;
+      error?: string;
+      onToggle(): void;
+      canSend: boolean;
+      onSend(goal: string, key: string): Promise<void>;
+    };
   }) => (
     <>
+      {erya.active && erya.controls}
+      {erya.error && <p aria-label="send-error">{erya.error}</p>}
       <button onClick={erya.onToggle}>toggle</button>
       <button
         disabled={!erya.canSend}
-        onClick={() => void erya.onSend('one explicit task', 'send-key')}
+        onClick={() => void erya.onSend('one explicit task', 'send-key').catch(() => undefined)}
       >
         send task
       </button>
@@ -139,12 +151,23 @@ describe('Erya task-list target control', () => {
                         : 'tasks:nb',
         },
       });
-      expect(screen.getByText('send task')).toBeDisabled();
+      // 当前发送按钮允许点击并给出缺失权限提示，安全边界在发送处理器校验。
+      const assertBlocked = async () => {
+        const count = h.preview.mock.calls.filter(([req]) => req.action === 'send').length;
+        await act(async () => {
+          fireEvent.click(screen.getByText('send task'));
+          await Promise.resolve();
+        });
+        expect(screen.getByLabelText('send-error')).toHaveTextContent(/.+/);
+        expect(h.preview.mock.calls.filter(([req]) => req.action === 'send')).toHaveLength(count);
+      };
+      fireEvent.click(screen.getByLabelText('本次使用二丫模型'));
+      await assertBlocked();
       fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
-      expect(screen.getByText('send task')).toBeDisabled();
+      await assertBlocked();
       fireEvent.click(screen.getByLabelText('本次使用二丫模型'));
       expect(screen.getByLabelText('允许本次读取当前页')).not.toBeChecked();
-      expect(screen.getByText('send task')).toBeDisabled();
+      await assertBlocked();
       fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
       if (summary) {
         expect(screen.getByLabelText(readLabel)).toBeDisabled();
@@ -156,12 +179,13 @@ describe('Erya task-list target control', () => {
         fireEvent.click(screen.getByLabelText('允许本次读取当前页'));
         await waitFor(() =>
           expect(window.urchin.invoke).toHaveBeenCalledWith('ui.statusbar.setExpanded', {
-            panelHeight: 420,
+            panelHeight: 480,
+            pagePanel: false,
           }),
         );
       }
       if (existing || summary) {
-        expect(screen.getByText('send task')).toBeDisabled();
+        await assertBlocked();
         fireEvent.click(screen.getByLabelText(readLabel));
       }
       await waitFor(() => expect(screen.getByText('send task')).not.toBeDisabled());
@@ -211,14 +235,14 @@ describe('Erya task-list target control', () => {
         fireEvent.click(screen.getByLabelText(readLabel));
         fireEvent.click(screen.getByLabelText('选择来源便签[source-c]'));
         expect(screen.getByLabelText(readLabel)).not.toBeChecked();
-        expect(screen.getByText('send task')).toBeDisabled();
+        await assertBlocked();
         fireEvent.click(screen.getByLabelText('选择来源便签[source-d]'));
         expect(screen.getByLabelText('选择来源便签[source-e]')).toBeDisabled();
       }
       expect(screen.queryByLabelText('允许本次读取所选笔记')).toBeNull();
       expect(screen.queryByText('SECRET IMAGE')).toBeNull();
       fireEvent.change(screen.getByLabelText('二丫写入目标'), { target: { value: 'notebook:nb' } });
-      await waitFor(() => expect(screen.getByText('send task')).toBeDisabled());
+      await assertBlocked();
       expect(screen.getByLabelText('允许本次读取当前页')).not.toBeChecked();
       view.unmount();
     },

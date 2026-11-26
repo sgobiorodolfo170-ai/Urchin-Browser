@@ -226,9 +226,6 @@
   white-space: pre-wrap;
   user-select: text;
 }
-.erya-composer:has(.erya-tools-popup) {
-  overflow: visible;
-}
 .erya-context-popup {
   pointer-events: none;
 }
@@ -261,4 +258,24 @@
 
 body:has(.erya-history-popup) .status-bar-host {
   width: calc(100% - 248px);
+}
+
+.erya-model-menu button {
+  min-height: 30px;
+  padding: 5px 7px;
+  border-radius: 9px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.erya-model-menu button:hover:not(:disabled) {
+  background: var(--color-surface-secondary);
+}
+.erya-model-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.erya-context-popup,
+.erya-model-menu {
+  z-index: 120;
 }

@@ -51,7 +51,6 @@ export function StatusBarRoot() {
   const [findQuery, setFindQuery] = useState('');
   const [findMatches, setFindMatches] = useState<number | null>(null);
   const [historyExpanded, setHistoryExpanded] = useState(false);
-  const [toolsExpanded, setToolsExpanded] = useState(false);
   const [controlsExpanded, setControlsExpanded] = useState(false);
   const [eryaMode, setEryaMode] = useState(false),
     [erya, setErya] = useState<EryaPreviewData | null>(null),
@@ -448,10 +447,9 @@ export function StatusBarRoot() {
     !!erya?.sourceView ||
     !!erya?.outbound ||
     !!erya?.tasks.some((task) => task.state === 'awaiting_approval' && task.approval);
+  // 输入区打开时一次性预留工具提示空间，悬停不再改变原生窗口高度。
   const panelHeight = eryaMode
-    ? controlsExpanded || hasPermissions || toolsExpanded
-      ? 480
-      : 200
+    ? 480
     : findOpen
       ? 44
       : state.collapsed
@@ -829,7 +827,6 @@ export function StatusBarRoot() {
             ) : undefined,
           data: erya,
           onDataChange: setErya,
-          onToolsExpanded: setToolsExpanded,
           onHistoryExpanded: setHistoryExpanded,
           controls: eryaControls,
           controlsExpanded,

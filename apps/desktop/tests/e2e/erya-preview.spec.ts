@@ -115,6 +115,30 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await bar.getByLabel('发送给二丫').click();
     await expect(bar.getByRole('alert')).toContainText('普通对话需要启用模型');
     await expect(input).toHaveValue('你好二丫');
+    // 纯鼠标悬停，不用 focus 掩盖原生弹层伸缩引发的反复 enter/leave。
+    await input.blur();
+    const hoverWindow = async () =>
+      app!.evaluate(
+        ({ BrowserWindow }, url) =>
+          BrowserWindow.getAllWindows()
+            .find((w) => w.webContents.getURL() === url)!
+            .getBounds(),
+        bar.url(),
+      );
+    await input.hover();
+    const stableWindow = await hoverWindow();
+    const composer = bar.getByRole('dialog', { name: '二丫对话输入框', exact: true });
+    const stableComposer = await composer.boundingBox();
+    for (let pass = 0; pass < 3; pass++) {
+      await bar.getByLabel('上下文使用情况').hover();
+      await expect(bar.getByRole('tooltip')).toContainText('当前上下文构成');
+      expect(await hoverWindow()).toEqual(stableWindow);
+      expect(await composer.boundingBox()).toEqual(stableComposer);
+      await input.hover();
+      await expect(bar.getByRole('tooltip')).toHaveCount(0);
+      expect(await hoverWindow()).toEqual(stableWindow);
+      expect(await composer.boundingBox()).toEqual(stableComposer);
+    }
     await configureModel(
       main,
       `http://127.0.0.1:${address.port}/v1`,

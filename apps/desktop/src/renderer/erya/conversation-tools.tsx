@@ -46,14 +46,12 @@ export function EryaConversationTools({
   draft,
   label,
   onChange,
-  onExpanded,
   onHistoryExpanded,
 }: {
   data?: EryaPreviewData | null;
   draft: string;
   label?: string;
   onChange?: (data: EryaPreviewData) => void;
-  onExpanded?: (expanded: boolean) => void;
   onHistoryExpanded?: (expanded: boolean) => void;
 }) {
   const [open, setOpen] = useState<'model' | 'history' | null>(null);
@@ -61,10 +59,6 @@ export function EryaConversationTools({
   const [contextOpen, setContextOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => {
-    onExpanded?.(!!open || contextOpen);
-    return () => onExpanded?.(false);
-  }, [open, contextOpen, onExpanded]);
   const rootRef = useRef<HTMLDivElement>(null);
   const [historyStyle, setHistoryStyle] = useState<CSSProperties>({});
   useEffect(() => {
@@ -94,6 +88,33 @@ export function EryaConversationTools({
       observer?.disconnect();
     };
   }, [open]);
+  const [floatingStyle, setFloatingStyle] = useState<CSSProperties>({});
+  useLayoutEffect(() => {
+    if (!contextOpen && open !== 'model') return;
+    const anchor = rootRef.current;
+    if (!anchor) return;
+    const measure = () => {
+      const bounds = anchor.getBoundingClientRect();
+      setFloatingStyle({
+        position: 'fixed',
+        right: Math.max(8, window.innerWidth - bounds.right),
+        bottom: window.innerHeight - bounds.top + 8,
+        maxHeight: Math.max(64, Math.min(300, bounds.top - 8)),
+      });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    const scroller = anchor.closest('.erya-composer');
+    scroller?.addEventListener('scroll', measure);
+    const observer =
+      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(anchor);
+    return () => {
+      window.removeEventListener('resize', measure);
+      scroller?.removeEventListener('scroll', measure);
+      observer?.disconnect();
+    };
+  }, [open, contextOpen]);
   const parts = contextParts(data, draft);
   const total = parts.reduce((n, p) => n + p.chars, 0);
   const providers = data?.providers?.config.providers ?? [];
@@ -183,26 +204,34 @@ export function EryaConversationTools({
             ))}
           </svg>
         </button>
-        {contextOpen && (
-          <div className="erya-tools-popup erya-context-popup" role="tooltip">
-            <strong>当前上下文构成</strong>
-            <p>
-              {data?.outbound ? '本次待批准请求的实际内容' : '下次普通对话预估（发送时按大小裁剪）'}
-            </p>
-            <ul>
-              {parts.map((p, i) => (
-                <li key={i}>
-                  {p.name}：{p.chars.toLocaleString()} 字符
-                </li>
-              ))}
-            </ul>
-            <p>
-              合计 {total.toLocaleString()} 字符，约 {Math.ceil(total / 2).toLocaleString()}{' '}
-              tokens（粗估）。模型容量未知，环形表示内容占比。
-            </p>
-            <p>普通对话不读取网页或笔记；待外发协作资料以确认卡为准。</p>
-          </div>
-        )}
+        {contextOpen &&
+          createPortal(
+            <div
+              style={floatingStyle}
+              className="erya-tools-popup erya-context-popup"
+              role="tooltip"
+            >
+              <strong>当前上下文构成</strong>
+              <p>
+                {data?.outbound
+                  ? '本次待批准请求的实际内容'
+                  : '下次普通对话预估（发送时按大小裁剪）'}
+              </p>
+              <ul>
+                {parts.map((p, i) => (
+                  <li key={i}>
+                    {p.name}：{p.chars.toLocaleString()} 字符
+                  </li>
+                ))}
+              </ul>
+              <p>
+                合计 {total.toLocaleString()} 字符，约 {Math.ceil(total / 2).toLocaleString()}{' '}
+                tokens（粗估）。模型容量未知，环形表示内容占比。
+              </p>
+              <p>普通对话不读取网页或笔记；待外发协作资料以确认卡为准。</p>
+            </div>,
+            document.body,
+          )}
       </div>
       <button
         type="button"
@@ -219,55 +248,61 @@ export function EryaConversationTools({
         {label ?? '本地模式'}
         <ChevronDown size={12} />
       </button>
-      {open === 'model' && (
-        <div className="erya-tools-popup erya-model-menu" aria-label="提供商与模型">
-          <div role="menu" aria-label="提供商">
-            {providers.length ? (
-              providers.map((p) => (
-                <button
-                  type="button"
-                  role="menuitem"
-                  key={p.id}
-                  aria-haspopup="menu"
-                  aria-expanded={provider?.id === p.id}
-                  onClick={() => setProviderId(p.id)}
-                >
-                  {p.name || '未命名提供商'}
-                  <ChevronRight size={12} />
-                </button>
-              ))
-            ) : (
-              <p>请在设置 → 二丫中添加提供商。</p>
-            )}
-          </div>
-          {provider && (
-            <div role="menu" aria-label={`${provider.name}模型`}>
-              {provider.models.map((m) => (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={selected?.providerId === provider.id && selected.modelId === m.id}
-                  key={m.id}
-                  disabled={
-                    busy ||
-                    !!data?.chatBusy ||
-                    !!data?.outbound ||
-                    !m.model.trim() ||
-                    !provider.keys.some((k) => k.hasCredential)
-                  }
-                  onClick={() => void select(m.id)}
-                >
-                  {m.model || '未配置模型'}
-                </button>
-              ))}
-              {!provider.keys.some((k) => k.hasCredential) && <p>请先配置此提供商密钥。</p>}
-              {(data?.chatBusy === true || data?.outbound != null) && (
-                <p>当前请求结束后可切换模型。</p>
+      {open === 'model' &&
+        createPortal(
+          <div
+            style={floatingStyle}
+            className="erya-tools-popup erya-model-menu"
+            aria-label="提供商与模型"
+          >
+            <div role="menu" aria-label="提供商">
+              {providers.length ? (
+                providers.map((p) => (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    key={p.id}
+                    aria-haspopup="menu"
+                    aria-expanded={provider?.id === p.id}
+                    onClick={() => setProviderId(p.id)}
+                  >
+                    {p.name || '未命名提供商'}
+                    <ChevronRight size={12} />
+                  </button>
+                ))
+              ) : (
+                <p>请在设置 → 二丫中添加提供商。</p>
               )}
             </div>
-          )}
-        </div>
-      )}
+            {provider && (
+              <div role="menu" aria-label={`${provider.name}模型`}>
+                {provider.models.map((m) => (
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected?.providerId === provider.id && selected.modelId === m.id}
+                    key={m.id}
+                    disabled={
+                      busy ||
+                      !!data?.chatBusy ||
+                      !!data?.outbound ||
+                      !m.model.trim() ||
+                      !provider.keys.some((k) => k.hasCredential)
+                    }
+                    onClick={() => void select(m.id)}
+                  >
+                    {m.model || '未配置模型'}
+                  </button>
+                ))}
+                {!provider.keys.some((k) => k.hasCredential) && <p>请先配置此提供商密钥。</p>}
+                {(data?.chatBusy === true || data?.outbound != null) && (
+                  <p>当前请求结束后可切换模型。</p>
+                )}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
       {open === 'history' &&
         createPortal(
           <section

@@ -51,7 +51,6 @@ export interface OmniboxProps {
     controls?: ReactNode;
     controlsExpanded?: boolean;
     onControlsExpanded?: (expanded: boolean) => void;
-    onToolsExpanded?: (expanded: boolean) => void;
     onHistoryExpanded?: (expanded: boolean) => void;
     modelLabel?: string;
     data?: EryaPreviewData | null;
@@ -499,7 +498,6 @@ export function Omnibox({
               draft={aiDraft}
               label={erya.modelLabel}
               onChange={erya.onDataChange}
-              onExpanded={erya.onToolsExpanded}
               onHistoryExpanded={erya.onHistoryExpanded}
             />
             <button

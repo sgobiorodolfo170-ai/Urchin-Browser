@@ -577,7 +577,14 @@ export class StatusBarOverlay {
         this.resolvingOverlap = false;
       }
     }
-    win.setBounds(bounds);
+    const current = win.getBounds();
+    if (
+      current.x !== bounds.x ||
+      current.y !== bounds.y ||
+      current.width !== bounds.width ||
+      current.height !== bounds.height
+    )
+      win.setBounds(bounds);
   }
 
   private sendState(): void {

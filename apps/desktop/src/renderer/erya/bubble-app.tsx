@@ -107,7 +107,7 @@ export function EryaBubble() {
       <div className="erya-scroll">
         {role === 'assistant' && (
           <p className="erya-muted">
-            本地模式支持“收藏当前页”。模型模式须在地址栏明确选择，并逐次确认外发内容；写入需另行批准，邮件发送单独确认。
+            普通对话使用已选模型，不读取当前页。协作任务按所选目标执行，外发和写入分别确认。
           </p>
         )}
         {role === 'assistant' && data && (
@@ -117,6 +117,35 @@ export function EryaBubble() {
             onChange={setData}
           />
         )}
+        {data?.chats?.map((message) => (
+          <article
+            className="erya-message"
+            key={message.id}
+            aria-label={role === 'user' ? '普通对话提问' : '普通对话回复'}
+          >
+            {role === 'user' ? (
+              <p>{message.prompt}</p>
+            ) : (
+              <>
+                <small>
+                  {message.state === 'awaiting_approval'
+                    ? '等待本次外发确认'
+                    : message.state === 'running'
+                      ? '正在回复…'
+                      : message.state === 'completed'
+                        ? '二丫'
+                        : message.state === 'cancelled'
+                          ? '已取消'
+                          : '请求未完成'}
+                </small>
+                {message.response && (
+                  <p style={{ whiteSpace: 'pre-wrap', userSelect: 'text' }}>{message.response}</p>
+                )}
+                {message.error && <p role="alert">{message.error}</p>}
+              </>
+            )}
+          </article>
+        ))}
         {error && (
           <p role="alert" className="erya-error">
             {error}
@@ -244,7 +273,7 @@ export function EryaBubble() {
               )}
             </section>
           ))}
-        {!data?.tasks.length && (
+        {!data?.tasks.length && !data?.chats?.length && (
           <p className="erya-muted">
             {role === 'user' ? '从地址栏切换“二丫”模式开始。' : '发送后将在这里显示状态和确认卡。'}
           </p>

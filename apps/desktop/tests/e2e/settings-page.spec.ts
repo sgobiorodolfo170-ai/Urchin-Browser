@@ -14,6 +14,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import type { UrchinApi } from '../../src/preload';
+import { setMainWindowSize } from './helpers/status-bar';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -60,13 +61,16 @@ test.describe('设置页', () => {
     await window.getByRole('button', { name: '新增提供商', exact: true }).click();
     await window.getByLabel('提供商名称 1', { exact: true }).fill('自定义测试提供商');
     await window.getByLabel('API 基础地址 1', { exact: true }).fill('https://example.invalid/v1');
+    await window.getByRole('tab', { name: /模型/ }).click();
     await window.getByLabel('模型 ID 1', { exact: true }).fill('settings-fixture');
+    await window.getByRole('tab', { name: /密钥/ }).click();
     await window.getByLabel('API 密钥 1', { exact: true }).fill('synthetic-test-key');
     await expect(window.getByText('已自动保存', { exact: true })).toBeVisible();
     await expect(window.getByLabel('API 密钥 1', { exact: true })).toHaveValue('');
     await expect(window.getByRole('button', { name: '保存二丫模型配置' })).toHaveCount(0);
     await window.getByRole('button', { name: '新增 Key', exact: true }).click();
     await window.getByLabel('API 密钥 2', { exact: true }).fill('synthetic-second-key');
+    await window.getByRole('tab', { name: /模型/ }).click();
     await window.getByRole('button', { name: '新增模型', exact: true }).click();
     await window.getByLabel('模型 ID 2', { exact: true }).fill('second-model');
     await window.getByLabel('当前 Key', { exact: true }).selectOption({ index: 1 });
@@ -74,8 +78,10 @@ test.describe('设置页', () => {
     await expect(window.getByText('已自动保存', { exact: true })).toBeVisible();
     await window.getByRole('button', { name: '通用', exact: true }).click();
     await window.getByRole('button', { name: '二丫', exact: true }).click();
+    await window.getByRole('tab', { name: /模型/ }).click();
     await expect(window.getByLabel('模型 ID 1', { exact: true })).toHaveValue('settings-fixture');
     await expect(window.getByLabel('模型 ID 2', { exact: true })).toHaveValue('second-model');
+    await window.getByRole('tab', { name: /密钥/ }).click();
     await expect(window.getByLabel('API 密钥 2', { exact: true })).toHaveValue('');
     await expect(window.getByLabel('API 基础地址 1', { exact: true })).toHaveValue(
       'https://example.invalid/v1/',
@@ -89,15 +95,35 @@ test.describe('设置页', () => {
     });
     const proof = mkdtempSync(join(tmpdir(), 'erya-providers-proof-'));
     await window.screenshot({ path: join(proof, 'providers.png') });
+    await window.getByRole('tab', { name: /模型/ }).click();
+    await window.screenshot({ path: join(proof, 'provider-models.png') });
+    await setMainWindowSize(electronApp, { width: 920, height: 800 });
+    await expect
+      .poll(() =>
+        window.locator('.provider-layout').evaluate((el) => el.scrollWidth <= el.clientWidth),
+      )
+      .toBe(true);
+    await window.screenshot({ path: join(proof, 'providers-narrow.png') });
+    await window.getByRole('button', { name: '切换主题', exact: true }).click();
+    await expect
+      .poll(() => window.evaluate(() => document.documentElement.dataset.theme))
+      .toBe('dark');
+    await window.screenshot({ path: join(proof, 'providers-dark.png') });
+    await window.getByRole('button', { name: '切换主题', exact: true }).click();
+    await setMainWindowSize(electronApp, { width: 1280, height: 800 });
+    await window.getByRole('tab', { name: /密钥/ }).click();
     console.log('[erya-providers-proof]', proof);
     await window.getByLabel('提供商名称 1', { exact: true }).fill('编辑后的提供商');
     await expect(window.getByText('已自动保存', { exact: true })).toBeVisible();
     await window.getByRole('button', { name: '删除 Key', exact: true }).first().click();
+    await window.getByRole('tab', { name: /模型/ }).click();
     await window.getByRole('button', { name: '删除模型', exact: true }).first().click();
     await expect(window.getByText('已自动保存', { exact: true })).toBeVisible();
     await expect(window.getByLabel('模型 ID 1', { exact: true })).toHaveValue('second-model');
     await window.getByRole('button', { name: '新增提供商', exact: true }).click();
-    await expect(window.getByRole('button', { name: '删除提供商', exact: true })).toHaveCount(2);
+    await expect(
+      window.getByRole('navigation', { name: '提供商列表' }).getByRole('button'),
+    ).toHaveCount(2);
     await window.getByRole('button', { name: '删除提供商', exact: true }).last().click();
     await expect(window.getByText('已自动保存', { exact: true })).toBeVisible();
 

@@ -1,0 +1,256 @@
+.erya-provider-settings {
+  font-size: 13px;
+}
+.erya-provider-settings .provider-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.provider-toolbar p {
+  margin: 0 0 4px;
+  color: var(--color-text-secondary);
+}
+.provider-save-status {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+.erya-settings .erya-provider-settings button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+.erya-provider-settings .provider-add {
+  white-space: nowrap;
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: white;
+}
+.provider-layout {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.provider-list {
+  padding: 10px 6px;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface-secondary);
+}
+.erya-provider-settings .provider-list button {
+  display: flex;
+  justify-content: flex-start;
+  width: 100%;
+  padding: 9px 8px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+}
+.provider-list button span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.provider-list button svg {
+  flex-shrink: 0;
+}
+.erya-provider-settings .provider-list button[aria-pressed='true'] {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 5%);
+}
+.provider-editor {
+  min-width: 0;
+  padding: 18px;
+}
+.provider-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.provider-editor-heading strong {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.provider-editor-heading > div {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 6px;
+}
+.erya-settings .erya-provider-settings .provider-active {
+  padding: 4px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--color-primary);
+  opacity: 1;
+}
+.erya-provider-settings .provider-delete {
+  padding: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+.erya-provider-settings .provider-delete:hover {
+  color: var(--color-error);
+  background: var(--color-surface-secondary);
+}
+.erya-settings .erya-provider-settings label {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+}
+.erya-provider-settings input:not([type='checkbox']),
+.erya-provider-settings select {
+  font-size: 13px;
+  padding: 7px 9px;
+  border-radius: 6px;
+  height: 34px;
+  margin-top: 6px;
+}
+.provider-basics {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.8fr) minmax(130px, 2fr);
+  gap: 12px;
+}
+.provider-current {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  margin: 16px 0;
+  padding: 12px;
+  background: var(--color-surface-secondary);
+  border-radius: 7px;
+}
+.provider-tabs {
+  display: flex;
+  gap: 16px;
+  border-bottom: 1px solid var(--color-border);
+  margin-top: 18px;
+}
+.erya-provider-settings .provider-tabs button {
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  padding: 9px 0;
+  color: var(--color-text-secondary);
+}
+.erya-provider-settings .provider-tabs button[aria-selected='true'] {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+}
+.provider-tabs button span {
+  font-size: 11px;
+  opacity: 0.7;
+}
+.provider-tab-content {
+  padding-top: 14px;
+}
+.provider-hint {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  margin: 0 0 14px;
+}
+.provider-key-row {
+  display: grid;
+  grid-template-columns: minmax(60px, 0.8fr) minmax(90px, 1.5fr) 28px;
+  gap: 8px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+.provider-model-row {
+  padding: 0 0 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--color-border);
+}
+.provider-model-row > div {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.provider-model-row label {
+  min-width: 0;
+  flex: 1;
+}
+.provider-model-row details {
+  margin-top: 9px;
+}
+.erya-provider-settings .provider-model-row summary {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-text-secondary);
+}
+.provider-model-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 10px;
+}
+.erya-provider-settings .provider-inline-add {
+  border-style: dashed;
+  width: 100%;
+  color: var(--color-primary);
+  background: transparent;
+}
+.provider-empty {
+  padding: 28px 12px;
+  text-align: center;
+  color: var(--color-text-secondary);
+}
+.provider-empty > svg {
+  margin: 0 auto 12px;
+}
+.provider-empty span {
+  font-size: 12px;
+}
+.provider-error {
+  margin: 0 0 14px;
+  padding: 10px;
+  border: 1px solid var(--color-error);
+  border-radius: 6px;
+}
+.provider-http {
+  display: flex !important;
+  align-items: center;
+}
+@media (max-width: 950px) {
+  .provider-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .provider-list {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .erya-provider-settings .provider-list button {
+    width: auto;
+    min-width: 110px;
+    max-width: 190px;
+  }
+}
+@media (max-width: 650px) {
+  .provider-basics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .provider-editor {
+    padding: 12px;
+  }
+  .provider-current {
+    grid-template-columns: 1fr;
+  }
+  .provider-toolbar {
+    align-items: start !important;
+  }
+}

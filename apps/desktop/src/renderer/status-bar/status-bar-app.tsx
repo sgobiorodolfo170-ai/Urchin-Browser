@@ -58,9 +58,15 @@ export function StatusBarRoot() {
     [stickyConsent, setStickyConsent] = useState(false),
     [groupIds, setGroupIds] = useState<string[]>([]),
     [groupConsent, setGroupConsent] = useState(false),
-    [useModel, setUseModel] = useState(false),
     [eryaError, setEryaError] = useState(''),
     [workflowExpanded, setWorkflowExpanded] = useState(false);
+  const [modelChoice, setModelChoice] = useState<{ revision: string | null; enabled: boolean }>({
+    revision: null,
+    enabled: false,
+  });
+  const modelRevision = erya?.model?.revision ?? null;
+  const useModel = modelChoice.revision === modelRevision ? modelChoice.enabled : !!modelRevision;
+  const setUseModel = (enabled: boolean) => setModelChoice({ revision: modelRevision, enabled });
   useEffect(() => {
     if (!eryaMode) return;
     let alive = true,
@@ -191,7 +197,6 @@ export function StatusBarRoot() {
     setGroupIds([]);
   }, [folder, erya?.workspaceId]);
   useEffect(() => {
-    setUseModel(false);
     setConsent(false);
   }, [erya?.model?.revision, erya?.workspaceId]);
   useEffect(() => {
@@ -217,16 +222,74 @@ export function StatusBarRoot() {
     setEryaError('');
     setControlsExpanded(false);
     setConsent(false);
-    setUseModel(false);
+    setUseModel(!!erya?.model);
+    if (!eryaMode) setFolder('');
   };
   const sendErya = async (goal: string, key: string) => {
-    if (!erya || !consent || !folder) throw Error('PERMISSION_DENIED');
-    if (existingNoteTarget && (!noteConsent || !selectedNote)) throw Error('PERMISSION_DENIED');
-    if (existingTaskTarget && (!taskConsent || !selectedTaskItem)) throw Error('PERMISSION_DENIED');
-    if (stickyTarget && (!stickyConsent || !selectedSticky)) throw Error('PERMISSION_DENIED');
-    if (mailTarget && !mailConsent) throw Error('PERMISSION_DENIED');
-    if (calendarTarget && !calendarConsent) throw Error('PERMISSION_DENIED');
-    if (groupTarget && (!groupConsent || !groupReady)) throw Error('PERMISSION_DENIED');
+    if (!erya) throw Error('STATE');
+    const requireSetup = (message: string): never => {
+      setControlsExpanded(true);
+      setEryaError(message);
+      throw Error('PERMISSION_DENIED');
+    };
+    if (!folder) {
+      if (!erya.model || !useModel)
+        requireSetup('普通对话需要启用模型。请在设置 → 二丫中配置模型，或勾选“本次使用二丫模型”。');
+      setEryaError('');
+      try {
+        setErya(
+          await preview({
+            action: 'chat.send',
+            workspaceId: erya.workspaceId,
+            modelRevision: erya.model!.revision,
+            prompt: goal,
+            idempotencyKey: key,
+          }),
+        );
+      } catch (reason) {
+        setEryaError(previewError(reason));
+        throw reason;
+      }
+      return;
+    }
+    if (!erya.page || !selectedFolderRevision)
+      requireSetup('当前协作目标不可用，请重新选择网页和协作目标。');
+    if (!consent)
+      requireSetup('执行协作任务前，请先允许本次读取当前页；普通问答可将协作目标切回“普通对话”。');
+    if (
+      (mailTarget ||
+        calendarTarget ||
+        notebookCreateTarget ||
+        notebookRenameTarget ||
+        noteTarget ||
+        existingNoteTarget ||
+        taskTarget ||
+        existingTaskTarget ||
+        canvasTarget ||
+        stickyTarget ||
+        groupTarget) &&
+      !useModel
+    )
+      requireSetup('此协作目标需要启用模型，请勾选“本次使用二丫模型”。');
+
+    if (existingNoteTarget && (!noteConsent || !selectedNote))
+      requireSetup('请确认本次允许读取所选笔记。');
+    if (existingTaskTarget && (!taskConsent || !selectedTaskItem))
+      requireSetup('请确认本次允许读取所选任务。');
+    if (stickyTarget && (!stickyConsent || !selectedSticky))
+      requireSetup('请确认本次允许读取所选便签。');
+    if (mailTarget && !mailConsent) requireSetup('请确认本次允许读取所选邮件。');
+    if (calendarTarget && !calendarConsent) requireSetup('请确认本次日历读取范围。');
+    if (
+      calendarTarget &&
+      (!calendarStart ||
+        !calendarEnd ||
+        !(calendarEnd > calendarStart) ||
+        Date.parse(calendarEnd) - Date.parse(calendarStart) > 366 * 86400000)
+    )
+      requireSetup('请设置有效的日历时间范围（最多366天）。');
+    if (groupTarget && (!groupConsent || !groupReady))
+      requireSetup('请选择2–4张便签并确认本次读取许可。');
     setEryaError('');
     setConsent(false);
     if (mailTarget) setMailConsent(false);
@@ -406,7 +469,7 @@ export function StatusBarRoot() {
 
   const eryaControls = (
     <section className="erya-controls" aria-label="二丫本地预览授权">
-      <p>本地模式支持“收藏当前页”。模型模式需逐次确认外发；指令不会发往搜索引擎。</p>
+      <p>未选协作目标时为普通对话。操作书签、笔记等内容时，才需要选择目标并确认读取权限。</p>
       <label>
         <input
           aria-label="本次使用二丫模型"
@@ -430,7 +493,7 @@ export function StatusBarRoot() {
             setConsent(false);
           }}
         >
-          <option value="">请选择目标</option>
+          <option value="">普通对话（不操作业务数据）</option>
           {erya?.mailTargets?.accounts.map((a) => (
             <option key={'mail-account:' + a.id} value={'mail-account:' + a.id}>
               邮件草稿：{a.title}
@@ -679,11 +742,6 @@ export function StatusBarRoot() {
         </button>
         <button onClick={toggleErya}>返回地址输入</button>
       </div>
-      {eryaError && (
-        <p className="erya-error" role="alert">
-          {eryaError}
-        </p>
-      )}
     </section>
   );
 
@@ -755,34 +813,7 @@ export function StatusBarRoot() {
           error: eryaError,
           active: eryaMode,
           scope: erya?.workspaceId ?? 'pending',
-          canSend:
-            !!erya?.page &&
-            !!selectedFolderRevision &&
-            consent &&
-            (!(
-              mailTarget ||
-              calendarTarget ||
-              notebookCreateTarget ||
-              notebookRenameTarget ||
-              noteTarget ||
-              existingNoteTarget ||
-              taskTarget ||
-              existingTaskTarget ||
-              canvasTarget ||
-              stickyTarget ||
-              groupTarget
-            ) ||
-              useModel) &&
-            (!mailTarget || mailConsent) &&
-            (!calendarTarget ||
-              (calendarConsent &&
-                calendarStart !== '' &&
-                calendarEnd > calendarStart &&
-                Date.parse(calendarEnd) - Date.parse(calendarStart) <= 366 * 86400000)) &&
-            (!existingNoteTarget || noteConsent) &&
-            (!existingTaskTarget || taskConsent) &&
-            (!stickyTarget || stickyConsent) &&
-            (!groupTarget || (groupConsent && groupReady)),
+          canSend: !!erya && !erya.chatBusy,
           onToggle: toggleErya,
           onSend: sendErya,
         }}

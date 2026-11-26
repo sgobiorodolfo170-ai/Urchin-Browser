@@ -44,6 +44,7 @@ const responseSchema = z.object({
   }),
 });
 export interface EryaOutboundRequest {
+  purpose?: 'chat';
   revision: string;
   endpoint: string;
   model: string;

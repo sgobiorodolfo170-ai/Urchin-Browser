@@ -350,6 +350,7 @@
         "apps/desktop/src/main/settings/**",
         "apps/desktop/src/renderer/settings/**",
         "apps/desktop/src/renderer/erya/provider-settings.tsx",
+        "apps/desktop/src/renderer/erya/provider-settings.css",
         "apps/desktop/src/shared/erya-providers.ts",
         "apps/desktop/src/renderer/components/**"
       ],
@@ -524,11 +525,12 @@
     {
       "spec": "erya-preview.spec.ts",
       "area": "二丫产品预览",
-      "tests": 5,
+      "tests": 6,
       "durationSec": 90,
       "triggers": [
         "apps/desktop/src/main/erya/**",
         "apps/desktop/src/shared/erya-preview-contract.ts",
+        "apps/desktop/src/shared/erya-chat.ts",
         "apps/desktop/src/shared/erya-model-settings.ts",
         "apps/desktop/src/shared/erya-providers.ts",
         "apps/desktop/src/preload/index.ts",

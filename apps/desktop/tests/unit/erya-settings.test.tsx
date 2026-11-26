@@ -43,7 +43,9 @@ function fill() {
   fireEvent.change(screen.getByLabelText('API 基础地址 1'), {
     target: { value: 'https://example.invalid/v1' },
   });
+  fireEvent.click(screen.getByRole('tab', { name: /模型/ }));
   fireEvent.change(screen.getByLabelText('模型 ID 1'), { target: { value: 'custom' } });
+  fireEvent.click(screen.getByRole('tab', { name: /密钥/ }));
   fireEvent.change(screen.getByLabelText('API 密钥 1'), { target: { value: 'synthetic-key' } });
 }
 describe('二丫设置', () => {
@@ -66,8 +68,10 @@ describe('二丫设置', () => {
     expect(f.requests[1]!.expectedRevision).not.toBeNull();
     view.unmount();
     render(<AiSection />);
-    expect(await screen.findByLabelText('模型 ID 1')).toHaveValue('custom');
+    await screen.findByLabelText('API 密钥 1');
     expect(screen.getByLabelText('API 密钥 1')).toHaveValue('');
+    fireEvent.click(screen.getByRole('tab', { name: /模型/ }));
+    expect(screen.getByLabelText('模型 ID 1')).toHaveValue('custom');
     expect(screen.getByLabelText('提供商名称 1')).toHaveValue('Edited');
   });
   it('adds and deletes independent provider/key/model rows and updates selected combinations', async () => {
@@ -76,8 +80,9 @@ describe('二丫设置', () => {
     await screen.findByRole('heading', { name: '模型提供商' });
     fill();
     fireEvent.click(screen.getByRole('button', { name: '新增 Key' }));
-    fireEvent.click(screen.getByRole('button', { name: '新增模型' }));
     fireEvent.change(screen.getByLabelText('API 密钥 2'), { target: { value: 'second-key' } });
+    fireEvent.click(screen.getByRole('tab', { name: /模型/ }));
+    fireEvent.click(screen.getByRole('button', { name: '新增模型' }));
     fireEvent.change(screen.getByLabelText('模型 ID 2'), { target: { value: 'second-model' } });
     fireEvent.change(screen.getByLabelText('当前 Key'), {
       target: { value: screen.getByLabelText('当前 Key').querySelectorAll('option')[1]!.value },
@@ -86,12 +91,16 @@ describe('二丫设置', () => {
       target: { value: screen.getByLabelText('当前模型').querySelectorAll('option')[1]!.value },
     });
     await screen.findByText('已自动保存');
+    fireEvent.click(screen.getByRole('tab', { name: /密钥/ }));
     fireEvent.click(screen.getAllByRole('button', { name: '删除 Key' })[0]!);
+    fireEvent.click(screen.getByRole('tab', { name: /模型/ }));
     fireEvent.click(screen.getAllByRole('button', { name: '删除模型' })[0]!);
     expect(screen.getByLabelText('模型 ID 1')).toHaveValue('second-model');
     fireEvent.click(screen.getByRole('button', { name: '新增提供商' }));
-    expect(screen.getAllByRole('button', { name: '删除提供商' })).toHaveLength(2);
-    fireEvent.click(screen.getAllByRole('button', { name: '删除提供商' })[1]!);
+    expect(
+      screen.getByRole('navigation', { name: '提供商列表' }).querySelectorAll('button'),
+    ).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: '删除提供商' }));
     fireEvent.click(screen.getByRole('button', { name: '删除提供商' }));
     expect(screen.getByText('尚未添加提供商。')).toBeVisible();
   });
@@ -107,6 +116,7 @@ describe('二丫设置', () => {
     render(<EryaProviderSettings data={data} onChange={vi.fn()} />);
     fill();
     await screen.findByText('正在自动保存…');
+    fireEvent.click(screen.getByRole('tab', { name: /模型/ }));
     fireEvent.change(screen.getByLabelText('模型 ID 1'), { target: { value: 'newer' } });
     const request = f.invoke.mock.calls[0]![0];
     if (request.action !== 'providers.save') throw Error('wrong request');

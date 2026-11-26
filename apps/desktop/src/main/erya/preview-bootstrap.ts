@@ -42,6 +42,7 @@ import { EryaPreviewWindows } from './preview-windows';
 import type { EryaPrincipal } from './runtime';
 import { EryaModelSettingsStore } from './model-settings';
 import { EryaNetworkModel } from './network-model';
+import { EryaChatSession } from './chat-session';
 import { EryaOutboundGate } from './outbound-gate';
 import { EryaWorkflowStore } from './workflow-store';
 import { EryaMemoryStore } from './memory-store';
@@ -51,6 +52,7 @@ import type { memorySelectionSchema } from '../../shared/erya-memory';
 import { SecretStoreImpl } from '../storage/secret-store';
 import { ElectronSafeStorage } from '../storage/electron-safe-storage';
 interface Group {
+  chat?: EryaChatSession;
   sourceView?: EryaPreviewData['sourceView'];
   memoryEpoch?: number;
   memorySelection?: z.infer<typeof memorySelectionSchema>;
@@ -72,6 +74,7 @@ export function installEryaPreview(
     for (const [key, g] of groups)
       if (key.startsWith(String(id) + ':')) {
         g.session?.runtime.abortAll();
+        g.chat?.abort();
         g.gate.invalidate();
         groups.delete(key);
       }
@@ -758,6 +761,8 @@ export function installEryaPreview(
       mode: 'local-bookmark-preview',
       reportedTokens: storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0,
       model: models.read(),
+      chats: b.group.chat?.messages,
+      chatBusy: b.group.chat?.busy ?? false,
       providers:
         ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents === b.sender
           ? models.catalog()
@@ -1674,6 +1679,23 @@ export function installEryaPreview(
             g.gate.invalidate();
           }
       }
+      if (req.action === 'chat.send') {
+        if (windows.owner(b.sender)) throw Error('PERMISSION_DENIED');
+        if (models.read()?.revision !== req.modelRevision) throw Error('REVISION_CONFLICT');
+        b.group.chat ??= new EryaChatSession(models, b.group.gate, (tokens) => {
+          const prior = storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0;
+          storage!.mainStore.set(
+            'erya.reportedModelTokens',
+            Math.min(
+              Number.MAX_SAFE_INTEGER,
+              (Number.isSafeInteger(prior) && prior >= 0 ? prior : 0) + tokens,
+            ),
+          );
+        });
+        await windows.show(b.parentId);
+        if (models.read()?.revision !== req.modelRevision) throw Error('REVISION_CONFLICT');
+        b.group.chat.start(req.prompt, req.idempotencyKey, () => !!resolve(b));
+      }
       if (req.action === 'providers.save') {
         if (
           ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents !== b.sender ||
@@ -1911,6 +1933,7 @@ export function installEryaPreview(
         }
       }
       if (req.action === 'send') {
+        if (b.group.chat?.busy) throw Error('STATE');
         if (
           (req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout') &&
           (!req.stickyConsent || !req.stickySelection)
@@ -2440,6 +2463,7 @@ export function installEryaPreview(
     ipcMain.removeHandler('erya.preview');
     for (const g of groups.values()) {
       g.session?.runtime.abortAll();
+      g.chat?.abort();
       g.gate.invalidate();
     }
     windows.dispose();

@@ -13,6 +13,7 @@ import {
 } from './erya-contract';
 import { workflowInputSchema, workflowSchema } from './erya-workflow';
 import { modelSettingsSchema } from './erya-model-settings';
+import { eryaChatMessageSchema } from './erya-chat';
 import {
   eryaProviderConfigSchema,
   eryaProviderSnapshotSchema,
@@ -136,6 +137,15 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     })
     .strict(),
   z.object({ action: z.literal('context') }).strict(),
+  z
+    .object({
+      action: z.literal('chat.send'),
+      ...scope,
+      modelRevision: z.string().uuid(),
+      prompt: z.string().trim().min(1).max(4096),
+      idempotencyKey: z.string().uuid(),
+    })
+    .strict(),
   z
     .object({
       action: z.literal('providers.save'),
@@ -267,6 +277,8 @@ export const eryaPreviewDataSchema = z
     mode: z.literal('local-bookmark-preview'),
     reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     providers: eryaProviderSnapshotSchema.optional(),
+    chats: z.array(eryaChatMessageSchema).max(32).optional(),
+    chatBusy: z.boolean().optional(),
     model: z
       .object({ revision: z.string().uuid(), settings: modelSettingsSchema })
       .strict()
@@ -279,6 +291,7 @@ export const eryaPreviewDataSchema = z
         bytes: z.number().int().positive().max(65536),
         endpoint: z.string().max(2048),
         model: z.string().max(128),
+        purpose: z.literal('chat').optional(),
         payloadHash: z.string().length(64),
         body: z.string().max(65536),
         expiresAt: z.number(),
@@ -569,6 +582,7 @@ export const eryaPreviewResultSchema = z.discriminatedUnion('ok', [
         'NO_FOLDER',
         'SOURCE_LIMIT',
         'CREDENTIAL_STORAGE_UNAVAILABLE',
+        'MODEL_NOT_CONFIGURED',
       ]),
     })
     .strict(),

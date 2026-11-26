@@ -232,6 +232,44 @@ async function fixture(mailManager?: import('../../src/main/mail/mail-manager').
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it('accepts ordinary chat only from the composer with the current model revision', async () => {
+    const f = await fixture();
+    try {
+      const assistant = await f.assistant();
+      const setup = await assistant({
+        action: 'model.save',
+        workspaceId: 'default',
+        expectedRevision: null,
+        settings: {
+          endpoint: 'https://example.invalid/v1/',
+          model: 'chat',
+          allowLoopbackHttp: false,
+          maxOutputTokens: 1024,
+          timeoutMs: 15000,
+        },
+        credential: 'synthetic-chat-key',
+      });
+      if (!setup.ok || !setup.data.model) throw Error('setup');
+      const request = {
+        action: 'chat.send' as const,
+        workspaceId: 'default',
+        prompt: '你好',
+        idempotencyKey: randomUUID(),
+        modelRevision: setup.data.model.revision,
+      };
+      expect(await assistant(request)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(await f.request({ ...request, modelRevision: randomUUID() })).toMatchObject({
+        ok: false,
+        code: 'REVISION_CONFLICT',
+      });
+      expect(await f.request(request)).toMatchObject({
+        ok: true,
+        data: { chatBusy: true, chats: [{ prompt: '你好', state: 'awaiting_approval' }] },
+      });
+    } finally {
+      await f.cleanup();
+    }
+  });
   it('allows settings in the registered main renderer and rejects a changed URL or subframe', async () => {
     const f = await fixture();
     try {

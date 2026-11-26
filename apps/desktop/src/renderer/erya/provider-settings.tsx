@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { Plus, Trash2, Server, Check, KeyRound, Boxes, SlidersHorizontal } from 'lucide-react';
+import './provider-settings.css';
 import {
   eryaProviderConfigSchema,
   eryaCredentialChangesSchema,
@@ -18,6 +20,8 @@ export function EryaProviderSettings({
   const [config, setConfig] = useState<EryaProviderConfig>(
     data.providers?.config ?? { providers: [], selection: null },
   );
+  const [selectedId, setSelectedId] = useState(data.providers?.config.selection?.providerId ?? '');
+  const [tab, setTab] = useState<'keys' | 'models' | 'advanced'>('keys');
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [version, setVersion] = useState(0);
   const [status, setStatus] = useState('配置自动保存');
@@ -140,6 +144,8 @@ export function EryaProviderSettings({
       const id = crypto.randomUUID(),
         keyId = crypto.randomUUID(),
         modelId = crypto.randomUUID();
+      setSelectedId(id);
+      setTab('keys');
       next.providers.push({
         id,
         name: '自定义提供商',
@@ -150,255 +156,137 @@ export function EryaProviderSettings({
       });
       next.selection ??= { providerId: id, keyId, modelId };
     });
+  const index = Math.max(
+    0,
+    config.providers.findIndex((p) => p.id === selectedId),
+  );
+  const provider = config.providers[index];
+  const active = provider?.id === config.selection?.providerId;
+  const update = (change: (p: EryaProviderConfig['providers'][number]) => void) =>
+    edit((next) => change(next.providers[index]!));
   return (
     <div className="erya-provider-settings">
-      <p className="mb-3 text-sm text-text-secondary">
-        自定义 OpenAI 兼容提供商。输入后自动保存；API 地址自动补齐末尾斜杠。保存不会请求模型。
-      </p>
-      <p role="status" className="text-sm">
-        {status}
-      </p>
+      <header className="provider-toolbar">
+        <div>
+          <p>连接兼容 OpenAI 的模型服务</p>
+          <span role="status" className="provider-save-status">
+            {status}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="provider-add"
+          disabled={config.providers.length >= 20}
+          onClick={addProvider}
+        >
+          <Plus size={14} />
+          新增提供商
+        </button>
+      </header>
       {error && (
-        <div role="alert">
+        <div role="alert" className="provider-error">
           <p>{error}</p>
           <button type="button" onClick={() => void run.current()}>
             重试自动保存
           </button>
         </div>
       )}
-      <button type="button" disabled={config.providers.length >= 20} onClick={addProvider}>
-        新增提供商
-      </button>
-      {config.providers.length === 0 && <p>尚未添加提供商。</p>}
-      {config.providers.map((p, index) => {
-        const active = config.selection?.providerId === p.id;
-        const update = (change: (provider: EryaProviderConfig['providers'][number]) => void) =>
-          edit((next) => change(next.providers[index]!));
-        return (
-          <fieldset
-            key={p.id}
-            className="my-4 min-w-0 rounded-md border border-border p-4"
-            aria-label={`提供商 ${index + 1}`}
-          >
-            <legend>
-              {p.name || `提供商 ${index + 1}`}
-              {active ? ' · 当前使用' : ''}
-            </legend>
-            <label>
-              提供商名称
-              <input
-                aria-label={`提供商名称 ${index + 1}`}
-                maxLength={100}
-                value={p.name}
-                onChange={(e) =>
-                  update((p) => {
-                    p.name = e.target.value;
-                  })
-                }
-              />
-            </label>
-            <label>
-              API 基础地址
-              <input
-                aria-label={`API 基础地址 ${index + 1}`}
-                type="url"
-                placeholder="https://api.example.com/v1"
-                value={p.endpoint}
-                onChange={(e) =>
-                  update((p) => {
-                    p.endpoint = e.target.value;
-                  })
-                }
-              />
-            </label>
-            <label>
-              <input
-                type="checkbox"
-                checked={p.allowLoopbackHttp}
-                onChange={(e) =>
-                  update((p) => {
-                    p.allowLoopbackHttp = e.target.checked;
-                  })
-                }
-              />
-              允许本机 HTTP（仅回环 IP）
-            </label>
-            <button
-              type="button"
-              disabled={active || !p.keys.length || !p.models.length}
-              onClick={() =>
-                edit((next) => {
-                  next.selection = {
-                    providerId: p.id,
-                    keyId: p.keys[0]!.id,
-                    modelId: p.models[0]!.id,
-                  };
-                })
-              }
-            >
-              {active ? '当前提供商' : '使用此提供商'}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                edit((next) => {
-                  next.providers.splice(index, 1);
-                  if (active) next.selection = null;
-                })
-              }
-            >
-              删除提供商
-            </button>
-            <h3 className="mt-4 font-medium">API 密钥</h3>
-            {p.keys.map((key, keyIndex) => (
-              <div key={key.id} className="my-3 rounded border border-border p-3">
-                <label>
-                  Key 名称
-                  <input
-                    aria-label={`Key 名称 ${keyIndex + 1}`}
-                    maxLength={100}
-                    value={key.name}
-                    onChange={(e) =>
-                      update((p) => {
-                        p.keys[keyIndex]!.name = e.target.value;
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  API 密钥
-                  <input
-                    aria-label={`API 密钥 ${keyIndex + 1}`}
-                    type="password"
-                    autoComplete="off"
-                    maxLength={8192}
-                    value={credentials[key.id] ?? ''}
-                    placeholder={
-                      key.hasCredential ? '已保存；留空保留，输入新值替换' : '请输入 API Key'
-                    }
-                    onChange={(e) => {
-                      const next = { ...tokens.current, [key.id]: e.target.value };
-                      tokens.current = next;
-                      setCredentials(next);
-                      changed();
-                    }}
-                  />
-                </label>
+      {!provider ? (
+        <div className="provider-empty">
+          <Server size={26} />
+          <p>尚未添加提供商。</p>
+          <span>添加服务地址、密钥和模型，即可与二丫对话。</span>
+        </div>
+      ) : (
+        <div className="provider-layout">
+          <nav aria-label="提供商列表" className="provider-list">
+            {config.providers.map((p, i) => (
+              <button
+                type="button"
+                key={p.id}
+                aria-pressed={p.id === provider.id}
+                onClick={() => setSelectedId(p.id)}
+              >
+                <Server size={15} />
+                <span>{p.name || `提供商 ${i + 1}`}</span>
+                {config.selection?.providerId === p.id && <Check size={14} aria-label="已启用" />}
+              </button>
+            ))}
+          </nav>
+          <section className="provider-editor" aria-label={`提供商 ${index + 1}`}>
+            <div className="provider-editor-heading">
+              <strong>{provider.name || '未命名提供商'}</strong>
+              <div>
                 <button
                   type="button"
+                  className={active ? 'provider-active' : 'provider-use'}
+                  disabled={active || !provider.keys.length || !provider.models.length}
                   onClick={() =>
                     edit((next) => {
-                      const provider = next.providers[index]!;
-                      provider.keys.splice(keyIndex, 1);
-                      if (next.selection?.keyId === key.id)
-                        next.selection =
-                          provider.keys.length && next.selection
-                            ? { ...next.selection, keyId: provider.keys[0]!.id }
-                            : null;
+                      next.selection = {
+                        providerId: provider.id,
+                        keyId: (provider.keys.find((k) => k.hasCredential) ?? provider.keys[0])!.id,
+                        modelId: (provider.models.find((m) => m.model) ?? provider.models[0])!.id,
+                      };
                     })
                   }
                 >
-                  删除 Key
+                  {active ? (
+                    <>
+                      <Check size={13} />
+                      当前使用
+                    </>
+                  ) : (
+                    '使用此提供商'
+                  )}
                 </button>
-              </div>
-            ))}
-            <button
-              type="button"
-              disabled={p.keys.length >= 20}
-              onClick={() =>
-                update((p) => {
-                  p.keys.push({
-                    id: crypto.randomUUID(),
-                    name: `Key ${p.keys.length + 1}`,
-                    hasCredential: false,
-                  });
-                })
-              }
-            >
-              新增 Key
-            </button>
-            <h3 className="mt-4 font-medium">模型</h3>
-            {p.models.map((model, modelIndex) => (
-              <div key={model.id} className="my-3 rounded border border-border p-3">
-                <label>
-                  模型 ID
-                  <input
-                    aria-label={`模型 ID ${modelIndex + 1}`}
-                    maxLength={128}
-                    value={model.model}
-                    onChange={(e) =>
-                      update((p) => {
-                        p.models[modelIndex]!.model = e.target.value;
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  最大输出 tokens
-                  <input
-                    aria-label={`最大输出 tokens ${modelIndex + 1}`}
-                    type="number"
-                    min={128}
-                    max={4096}
-                    value={model.maxOutputTokens}
-                    onChange={(e) =>
-                      update((p) => {
-                        p.models[modelIndex]!.maxOutputTokens = Number(e.target.value);
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  请求超时（毫秒）
-                  <input
-                    aria-label={`请求超时 ${modelIndex + 1}`}
-                    type="number"
-                    min={100}
-                    max={60000}
-                    value={model.timeoutMs}
-                    onChange={(e) =>
-                      update((p) => {
-                        p.models[modelIndex]!.timeoutMs = Number(e.target.value);
-                      })
-                    }
-                  />
-                </label>
                 <button
                   type="button"
+                  className="provider-delete"
+                  aria-label="删除提供商"
+                  title="删除提供商"
                   onClick={() =>
                     edit((next) => {
-                      const provider = next.providers[index]!;
-                      provider.models.splice(modelIndex, 1);
-                      if (next.selection?.modelId === model.id)
-                        next.selection =
-                          provider.models.length && next.selection
-                            ? { ...next.selection, modelId: provider.models[0]!.id }
-                            : null;
+                      next.providers.splice(index, 1);
+                      if (active) next.selection = null;
                     })
                   }
                 >
-                  删除模型
+                  <Trash2 size={15} />
                 </button>
               </div>
-            ))}
-            <button
-              type="button"
-              disabled={p.models.length >= 50}
-              onClick={() =>
-                update((p) => {
-                  p.models.push({
-                    id: crypto.randomUUID(),
-                    model: '',
-                    maxOutputTokens: 1024,
-                    timeoutMs: 15000,
-                  });
-                })
-              }
-            >
-              新增模型
-            </button>
+            </div>
+            <div className="provider-basics">
+              <label>
+                名称
+                <input
+                  aria-label={`提供商名称 ${index + 1}`}
+                  maxLength={100}
+                  value={provider.name}
+                  onChange={(e) =>
+                    update((p) => {
+                      p.name = e.target.value;
+                    })
+                  }
+                />
+              </label>
+              <label>
+                API 基础地址
+                <input
+                  aria-label={`API 基础地址 ${index + 1}`}
+                  type="url"
+                  placeholder="https://api.example.com/v1"
+                  value={provider.endpoint}
+                  onChange={(e) =>
+                    update((p) => {
+                      p.endpoint = e.target.value;
+                    })
+                  }
+                />
+              </label>
+            </div>
             {active && (
-              <div className="mt-4">
+              <div className="provider-current">
                 <label>
                   当前 Key
                   <select
@@ -410,10 +298,10 @@ export function EryaProviderSettings({
                       })
                     }
                   >
-                    {p.keys.map((key, i) => (
-                      <option key={key.id} value={key.id}>
-                        {key.name || `Key ${i + 1}`}
-                        {key.hasCredential ? '' : '（待配置）'}
+                    {provider.keys.map((k, i) => (
+                      <option key={k.id} value={k.id}>
+                        {k.name || `Key ${i + 1}`}
+                        {k.hasCredential ? '' : '（待配置）'}
                       </option>
                     ))}
                   </select>
@@ -429,18 +317,234 @@ export function EryaProviderSettings({
                       })
                     }
                   >
-                    {p.models.map((model, i) => (
-                      <option key={model.id} value={model.id}>
-                        {model.model || `模型 ${i + 1}（待配置）`}
+                    {provider.models.map((m, i) => (
+                      <option key={m.id} value={m.id}>
+                        {m.model || `模型 ${i + 1}（待配置）`}
                       </option>
                     ))}
                   </select>
                 </label>
               </div>
             )}
-          </fieldset>
-        );
-      })}
+            <div className="provider-tabs" role="tablist" aria-label="提供商选项">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'keys'}
+                onClick={() => setTab('keys')}
+              >
+                <KeyRound size={14} />
+                密钥 <span>{provider.keys.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'models'}
+                onClick={() => setTab('models')}
+              >
+                <Boxes size={14} />
+                模型 <span>{provider.models.length}</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'advanced'}
+                onClick={() => setTab('advanced')}
+              >
+                <SlidersHorizontal size={14} />
+                高级
+              </button>
+            </div>
+            {tab === 'keys' && (
+              <div className="provider-tab-content" role="tabpanel" aria-label="密钥">
+                <p className="provider-hint">密钥加密保存；留空保留已存密钥，输入新值替换。</p>
+                {provider.keys.map((key, keyIndex) => (
+                  <div className="provider-key-row" key={key.id}>
+                    <label>
+                      名称
+                      <input
+                        aria-label={`Key 名称 ${keyIndex + 1}`}
+                        maxLength={100}
+                        value={key.name}
+                        onChange={(e) =>
+                          update((p) => {
+                            p.keys[keyIndex]!.name = e.target.value;
+                          })
+                        }
+                      />
+                    </label>
+                    <label>
+                      API Key
+                      <input
+                        aria-label={`API 密钥 ${keyIndex + 1}`}
+                        type="password"
+                        autoComplete="off"
+                        maxLength={8192}
+                        value={credentials[key.id] ?? ''}
+                        placeholder={key.hasCredential ? '已安全保存 · 输入以替换' : '输入 API Key'}
+                        onChange={(e) => {
+                          const next = { ...tokens.current, [key.id]: e.target.value };
+                          tokens.current = next;
+                          setCredentials(next);
+                          changed();
+                        }}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="provider-delete"
+                      aria-label="删除 Key"
+                      title="删除 Key"
+                      onClick={() =>
+                        edit((next) => {
+                          const p = next.providers[index]!;
+                          p.keys.splice(keyIndex, 1);
+                          if (next.selection?.keyId === key.id)
+                            next.selection = p.keys.length
+                              ? { ...next.selection, keyId: p.keys[0]!.id }
+                              : null;
+                        })
+                      }
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="provider-inline-add"
+                  disabled={provider.keys.length >= 20}
+                  onClick={() =>
+                    update((p) => {
+                      p.keys.push({
+                        id: crypto.randomUUID(),
+                        name: `Key ${p.keys.length + 1}`,
+                        hasCredential: false,
+                      });
+                    })
+                  }
+                >
+                  <Plus size={14} />
+                  新增 Key
+                </button>
+              </div>
+            )}
+            {tab === 'models' && (
+              <div className="provider-tab-content" role="tabpanel" aria-label="模型">
+                <p className="provider-hint">模型 ID 以服务商提供的名称为准。</p>
+                {provider.models.map((model, modelIndex) => (
+                  <div className="provider-model-row" key={model.id}>
+                    <div>
+                      <label>
+                        模型 ID
+                        <input
+                          aria-label={`模型 ID ${modelIndex + 1}`}
+                          maxLength={128}
+                          placeholder="例如 deepseek-chat"
+                          value={model.model}
+                          onChange={(e) =>
+                            update((p) => {
+                              p.models[modelIndex]!.model = e.target.value;
+                            })
+                          }
+                        />
+                      </label>
+                      <button
+                        type="button"
+                        className="provider-delete"
+                        aria-label="删除模型"
+                        title="删除模型"
+                        onClick={() =>
+                          edit((next) => {
+                            const p = next.providers[index]!;
+                            p.models.splice(modelIndex, 1);
+                            if (next.selection?.modelId === model.id)
+                              next.selection = p.models.length
+                                ? { ...next.selection, modelId: p.models[0]!.id }
+                                : null;
+                          })
+                        }
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                    <details>
+                      <summary>输出与超时</summary>
+                      <div className="provider-model-options">
+                        <label>
+                          最大输出 tokens
+                          <input
+                            aria-label={`最大输出 tokens ${modelIndex + 1}`}
+                            type="number"
+                            min={128}
+                            max={4096}
+                            value={model.maxOutputTokens}
+                            onChange={(e) =>
+                              update((p) => {
+                                p.models[modelIndex]!.maxOutputTokens = Number(e.target.value);
+                              })
+                            }
+                          />
+                        </label>
+                        <label>
+                          超时（毫秒）
+                          <input
+                            aria-label={`请求超时 ${modelIndex + 1}`}
+                            type="number"
+                            min={100}
+                            max={60000}
+                            value={model.timeoutMs}
+                            onChange={(e) =>
+                              update((p) => {
+                                p.models[modelIndex]!.timeoutMs = Number(e.target.value);
+                              })
+                            }
+                          />
+                        </label>
+                      </div>
+                    </details>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  className="provider-inline-add"
+                  disabled={provider.models.length >= 50}
+                  onClick={() =>
+                    update((p) => {
+                      p.models.push({
+                        id: crypto.randomUUID(),
+                        model: '',
+                        maxOutputTokens: 1024,
+                        timeoutMs: 15000,
+                      });
+                    })
+                  }
+                >
+                  <Plus size={14} />
+                  新增模型
+                </button>
+              </div>
+            )}
+            {tab === 'advanced' && (
+              <div className="provider-tab-content" role="tabpanel" aria-label="高级">
+                <label className="provider-http">
+                  <input
+                    type="checkbox"
+                    checked={provider.allowLoopbackHttp}
+                    onChange={(e) =>
+                      update((p) => {
+                        p.allowLoopbackHttp = e.target.checked;
+                      })
+                    }
+                  />
+                  允许本机 HTTP（仅回环 IP）
+                </label>
+                <p className="provider-hint">用于连接本机模型服务。其他地址使用 HTTPS。</p>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 }

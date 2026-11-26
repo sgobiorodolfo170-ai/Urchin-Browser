@@ -48,7 +48,7 @@ export function AiSection() {
             记忆与协作来源范围：{data.workspaceId === 'default' ? '默认工作区' : '当前工作区'}
             。切换工作区后请重新进入此页。
           </p>
-          <section className="rounded-md border border-border p-5" aria-label="模型提供商">
+          <section aria-label="模型提供商">
             <h2 className="mb-3 text-base font-medium">模型提供商</h2>
             <EryaProviderSettings data={data} onChange={setData} />
           </section>

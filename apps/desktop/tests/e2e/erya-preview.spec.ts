@@ -63,6 +63,92 @@ async function configureModel(main: Page, endpoint: string, model: string, crede
   );
   expect(result.ok).toBe(true);
 }
+
+test('普通对话：不选协作目标即可发送提示词，确认外发后显示真实回复', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'erya-chat-ui-'));
+  const proof = mkdtempSync(join(tmpdir(), 'erya-chat-proof-'));
+  const bodies: string[] = [],
+    authorizations: string[] = [];
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (chunk: Buffer) => {
+      body += chunk.toString();
+    });
+    req.on('end', () => {
+      bodies.push(body);
+      authorizations.push(req.headers.authorization ?? '');
+      res.setHeader('content-type', 'application/json');
+      res.end(
+        JSON.stringify({
+          choices: [{ message: { content: '你好，我是二丫。普通对话已经可以发送。' } }],
+          usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 },
+        }),
+      );
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('server');
+  let app: ElectronApplication | undefined;
+  try {
+    const launched = await launch(root);
+    app = launched.app;
+    const main = launched.main,
+      bar = await getStatusBarPage(app);
+    const errors: string[] = [];
+    app.on('window', (page) => page.on('pageerror', (error) => errors.push(error.message)));
+    bar.on('pageerror', (error) => errors.push(error.message));
+    await bar.getByLabel('切换二丫模式').click();
+    const input = bar.getByLabel('给二丫下达指令');
+    await input.fill('你好二丫');
+    await expect(bar.getByLabel('发送给二丫')).toBeEnabled();
+    await bar.getByLabel('发送给二丫').click();
+    await expect(bar.getByRole('alert')).toContainText('普通对话需要启用模型');
+    await expect(input).toHaveValue('你好二丫');
+    await configureModel(
+      main,
+      `http://127.0.0.1:${address.port}/v1`,
+      'chat-model',
+      'synthetic-chat-key',
+    );
+    await expect(bar.getByLabel('本次使用二丫模型')).toBeChecked();
+    await expect(bar.getByLabel('二丫写入目标')).toHaveValue('');
+    await expect(bar.getByLabel('允许本次读取当前页')).not.toBeChecked();
+    await bar.getByLabel('发送给二丫').click();
+    await expect(input).toHaveValue('');
+    const assistant = await bubble(app, 'assistant'),
+      user = await bubble(app, 'user');
+    await expect(user.getByRole('article', { name: '普通对话提问' })).toContainText('你好二丫');
+    await expect(assistant.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
+    expect(bodies).toHaveLength(0);
+    await assistant.getByLabel('确认本次外发内容').check();
+    await assistant.getByRole('button', { name: '同意本次外发', exact: true }).click();
+    await expect(assistant.getByRole('article', { name: '普通对话回复' })).toContainText(
+      '你好，我是二丫。普通对话已经可以发送。',
+    );
+    expect(bodies).toHaveLength(1);
+    expect(authorizations).toEqual(['Bearer synthetic-chat-key']);
+    expect(bodies[0]).toContain('你好二丫');
+    expect(bodies[0]).not.toContain('contextRefs');
+    await assistant.screenshot({ path: join(proof, 'chat-reply.png') });
+    await expect(bar.getByLabel('发送给二丫')).toBeDisabled(); // 空草稿不能发送。
+    await input.fill('继续聊');
+    await expect(bar.getByLabel('发送给二丫')).toBeEnabled();
+    await bar.getByLabel('发送给二丫').click();
+    await expect(assistant.getByText('允许本次发送给模型？', { exact: true })).toBeVisible();
+    await assistant.getByText('查看完整待发内容', { exact: true }).click();
+    await expect(assistant.locator('pre')).toContainText('普通对话已经可以发送');
+    await assistant.getByRole('button', { name: '拒绝本次外发', exact: true }).click();
+    expect(bodies).toHaveLength(1);
+    expect(errors).toEqual([]);
+    console.log('[erya-chat-proof]', proof);
+  } finally {
+    await app?.close();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
 async function bubble(app: ElectronApplication, role: string) {
   let page: Page | undefined;
   await expect
@@ -131,7 +217,9 @@ test('二丫产品预览：独立草稿、双角色气泡、审批前零写入�
     await bar.getByLabel('二丫写入目标').selectOption(folder.bookmark.id);
     const input = bar.getByLabel('给二丫下达指令');
     await input.fill('收藏当前页');
-    await expect(bar.getByLabel('发送给二丫')).toBeDisabled();
+    await expect(bar.getByLabel('发送给二丫')).toBeEnabled();
+    await bar.getByLabel('发送给二丫').click();
+    await expect(bar.getByRole('alert')).toContainText('允许本次读取当前页');
     await bar.getByLabel('允许本次读取当前页').check();
     await bar.getByLabel('发送给二丫').click();
     await expect(input).toHaveValue('');
@@ -357,7 +445,7 @@ test('二丫模型产品：独立加密配置、逐次外发确认与分离写�
     await configureModel(main, base + 'v1', 'fixture-model', 'synthetic-ui-key');
     expect(requests).toBe(0);
     await expect(bar.getByLabel('本次使用二丫模型')).toBeEnabled();
-    await expect(bar.getByLabel('本次使用二丫模型')).not.toBeChecked();
+    await expect(bar.getByLabel('本次使用二丫模型')).toBeChecked();
     const secretsDir = join(root, 'data', 'data', 'secrets', 'erya');
     const secret = join(
       secretsDir,
@@ -584,6 +672,7 @@ test('速记与画布协作：笔记本创建改名、批量布局和日历独�
       });
     }
     await configureModel(main, base + 'v1', 'fixture', 'synthetic');
+    await expect(bar.getByLabel('本次使用二丫模型')).toBeChecked();
     const state = async () => {
       const result = (await main.evaluate(async () =>
         window.urchin.invoke('settings.get', { key: 'notebook.state' }),
@@ -971,6 +1060,7 @@ test('邮件协作真实界面：稳定身份、三产物与独立SMTP审批', a
       });
     }
     await configureModel(main, base + 'v1', 'fixture', 'synthetic');
+    await expect(bar.getByLabel('本次使用二丫模型')).toBeChecked();
     const refreshed = await main.evaluate(
       async (accountId) =>
         (window.urchin as unknown as Pick<UrchinApi, 'erya'>).erya({

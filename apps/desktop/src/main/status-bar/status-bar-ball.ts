@@ -125,9 +125,9 @@ export interface StatusBarBallOptions {
   onToggleCollapse: () => void;
   /** 拖动滚动网页（dx/dy 像素，正值向右/下） */
   onScroll: (dx: number, dy: number) => void;
-  /** 位置改变后回调（通知地址栏对齐同一行） */
-  onPositionChanged?: () => void;
-  /** 获取地址栏窗口当前 bounds（用于防重叠；null 表示地址栏不可见） */
+  /** 位置改变后回调；仅实际拖动位移传 true，自动避让不授权磁吸。 */
+  onPositionChanged?: (dragged?: boolean) => void;
+  /** 获取地址栏卡片避让区域（不含展开面板；null 表示不可见） */
   getBarBounds?: () => { x: number; y: number; width: number; height: number } | null;
   /** 读取布局尺寸（右栏宽度等，球定位需让出右侧栏） */
   getLayout?: () => { leftWidth: number; rightWidth: number; bottomHeight: number };
@@ -287,7 +287,7 @@ export class StatusBarBall {
     const current = { x: pos[0] ?? 0, y: pos[1] ?? 0 };
     if (target.x === current.x && target.y === current.y) return;
     win.setPosition(target.x, target.y);
-    this.options.onPositionChanged?.();
+    this.options.onPositionChanged?.(true);
   }
 
   /** 布局变化后刷新位置 */

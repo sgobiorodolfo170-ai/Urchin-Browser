@@ -149,6 +149,21 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     expect(bodies[0]).not.toContain('contextRefs');
     await expect(assistant.getByRole('button', { name: '隐藏二丫气泡' })).toHaveCount(0);
     await expect(assistant.locator('header')).toHaveCount(0);
+    const getChromePlacement = async () => {
+      const native = await app!.evaluate(({ BrowserWindow }, url) => {
+        const overlay = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url)!;
+        const ball = BrowserWindow.getAllWindows().find(
+          (w) =>
+            w.getParentWindow() === overlay.getParentWindow() &&
+            new URL(w.webContents.getURL() || 'about:blank').searchParams.get('view') ===
+              'statusbar-ball',
+        );
+        return { overlay: overlay.getBounds(), ball: ball?.getBounds() };
+      }, bar.url());
+      const card = await bar.locator('.status-bar-card').boundingBox();
+      return { cardY: native.overlay.y + card!.y, ball: native.ball };
+    };
+    const beforeHistory = await getChromePlacement();
     await main.evaluate(() =>
       window.urchin.invoke('ui.layout.setState', { bookmarksBarHeight: 36 }),
     );
@@ -213,6 +228,14 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await main.evaluate(() =>
       window.urchin.invoke('ui.layout.setState', { bookmarksBarHeight: 0 }),
     );
+    await expect.poll(async () => (await getChromePlacement()).cardY).toBe(beforeHistory.cardY);
+    expect((await getChromePlacement()).ball).toEqual(beforeHistory.ball);
+    // 再次开关完整会话，确认布局刷新不会积累新的磁吸状态。
+    await bar.getByLabel('查看完整会话').click();
+    await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toBeVisible();
+    await bar.getByLabel('关闭完整会话').click();
+    await expect.poll(async () => (await getChromePlacement()).cardY).toBe(beforeHistory.cardY);
+    expect((await getChromePlacement()).ball).toEqual(beforeHistory.ball);
     const replyBox = await assistant.locator('main').boundingBox();
     expect(replyBox!.height).toBeLessThan(120);
     expect(

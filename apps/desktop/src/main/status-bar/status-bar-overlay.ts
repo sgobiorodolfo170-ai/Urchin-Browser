@@ -166,6 +166,16 @@ export function computeConversationPanelBounds(
   return { y: content.y + top, height: Math.max(1, content.height - top - WINDOW_FRAME_WIDTH) };
 }
 
+/** 避让只使用底部地址栏卡片，不将会话、建议或预览透明区域算作卡片。 */
+export function computeStatusBarCardBounds(bounds: Rect, pagePanel = false): Rect {
+  return {
+    x: bounds.x,
+    y: bounds.y + bounds.height - BASE_HEIGHT,
+    width: Math.max(0, bounds.width - (pagePanel ? 248 : 0)),
+    height: BASE_HEIGHT,
+  };
+}
+
 /**
  * 计算标题栏吸附态的窗口 Y（屏幕坐标；导出供单测）。
  *
@@ -196,7 +206,7 @@ export function shouldSnapToTitleBar(params: { cardTop: number; contentTop: numb
  * 1. 吸附态 → 卡片固定在标题栏带内，不跟随球移动；解除只经「点击悬浮球折叠」
  *    （见 setCollapsed），再次展开回到与球同行；
  * 2. 未吸附且球与卡片水平区间不重叠 → 卡片中心对齐球心（同行跟随）；跟随落位的
- *    卡片触及标题栏带时转吸附——「地址栏被拖动到标题栏上」即吸附入位，此后球
+ *    卡片在实际拖动中触及标题栏带时才转吸附——「地址栏被拖动到标题栏上」即吸附入位，此后球
  *    怎么动都不再跟随；
  * 3. 其余（球不可用 / 球在卡片水平跨度内——防垂直拖动把卡片「扫」到球行盖住球，
  *    2026-11-13 防重叠前提）→ 保持默认底部行。
@@ -213,6 +223,8 @@ export function resolveBarVerticalPlacement(params: {
   /** 球与卡片水平区间是否重叠（相切不算） */
   ballOverlapsHorizontally: boolean;
   snapped: boolean;
+  /** 仅真实拖动位移可创建新的磁吸状态。 */
+  allowSnap: boolean;
 }): { y: number; snapped: boolean } {
   const { defaultY, height, contentTop, ballCenterY, ballOverlapsHorizontally, snapped } = params;
   if (snapped) {
@@ -227,7 +239,9 @@ export function resolveBarVerticalPlacement(params: {
   // 卡片顶边在窗口内的偏移：height - SHADOW_PAD - CARD_HEIGHT（卡片贴窗口底部）
   const cardTop = followedY + (height - SHADOW_PAD - CARD_HEIGHT);
   if (shouldSnapToTitleBar({ cardTop, contentTop })) {
-    return { y: computeTitleBarSnapY({ contentTop, height }), snapped: true };
+    return params.allowSnap
+      ? { y: computeTitleBarSnapY({ contentTop, height }), snapped: true }
+      : { y: defaultY, snapped: false };
   }
   return { y: followedY, snapped: false };
 }
@@ -303,11 +317,17 @@ export class StatusBarOverlay {
     this.applyVisibility();
   }
 
-  /** 获取地址栏窗口当前 bounds（供悬浮球防重叠；不可见时返回 null） */
+  /** 获取完整窗口 bounds；不可见时返回 null。 */
   getBounds(): { x: number; y: number; width: number; height: number } | null {
     const win = this.win;
     if (!win || win.isDestroyed() || !win.isVisible()) return null;
     return win.getBounds();
+  }
+
+  /** 悬浮球避让只消费地址栏本体，不受上方弹窗尺寸影响。 */
+  getCardBounds(): Rect | null {
+    const bounds = this.getBounds();
+    return bounds ? computeStatusBarCardBounds(bounds, this.pagePanel) : null;
   }
 
   /** 主进程主动推送自定义事件（如打开页内查找框）。 */
@@ -318,8 +338,8 @@ export class StatusBarOverlay {
   }
 
   /** 布局变化后刷新位置（侧栏宽度拖拽 / 窗口尺寸变化） */
-  refreshPosition(): void {
-    this.reposition();
+  refreshPosition(allowSnap = false): void {
+    this.reposition(allowSnap);
   }
 
   /** 是否已创建 */
@@ -493,7 +513,7 @@ export class StatusBarOverlay {
     }
   }
 
-  private reposition(): void {
+  private reposition(allowSnap = false): void {
     const win = this.win;
     if (!win || win.isDestroyed()) return;
     const parent = this.options.getParentWindow();
@@ -523,6 +543,7 @@ export class StatusBarOverlay {
       ballCenterY: ball ? ball.y + BALL_SIZE / 2 : null,
       ballOverlapsHorizontally: ball ? rectsOverlapHorizontally(ball, bounds) : true,
       snapped: this.snapped,
+      allowSnap: allowSnap && !this.pagePanel,
     });
     this.snapped = placement.snapped;
     bounds.y = placement.y;
@@ -542,15 +563,16 @@ export class StatusBarOverlay {
     // 窗口缩放后几何变化等）——把球移出地址栏区域，球侧回调会再触发一次
     // refresh 收敛。resolvingOverlap 护栏防退化场景（上下都放不下球）死循环。
     // 球拖动期间跳过：球置顶自由移动（允许穿过地址栏上方），重叠在松手时结算。
+    const cardBounds = computeStatusBarCardBounds(bounds, this.pagePanel);
     if (
       !this.resolvingOverlap &&
       !(this.options.isBallDragging?.() ?? false) &&
       ball &&
-      rectsIntersect(ball, bounds)
+      rectsIntersect(ball, cardBounds)
     ) {
       this.resolvingOverlap = true;
       try {
-        this.options.onBallOverlap?.(bounds);
+        this.options.onBallOverlap?.(cardBounds);
       } finally {
         this.resolvingOverlap = false;
       }

@@ -270,8 +270,8 @@ export class StatusBarWindowRegistry {
       },
       onToggleCollapse: () => entry.overlay.toggleCollapsed(),
       onScroll: (dx, dy) => this.options.scrollPage(windowId, dx, dy),
-      onPositionChanged: () => entry.overlay.refreshPosition(),
-      getBarBounds: () => entry.overlay.getBounds(),
+      onPositionChanged: (dragged = false) => entry.overlay.refreshPosition(dragged),
+      getBarBounds: () => entry.overlay.getCardBounds(),
       getLayout: () => this.options.getLayout(windowId),
     });
     entry.overlay = overlay;

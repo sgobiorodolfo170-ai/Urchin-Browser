@@ -8,6 +8,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   computeStatusBarBounds,
+  computeStatusBarCardBounds,
   computeConversationPanelBounds,
   computeStatusBarPanelHeight,
   computeTitleBarSnapY,
@@ -165,6 +166,7 @@ describe('status-bar-overlay 标题栏吸附（2026-11-13 用户指令）', () =
       ballCenterY: 766,
       ballOverlapsHorizontally: false,
       snapped: false,
+      allowSnap: false,
     });
     expect(r).toEqual({ y: 738, snapped: false });
   });
@@ -178,6 +180,7 @@ describe('status-bar-overlay 标题栏吸附（2026-11-13 用户指令）', () =
       ballCenterY: 68,
       ballOverlapsHorizontally: false,
       snapped: false,
+      allowSnap: true,
     });
     expect(touch).toEqual({ y: 0, snapped: true });
     const free = resolveBarVerticalPlacement({
@@ -187,6 +190,7 @@ describe('status-bar-overlay 标题栏吸附（2026-11-13 用户指令）', () =
       ballCenterY: 69,
       ballOverlapsHorizontally: false,
       snapped: false,
+      allowSnap: true,
     });
     expect(free).toEqual({ y: 41, snapped: false });
   });
@@ -201,6 +205,7 @@ describe('status-bar-overlay 标题栏吸附（2026-11-13 用户指令）', () =
           ballCenterY,
           ballOverlapsHorizontally: false,
           snapped: true,
+          allowSnap: false,
         }),
       ).toEqual({ y: 0, snapped: true });
     }
@@ -215,6 +220,7 @@ describe('status-bar-overlay 标题栏吸附（2026-11-13 用户指令）', () =
         ballCenterY: 766,
         ballOverlapsHorizontally: true,
         snapped: false,
+        allowSnap: false,
       }),
     ).toEqual({ y: 736, snapped: false });
     expect(
@@ -225,6 +231,7 @@ describe('status-bar-overlay 标题栏吸附（2026-11-13 用户指令）', () =
         ballCenterY: null,
         ballOverlapsHorizontally: true,
         snapped: false,
+        allowSnap: false,
       }),
     ).toEqual({ y: 736, snapped: false });
   });
@@ -241,6 +248,7 @@ describe('status-bar-overlay 标题栏吸附（2026-11-13 用户指令）', () =
       ballCenterY: ball.y + ball.height / 2,
       ballOverlapsHorizontally: rectsOverlapHorizontally(ball, bounds),
       snapped: false,
+      allowSnap: false,
     });
     expect(r.snapped).toBe(false);
     expect(r.y).toBe(ball.y + ball.height / 2 - 28); // 卡片中心对齐球心（偏移 28 = 56 − 8 − 40/2）
@@ -253,4 +261,23 @@ it('starts the conversation panel below the title bar and expanded bookmarks bar
   expect(expanded.y - closed.y).toBe(36);
   expect(closed.height - expanded.height).toBe(36);
   expect(expanded.y + expanded.height).toBe(closed.y + closed.height);
+});
+
+it('does not snap on a layout refresh even when the ball is near the title bar', () => {
+  expect(
+    resolveBarVerticalPlacement({
+      defaultY: 736,
+      height: 388,
+      contentTop: 0,
+      ballCenterY: 68,
+      ballOverlapsHorizontally: false,
+      snapped: false,
+      allowSnap: false,
+    }),
+  ).toEqual({ y: 736, snapped: false });
+});
+it('conversation expansion preserves the card collision area and does not cover the ball', () => {
+  const collapsed = computeStatusBarCardBounds({ x: 100, y: 744, width: 700, height: 56 });
+  const expanded = computeStatusBarCardBounds({ x: 100, y: 48, width: 948, height: 752 }, true);
+  expect(expanded).toEqual(collapsed);
 });

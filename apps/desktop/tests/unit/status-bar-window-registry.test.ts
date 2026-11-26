@@ -75,6 +75,7 @@ function setup(
     setHtmlFullscreen: ReturnType<typeof vi.fn>;
     destroy: ReturnType<typeof vi.fn>;
     getBounds: ReturnType<typeof vi.fn>;
+    getCardBounds: ReturnType<typeof vi.fn>;
   }[] = [];
   const balls: {
     setVisible: ReturnType<typeof vi.fn>;
@@ -120,6 +121,7 @@ function setup(
         setHtmlFullscreen: vi.fn(),
         destroy: vi.fn(),
         getBounds: vi.fn(() => null),
+        getCardBounds: vi.fn(() => null),
       };
       overlays.push(overlay);
       return overlay as unknown as StatusBarOverlay;
@@ -187,6 +189,18 @@ describe('StatusBarWindowRegistry', () => {
     expect(scrollPage).toHaveBeenCalledWith(2, 10, 20);
   });
 
+  it('authorizes snapping only for drag movement and gives the ball only card bounds', () => {
+    const { ballOptions, overlays, registry } = setup();
+    const overlay = overlays[0]!;
+    const card = { x: 100, y: 700, width: 700, height: 56 };
+    overlay.getCardBounds.mockReturnValue(card);
+    expect(ballOptions[0]!.getBarBounds?.()).toEqual(card);
+    ballOptions[0]!.onPositionChanged?.();
+    expect(overlay.refreshPosition).toHaveBeenLastCalledWith(false);
+    ballOptions[0]!.onPositionChanged?.(true);
+    expect(overlay.refreshPosition).toHaveBeenLastCalledWith(true);
+    registry.disposeAll();
+  });
   it('never falls back to the first window for an unknown sender', () => {
     const { registry, overlays, balls, onOverlayAction, scrollPage } = setup();
     const unknown = {};

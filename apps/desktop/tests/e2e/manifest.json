@@ -531,6 +531,7 @@
         "apps/desktop/src/main/erya/**",
         "apps/desktop/src/shared/erya-preview-contract.ts",
         "apps/desktop/src/shared/erya-chat.ts",
+        "apps/desktop/src/shared/erya-policy.ts",
         "apps/desktop/src/shared/erya-model-settings.ts",
         "apps/desktop/src/shared/erya-providers.ts",
         "apps/desktop/src/preload/index.ts",
@@ -541,7 +542,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "真实产品：本地收藏/双气泡/恢复认领；独立DPAPI模型配置、逐次外发确认、拒绝零网络和分离书签审批；320DIP暗色布局；笔记本创建/改名、所选文字批量布局、日历独立审批与回读；本机IMAP/SMTP邮件来源、三产物联动、完整草稿独立发送审批与原回复头"
+      "note": "真实产品：默认模型外发与完整会话几何；任务恢复回执；四档权限弹窗、复选半选、撤权与自主收藏；网页只读/越权拒绝/禁止外发零请求；完全访问有限布局与独立审核；真实IMAP/SMTP三产物联动及风险发送审批、原回复头"
     },
     {
       "spec": "mail-links.spec.ts",

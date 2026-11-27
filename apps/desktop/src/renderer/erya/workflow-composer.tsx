@@ -57,6 +57,7 @@ export function EryaWorkflowComposer({
     try {
       const result = await preview({
         action: 'workflow.start',
+        policyRevision: data.policy?.revision,
         workspaceId: data.workspaceId,
         consent: true,
         input: {

@@ -276,6 +276,12 @@ export class EryaPrototypeRuntime {
       model: EryaPrototypeModel;
       now: () => number;
       beforeEffect?: () => Promise<void>;
+      policy?: {
+        revision: () => string;
+        check: (refs: EryaResourceRef[], proposal?: EryaProposal) => void;
+        automatic: (proposal: EryaProposal, taskId: string) => Promise<boolean>;
+        consume: () => void;
+      };
     },
   ) {
     if (!['synthetic-local', 'network-json'].includes(deps.model.mode))
@@ -450,6 +456,7 @@ export class EryaPrototypeRuntime {
   }
   createGrant(handle: Handle, raw: unknown) {
     const { actor, payload } = this.request(handle, raw, grantCreateSchema);
+    this.deps.policy?.check(payload.resources);
     return this.once(actor, 'grant', payload.idempotencyKey, payload, () => {
       if (
         this.grants.size >= 100 ||
@@ -565,6 +572,7 @@ export class EryaPrototypeRuntime {
       if (this.deps.beforeEffect) await this.deps.beforeEffect();
       this.task(handle, id);
       if (task.cancelled) fail('CANCELLED');
+      this.deps.policy?.check(task.input.contextRefs);
       const raw = await this.deps.model.plan(
         copy({
           goal: task.input.goal,
@@ -718,6 +726,7 @@ export class EryaPrototypeRuntime {
       step.proposal.arguments.resource,
       grant.id,
       grant.revision,
+      this.deps.policy?.revision(),
     ]);
   }
   decide(handle: Handle, raw: unknown) {
@@ -764,6 +773,14 @@ export class EryaPrototypeRuntime {
     if (step.state !== 'prepared') fail('STATE');
     this.resource(task.owner, step.proposal.arguments.resource);
     const grant = this.grant(task, step.proposal);
+    try {
+      this.deps.policy?.check(task.input.contextRefs, step.proposal);
+    } catch (error) {
+      task.state = task.cancelled ? 'cancelled' : 'failed';
+      step.state = 'failed';
+      this.event(task, 'task.state_changed', step, 'PERMISSION_DENIED');
+      throw error;
+    }
     if (task.calls >= task.input.budget.maxToolCalls) fail('BUDGET_EXCEEDED');
     if (toolDefinition(step.proposal.toolId).access === 'write') {
       for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
@@ -778,9 +795,27 @@ export class EryaPrototypeRuntime {
           expiresAt: Math.min(this.deps.now() + 600000, grant.expiresAt),
           consumed: false,
         };
-        task.state = 'awaiting_approval';
-        this.event(task, 'approval.required', step);
-        return this.snapshot(handle, id);
+        let automatic = false;
+        try {
+          automatic =
+            !!this.deps.policy && (await this.deps.policy.automatic(copy(step.proposal), task.id));
+        } catch (error) {
+          task.state = task.cancelled ? 'cancelled' : 'failed';
+          step.state = 'failed';
+          step.approval.decision = 'rejected';
+          this.event(task, 'task.state_changed', step, 'PERMISSION_DENIED');
+          throw error;
+        }
+        if (this.deps.policy && automatic) {
+          this.deps.policy.check(task.input.contextRefs, step.proposal);
+          if (task.cancelled || step.approval.binding !== this.binding(task, step, grant))
+            fail('REVISION_CONFLICT');
+          step.approval.decision = 'approved';
+        } else {
+          task.state = 'awaiting_approval';
+          this.event(task, 'approval.required', step);
+          return this.snapshot(handle, id);
+        }
       }
       const approval = step.approval;
       if (approval.expiresAt <= this.deps.now()) fail('APPROVAL_EXPIRED');
@@ -795,6 +830,7 @@ export class EryaPrototypeRuntime {
     }
     // 同步预留跨任务共享额度和审批，才进入异步领域调用；目标写入仍须做最终CAS。
     grant.used++;
+    this.deps.policy?.consume();
     task.calls++;
     task.busy = true;
     task.state = 'running';
@@ -806,6 +842,7 @@ export class EryaPrototypeRuntime {
       if (this.deps.beforeEffect) await this.deps.beforeEffect();
       this.task(handle, id);
       if (task.cancelled || task.controller.signal.aborted) fail('CANCELLED');
+      this.deps.policy?.check(task.input.contextRefs, step.proposal);
       this.grantStillValid(grant);
       this.resource(task.owner, step.proposal.arguments.resource);
       if (
@@ -859,6 +896,7 @@ export class EryaPrototypeRuntime {
           fail('TOOL_FAILED');
       } else {
         const authorize = () => {
+          this.deps.policy?.check(task.input.contextRefs, step.proposal);
           this.task(handle, id);
           if (task.cancelled || task.controller?.signal.aborted) fail('CANCELLED');
           this.grantStillValid(grant);

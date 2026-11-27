@@ -1,3 +1,4 @@
+import { EryaPolicyControls } from '../erya/policy-controls';
 import { EryaModelPanel } from '../erya/model-panel';
 import { EryaTaskApprovals } from '../erya/task-approvals';
 import { EryaWorkflowComposer } from '../erya/workflow-composer';
@@ -234,7 +235,9 @@ export function StatusBarRoot() {
       setEryaError(message);
       throw Error('PERMISSION_DENIED');
     };
-    if (!folder) {
+    const policy = erya.policy;
+    const scoped = !!policy;
+    if (!folder || policy?.config.mode === 'chat' || policy?.config.mode === 'read') {
       if (!erya.model || !useModel)
         requireSetup('普通对话需要启用模型。请在设置 → 二丫中配置模型，或勾选“本次使用二丫模型”。');
       setEryaError('');
@@ -242,6 +245,7 @@ export function StatusBarRoot() {
         setErya(
           await preview({
             action: 'chat.send',
+            policyRevision: policy?.revision,
             workspaceId: erya.workspaceId,
             modelRevision: erya.model!.revision,
             prompt: goal,
@@ -254,9 +258,9 @@ export function StatusBarRoot() {
       }
       return;
     }
-    if (!erya.page || !selectedFolderRevision)
+    if ((!erya.page && !scoped) || !selectedFolderRevision)
       requireSetup('当前协作目标不可用，请重新选择网页和协作目标。');
-    if (!consent)
+    if (!scoped && !consent)
       requireSetup('执行协作任务前，请先允许本次读取当前页；普通问答可将协作目标切回“普通对话”。');
     if (
       (mailTarget ||
@@ -274,14 +278,14 @@ export function StatusBarRoot() {
     )
       requireSetup('此协作目标需要启用模型，请勾选“本次使用二丫模型”。');
 
-    if (existingNoteTarget && (!noteConsent || !selectedNote))
+    if (existingNoteTarget && ((!scoped && !noteConsent) || !selectedNote))
       requireSetup('请确认本次允许读取所选笔记。');
-    if (existingTaskTarget && (!taskConsent || !selectedTaskItem))
+    if (existingTaskTarget && ((!scoped && !taskConsent) || !selectedTaskItem))
       requireSetup('请确认本次允许读取所选任务。');
-    if (stickyTarget && (!stickyConsent || !selectedSticky))
+    if (stickyTarget && ((!scoped && !stickyConsent) || !selectedSticky))
       requireSetup('请确认本次允许读取所选便签。');
-    if (mailTarget && !mailConsent) requireSetup('请确认本次允许读取所选邮件。');
-    if (calendarTarget && !calendarConsent) requireSetup('请确认本次日历读取范围。');
+    if (mailTarget && !scoped && !mailConsent) requireSetup('请确认本次允许读取所选邮件。');
+    if (calendarTarget && !scoped && !calendarConsent) requireSetup('请确认本次日历读取范围。');
     if (
       calendarTarget &&
       (!calendarStart ||
@@ -290,7 +294,7 @@ export function StatusBarRoot() {
         Date.parse(calendarEnd) - Date.parse(calendarStart) > 366 * 86400000)
     )
       requireSetup('请设置有效的日历时间范围（最多366天）。');
-    if (groupTarget && (!groupConsent || !groupReady))
+    if (groupTarget && ((!scoped && !groupConsent) || !groupReady))
       requireSetup('请选择2–4张便签并确认本次读取许可。');
     setEryaError('');
     setConsent(false);
@@ -300,6 +304,7 @@ export function StatusBarRoot() {
       setErya(
         await preview({
           action: 'send',
+          policyRevision: policy?.revision,
           workspaceId: erya.workspaceId,
           goal,
           folderId: selectedTargetId,
@@ -360,7 +365,7 @@ export function StatusBarRoot() {
                 noteConsent: true as const,
               }
             : {}),
-          pageRevision: erya.page!.revision,
+          pageRevision: erya.page?.revision ?? 'none',
           folderRevision: selectedFolderRevision!,
           idempotencyKey: key,
           consent: true,
@@ -586,14 +591,17 @@ export function StatusBarRoot() {
           data={erya}
           onExpanded={setWorkflowExpanded}
           expanded={workflowExpanded}
-          enabled={useModel && consent}
+          enabled={
+            useModel &&
+            (erya.policy ? ['autonomous', 'full'].includes(erya.policy.config.mode) : consent)
+          }
           onResult={(next) => {
             setErya(next);
             setConsent(false);
           }}
         />
       )}
-      {mailTarget && (
+      {!erya?.policy && mailTarget && (
         <label>
           <input
             type="checkbox"
@@ -625,45 +633,49 @@ export function StatusBarRoot() {
               onChange={(e) => setCalendarEnd(e.target.value)}
             />
           </label>
-          <label>
-            <input
-              type="checkbox"
-              aria-label="允许本次读取所选日历"
-              checked={calendarConsent}
-              onChange={(e) => setCalendarConsent(e.target.checked)}
-            />
-            允许本次读取所选日历及范围内日程；写入另行审批
-          </label>
+          {!erya?.policy && (
+            <label>
+              <input
+                type="checkbox"
+                aria-label="允许本次读取所选日历"
+                checked={calendarConsent}
+                onChange={(e) => setCalendarConsent(e.target.checked)}
+              />
+              允许本次读取所选日历及范围内日程；写入另行审批
+            </label>
+          )}
         </fieldset>
       )}
-      <label>
-        <input
-          aria-label="允许本次读取当前页"
-          type="checkbox"
-          checked={consent}
-          onChange={(e) => setConsent(e.target.checked)}
-        />
-        允许本次读取当前页并准备
-        {groupTarget
-          ? layoutTarget
-            ? '文字便签批量布局（需使用模型）'
-            : '新总结便签（需使用模型）'
-          : stickyTarget
-            ? '文字便签修改（需使用模型）'
-            : canvasTarget
-              ? '新文字便签（需使用模型）'
-              : existingTaskTarget
-                ? '任务修改（需使用模型）'
-                : existingNoteTarget
-                  ? '笔记修改（需使用模型）'
-                  : taskTarget
-                    ? '单条任务（需使用模型）'
-                    : noteTarget
-                      ? '笔记（需使用模型）'
-                      : '书签'}
-        ；写入另行确认
-      </label>
-      {existingNoteTarget && (
+      {!erya?.policy && (
+        <label>
+          <input
+            aria-label="允许本次读取当前页"
+            type="checkbox"
+            checked={consent}
+            onChange={(e) => setConsent(e.target.checked)}
+          />
+          允许本次读取当前页并准备
+          {groupTarget
+            ? layoutTarget
+              ? '文字便签批量布局（需使用模型）'
+              : '新总结便签（需使用模型）'
+            : stickyTarget
+              ? '文字便签修改（需使用模型）'
+              : canvasTarget
+                ? '新文字便签（需使用模型）'
+                : existingTaskTarget
+                  ? '任务修改（需使用模型）'
+                  : existingNoteTarget
+                    ? '笔记修改（需使用模型）'
+                    : taskTarget
+                      ? '单条任务（需使用模型）'
+                      : noteTarget
+                        ? '笔记（需使用模型）'
+                        : '书签'}
+          ；写入另行确认
+        </label>
+      )}
+      {!erya?.policy && existingNoteTarget && (
         <label>
           <input
             type="checkbox"
@@ -674,7 +686,7 @@ export function StatusBarRoot() {
           允许本次读取所选笔记全文（最多16000字符）；模型外发另行确认
         </label>
       )}
-      {existingTaskTarget && (
+      {!erya?.policy && existingTaskTarget && (
         <label>
           <input
             type="checkbox"
@@ -685,7 +697,7 @@ export function StatusBarRoot() {
           允许本次读取所选任务文本和完成状态；发送给模型仍另行确认
         </label>
       )}
-      {stickyTarget && (
+      {!erya?.policy && stickyTarget && (
         <label>
           <input
             type="checkbox"
@@ -723,17 +735,19 @@ export function StatusBarRoot() {
                 </label>
               ))}
           </div>
-          <label>
-            <input
-              type="checkbox"
-              aria-label="允许本次读取所选便签组"
-              checked={groupConsent}
-              disabled={!groupReady}
-              onChange={(e) => setGroupConsent(e.target.checked)}
-            />
-            允许本次读取这{groupIds.length}张便签的正文与布局；外发和
-            {layoutTarget ? '批量移动' : '创建总结'}仍另行确认
-          </label>
+          {!erya?.policy && (
+            <label>
+              <input
+                type="checkbox"
+                aria-label="允许本次读取所选便签组"
+                checked={groupConsent}
+                disabled={!groupReady}
+                onChange={(e) => setGroupConsent(e.target.checked)}
+              />
+              允许本次读取这{groupIds.length}张便签的正文与布局；外发和
+              {layoutTarget ? '批量移动' : '创建总结'}仍另行确认
+            </label>
+          )}
         </fieldset>
       )}
       <div className="erya-actions">
@@ -814,6 +828,9 @@ export function StatusBarRoot() {
       )}
       <StatusBar
         erya={{
+          policyControls: erya ? (
+            <EryaPolicyControls key={'policy:' + erya.workspaceId} data={erya} onChange={setErya} />
+          ) : undefined,
           permissions:
             hasPermissions && erya ? (
               <>

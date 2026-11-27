@@ -15,6 +15,11 @@ import { workflowInputSchema, workflowSchema } from './erya-workflow';
 import { modelSettingsSchema } from './erya-model-settings';
 import { eryaChatMessageSchema } from './erya-chat';
 import {
+  eryaPolicyConfigSchema,
+  eryaPolicySnapshotSchema,
+  eryaPolicyCatalogSchema,
+} from './erya-policy';
+import {
   eryaProviderConfigSchema,
   eryaProviderSnapshotSchema,
   eryaCredentialChangesSchema,
@@ -56,6 +61,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('workflow.start'),
+      policyRevision: z.string().uuid().optional(),
       ...scope,
       input: workflowInputSchema,
       consent: z.literal(true),
@@ -64,6 +70,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('workflow.next'),
+      policyRevision: z.string().uuid().optional(),
       ...scope,
       workflowId: z.string().uuid(),
       expectedRevision: rev,
@@ -72,6 +79,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('workflow.retry'),
+      policyRevision: z.string().uuid().optional(),
       ...scope,
       workflowId: z.string().uuid(),
       expectedRevision: rev,
@@ -139,6 +147,14 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('context') }).strict(),
   z
     .object({
+      action: z.literal('policy.set'),
+      ...scope,
+      expectedRevision: z.string().uuid(),
+      config: eryaPolicyConfigSchema,
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('model.select'),
       ...scope,
       expectedRevision: z.string().uuid().nullable(),
@@ -157,6 +173,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('chat.send'),
+      policyRevision: z.string().uuid().optional(),
       ...scope,
       modelRevision: z.string().uuid(),
       prompt: z.string().trim().min(1).max(4096),
@@ -199,6 +216,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('send'),
+      policyRevision: z.string().uuid().optional(),
       targetKind: z
         .enum([
           'mail-account',
@@ -294,6 +312,8 @@ export const eryaPreviewDataSchema = z
     mode: z.literal('local-bookmark-preview'),
     reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     providers: eryaProviderSnapshotSchema.optional(),
+    policy: eryaPolicySnapshotSchema.optional(),
+    policyCatalog: eryaPolicyCatalogSchema.optional(),
     chats: z.array(eryaChatMessageSchema).max(256).optional(),
     bubbleSizeLimit: z.object({ width: z.number(), height: z.number() }).strict().optional(),
     latestInteraction: z.enum(['chat', 'task']).optional(),
@@ -602,6 +622,9 @@ export const eryaPreviewResultSchema = z.discriminatedUnion('ok', [
         'SOURCE_LIMIT',
         'CREDENTIAL_STORAGE_UNAVAILABLE',
         'MODEL_NOT_CONFIGURED',
+        'POLICY_EXPIRED',
+        'OUTBOUND_DENIED',
+        'PROVIDER_CONFIRMATION_REQUIRED',
       ]),
     })
     .strict(),

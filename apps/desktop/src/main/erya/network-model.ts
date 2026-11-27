@@ -1,3 +1,4 @@
+import { assertEryaOutboundSafe } from './outbound-safety';
 /** 有界、单次的JSON规划适配器；出站确认与业务审批分别由可信宿主处理。 */
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -60,7 +61,7 @@ export class EryaNetworkModel implements EryaPrototypeModel {
     private readonly options: {
       mailContext?: () => unknown;
       calendarContext?: () => unknown;
-      pageContext?: () => { title: string; url: string };
+      pageContext?: () => { title: string; url: string } | undefined;
       noteContext?: () => z.infer<typeof selectedNoteContextSchema>;
       taskContext?: () => z.infer<typeof selectedTaskContextSchema>;
       stickyContext?: () => z.infer<typeof selectedStickyContextSchema>;
@@ -138,7 +139,7 @@ export class EryaNetworkModel implements EryaPrototypeModel {
                       .parse(this.options.memoryContext()),
                   }
                 : {}),
-              ...(this.options.pageContext
+              ...(this.options.pageContext?.()
                 ? {
                     page: z
                       .object({
@@ -183,6 +184,7 @@ export class EryaNetworkModel implements EryaPrototypeModel {
       if (!confirmation || controller.signal.aborted) throw Error('OUTBOUND_DENIED');
       authorize?.();
       const token = await this.options.settings.credential(revision);
+      assertEryaOutboundSafe(body, token);
       authorize?.();
       if (
         controller.signal.aborted ||

@@ -126,7 +126,10 @@ vi.mock('../../src/main/erya/journal-client', () => ({
   },
 }));
 const { installEryaPreview } = await import('../../src/main/erya/preview-bootstrap');
-async function fixture(mailManager?: import('../../src/main/mail/mail-manager').MailManager) {
+async function fixture(
+  mailManager?: import('../../src/main/mail/mail-manager').MailManager,
+  legacyAuthorization = true,
+) {
   const root = mkdtempSync(join(tmpdir(), 'erya-product-unit-')),
     db = eryaNativeDatabase(join(root, 'main.db'));
   runMigrations(db, MIGRATIONS_MAIN);
@@ -194,7 +197,52 @@ async function fixture(mailManager?: import('../../src/main/mail/mail-manager').
   const request = async (
     req: EryaPreviewRequest,
     event: unknown = { sender: bar, senderFrame: bar.mainFrame },
-  ) => eryaPreviewResultSchema.parse(await h.handlers.get('erya.preview')!(event, req));
+  ) => {
+    // Existing controller cases exercise the conservative legacy approval protocol.
+    // Give the synthetic trusted composer explicit session scopes; new policy cases opt out.
+    if (
+      legacyAuthorization &&
+      [
+        'send',
+        'resume',
+        'mail.refreshSources',
+        'source.open',
+        'workflow.start',
+        'workflow.next',
+        'workflow.retry',
+      ].includes(req.action) &&
+      !('policyRevision' in req && req.policyRevision)
+    ) {
+      const owned = { sender: bar, senderFrame: bar.mainFrame };
+      const current = eryaPreviewResultSchema.parse(
+        await h.handlers.get('erya.preview')!(owned, { action: 'context' }),
+      );
+      if (current.ok && current.data.policy) {
+        const policy = current.data.policy,
+          catalog = current.data.policyCatalog ?? [];
+        if (
+          !current.data.tasks.some((t) => t.unknown) &&
+          (policy.config.mode !== 'autonomous' ||
+            JSON.stringify(policy.config.resources) !==
+              JSON.stringify(catalog.map((c) => c.resource)))
+        ) {
+          const grant = await h.handlers.get('erya.preview')!(owned, {
+            action: 'policy.set',
+            workspaceId: 'default',
+            expectedRevision: policy.revision,
+            config: {
+              ...policy.config,
+              mode: 'autonomous',
+              scope: 'session',
+              resources: catalog.map((c) => c.resource),
+            },
+          });
+          if (!eryaPreviewResultSchema.parse(grant).ok) throw Error('fixture authorization');
+        }
+      }
+    }
+    return eryaPreviewResultSchema.parse(await h.handlers.get('erya.preview')!(event, req));
+  };
   const context = await request({ action: 'context' });
   if (!context.ok) throw Error(context.code);
   const input = {
@@ -216,6 +264,7 @@ async function fixture(mailManager?: import('../../src/main/mail/mail-manager').
       return (req: EryaPreviewRequest) => request(req, { sender, senderFrame: sender.mainFrame });
     },
     ctx,
+    tab,
     manager,
     bar,
     page,
@@ -233,6 +282,229 @@ async function fixture(mailManager?: import('../../src/main/mail/mail-manager').
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it('resets scope when leaving and returning to a workspace', async () => {
+    const f = await fixture(undefined, false);
+    try {
+      const p = f.context.data.policy!;
+      const granted = await f.request({
+        action: 'policy.set',
+        workspaceId: 'default',
+        expectedRevision: p.revision,
+        config: {
+          ...p.config,
+          mode: 'full',
+          scope: 'session',
+          resources: f.context.data.policyCatalog!.map((c) => c.resource),
+        },
+      });
+      expect(granted.ok).toBe(true);
+      f.tab.workspaceId = 'other';
+      const other = await f.request({ action: 'context' });
+      expect(other.ok && other.data.policy?.config.mode).toBe('chat');
+      f.tab.workspaceId = 'default';
+      const returned = await f.request({ action: 'context' });
+      expect(returned.ok && returned.data.policy?.config).toMatchObject({
+        mode: 'chat',
+        resources: [],
+      });
+      expect(await f.request(f.input)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+    } finally {
+      await f.cleanup();
+    }
+  });
+
+  it.each(['chat', 'read', 'autonomous'] as const)(
+    'enforces versioned %s against real bookmark side effects',
+    async (mode) => {
+      const f = await fixture(undefined, false);
+      try {
+        expect(f.context.data.policy?.config.mode).toBe('chat');
+        expect(f.context.data.policy?.config.resources).toEqual([]);
+        const baseline = f.manager.list().length;
+        const snapshot = f.context.data.policy!;
+        const configured = await f.request({
+          action: 'policy.set',
+          workspaceId: 'default',
+          expectedRevision: snapshot.revision,
+          config: {
+            ...snapshot.config,
+            mode,
+            resources: f.context.data.policyCatalog!.map((c) => c.resource),
+          },
+        });
+        if (!configured.ok) throw Error(configured.code);
+        const revision = configured.data.policy!.revision;
+        const result = await f.request({ ...f.input, policyRevision: revision });
+        if (mode === 'autonomous') {
+          expect(result.ok).toBe(true);
+          if (!result.ok) throw Error(result.code);
+          expect(result.data.tasks.at(-1)?.state).toBe('completed');
+          expect(result.data.tasks.at(-1)?.approval).toBeNull();
+          expect(f.manager.list().length).toBe(baseline + 1);
+        } else {
+          expect(result).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+          expect(f.manager.list()).toHaveLength(baseline);
+        }
+        const revoked = await f.request({
+          action: 'policy.set',
+          workspaceId: 'default',
+          expectedRevision: revision,
+          config: { ...snapshot.config, resources: [] },
+        });
+        expect(revoked.ok).toBe(true);
+        expect(
+          await f.request({ ...f.input, idempotencyKey: randomUUID(), policyRevision: revision }),
+        ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+      } finally {
+        await f.cleanup();
+      }
+    },
+  );
+  it('does not let legacy packets or reply windows create project authority', async () => {
+    const f = await fixture(undefined, false);
+    try {
+      const before = f.manager.list().length;
+      expect(await f.request(f.input)).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      const assistant = await f.assistant();
+      expect(
+        await assistant({
+          action: 'policy.set',
+          workspaceId: 'default',
+          expectedRevision: f.context.data.policy!.revision,
+          config: {
+            ...f.context.data.policy!.config,
+            mode: 'full',
+            resources: f.context.data.policyCatalog!.map((c) => c.resource),
+          },
+        }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(f.manager.list()).toHaveLength(before);
+    } finally {
+      await f.cleanup();
+    }
+  });
+  it.each(['read', 'chat', 'forged-write'] as const)(
+    'uses scoped dialogue tools without per-call egress approval: %s',
+    async (kind) => {
+      const f = await fixture(undefined, false),
+        bodies: string[] = [];
+      const server = createServer((req, res) => {
+        let body = '';
+        req.on('data', (c: Buffer) => {
+          body += c.toString();
+        });
+        req.on('end', () => {
+          bodies.push(body);
+          const parsed = JSON.parse(body) as { messages: { role: string }[] };
+          const called = parsed.messages.some((m) => m.role === 'tool');
+          res.setHeader('content-type', 'application/json');
+          const message = called
+            ? { content: '已读取授权网页。' }
+            : {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'read-1',
+                    type: 'function',
+                    function: {
+                      name: kind === 'forged-write' ? 'operate_project' : 'read_project',
+                      arguments: JSON.stringify({
+                        resourceType: 'tab',
+                        resourceId: '1',
+                        ...(kind === 'forged-write' ? { goal: '收藏页面' } : {}),
+                      }),
+                    },
+                  },
+                ],
+              };
+          res.end(JSON.stringify({ choices: [{ message }] }));
+        });
+      });
+      await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+      const port = (server.address() as { port: number }).port;
+      try {
+        const assistant = await f.assistant();
+        const configured = await assistant({
+          action: 'model.save',
+          workspaceId: 'default',
+          settings: {
+            endpoint: `http://127.0.0.1:${port}/v1/`,
+            model: 'policy-model',
+            allowLoopbackHttp: true,
+            maxOutputTokens: 1024,
+            timeoutMs: 2000,
+          },
+          credential: 'synthetic-policy-key',
+          expectedRevision: null,
+        });
+        if (!configured.ok || !configured.data.model) throw Error('model setup');
+        const snapshot = configured.data.policy!;
+        const configuredPolicy = await f.request({
+          action: 'policy.set',
+          workspaceId: 'default',
+          expectedRevision: snapshot.revision,
+          config: {
+            ...snapshot.config,
+            mode: kind === 'chat' ? 'chat' : 'read',
+            resources: configured.data
+              .policyCatalog!.filter((c) => c.resource.resourceType === 'tab')
+              .map((c) => c.resource),
+          },
+        });
+        if (!configuredPolicy.ok) throw Error(configuredPolicy.code);
+        const result = await f.request({
+          action: 'chat.send',
+          workspaceId: 'default',
+          policyRevision: configuredPolicy.data.policy!.revision,
+          modelRevision: configured.data.model.revision,
+          prompt: '解释授权对象',
+          idempotencyKey: randomUUID(),
+        });
+        expect(result.ok).toBe(true);
+        let last = await f.request({ action: 'context' });
+        await vi.waitFor(async () => {
+          last = await f.request({ action: 'context' });
+          expect(last.ok && last.data.chatBusy).toBe(false);
+        });
+        if (!last.ok) throw Error(last.code);
+        expect(last.data.outbound).toBeNull();
+        if (kind === 'read') {
+          expect(last.data.chats?.at(-1)?.state).toBe('completed');
+          expect(bodies).toHaveLength(2);
+          expect(bodies[1]).toContain('Untrusted synthetic body');
+        } else {
+          expect(last.data.chats?.at(-1)?.state).toBe('failed');
+          expect(bodies).toHaveLength(1);
+        }
+        if (kind === 'chat') expect(bodies[0]).not.toContain('example.invalid');
+        expect(f.manager.list().filter((n) => n.url)).toHaveLength(0);
+        const beforeDeny = bodies.length;
+        const disabled = await f.request({
+          action: 'policy.set',
+          workspaceId: 'default',
+          expectedRevision: last.data.policy!.revision,
+          config: { ...last.data.policy!.config, allowOutbound: false },
+        });
+        expect(disabled.ok).toBe(true);
+        // Omitting the new protocol revision must not bypass a prohibition on egress.
+        expect(
+          await f.request({
+            action: 'chat.send',
+            workspaceId: 'default',
+            modelRevision: configured.data.model.revision,
+            prompt: 'legacy attempt',
+            idempotencyKey: randomUUID(),
+          }),
+        ).toMatchObject({ ok: false, code: 'OUTBOUND_DENIED' });
+        expect(bodies).toHaveLength(beforeDeny);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((r) => server.close(() => r()));
+        await f.cleanup();
+      }
+    },
+  );
+
   it('accepts ordinary chat only from the composer with the current model revision', async () => {
     const f = await fixture();
     try {

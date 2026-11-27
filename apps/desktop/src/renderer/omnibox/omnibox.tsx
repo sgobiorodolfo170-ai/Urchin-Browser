@@ -48,6 +48,7 @@ const log = createLogger('omnibox');
 
 export interface OmniboxProps {
   readonly erya?: {
+    policyControls?: ReactNode;
     permissions?: ReactNode;
     controls?: ReactNode;
     controlsExpanded?: boolean;
@@ -487,6 +488,7 @@ export function Omnibox({
                 </button>
               </div>
             )}
+            {erya.policyControls}
             <button type="button" disabled title="知识库（开发中）">
               <BookOpen size={14} />
               知识库

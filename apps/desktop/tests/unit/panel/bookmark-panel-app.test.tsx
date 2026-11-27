@@ -10,11 +10,12 @@
  * 迁移自原 bookmark-panel.test.ts 的 jsdom 脚本执行测试（getBookmarkPanelScript），
  * 语义保持一致：星标删除不打开 URL、条目点击打开 URL、拖出窗口边界新建窗口、
  * picker 模式保存/取消、favicon 回退、重命名/新建文件夹/目录导航。
- * 另补历史分组折叠与下载操作/轮询（内联脚本时期未覆盖的路径）。
+ * 另补历史分组折叠（内联脚本时期未覆盖的路径）。下载操作/轮询测试已随下载列表
+ * 迁至 ResourcePanelApp（见 resource-panel-app.test.tsx，2026-11-24 双选项卡改版）。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within, act } from '@testing-library/react';
-import type { Bookmark, DownloadItem, HistoryEntry } from '@urchin/ipc-contract';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import type { Bookmark, HistoryEntry } from '@urchin/ipc-contract';
 import { BookmarkPanelApp } from '../../../src/renderer/panel/BookmarkPanelApp';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -92,13 +93,12 @@ afterEach(() => {
 });
 
 describe('BookmarkPanelApp · tab 切换与数据拉取', () => {
-  it('should render three tab headers and lazy-load each tab on activation', async () => {
+  it('should render two tab headers and lazy-load history tab on activation', async () => {
     render(<BookmarkPanelApp />);
     // 初始（bookmarks 激活）：只拉收藏夹
     await screen.findByText('Example');
     expect(invoke.mock.calls.some(([ch]) => ch === 'bookmark.list')).toBe(true);
     expect(invoke.mock.calls.some(([ch]) => ch === 'history.list')).toBe(false);
-    expect(invoke.mock.calls.some(([ch]) => ch === 'download.list')).toBe(false);
 
     // 切历史 → history.list（limit 100 / offset 0，原 renderHistory 参数）
     fireEvent.click(screen.getByText('历史记录'));
@@ -111,13 +111,9 @@ describe('BookmarkPanelApp · tab 切换与数据拉取', () => {
       ).toBe(true);
     });
 
-    // 切下载 → download.list
-    fireEvent.click(screen.getByText('下载列表'));
-    await waitFor(() => {
-      expect(invoke.mock.calls.some(([ch]) => ch === 'download.list')).toBe(true);
-    });
-    // 空下载列表显示空态
-    expect(await screen.findByText('暂无下载记录')).toBeInTheDocument();
+    // 下载列表已迁至 ResourcePanelApp：本面板不渲染下载 tab，也不拉 download.list
+    expect(screen.queryByText('下载列表')).toBeNull();
+    expect(invoke.mock.calls.some(([ch]) => ch === 'download.list')).toBe(false);
   });
 });
 
@@ -525,167 +521,6 @@ describe('BookmarkPanelApp · 历史分组', () => {
     });
     const load = invoke.mock.calls.find(([ch]) => ch === 'tab.loadUrl');
     expect(load![1]).toEqual({ tabId: 9, url: 'https://a.com/1' });
-  });
-});
-
-describe('BookmarkPanelApp · 下载列表', () => {
-  const DL_PROGRESS: DownloadItem = {
-    id: 'dl-1',
-    filename: 'setup.exe',
-    url: 'https://dl.example.com/setup.exe',
-    state: 'progressing',
-    receivedBytes: 512 * 1024,
-    totalBytes: 1024 * 1024,
-    savePath: 'C:\\dl\\setup.exe',
-    startTime: 1,
-  };
-  const DL_DONE: DownloadItem = {
-    id: 'dl-2',
-    filename: 'doc.pdf',
-    url: 'https://dl.example.com/doc.pdf',
-    state: 'completed',
-    receivedBytes: 1024 * 1024,
-    totalBytes: 1024 * 1024,
-    savePath: 'C:\\dl\\doc.pdf',
-    startTime: 1,
-    endTime: 2,
-  };
-
-  it('should open download directory settings from the options list even when empty', async () => {
-    invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'download.list') return { downloads: [] };
-      if (channel === 'tab.list') return { tabs: [{ id: 9, active: true }] };
-      return {};
-    });
-    render(<BookmarkPanelApp />);
-    fireEvent.click(screen.getByText('下载列表'));
-
-    await screen.findByText('暂无下载记录');
-    fireEvent.click(screen.getByRole('button', { name: '下载选项' }));
-    fireEvent.click(screen.getByRole('menuitem', { name: '下载目录关联设置' }));
-    await waitFor(() => {
-      expect(invoke).toHaveBeenCalledWith('tab.loadUrl', {
-        tabId: 9,
-        url: 'urchin://settings?tab=data',
-      });
-      expect(invoke).toHaveBeenCalledWith('ui.panel.close', {});
-    });
-  });
-
-  it('should render rows with per-state meta and action buttons', async () => {
-    invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'download.list') return { downloads: [DL_PROGRESS, DL_DONE] };
-      return {};
-    });
-    render(<BookmarkPanelApp />);
-    fireEvent.click(screen.getByText('下载列表'));
-
-    await screen.findByText('setup.exe');
-    expect(screen.getByText('doc.pdf')).toBeInTheDocument();
-
-    // progressing：大小 + 首轮速度采样为 0 → 显示 …；按钮 暂停/取消
-    const progressRow = screen.getByText('setup.exe').closest('.dl-item')!;
-    expect(progressRow.className).not.toContain('indeterminate');
-    expect(
-      within(progressRow as HTMLElement).getByText(/512.0 KB \/ 1.0 MB · …/),
-    ).toBeInTheDocument();
-    expect(within(progressRow as HTMLElement).getByText('暂停')).toBeInTheDocument();
-    expect(within(progressRow as HTMLElement).getByText('取消')).toBeInTheDocument();
-
-    // completed：已完成 · 大小；按钮 📂
-    const doneRow = screen.getByText('doc.pdf').closest('.dl-item')!;
-    expect(within(doneRow as HTMLElement).getByText('已完成 · 1.0 MB')).toBeInTheDocument();
-    expect(within(doneRow as HTMLElement).getByTitle('在文件夹中显示')).toBeInTheDocument();
-
-    // 进度条填充 50%（jsdom CSSOM 会把 50.0% 规范化为 50%，故用 parseFloat 比较）
-    const fill = progressRow.querySelector('.progress-bar-fill') as HTMLElement;
-    expect(Number.parseFloat(fill.style.width)).toBeCloseTo(50);
-  });
-
-  it('should show indeterminate bar for unknown total size', async () => {
-    invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'download.list') {
-        return {
-          downloads: [{ ...DL_PROGRESS, totalBytes: 0 }],
-        };
-      }
-      return {};
-    });
-    render(<BookmarkPanelApp />);
-    fireEvent.click(screen.getByText('下载列表'));
-
-    const row = (await screen.findByText('setup.exe')).closest('.dl-item')!;
-    expect(row.className).toContain('indeterminate');
-    const fill = row.querySelector('.progress-bar-fill') as HTMLElement;
-    // 未知总量：不定进度动画（无内联宽度，宽度由 CSS !important 接管）
-    expect(fill.style.width).toBe('');
-  });
-
-  it('should invoke pause/resume/show actions and clear', async () => {
-    invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'download.list') return { downloads: [DL_PROGRESS, DL_DONE] };
-      return {};
-    });
-    render(<BookmarkPanelApp />);
-    fireEvent.click(screen.getByText('下载列表'));
-    await screen.findByText('setup.exe');
-    const listCallsAfterLoad = invoke.mock.calls.filter(([ch]) => ch === 'download.list').length;
-
-    // 暂停 → download.pause + 刷新
-    fireEvent.click(screen.getByText('暂停'));
-    await waitFor(() => {
-      expect(invoke.mock.calls.some(([ch]) => ch === 'download.pause')).toBe(true);
-    });
-    const pause = invoke.mock.calls.find(([ch]) => ch === 'download.pause');
-    expect(pause![1]).toEqual({ id: 'dl-1' });
-    await waitFor(() => {
-      expect(invoke.mock.calls.filter(([ch]) => ch === 'download.list').length).toBeGreaterThan(
-        listCallsAfterLoad,
-      );
-    });
-
-    // 📂 在文件夹中显示 → download.showInFolder，且不触发刷新（原语义 act !== 'show'）
-    const showCallsBefore = invoke.mock.calls.filter(([ch]) => ch === 'download.list').length;
-    fireEvent.click(screen.getByTitle('在文件夹中显示'));
-    await waitFor(() => {
-      expect(invoke.mock.calls.some(([ch]) => ch === 'download.showInFolder')).toBe(true);
-    });
-    expect(invoke.mock.calls.filter(([ch]) => ch === 'download.list').length).toBe(showCallsBefore);
-
-    // 清空已结束的下载 → download.clear + 刷新
-    fireEvent.click(screen.getByText('清空已结束的下载'));
-    await waitFor(() => {
-      expect(invoke.mock.calls.some(([ch]) => ch === 'download.clear')).toBe(true);
-    });
-  });
-
-  it('should poll download.list every 500ms while active and stop on unmount', async () => {
-    vi.useFakeTimers();
-    invoke.mockImplementation(async (channel: string) => {
-      if (channel === 'download.list') return { downloads: [DL_PROGRESS] };
-      return {};
-    });
-    const { unmount } = render(<BookmarkPanelApp />);
-    fireEvent.click(screen.getByText('下载列表'));
-    // 冲刷首拉微任务（fake timers 下不用 findBy*：其内部依赖定时器）
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(screen.getByText('setup.exe')).toBeInTheDocument();
-    const afterLoad = invoke.mock.calls.filter(([ch]) => ch === 'download.list').length;
-
-    // 500ms 轮询间隔（DOWNLOAD_POLL_MS，约束不变）
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(500);
-    });
-    expect(invoke.mock.calls.filter(([ch]) => ch === 'download.list').length).toBe(afterLoad + 1);
-
-    // 卸载 → 轮询停止（原 loadTab → stopDownloadPolling / 窗口销毁随进程回收）
-    unmount();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000);
-    });
-    expect(invoke.mock.calls.filter(([ch]) => ch === 'download.list').length).toBe(afterLoad + 1);
   });
 });
 

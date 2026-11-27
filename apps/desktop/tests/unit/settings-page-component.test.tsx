@@ -355,8 +355,11 @@ describe('SettingsPage', () => {
     expect(screen.getByText('剪藏保存路径')).toBeTruthy();
     expect(screen.getByText('下载位置')).toBeTruthy();
     expect(screen.getByText('数据存储位置')).toBeTruthy();
+    // 2026-11-24 资源下载功能：下载位置说明改为区分普通下载与资源探索下载
     expect(
-      screen.getByText('指定后直接保存到此目录；留空保存到数据存储位置下的 downloads。'),
+      screen.getByText(
+        '普通下载使用此目录，留空使用数据目录下的 downloads，并按类型分目录。资源探索下载固定保存到数据目录下的 downloads。',
+      ),
     ).toBeTruthy();
     expect(screen.getByLabelText('下载位置')).toHaveAttribute(
       'placeholder',

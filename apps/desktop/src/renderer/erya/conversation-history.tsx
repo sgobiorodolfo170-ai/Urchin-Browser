@@ -1,3 +1,4 @@
+import { EryaTaskHistoryControls } from './task-history-controls';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
@@ -9,7 +10,13 @@ interface Turn {
   prompt: string;
   reply: string;
 }
-export function EryaConversationHistory({ data }: { data?: EryaPreviewData | null }) {
+export function EryaConversationHistory({
+  data,
+  onChange,
+}: {
+  data?: EryaPreviewData | null;
+  onChange?: (data: EryaPreviewData) => void;
+}) {
   const turns: Turn[] = [
     ...(data?.chats ?? []).map((m) => ({
       id: 'chat:' + m.id,
@@ -100,6 +107,7 @@ export function EryaConversationHistory({ data }: { data?: EryaPreviewData | nul
           if (index >= 0) setActive(index);
         }}
       >
+        {data && <EryaTaskHistoryControls data={data} onChange={onChange} />}
         {!turns.length && <p>暂无会话</p>}
         {turns.map((turn, index) => (
           <article

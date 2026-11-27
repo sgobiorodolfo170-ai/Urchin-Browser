@@ -1,3 +1,4 @@
+import { dialogueKindSchema, dialogueInputSchema, dialogueRequestSchema } from './erya-dialogue';
 /** 二丫产品的单通道UI合同；模型配置限可信助手，不开放任意工具、SQL或调用者身份。 */
 import { z } from 'zod';
 import { calendarEventSchema, calendarEventInputSchema } from '@urchin/ipc-contract';
@@ -35,6 +36,26 @@ const id = z.string().min(1).max(80),
 const scope = { workspaceId: id };
 const task = { ...scope, taskId: id, expectedRevision: rev };
 export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
+  z
+    .object({
+      action: z.literal('dialogue.prepare'),
+      localOnly: z.boolean().optional(),
+      ...scope,
+      kind: dialogueKindSchema,
+      goal: z.string().trim().min(1).max(4096),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('dialogue.submit'),
+      ...scope,
+      requestId: z.string().uuid(),
+      input: dialogueInputSchema,
+    })
+    .strict(),
+  z
+    .object({ action: z.literal('dialogue.cancel'), ...scope, requestId: z.string().uuid() })
+    .strict(),
   z
     .object({
       action: z.literal('mail.refreshSources'),
@@ -173,9 +194,10 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('chat.send'),
+      localOnly: z.boolean().optional(),
       policyRevision: z.string().uuid().optional(),
       ...scope,
-      modelRevision: z.string().uuid(),
+      modelRevision: z.string().uuid().optional(),
       prompt: z.string().trim().min(1).max(4096),
       idempotencyKey: z.string().uuid(),
     })
@@ -279,7 +301,14 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z.object({ action: z.literal('cancel'), ...task }).strict(),
   z.object({ action: z.literal('reconcile'), ...task }).strict(),
-  z.object({ action: z.literal('resume'), ...task, consent: z.literal(true) }).strict(),
+  z
+    .object({
+      action: z.literal('resume'),
+      ...task,
+      consent: z.literal(true),
+      policyRevision: z.string().uuid().optional(),
+    })
+    .strict(),
   z
     .object({
       action: z.literal('claim'),
@@ -312,6 +341,7 @@ export const eryaPreviewDataSchema = z
     mode: z.literal('local-bookmark-preview'),
     reportedTokens: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
     providers: eryaProviderSnapshotSchema.optional(),
+    inputRequest: dialogueRequestSchema.optional(),
     policy: eryaPolicySnapshotSchema.optional(),
     policyCatalog: eryaPolicyCatalogSchema.optional(),
     chats: z.array(eryaChatMessageSchema).max(256).optional(),

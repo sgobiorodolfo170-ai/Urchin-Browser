@@ -157,3 +157,47 @@
     }
   }
 }
+
+.erya-history-tasks {
+  margin-bottom: 12px;
+  padding: 8px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12px;
+}
+.erya-history-tasks > div {
+  padding: 8px 0;
+}
+.erya-history-tasks button {
+  padding: 5px 8px;
+  margin: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+.erya-dialogue-card {
+  font-size: 12px;
+}
+.erya-dialogue-card label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 6px 0;
+}
+.erya-dialogue-card select {
+  min-width: 0;
+  flex: 1;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 5px;
+}
+.erya-dialogue-card input[type='date'] {
+  background: var(--color-surface);
+  min-width: 110px;
+}
+.erya-dialogue-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.erya-dialogue-card fieldset {
+  margin: 8px 0;
+}

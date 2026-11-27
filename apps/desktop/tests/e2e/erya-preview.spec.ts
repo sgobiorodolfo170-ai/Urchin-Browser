@@ -113,7 +113,7 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
 
     await expect(bar.getByLabel('发送给二丫')).toBeEnabled();
     await bar.getByLabel('发送给二丫').click();
-    await expect(bar.getByRole('alert')).toContainText('普通对话需要启用模型');
+    await expect(bar.getByRole('alert')).toContainText(/配置.*模型|当前模式/);
     await expect(input).toHaveValue('你好二丫');
     // 纯鼠标悬停，不用 focus 掩盖原生弹层伸缩引发的反复 enter/leave。
     await input.blur();
@@ -145,8 +145,8 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
       'chat-model',
       'synthetic-chat-key',
     );
-    await expect(bar.getByLabel('本次使用二丫模型')).toBeChecked();
-    await expect(bar.getByLabel('二丫写入目标')).toHaveValue('');
+    await expect(bar.getByLabel('选择二丫模型')).toContainText(/chat-model|fixture/);
+    await expect(bar.getByText('上下文与权限', { exact: true })).toHaveCount(0);
     await expect(bar.getByLabel('允许本次读取当前页')).toHaveCount(0);
     await bar.getByLabel('选择二丫模型').click();
     await expect(bar.getByRole('menu', { name: '提供商', exact: true })).toBeVisible();
@@ -448,18 +448,11 @@ test('二丫产品恢复：新身份显式认领已退出进程的任务，只�
     const main = launched.main,
       bar = await getStatusBarPage(app);
     await bar.getByLabel('切换二丫模式').click();
-    await bar.getByText('上下文与权限', { exact: true }).click();
     await expect(bar.getByLabel('给二丫下达指令')).toBeVisible();
-    await bar.getByRole('button', { name: '显示回复气泡 / 恢复任务' }).click();
+    await command(bar, { action: 'show', workspaceId: 'default' });
     const assistant = await bubble(app, 'assistant');
-    const recoverable = (await context(main)).recoverable[0]!;
-    const claimed = await command(main, {
-      action: 'claim',
-      workspaceId: 'default',
-      sessionId: recoverable.sessionId,
-      expectedRevision: recoverable.revision,
-    });
-    expect(claimed.ok).toBe(true);
+    await bar.getByLabel('查看完整会话').click();
+    await bar.getByRole('button', { name: '认领并查看任务' }).click();
     await expect(assistant.getByText('已暂停', { exact: true })).toBeVisible();
     await expect(assistant.getByRole('button', { name: '确认创建书签' })).toHaveCount(0);
     await expect(assistant.getByRole('button', { name: '核查原回执' })).toBeVisible();
@@ -471,7 +464,8 @@ test('二丫产品恢复：新身份显式认领已退出进程的任务，只�
         return result.bookmarks.filter((b) => b.title === 'Synthetic reference').length;
       });
     expect(await count()).toBe(1);
-    await assistant.getByRole('button', { name: '核查原回执' }).click();
+    await bar.getByRole('button', { name: '核查原回执' }).click();
+    await bar.getByLabel('关闭完整会话').click();
     await expect(assistant.getByText('已创建并核验', { exact: true })).toBeVisible();
     expect(await count()).toBe(1);
   } finally {
@@ -535,10 +529,13 @@ test('权限与项目弹窗：无箭头无计数、半选、禁用占位、自�
       bar.getByRole('button', { name: '二丫权限等级', exact: true }).locator('svg'),
     ).toHaveCount(0);
     await expect(bar.getByRole('button', { name: '二丫权限等级', exact: true })).toBeFocused();
-    await bar.getByText('上下文与权限', { exact: true }).click();
-    await bar.getByLabel('二丫写入目标').selectOption(created.bookmark.id);
     await bar.getByLabel('给二丫下达指令').fill('收藏当前页');
     await bar.getByLabel('发送给二丫').click();
+    const selection = bar.getByRole('region', { name: '选择书签位置' });
+    if (await selection.isVisible()) {
+      await selection.getByLabel('书签目标文件夹').selectOption(created.bookmark.id);
+      await selection.getByRole('button', { name: '按所选内容继续' }).click();
+    }
     const assistant = await bubble(app, 'assistant');
     await expect(assistant.getByText('已创建并核验', { exact: true })).toBeVisible();
     expect((await context(main)).tasks.at(-1)?.state).toBe('completed');
@@ -557,7 +554,7 @@ test('权限与项目弹窗：无箭头无计数、半选、禁用占位、自�
     );
     await bar.getByLabel('给二丫下达指令').fill('收藏当前页');
     await bar.getByLabel('发送给二丫').click();
-    await expect(bar.getByRole('alert')).toContainText('普通对话需要启用模型');
+    await expect(bar.getByRole('alert')).toContainText(/配置.*模型|当前模式/);
     await expect(bar.getByLabel('给二丫下达指令')).toHaveValue('收藏当前页');
     expect(await count()).toBe(1);
     await bar.getByRole('button', { name: '项目授权', exact: true }).click();
@@ -766,27 +763,21 @@ test('批量影响门槛：完全访问预授权4张以内；自主模式独立�
           }
         ).value.stickies.map((n) => n.x),
       );
+    const bar = await getStatusBarPage(app);
+    await bar.getByLabel('切换二丫模式').click();
     const send = async (mode: 'full' | 'autonomous') => {
-      const data = await authorize(main, mode, mode === 'full');
-      return command(main, {
-        action: 'send',
-        policyRevision: data.policy!.revision,
-        workspaceId: data.workspaceId,
-        modelRevision: data.model!.revision,
-        targetKind: 'canvas-layout',
-        folderId: 'nb',
-        folderRevision: data.notebooks![0]!.revision,
-        pageRevision: data.page?.revision ?? 'none',
-        stickyConsent: true,
-        stickySelection: data
-          .policyCatalog!.filter(
-            (c) => c.resource.resourceType === 'sticky' && c.resource.resourceId !== 'outside',
-          )
-          .map((c) => c.resource),
-        goal: '水平排列已选两张便签',
-        consent: true,
-        idempotencyKey: crypto.randomUUID(),
-      });
+      await authorize(main, mode, mode === 'full');
+      await bar.getByLabel('给二丫下达指令').fill('水平排列已选两张便签');
+      await bar.getByLabel('选择协作内容').click();
+      await bar.getByRole('menuitem', { name: '便签布局选区', exact: true }).click();
+      const card = bar.getByRole('region', { name: '选择布局便签', exact: true });
+      await card.getByLabel('协作来源：Layout notebook / a', { exact: true }).check();
+      await card.getByLabel('协作来源：Layout notebook / b', { exact: true }).check();
+      await card.getByRole('button', { name: '按所选内容继续' }).click();
+      await expect
+        .poll(async () => (await context(main)).tasks.at(-1)?.state)
+        .toBe(mode === 'full' ? 'completed' : 'awaiting_approval');
+      return command(bar, { action: 'context' });
     };
     const full = await send('full');
     expect(full.ok && full.data.tasks.at(-1)?.state).toBe('completed');
@@ -797,8 +788,6 @@ test('批量影响门槛：完全访问预授权4张以内；自主模式独立�
     expect(autonomous.ok && autonomous.data.tasks.at(-1)?.state).toBe('awaiting_approval');
     expect(reviews).toBe(1);
     expect(await positions()).toEqual([10, 10, 10]);
-    const bar = await getStatusBarPage(app);
-    await bar.getByLabel('切换二丫模式').click();
     await expect(bar.getByRole('button', { name: '确认批量移动所选便签' })).toBeVisible();
     if (!autonomous.ok) throw Error(autonomous.code);
     const pending = (await context(bar)).tasks.find(
@@ -1087,8 +1076,7 @@ test('邮件协作真实界面：稳定身份、三产物与独立SMTP审批', a
     const bar = await getStatusBarPage(app);
     await expect(bar.getByLabel('地址栏', { exact: true })).toHaveValue(base);
     await bar.getByLabel('切换二丫模式').click();
-    await bar.getByText('上下文与权限', { exact: true }).click();
-    await bar.getByRole('button', { name: '显示回复气泡 / 恢复任务' }).click();
+    await command(bar, { action: 'show', workspaceId: 'default' });
     const assistant = await bubble(app, 'assistant');
     const errors: string[] = [];
     for (const page of [bar, assistant]) {
@@ -1098,7 +1086,7 @@ test('邮件协作真实界面：稳定身份、三产物与独立SMTP审批', a
       });
     }
     await configureModel(main, base + 'v1', 'fixture', 'synthetic');
-    await expect(bar.getByLabel('本次使用二丫模型')).toBeChecked();
+    await expect(bar.getByLabel('选择二丫模型')).toContainText(/chat-model|fixture/);
 
     await authorize(main, 'autonomous');
     const refreshed = await command(main, {
@@ -1111,38 +1099,36 @@ test('邮件协作真实界面：稳定身份、三产物与独立SMTP审批', a
     expect(refreshed.ok).toBe(true);
     let data = await authorize(main, 'autonomous');
     const sourceId = data.mailTargets!.messages[0]!.id;
-    const source = data.policyCatalog!.find(
-      (c) => c.resource.resourceType === 'mail-message' && c.resource.resourceId === sourceId,
-    )!.resource;
-    const started = await command(main, {
-      action: 'workflow.start',
-      policyRevision: data.policy!.revision,
-      workspaceId: data.workspaceId,
-      consent: true,
-      input: {
-        idempotencyKey: crypto.randomUUID(),
-        source: source,
-        notebookId: 'nb',
-        calendarId: 'local-default',
-        calendarRange: { startAt: '2026-11-26T00:00:00+08:00', endAt: '2026-11-27T00:00:00+08:00' },
-        goal: 'Save meeting facts, prepare slides and arrange the explicit meeting',
-        modelRevision: data.model!.revision,
-        pageRevision: data.page!.revision,
-      },
-    });
-    expect(started.ok).toBe(true);
+    await bar
+      .getByLabel('给二丫下达指令')
+      .fill('Save meeting facts, prepare slides and arrange the explicit meeting');
+    await bar.getByLabel('选择协作内容').click();
+    await bar.getByRole('menuitem', { name: '邮件生成笔记、任务与日程', exact: true }).click();
+    const card = bar.getByRole('region', { name: '邮件生成笔记、任务与日程', exact: true });
+    await card.getByLabel('联动邮件来源').selectOption(sourceId);
+    await card.getByLabel('联动目标笔记本').selectOption('nb');
+    await card.getByLabel('联动目标日历').selectOption('local-default');
+    await card.getByLabel('协作起始日期').fill('2026-11-26');
+    await card.getByLabel('协作结束日期').fill('2026-11-27');
+    await card.getByRole('button', { name: '按所选内容继续' }).click();
+    await expect
+      .poll(async () => (await context(main)).workflows?.[0]?.stages[0]?.status)
+      .toBe('verified');
+    await bar.getByLabel('查看完整会话').click();
     for (let index = 1; index < 3; index++) {
-      data = await authorize(main, 'autonomous');
-      const flow = data.workflows![0]!;
-      const next = await command(main, {
-        action: 'workflow.next',
-        policyRevision: data.policy!.revision,
-        workspaceId: data.workspaceId,
-        workflowId: flow.id,
-        expectedRevision: flow.revision,
-      });
-      expect(next.ok).toBe(true);
+      await bar.getByRole('button', { name: '项目授权', exact: true }).click();
+      await bar
+        .getByRole('dialog', { name: '项目授权', exact: true })
+        .getByRole('button', { name: '确认授权范围', exact: true })
+        .click();
+      const flow = bar.getByRole('region', { name: '邮件跨模块流程' });
+      await flow.getByRole('button', { name: '准备下一项', exact: true }).click();
+      await expect
+        .poll(async () => (await context(main)).workflows![0]!.stages[index]!.status)
+        .toBe('verified');
     }
+    await expect(bar.getByRole('region', { name: '邮件跨模块流程' })).toContainText('日程：已核验');
+    await bar.getByLabel('关闭完整会话').click();
     data = await context(main);
     expect(data.workflows![0]!.status).toBe('completed');
     expect(requests).toBe(3);
@@ -1208,6 +1194,89 @@ test('邮件协作真实界面：稳定身份、三产物与独立SMTP审批', a
     model.closeAllConnections();
     for (const server of [imap, smtp, model])
       await new Promise<void>((r) => server.close(() => r()));
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});
+
+test('日历范围迁移：模型按需展示选择卡，补充日期后只读原生日历', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'erya-range-migration-')),
+    bodies: string[] = [];
+  const proof = mkdtempSync(join(tmpdir(), 'erya-migration-proof-'));
+  let app: ElectronApplication | undefined;
+  const server = createServer((req, res) => {
+    let body = '';
+    req.on('data', (c: Buffer) => {
+      body += c.toString();
+    });
+    req.on('end', () => {
+      bodies.push(body);
+      const parsed = JSON.parse(body) as { messages: { role: string; content: string }[] };
+      const tool = parsed.messages.filter((m) => m.role === 'tool').at(-1);
+      const followup = body.includes('用户明确选择的日历读取范围');
+      const message = tool
+        ? {
+            content: tool.content.includes('needs_input')
+              ? '请在选择卡补充日期范围。'
+              : '已读取所选日期的日程。',
+          }
+        : {
+            tool_calls: [
+              {
+                id: 'range-read',
+                type: 'function',
+                function: {
+                  name: followup ? 'read_project' : 'request_project_input',
+                  arguments: JSON.stringify(
+                    followup
+                      ? { resourceType: 'calendar', resourceId: 'local-default' }
+                      : { kind: 'calendar-read', goal: '查看日历安排', targetId: 'local-default' },
+                  ),
+                },
+              },
+            ],
+          };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message }] }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const launched = await launch(root);
+    app = launched.app;
+    const main = launched.main,
+      bar = await getStatusBarPage(app);
+    await configureModel(
+      main,
+      `http://127.0.0.1:${(server.address() as { port: number }).port}/v1/`,
+      'calendar-reader',
+      'synthetic-key',
+    );
+    await authorize(main, 'read');
+    await bar.getByLabel('切换二丫模式').click();
+    await expect(bar.getByLabel('选择二丫模型')).toContainText('calendar-reader');
+    await bar.getByLabel('给二丫下达指令').fill('查看日历安排');
+    await bar.getByLabel('发送给二丫').click();
+    const card = bar.getByRole('region', { name: '选择日历读取范围', exact: true });
+    await expect(card).toBeVisible();
+    await card.getByLabel('协作起始日期').fill('2026-11-28');
+    await card.getByLabel('协作结束日期').fill('2026-11-30');
+    await expect(card.getByRole('button', { name: '按所选内容继续' })).toBeEnabled();
+    await card.screenshot({ path: join(proof, 'calendar-range.png') });
+    await card.getByRole('button', { name: '按所选内容继续' }).click();
+    const assistant = await bubble(app, 'assistant');
+    await expect(assistant.getByRole('article', { name: '普通对话回复' })).toContainText(
+      '已读取所选日期',
+    );
+    expect(bodies).toHaveLength(4);
+    expect(bodies[2]).toContain('用户明确选择的日历读取范围');
+    expect(bodies[3]).toContain('events');
+    expect((await context(main)).tasks).toHaveLength(0);
+    await expect(bar.getByText('上下文与权限', { exact: true })).toHaveCount(0);
+    console.log('[erya-migration-proof]', proof);
+  } finally {
+    await app?.close();
+    server.closeAllConnections();
+    await new Promise<void>((r) => server.close(() => r()));
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });

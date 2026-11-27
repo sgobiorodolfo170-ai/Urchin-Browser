@@ -13,7 +13,7 @@ export function previewError(error: unknown): string {
     VALIDATION: '配置校验未通过，请检查 API 地址、模型及密钥格式。',
     CREDENTIAL_STORAGE_UNAVAILABLE: '密钥加密存储不可用，尚未保存。请检查系统凭据服务后重试。',
     IDEMPOTENCY_CONFLICT: '消息上下文已变化，请编辑草稿后重新发送；原任务不会重复执行。',
-    UNSUPPORTED_GOAL: '本地模式仅支持“收藏当前页”；其他指令请配置模型并明确选择本次使用。',
+    UNSUPPORTED_GOAL: '本地模式仅支持“收藏当前页”；其他指令请在输入区模型菜单中选择已配置模型。',
     NO_PAGE: '请选择当前工作区的网页后重试。',
     NO_FOLDER: '请选择有效的书签文件夹、笔记本或已有笔记后重试。',
     SOURCE_LIMIT: '所选便签正文合计超过16000字符，请减少来源或缩短正文后重新确认；内容不会被截断。',

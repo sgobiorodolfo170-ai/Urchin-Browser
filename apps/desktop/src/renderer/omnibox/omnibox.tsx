@@ -50,9 +50,8 @@ export interface OmniboxProps {
   readonly erya?: {
     policyControls?: ReactNode;
     permissions?: ReactNode;
-    controls?: ReactNode;
-    controlsExpanded?: boolean;
-    onControlsExpanded?: (expanded: boolean) => void;
+    localMode?: boolean;
+    onLocalModeChange?: (local: boolean) => void;
     onHistoryExpanded?: (expanded: boolean) => void;
     modelLabel?: string;
     data?: EryaPreviewData | null;
@@ -503,6 +502,8 @@ export function Omnibox({
               draft={aiDraft}
               label={erya.modelLabel}
               onChange={erya.onDataChange}
+              localMode={erya.localMode}
+              onLocalModeChange={erya.onLocalModeChange}
               onHistoryExpanded={erya.onHistoryExpanded}
             />
             <button
@@ -526,16 +527,6 @@ export function Omnibox({
               <ArrowUp size={18} />
             </button>
           </div>
-          {erya.controls && (
-            <details
-              className="erya-composer-options"
-              open={erya.controlsExpanded}
-              onToggle={(e) => erya.onControlsExpanded?.(e.currentTarget.open)}
-            >
-              <summary>上下文与权限</summary>
-              {erya.controls}
-            </details>
-          )}
         </section>
       )}
 

@@ -1,7 +1,7 @@
 import { EryaConversationHistory } from './conversation-history';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { FileText, ChevronRight, ChevronDown, X } from 'lucide-react';
+import { FileText, ChevronRight, ChevronDown, X, ListChecks } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 import { ERYA_CHAT_SYSTEM } from '../../shared/erya-chat';
 import { preview, previewError } from './preview-client';
@@ -47,14 +47,18 @@ export function EryaConversationTools({
   label,
   onChange,
   onHistoryExpanded,
+  localMode = false,
+  onLocalModeChange,
 }: {
   data?: EryaPreviewData | null;
   draft: string;
   label?: string;
   onChange?: (data: EryaPreviewData) => void;
   onHistoryExpanded?: (expanded: boolean) => void;
+  localMode?: boolean;
+  onLocalModeChange?: (local: boolean) => void;
 }) {
-  const [open, setOpen] = useState<'model' | 'history' | null>(null);
+  const [open, setOpen] = useState<'model' | 'history' | 'actions' | null>(null);
   const [providerId, setProviderId] = useState('');
   const [contextOpen, setContextOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -90,7 +94,7 @@ export function EryaConversationTools({
   }, [open]);
   const [floatingStyle, setFloatingStyle] = useState<CSSProperties>({});
   useLayoutEffect(() => {
-    if (!contextOpen && open !== 'model') return;
+    if (!contextOpen && open !== 'model' && open !== 'actions') return;
     const anchor = rootRef.current;
     if (!anchor) return;
     const measure = () => {
@@ -133,6 +137,7 @@ export function EryaConversationTools({
         modelId,
       });
       onChange?.(next);
+      onLocalModeChange?.(false);
       setOpen(null);
     } catch (e) {
       setError(previewError(e));
@@ -160,6 +165,66 @@ export function EryaConversationTools({
       >
         <FileText size={16} />
       </button>
+      <button
+        type="button"
+        aria-label="选择协作内容"
+        aria-haspopup="menu"
+        aria-expanded={open === 'actions'}
+        onClick={() => setOpen(open === 'actions' ? null : 'actions')}
+      >
+        <ListChecks size={16} />
+      </button>
+      {open === 'actions' &&
+        createPortal(
+          <div
+            role="menu"
+            aria-label="协作内容"
+            style={floatingStyle}
+            className="erya-tools-popup erya-action-menu"
+          >
+            {(
+              [
+                ['bookmark', '选择书签位置'],
+                ['calendar-read', '日历读取范围'],
+                ['calendar-write', '日历操作范围'],
+                ['canvas-layout', '便签布局选区'],
+                ['canvas-summary', '便签总结来源'],
+                ['mail-workflow', '邮件生成笔记、任务与日程'],
+              ] as const
+            ).map(([kind, name]) => (
+              <button
+                type="button"
+                role="menuitem"
+                key={kind}
+                disabled={busy || !!data?.chatBusy || (localMode && kind !== 'bookmark')}
+                onClick={() => {
+                  if (!data || !draft.trim()) {
+                    setError('请先输入这次需要二丫完成的事项。');
+                    return;
+                  }
+                  setBusy(true);
+                  setError('');
+                  void preview({
+                    action: 'dialogue.prepare',
+                    localOnly: localMode,
+                    workspaceId: data.workspaceId,
+                    kind,
+                    goal: draft,
+                  })
+                    .then((next) => {
+                      onChange?.(next);
+                      setOpen(null);
+                    })
+                    .catch((e: unknown) => setError(previewError(e)))
+                    .finally(() => setBusy(false));
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </div>,
+          document.body,
+        )}
       <div
         className="erya-context-anchor"
         onMouseEnter={() => setContextOpen(true)}
@@ -228,7 +293,7 @@ export function EryaConversationTools({
                 合计 {total.toLocaleString()} 字符，约 {Math.ceil(total / 2).toLocaleString()}{' '}
                 tokens（粗估）。模型容量未知，环形表示内容占比。
               </p>
-              <p>普通对话不读取网页或笔记；待外发协作资料以确认卡为准。</p>
+              <p>项目资料按当前模式与授权范围读取；日期和选区在对话选择卡中补充。</p>
             </div>,
             document.body,
           )}
@@ -256,6 +321,20 @@ export function EryaConversationTools({
             aria-label="提供商与模型"
           >
             <div role="menu" aria-label="提供商">
+              {onLocalModeChange && (
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={localMode}
+                  disabled={!!data?.chatBusy}
+                  onClick={() => {
+                    onLocalModeChange(true);
+                    setOpen(null);
+                  }}
+                >
+                  本地收藏模式
+                </button>
+              )}
               {providers.length ? (
                 providers.map((p) => (
                   <button
@@ -280,7 +359,11 @@ export function EryaConversationTools({
                   <button
                     type="button"
                     role="menuitemradio"
-                    aria-checked={selected?.providerId === provider.id && selected.modelId === m.id}
+                    aria-checked={
+                      !localMode &&
+                      selected?.providerId === provider.id &&
+                      selected.modelId === m.id
+                    }
                     key={m.id}
                     disabled={
                       busy ||
@@ -317,7 +400,7 @@ export function EryaConversationTools({
                 <X size={16} />
               </button>
             </header>
-            <EryaConversationHistory data={data} />
+            <EryaConversationHistory data={data} onChange={onChange} />
           </section>,
           document.body,
         )}

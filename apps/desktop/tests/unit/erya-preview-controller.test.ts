@@ -282,6 +282,145 @@ async function fixture(
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it('chooses an authorized bookmark destination through dialogue and never replays a consumed choice', async () => {
+    const f = await fixture(undefined, false);
+    const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('unexpected network'));
+    try {
+      const assistant = await f.assistant();
+      await assistant({
+        action: 'model.save',
+        workspaceId: 'default',
+        expectedRevision: null,
+        credential: 'synthetic',
+        settings: {
+          endpoint: 'https://example.invalid/v1/',
+          model: 'configured-model',
+          maxOutputTokens: 1024,
+          timeoutMs: 1000,
+          allowLoopbackHttp: false,
+        },
+      });
+      f.manager.create({ title: 'Second folder' });
+      const current = await f.request({ action: 'context' });
+      if (!current.ok) throw Error(current.code);
+      const granted = await f.request({
+        action: 'policy.set',
+        workspaceId: 'default',
+        expectedRevision: current.data.policy!.revision,
+        config: {
+          ...current.data.policy!.config,
+          mode: 'autonomous',
+          scope: 'session',
+          resources: current.data.policyCatalog!.map((c) => c.resource),
+        },
+      });
+      if (!granted.ok) throw Error(granted.code);
+      const prepared = await f.request({
+        action: 'dialogue.prepare',
+        workspaceId: 'default',
+        kind: 'bookmark',
+        localOnly: true,
+        goal: '收藏当前页',
+      });
+      if (!prepared.ok) throw Error(prepared.code);
+      expect(prepared.data.inputRequest?.kind).toBe('bookmark');
+      const id = prepared.data.inputRequest!.id;
+      expect(
+        await f.request({
+          action: 'dialogue.submit',
+          workspaceId: 'default',
+          requestId: id,
+          input: { targetId: 'foreign' },
+        }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      const before = f.manager.list().filter((n) => n.url).length;
+      const completed = await f.request({
+        action: 'dialogue.submit',
+        workspaceId: 'default',
+        requestId: id,
+        input: { targetId: f.input.folderId },
+      });
+      expect(completed.ok && completed.data.inputRequest).toBeUndefined();
+      expect(f.manager.list().filter((n) => n.url)).toHaveLength(before + 1);
+      expect(
+        await f.request({
+          action: 'dialogue.submit',
+          workspaceId: 'default',
+          requestId: id,
+          input: { targetId: f.input.folderId },
+        }),
+      ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+      expect(f.manager.list().filter((n) => n.url)).toHaveLength(before + 1);
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      network.mockRestore();
+      await f.cleanup();
+    }
+  });
+  it('invalidates an on-demand selector on revocation and denies write selectors in read mode', async () => {
+    const f = await fixture(undefined, false);
+    try {
+      const c = f.context.data;
+      const granted = await f.request({
+        action: 'policy.set',
+        workspaceId: 'default',
+        expectedRevision: c.policy!.revision,
+        config: {
+          ...c.policy!.config,
+          mode: 'read',
+          resources: c.policyCatalog!.map((c) => c.resource),
+        },
+      });
+      if (!granted.ok) throw Error(granted.code);
+      expect(
+        await f.request({
+          action: 'dialogue.prepare',
+          workspaceId: 'default',
+          kind: 'calendar-write',
+          goal: 'create',
+        }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      const read = await f.request({
+        action: 'dialogue.prepare',
+        workspaceId: 'default',
+        kind: 'calendar-read',
+        goal: 'list events',
+      });
+      if (!read.ok) throw Error(read.code);
+      const pending = read.data.inputRequest!;
+      expect(pending.kind).toBe('calendar-read');
+      const assistant = await f.assistant();
+      expect(
+        await assistant({
+          action: 'dialogue.submit',
+          workspaceId: 'default',
+          requestId: pending.id,
+          input: {
+            targetId: 'local-default',
+            calendarRange: { startAt: '2026-11-28T00:00:00Z', endAt: '2026-11-29T00:00:00Z' },
+          },
+        }),
+      ).toMatchObject({ ok: false, code: 'STATE' });
+      const revoked = await f.request({
+        action: 'policy.set',
+        workspaceId: 'default',
+        expectedRevision: granted.data.policy!.revision,
+        config: { ...c.policy!.config, mode: 'chat', resources: [] },
+      });
+      expect(revoked.ok).toBe(true);
+      expect(
+        await f.request({
+          action: 'dialogue.submit',
+          workspaceId: 'default',
+          requestId: pending.id,
+          input: { targetId: 'local-default' },
+        }),
+      ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+    } finally {
+      await f.cleanup();
+    }
+  });
+
   it('resets scope when leaving and returning to a workspace', async () => {
     const f = await fixture(undefined, false);
     try {

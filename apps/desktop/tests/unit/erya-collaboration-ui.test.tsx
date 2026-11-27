@@ -5,7 +5,7 @@ import {
   CalendarApprovalPreview,
 } from '../../src/renderer/erya/collaboration-preview';
 import { calendarEventInputSchema } from '@urchin/ipc-contract';
-import { EryaWorkflowComposer } from '../../src/renderer/erya/workflow-composer';
+import { EryaDialogueCard } from '../../src/renderer/erya/dialogue-card';
 import { EryaMailSourcePanel } from '../../src/renderer/erya/mail-source-panel';
 import { EmailSourceReference } from '../../src/renderer/mail/EmailSourceReference';
 import { modelSettingsSchema } from '../../src/shared/erya-model-settings';
@@ -123,73 +123,78 @@ describe('controlled collaboration UI', () => {
   beforeEach(() => {
     h.preview.mockReset();
   });
-  function fill() {
+  it('selects explicit mail workflow inputs in an on-demand dialogue card', async () => {
+    const current = data(),
+      changed = vi.fn();
+    const resources = [
+      {
+        resourceType: 'mail-message' as const,
+        resourceId: 'd'.repeat(64),
+        resourceRevision: 'e'.repeat(64),
+        scope: 'profile' as const,
+      },
+      ...(['notebook', 'task-list'] as const).map((resourceType) => ({
+        resourceType,
+        resourceId: 'nb',
+        resourceRevision: 'a'.repeat(64),
+        scope: 'profile' as const,
+      })),
+      {
+        resourceType: 'calendar' as const,
+        resourceId: 'cal',
+        resourceRevision: 'b'.repeat(64),
+        scope: 'profile' as const,
+      },
+    ];
+    current.policy = {
+      version: 1,
+      revision: crypto.randomUUID(),
+      config: {
+        mode: 'autonomous',
+        resources,
+        scope: 'session',
+        durationMinutes: 15,
+        allowOutbound: true,
+        preauthorizeBatch: false,
+      },
+      expiresAt: Date.now() + 900000,
+      used: false,
+      modelCalls: 0,
+      toolCalls: 0,
+      providerEndpoint: null,
+      review: null,
+    };
+    current.policyCatalog = resources.map((resource) => ({
+      category: resource.resourceType,
+      label: resource.resourceId,
+      resource,
+    }));
+    current.inputRequest = {
+      id: crypto.randomUUID(),
+      kind: 'mail-workflow',
+      goal: 'Save facts and prepare meeting',
+      policyRevision: current.policy.revision,
+    };
+    h.preview.mockResolvedValue(current);
+    render(<EryaDialogueCard data={current} onChange={changed} />);
+    fireEvent.click(screen.getByText('按所选内容继续'));
+    expect(h.preview).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText('联动邮件来源'), { target: { value: 'd'.repeat(64) } });
     fireEvent.change(screen.getByLabelText('联动目标笔记本'), { target: { value: 'nb' } });
     fireEvent.change(screen.getByLabelText('联动目标日历'), { target: { value: 'cal' } });
-    fireEvent.change(screen.getByLabelText('联动日历起始日期'), {
-      target: { value: '2026-11-26' },
-    });
-    fireEvent.change(screen.getByLabelText('联动日历结束日期（不含当天）'), {
-      target: { value: '2026-11-27' },
-    });
-    fireEvent.change(screen.getByLabelText('邮件联动需求'), {
-      target: { value: 'Save facts and prepare explicit meeting' },
-    });
-  }
-  it('requires explicit source/destinations and consumes the single-use workflow consent', async () => {
-    const current = data(),
-      changed = vi.fn();
-    h.preview.mockResolvedValue(current);
-    render(<EryaWorkflowComposer data={current} enabled onResult={changed} />);
-    expect(h.preview).not.toHaveBeenCalled();
-    expect(screen.getByText('开始逐项准备')).toBeDisabled();
-    fill();
-    expect(screen.getByText('开始逐项准备')).toBeDisabled();
-    fireEvent.click(screen.getByLabelText('允许本次邮件联动读取'));
-    fireEvent.click(screen.getByText('开始逐项准备'));
+    fireEvent.change(screen.getByLabelText('协作起始日期'), { target: { value: '2026-11-26' } });
+    fireEvent.change(screen.getByLabelText('协作结束日期'), { target: { value: '2026-11-27' } });
+    fireEvent.click(screen.getByText('按所选内容继续'));
     await waitFor(() => expect(changed).toHaveBeenCalledWith(current));
     expect(h.preview.mock.calls[0]?.[0]).toMatchObject({
-      action: 'workflow.start',
-      consent: true,
-      input: {
-        source: {
-          resourceType: 'mail-message',
-          scope: 'profile',
-          resourceId: 'd'.repeat(64),
-          resourceRevision: 'e'.repeat(64),
-        },
-        notebookId: 'nb',
-        calendarId: 'cal',
-      },
+      action: 'dialogue.submit',
+      requestId: current.inputRequest.id,
+      input: { sourceId: 'd'.repeat(64), notebookId: 'nb', calendarId: 'cal' },
     });
-    expect(screen.getByLabelText('允许本次邮件联动读取')).not.toBeChecked();
   });
-  it('immediately invalidates consent when source revision or global authorization changes', () => {
-    const current = data(),
-      changed = vi.fn();
-    const view = render(<EryaWorkflowComposer data={current} enabled onResult={changed} />);
-    fill();
-    fireEvent.click(screen.getByLabelText('允许本次邮件联动读取'));
-    view.rerender(
-      <EryaWorkflowComposer
-        data={{
-          ...current,
-          mailTargets: {
-            ...current.mailTargets!,
-            messages: [{ ...current.mailTargets!.messages[0]!, revision: 'f'.repeat(64) }],
-          },
-        }}
-        enabled
-        onResult={changed}
-      />,
-    );
-    expect(screen.getByLabelText('允许本次邮件联动读取')).not.toBeChecked();
-    expect(screen.getByText('开始逐项准备')).toBeDisabled();
-    fireEvent.click(screen.getByLabelText('允许本次邮件联动读取'));
-    view.rerender(<EryaWorkflowComposer data={current} enabled={false} onResult={changed} />);
-    expect(screen.getByText('开始逐项准备')).toBeDisabled();
-    expect(h.preview).not.toHaveBeenCalled();
+  it('renders no selector without a pending dialogue request', () => {
+    render(<EryaDialogueCard data={data()} onChange={vi.fn()} />);
+    expect(screen.queryByText('按所选内容继续')).not.toBeInTheDocument();
   });
   it('refreshes only the explicitly approved account/folder metadata without model submission', async () => {
     const current = data(),

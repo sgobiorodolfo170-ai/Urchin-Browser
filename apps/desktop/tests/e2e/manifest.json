@@ -525,7 +525,7 @@
     {
       "spec": "erya-preview.spec.ts",
       "area": "二丫产品预览",
-      "tests": 6,
+      "tests": 7,
       "durationSec": 90,
       "triggers": [
         "apps/desktop/src/main/erya/**",
@@ -537,12 +537,13 @@
         "apps/desktop/src/preload/index.ts",
         "apps/desktop/src/renderer/erya/**",
         "apps/desktop/src/renderer/omnibox/**",
-        "apps/desktop/src/renderer/status-bar/**"
+        "apps/desktop/src/renderer/status-bar/**",
+        "apps/desktop/src/shared/erya-dialogue.ts"
       ],
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "真实产品：默认模型外发与完整会话几何；任务恢复回执；四档权限弹窗、复选半选、撤权与自主收藏；网页只读/越权拒绝/禁止外发零请求；完全访问有限布局与独立审核；真实IMAP/SMTP三产物联动及风险发送审批、原回复头"
+      "note": "真实产品：移除旧折叠卡片后的对话与会话几何；按需日历范围、便签选区、邮件联动选择卡及完整会话任务恢复；权限复选与撤权、只读零写入、有限批量、真实IMAP/SMTP和风险发送审批。"
     },
     {
       "spec": "mail-links.spec.ts",

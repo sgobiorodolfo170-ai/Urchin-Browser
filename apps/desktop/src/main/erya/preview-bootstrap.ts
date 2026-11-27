@@ -1,3 +1,4 @@
+import type { EryaDialogueRequest, EryaDialogueInput } from '../../shared/erya-dialogue';
 import { samePolicyRef } from '../../shared/erya-policy';
 import { assertEryaOutboundSafe } from './outbound-safety';
 /** 本地收藏预览。普通启动只登记固定入口；数据库/worker/角色窗口均按用户动作惰性创建。 */
@@ -64,10 +65,13 @@ interface Group {
   policy: EryaPolicy;
   autoTasks: Set<string>;
   planningPolicyRevision?: string;
+  inputSubmitting?: boolean;
+  inputRequest?: EryaDialogueRequest & { taskKey: string; modelRevision?: string };
   readResource?: (
     ref: EryaResourceRef,
     signal: AbortSignal,
     live: () => boolean,
+    range?: { startAt: string; endAt: string },
   ) => Promise<string>;
 
   latestInteraction?: 'chat' | 'task';
@@ -89,6 +93,7 @@ export function installEryaPreview(
   const groups = new Map<string, Group>();
   const activeWorkspaces = new Map<number, string>();
   const internalEvents = new WeakMap<object, string>();
+  const workflowKeys = new Map<string, string>();
   const supportedGoal = (goal: string) =>
     ['收藏当前页', '收藏当前页。', '收藏当前页！', '收藏当前页!'].includes(goal.trim());
   const closeOwner = (id: number) => {
@@ -184,6 +189,7 @@ export function installEryaPreview(
           existing.chat?.abort();
           existing.session?.runtime.abortAll();
           existing.autoTasks.clear();
+          existing.inputRequest = undefined;
         }
     }
     activeWorkspaces.set(parentId, workspaceId);
@@ -431,7 +437,7 @@ export function installEryaPreview(
           windowId: owner.windowId,
         })
       : undefined;
-    b.group.readResource = async (ref, signal, live) => {
+    b.group.readResource = async (ref, signal, live, range) => {
       const check = () => {
         if (!live() || signal.aborted) throw Error('PERMISSION_DENIED');
         b.group.policy.check([ref]);
@@ -465,13 +471,10 @@ export function installEryaPreview(
       else if (ref.resourceType === 'mail-draft') result = mailCatalog!.draftContext(ref);
       else if (ref.resourceType === 'mail-account')
         result = { email: mailCatalog!.account(ref.resourceId).email };
-      else if (ref.resourceType === 'calendar')
-        result = calendarDomain.calendarContext(
-          ref,
-          new Date().toISOString(),
-          new Date(Date.now() + 30 * 86400000).toISOString(),
-        );
-      else if (ref.resourceType === 'bookmark-folder')
+      else if (ref.resourceType === 'calendar') {
+        if (!range) throw Error('VALIDATION');
+        result = calendarDomain.calendarContext(ref, range.startAt, range.endAt);
+      } else if (ref.resourceType === 'bookmark-folder')
         result = ctx.bookmarkManager
           .list()
           .filter((n) => n.parentId === ref.resourceId)
@@ -1831,10 +1834,146 @@ export function installEryaPreview(
       recoverable,
     };
     if (!resolve(b)) throw Error('PERMISSION_DENIED');
+    if (b.group.inputRequest && isComposer(b)) {
+      const request = b.group.inputRequest;
+      result.inputRequest = {
+        id: request.id,
+        kind: request.kind,
+        goal: request.goal,
+        policyRevision: request.policyRevision,
+        ...(request.targetId ? { targetId: request.targetId } : {}),
+      };
+    }
     result.policy = b.group.policy.snapshot();
     result.policyCatalog = policyCatalog(result, tab ? String(tab.id) : undefined);
     return result;
   };
+  const createInput = (
+    b: ReturnType<typeof bind>,
+    kind: EryaDialogueRequest['kind'],
+    goal: string,
+    taskKey: string,
+    targetId?: string,
+  ) => {
+    const policy = b.group.policy.snapshot();
+    if (
+      policy.config.mode === 'chat' ||
+      (policy.config.mode === 'read' && kind !== 'calendar-read')
+    )
+      throw Error('PERMISSION_DENIED');
+    b.group.inputRequest = {
+      id: randomUUID(),
+      kind,
+      goal,
+      taskKey,
+      policyRevision: policy.revision,
+      modelRevision: models.read()?.revision,
+      ...(targetId ? { targetId } : {}),
+    };
+    return {
+      status: 'needs_input',
+      requestId: b.group.inputRequest.id,
+      message: '已在对话中展示选择卡，等待用户选择，不要声称操作已完成。',
+    };
+  };
+  const dispatchProject = async (
+    b: ReturnType<typeof bind>,
+    event: IpcMainInvokeEvent,
+    taskKey: string,
+    goal: string,
+    ref: EryaResourceRef,
+    input: EryaDialogueInput = {},
+    modelRevision?: string,
+    canvasMode?: 'layout' | 'summary',
+    parentKey = taskKey,
+  ) => {
+    const revision = b.group.policy.revision();
+    b.group.policy.check([ref], true);
+    const snapshot = await data(b),
+      type = ref.resourceType;
+    if (!b.group.policy.live(revision) || !resolve(b)) throw Error('REVISION_CONFLICT');
+    const targetKinds = {
+      'mail-account': 'mail-account',
+      'mail-message': 'mail-message',
+      'mail-draft': 'mail-draft',
+      calendar: 'calendar',
+      'notebook-collection': 'notebook-create',
+      'notebook-name': 'notebook-rename',
+      notebook: 'notebook',
+      note: 'note',
+      'task-list': 'tasks',
+      'task-item': 'task-item',
+      canvas: 'canvas',
+      sticky: 'sticky',
+    } as const;
+    if (type === 'tab') throw Error('PERMISSION_DENIED');
+    const targetKind =
+      type === 'canvas' && canvasMode
+        ? canvasMode === 'layout'
+          ? ('canvas-layout' as const)
+          : ('canvas-summary' as const)
+        : type in targetKinds
+          ? targetKinds[type as keyof typeof targetKinds]
+          : undefined;
+    const child =
+      type === 'note'
+        ? snapshot.notes?.find((n) => n.id === ref.resourceId)
+        : type === 'task-item'
+          ? snapshot.taskItems?.find((n) => n.id === ref.resourceId)
+          : type === 'sticky'
+            ? snapshot.stickies?.find((n) => n.id === ref.resourceId)
+            : undefined;
+    const stickySelection = canvasMode
+      ? input.sourceIds?.map((id) => {
+          const item = snapshot.stickies?.find(
+            (n) => n.id === id && n.notebookId === ref.resourceId && !n.media,
+          );
+          if (!item) throw Error('PERMISSION_DENIED');
+          const resource: EryaResourceRef = {
+            resourceType: 'sticky',
+            resourceId: id,
+            resourceRevision: item.revision,
+            scope: 'profile',
+          };
+          b.group.policy.check([resource], true);
+          return resource;
+        })
+      : undefined;
+    if (
+      canvasMode &&
+      (!stickySelection || stickySelection.length < 2 || stickySelection.length > 4)
+    )
+      throw Error('VALIDATION');
+    if (type === 'calendar' && !input.calendarRange) throw Error('VALIDATION');
+    const owned = { sender: event.sender, senderFrame: event.senderFrame } as IpcMainInvokeEvent;
+    internalEvents.set(owned, parentKey);
+    return handle(owned, {
+      action: 'send',
+      policyRevision: b.group.policy.revision(),
+      workspaceId: b.owner.workspaceId,
+      goal,
+      folderId: ref.resourceId,
+      folderRevision: ref.resourceRevision,
+      pageRevision: snapshot.page?.revision ?? 'none',
+      modelRevision,
+      idempotencyKey: taskKey,
+      consent: true,
+      ...(targetKind ? { targetKind } : {}),
+      ...(child
+        ? { notebookId: child.notebookId, noteSnapshotRevision: child.snapshotRevision }
+        : {}),
+      ...(type === 'note' ? { noteConsent: true } : {}),
+      ...(type === 'task-item' ? { taskConsent: true } : {}),
+      ...(type === 'sticky' || canvasMode ? { stickyConsent: true } : {}),
+      ...(stickySelection ? { stickySelection } : {}),
+      ...(type.startsWith('mail-') ? { mailConsent: true } : {}),
+      ...(type === 'calendar' ? { calendarConsent: true, calendarRange: input.calendarRange } : {}),
+    });
+  };
+  const followupRanges = new WeakMap<
+    object,
+    { targetId: string; calendarRange: { startAt: string; endAt: string } }
+  >();
   const buildChatOptions = async (
     b: ReturnType<typeof bind>,
     event: IpcMainInvokeEvent,
@@ -1843,27 +1982,35 @@ export function installEryaPreview(
     const policy = b.group.policy,
       revision = req.policyRevision!,
       mode = policy.snapshot().config.mode;
+    const taskKey = internalEvents.get(event) ?? req.idempotencyKey;
+    const followup = followupRanges.get(event);
     const live = () => !!resolve(b) && policy.live(revision);
     const index = async () => {
       const snapshot = await data(b);
       if (!live()) throw Error('PERMISSION_DENIED');
       const selected = policy.snapshot().config.resources;
-      return (snapshot.policyCatalog ?? []).filter((c) =>
-        selected.some((r) => samePolicyRef(r, c.resource)),
+      return (snapshot.policyCatalog ?? []).filter(
+        (c) =>
+          selected.some((r) => samePolicyRef(r, c.resource)) &&
+          (!followup ||
+            (c.resource.resourceType === 'calendar' &&
+              c.resource.resourceId === followup.targetId)),
       );
     };
     const catalog = mode === 'chat' ? [] : await index();
     const memo = new Map<string, string>();
     return {
       historyKey: revision + ':' + req.modelRevision,
-      context: JSON.stringify(catalog.slice(0, 30)),
-      tools: eryaChatTools(mode, true),
+      context:
+        JSON.stringify(catalog.slice(0, 30)) +
+        (followup ? '\n用户明确选择的日历读取范围：' + JSON.stringify(followup) : ''),
+      tools: eryaChatTools(followup ? 'read' : mode, true),
       beforeModel: () => {
         if (!live()) throw Error('PERMISSION_DENIED');
         policy.outbound(models.read()!.settings.endpoint, revision);
       },
       finish: () => {
-        if (policy.live(revision)) policy.finish();
+        if (policy.live(revision) && !b.group.inputRequest) policy.finish();
       },
       execute: async (name, raw, signal): Promise<string> => {
         if (!live() || signal.aborted) throw Error('PERMISSION_DENIED');
@@ -1877,11 +2024,17 @@ export function installEryaPreview(
           return JSON.stringify({ query: args.query, results });
         }
         if (mode === 'chat') throw Error('PERMISSION_DENIED');
+        if (name === 'request_project_input') {
+          const args = chatToolArgs.request_project_input.parse(raw);
+          policy.consumeTool();
+          return JSON.stringify(createInput(b, args.kind, args.goal, taskKey, args.targetId));
+        }
         if (name === 'list_projects') {
           const args = chatToolArgs.list_projects.parse(raw);
           policy.consumeTool();
           return JSON.stringify((await index()).slice(args.offset, args.offset + 30));
         }
+        if (followup && name === 'operate_project') throw Error('PERMISSION_DENIED');
         if (name !== 'read_project' && name !== 'operate_project') throw Error('PERMISSION_DENIED');
         const args =
           name === 'read_project'
@@ -1896,81 +2049,52 @@ export function installEryaPreview(
         policy.check([entry.resource], name === 'operate_project');
         b.group.session ??= await (b.group.opening ??= openSession(b));
         if (name === 'read_project') {
+          const range = args.calendarRange ?? followup?.calendarRange;
+          if (entry.resource.resourceType === 'calendar' && !range)
+            return JSON.stringify(
+              createInput(b, 'calendar-read', req.prompt, taskKey, entry.resource.resourceId),
+            );
+          if (followup && JSON.stringify(range) !== JSON.stringify(followup.calendarRange))
+            throw Error('PERMISSION_DENIED');
           policy.consumeTool();
-          const result = await b.group.readResource!(entry.resource, signal, live);
+          const result = await b.group.readResource!(entry.resource, signal, live, range);
           if (!live()) throw Error('PERMISSION_DENIED');
           return result;
         }
-        if (!('goal' in args)) throw Error('VALIDATION');
-        const key = policyHash(args);
+        const op = chatToolArgs.operate_project.parse(raw);
+        if (entry.resource.resourceType === 'calendar' && !op.calendarRange)
+          return JSON.stringify(createInput(b, 'calendar-write', op.goal, taskKey, op.resourceId));
+        const canvasMode = op.canvasMode;
+        const sourceIds = op.sourceIds;
+        if (canvasMode && entry.resource.resourceType !== 'canvas') throw Error('VALIDATION');
+        if (canvasMode && !sourceIds)
+          return JSON.stringify(
+            createInput(
+              b,
+              canvasMode === 'layout' ? 'canvas-layout' : 'canvas-summary',
+              op.goal,
+              taskKey,
+              op.resourceId,
+            ),
+          );
+        const key = policyHash(op);
         if (memo.has(key)) return memo.get(key)!;
-        const snapshot = await data(b),
-          type = entry.resource.resourceType;
-        const priorTaskIds = new Set(snapshot.tasks.map((t) => t.id));
-        const targetKinds = {
-          'mail-account': 'mail-account',
-          'mail-message': 'mail-message',
-          'mail-draft': 'mail-draft',
-          calendar: 'calendar',
-          'notebook-collection': 'notebook-create',
-          'notebook-name': 'notebook-rename',
-          notebook: 'notebook',
-          note: 'note',
-          'task-list': 'tasks',
-          'task-item': 'task-item',
-          canvas: 'canvas',
-          sticky: 'sticky',
-        } as const;
-        const targetKind =
-          type in targetKinds ? targetKinds[type as keyof typeof targetKinds] : undefined;
-        if (type === 'tab') throw Error('PERMISSION_DENIED');
-        const child =
-          type === 'note'
-            ? snapshot.notes?.find((n) => n.id === args.resourceId)
-            : type === 'task-item'
-              ? snapshot.taskItems?.find((n) => n.id === args.resourceId)
-              : type === 'sticky'
-                ? snapshot.stickies?.find((n) => n.id === args.resourceId)
-                : undefined;
-        const command = {
-          action: 'send' as const,
-          policyRevision: revision,
-          workspaceId: b.owner.workspaceId,
-          goal: args.goal,
-          folderId: args.resourceId,
-          folderRevision: entry.resource.resourceRevision,
-          pageRevision: snapshot.page?.revision ?? 'none',
-          modelRevision: req.modelRevision,
-          idempotencyKey: randomUUID(),
-          consent: true as const,
-          ...(targetKind ? { targetKind } : {}),
-          ...(child
-            ? { notebookId: child.notebookId, noteSnapshotRevision: child.snapshotRevision }
-            : {}),
-          ...(type === 'note' ? { noteConsent: true as const } : {}),
-          ...(type === 'task-item' ? { taskConsent: true as const } : {}),
-          ...(type === 'sticky' ? { stickyConsent: true as const } : {}),
-          ...(type.startsWith('mail-') ? { mailConsent: true as const } : {}),
-          ...(type === 'calendar'
-            ? {
-                calendarConsent: true as const,
-                calendarRange: {
-                  startAt: new Date().toISOString(),
-                  endAt: new Date(Date.now() + 30 * 86400000).toISOString(),
-                },
-              }
-            : {}),
-        };
-        const ownedEvent = {
-          sender: event.sender,
-          senderFrame: event.senderFrame,
-        } as IpcMainInvokeEvent;
-        internalEvents.set(ownedEvent, req.idempotencyKey);
-        const result = await handle(ownedEvent, command);
+        const before = new Set((await data(b)).tasks.map((t) => t.id));
+        const result = await dispatchProject(
+          b,
+          event,
+          randomUUID(),
+          op.goal,
+          entry.resource,
+          { calendarRange: op.calendarRange, sourceIds },
+          req.modelRevision,
+          canvasMode,
+          taskKey,
+        );
         const output = JSON.stringify(
           result.ok
             ? {
-                tasks: result.data.tasks.filter((t) => !priorTaskIds.has(t.id)),
+                tasks: result.data.tasks.filter((t) => !before.has(t.id)),
                 review: result.data.policy?.review,
               }
             : { error: result.code },
@@ -2067,10 +2191,199 @@ export function installEryaPreview(
         b.group.chat?.abort();
         b.group.session?.runtime.abortAll();
         b.group.autoTasks.clear();
+        b.group.inputRequest = undefined;
+      }
+      if (req.action === 'dialogue.prepare') {
+        if (!isComposer(b)) throw Error('PERMISSION_DENIED');
+        if (b.group.chat?.busy || b.group.inputSubmitting) throw Error('STATE');
+        if (req.localOnly && (req.kind !== 'bookmark' || !supportedGoal(req.goal)))
+          throw Error('UNSUPPORTED_GOAL');
+        const mode = b.group.policy.snapshot().config.mode;
+        if (mode === 'chat' || (mode === 'read' && req.kind !== 'calendar-read'))
+          throw Error('PERMISSION_DENIED');
+        const key = b.group.inputRequest?.taskKey ?? randomUUID();
+        b.group.policy.begin(key);
+        createInput(b, req.kind, req.goal, key);
+        if (req.localOnly) b.group.inputRequest!.modelRevision = undefined;
+      }
+      if (req.action === 'dialogue.cancel') {
+        if (b.group.inputSubmitting) throw Error('STATE');
+        if (!isComposer(b) || b.group.inputRequest?.id !== req.requestId)
+          throw Error('PERMISSION_DENIED');
+        b.group.inputRequest = undefined;
+        b.group.chat?.abort();
+        b.group.policy.finish();
+      }
+      if (req.action === 'dialogue.submit') {
+        if (!isComposer(b) || b.group.chat?.busy || b.group.inputSubmitting) throw Error('STATE');
+        const pending = b.group.inputRequest;
+        if (pending?.id !== req.requestId || pending.policyRevision !== b.group.policy.revision())
+          throw Error('REVISION_CONFLICT');
+        if (pending.modelRevision && pending.modelRevision !== models.read()?.revision)
+          throw Error('REVISION_CONFLICT');
+        b.group.inputSubmitting = true;
+        try {
+          b.group.policy.begin(pending.taskKey);
+          const snapshot = await data(b),
+            selected = b.group.policy.snapshot().config.resources;
+          if (
+            !b.group.policy.live(pending.policyRevision) ||
+            b.group.inputRequest?.id !== pending.id
+          )
+            throw Error('REVISION_CONFLICT');
+          const find = (type: EryaResourceRef['resourceType'], id?: string) => {
+            const entry = snapshot.policyCatalog?.find(
+              (c) =>
+                c.resource.resourceType === type &&
+                c.resource.resourceId === id &&
+                selected.some((r) => samePolicyRef(r, c.resource)),
+            );
+            if (
+              !entry ||
+              (pending.targetId && pending.kind !== 'mail-workflow' && pending.targetId !== id)
+            )
+              throw Error('PERMISSION_DENIED');
+            return entry.resource;
+          };
+          const owned = {
+            sender: event.sender,
+            senderFrame: event.senderFrame,
+          } as IpcMainInvokeEvent;
+          internalEvents.set(owned, pending.taskKey);
+          if (pending.kind === 'calendar-read') {
+            const ref = find('calendar', req.input.targetId);
+            if (!req.input.calendarRange || !models.read()) throw Error('VALIDATION');
+            followupRanges.set(owned, {
+              targetId: ref.resourceId,
+              calendarRange: req.input.calendarRange,
+            });
+            b.group.inputRequest = undefined;
+            const result = await handle(owned, {
+              action: 'chat.send',
+              policyRevision: pending.policyRevision,
+              workspaceId: b.owner.workspaceId,
+              modelRevision: pending.modelRevision,
+              prompt: pending.goal,
+              idempotencyKey: pending.id,
+            });
+            if (!result.ok && b.group.policy.live(pending.policyRevision))
+              b.group.inputRequest = pending;
+            return result;
+          }
+          let result: z.infer<typeof eryaPreviewResultSchema>;
+          if (pending.kind === 'mail-workflow') {
+            const source = find('mail-message', req.input.sourceId),
+              notebook = find('notebook', req.input.notebookId),
+              calendar = find('calendar', req.input.calendarId);
+            find('task-list', notebook.resourceId);
+            b.group.policy.check([source, notebook, calendar], true);
+            if (!req.input.calendarRange || !pending.modelRevision) throw Error('VALIDATION');
+            result = await handle(owned, {
+              action: 'workflow.start',
+              workspaceId: b.owner.workspaceId,
+              policyRevision: pending.policyRevision,
+              consent: true,
+              input: {
+                idempotencyKey: pending.id,
+                source: source as EryaResourceRef & { resourceType: 'mail-message' },
+                notebookId: notebook.resourceId,
+                calendarId: calendar.resourceId,
+                calendarRange: req.input.calendarRange,
+                goal: pending.goal,
+                modelRevision: pending.modelRevision,
+                pageRevision: snapshot.page?.revision ?? 'none',
+              },
+            });
+          } else {
+            const type =
+              pending.kind === 'bookmark'
+                ? 'bookmark-folder'
+                : pending.kind === 'calendar-write'
+                  ? 'calendar'
+                  : 'canvas';
+            result = await dispatchProject(
+              b,
+              event,
+              pending.id,
+              pending.goal,
+              find(type, req.input.targetId),
+              req.input,
+              pending.modelRevision,
+              pending.kind === 'canvas-layout'
+                ? 'layout'
+                : pending.kind === 'canvas-summary'
+                  ? 'summary'
+                  : undefined,
+              pending.taskKey,
+            );
+          }
+          if (result.ok) {
+            b.group.inputRequest = undefined;
+            if (pending.kind !== 'mail-workflow') b.group.policy.finish();
+            return { ok: true, data: await data(b) };
+          }
+          return result;
+        } finally {
+          b.group.inputSubmitting = false;
+        }
       }
       if (req.action === 'chat.send') {
+        if (b.group.inputSubmitting && !internalEvents.has(event)) throw Error('STATE');
         if (windows.owner(b.sender)) throw Error('PERMISSION_DENIED');
+        if (b.group.chat?.busy || b.group.gate.pending) throw Error('STATE');
+        const continuationKey =
+          b.group.inputRequest?.taskKey ?? internalEvents.get(event) ?? req.idempotencyKey;
+        if (req.localOnly || !models.read()) {
+          if (!req.policyRevision || req.policyRevision !== b.group.policy.revision())
+            throw Error('REVISION_CONFLICT');
+          if (!supportedGoal(req.prompt))
+            throw Error(
+              req.localOnly && models.read() ? 'UNSUPPORTED_GOAL' : 'MODEL_NOT_CONFIGURED',
+            );
+          b.group.policy.begin(continuationKey);
+          const snapshot = await data(b),
+            selected = b.group.policy.snapshot().config.resources;
+          const folders = snapshot.policyCatalog!.filter(
+            (c) =>
+              c.resource.resourceType === 'bookmark-folder' &&
+              selected.some((r) => samePolicyRef(r, c.resource)),
+          );
+          if (
+            !folders.length ||
+            !snapshot.policyCatalog!.some(
+              (c) =>
+                c.resource.resourceType === 'tab' &&
+                selected.some((r) => samePolicyRef(r, c.resource)),
+            )
+          )
+            throw Error('PERMISSION_DENIED');
+          b.group.policy.check(
+            folders.map((c) => c.resource),
+            true,
+          );
+          if (folders.length > 1) {
+            createInput(b, 'bookmark', req.prompt, continuationKey);
+            b.group.inputRequest!.modelRevision = undefined;
+            return { ok: true, data: await data(b) };
+          }
+          const result = await dispatchProject(
+            b,
+            event,
+            req.idempotencyKey,
+            req.prompt,
+            folders[0]!.resource,
+            {},
+            undefined,
+            undefined,
+            continuationKey,
+          );
+          if (result.ok) b.group.policy.finish();
+          return result;
+        }
         if (models.read()?.revision !== req.modelRevision) throw Error('REVISION_CONFLICT');
+        b.group.inputRequest = undefined;
+        if (internalEvents.get(event) !== continuationKey)
+          internalEvents.set(event, continuationKey);
         b.group.chat ??= new EryaChatSession(
           models,
           b.group.gate,
@@ -2092,7 +2405,7 @@ export function installEryaPreview(
         if (models.read()?.revision !== req.modelRevision) throw Error('REVISION_CONFLICT');
         if (req.policyRevision && req.policyRevision !== b.group.policy.revision())
           throw Error('REVISION_CONFLICT');
-        b.group.policy.begin(req.idempotencyKey);
+        b.group.policy.begin(continuationKey);
         b.group.policy.outbound(
           models.read()!.settings.endpoint,
           req.policyRevision ?? b.group.policy.revision(),
@@ -2251,10 +2564,8 @@ export function installEryaPreview(
           )
             throw Error('REVISION_CONFLICT');
           const tab = active(b.parentId);
-          if (
-            !tab ||
-            pages.resource(String(tab.id))?.ref.resourceRevision !== req.input.pageRevision
-          )
+          const revision = tab ? pages.resource(String(tab.id))?.ref.resourceRevision : undefined;
+          if ((revision ?? 'none') !== req.input.pageRevision || (!revision && !req.policyRevision))
             throw Error('REVISION_CONFLICT');
         }
         let record =
@@ -2364,13 +2675,15 @@ export function installEryaPreview(
             if (req.policyRevision) {
               if (req.policyRevision !== b.group.policy.revision())
                 throw Error('REVISION_CONFLICT');
-              b.group.policy.begin(record.id);
+              const flowKey = workflowKeys.get(record.id) ?? internalEvents.get(event) ?? record.id;
+              workflowKeys.set(record.id, flowKey);
+              b.group.policy.begin(flowKey);
             }
             const workflowEvent = {
               sender: event.sender,
               senderFrame: event.senderFrame,
             } as IpcMainInvokeEvent;
-            internalEvents.set(workflowEvent, record.id);
+            internalEvents.set(workflowEvent, workflowKeys.get(record.id) ?? record.id);
             return handle(workflowEvent, {
               action: 'send',
               policyRevision: req.policyRevision,
@@ -2844,7 +3157,13 @@ export function installEryaPreview(
               if (!task) throw Error('PERMISSION_DENIED');
               if (!task.input.modelRevision && !supportedGoal(task.input.goal))
                 throw Error('UNSUPPORTED_GOAL');
-              b.group.planningPolicyRevision = undefined;
+              if (req.policyRevision) {
+                if (req.policyRevision !== b.group.policy.revision())
+                  throw Error('REVISION_CONFLICT');
+                b.group.policy.begin(task.id);
+                b.group.autoTasks.add(task.id);
+              }
+              b.group.planningPolicyRevision = req.policyRevision;
               b.group.planningLive = () => !!resolve(b);
               const g = r.createGrant(ui, {
                 schemaVersion: 1,

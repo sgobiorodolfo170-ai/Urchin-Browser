@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-27",
+  "updated": "2026-11-28",
   "note": "E2E 按需选择单一真源：每个 spec 一条。durationSec 为本机 2026-11-10 全量实测（JSON reporter 单 spec 合计，含 Electron 启动开销）；pi-agent 两条因缺 OPENCODE_API_KEY 全量时 skip，durationSec 为真实 agent 场景的保守估计（timeout 900s）。ciRuns = CI 上会真实执行（false 表示当前 CI 环境缺依赖而 skip）。规则见 docs/E2E用例选择表.md。",
   "specs": [
     {
@@ -574,6 +574,21 @@
       "ciRuns": true,
       "alwaysRecommend": false,
       "note": "焦点页资源探测、批量分类落盘及会话身份继承"
+    },
+    {
+      "spec": "download-recovery-media.spec.ts",
+      "area": "下载增强",
+      "tests": 3,
+      "durationSec": 30,
+      "triggers": [
+        "apps/desktop/src/main/downloads/**",
+        "apps/desktop/src/renderer/panel/**",
+        "apps/desktop/src/main/workspaces/workspace-session-manager.ts"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "历史重启恢复、普通Blob、HLS/DASH会话继承与合并；媒体例需URCHIN_QA_FFMPEG，安装例可加URCHIN_QA_INSTALL_MEDIA=1"
     }
   ]
 }

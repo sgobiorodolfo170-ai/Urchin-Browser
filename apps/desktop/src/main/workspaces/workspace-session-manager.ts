@@ -40,7 +40,7 @@ export class WorkspaceSessionManager {
   private readonly configured = new WeakSet<Session>();
 
   /** 会话级配置回调（由 index.ts 注入：注册 urchin 协议 + 下载挂钩）。 */
-  private configure?: (ses: Session) => void;
+  private configure?: (ses: Session, workspaceId: string) => void;
 
   /**
    * 注入会话配置回调。
@@ -48,7 +48,7 @@ export class WorkspaceSessionManager {
    * 回调在分区 session 首次解析（首开该工作区标签）时执行一次。
    * 默认工作区走 session.defaultSession，配置由既有启动路径负责，不在此处理。
    */
-  setSessionConfigure(configure: (ses: Session) => void): void {
+  setSessionConfigure(configure: (ses: Session, workspaceId: string) => void): void {
     this.configure = configure;
   }
 
@@ -65,7 +65,7 @@ export class WorkspaceSessionManager {
       throw new Error(`非法工作区 id：${workspaceId}`);
     }
     const ses = session.fromPartition(partitionForWorkspace(workspaceId));
-    this.configureOnce(ses);
+    this.configureOnce(ses, workspaceId);
     return ses;
   }
 
@@ -89,10 +89,10 @@ export class WorkspaceSessionManager {
   }
 
   /** 幂等配置：同一 session 只执行一次。 */
-  private configureOnce(ses: Session): void {
+  private configureOnce(ses: Session, workspaceId: string): void {
     if (!this.configure || this.configured.has(ses)) return;
     this.configured.add(ses);
-    this.configure(ses);
+    this.configure(ses, workspaceId);
     log.info('workspace session configured');
   }
 }

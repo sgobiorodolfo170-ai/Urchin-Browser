@@ -7,8 +7,8 @@
  *
  * 默认 session 覆盖默认工作区；自定义工作区（TP7 持久化分区）逐 session 安装。
  */
-import { mkdirSync, existsSync } from 'node:fs';
-import { basename, extname, join } from 'node:path';
+import { existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import { session } from 'electron';
 import type { Session } from 'electron';
 import type { DownloadManager } from './download-manager';
@@ -16,16 +16,42 @@ import { createLogger } from '@urchin/logger';
 
 import { classifyResource } from './resource-discovery';
 import { takeResourceTransfer } from './resource-transfer';
-const reservedPaths = new Set<string>();
+import { safeDownloadFilename, reserveDownloadPath, releaseDownloadPath } from './download-paths';
+export { safeDownloadFilename } from './download-paths';
+const restoring = new WeakMap<Session, { id: string; path: string }[]>();
 
-export function safeDownloadFilename(name: string): string {
-  const clean =
-    (name.replaceAll('\\', '/').split('/').pop() ?? 'download')
-      // eslint-disable-next-line no-control-regex -- strip Windows-forbidden control characters
-      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
-      .replace(/[. ]+$/g, '')
-      .slice(0, 180) || 'download';
-  return /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(clean) ? `_${clean}` : clean;
+export function restoreNativeDownload(
+  id: string,
+  manager: DownloadManager,
+  resolveSession: (partition: string) => Session,
+): void {
+  const item = manager.get(id);
+  const record = manager.getRecovery(id);
+  if (!item || !record || !item.resumable) throw new Error('下载没有有效断点');
+  if (!existsSync(item.savePath) || statSync(item.savePath).size < record.offset)
+    throw new Error('下载临时文件缺失或已被修改');
+  const ses = resolveSession(record.partition);
+  const entries = restoring.get(ses) ?? [];
+  entries.push({ id, path: item.savePath });
+  restoring.set(ses, entries);
+  try {
+    ses.createInterruptedDownload({
+      path: item.savePath,
+      urlChain: record.urlChain,
+      mimeType: item.mimeType,
+      offset: record.offset,
+      length: record.length,
+      eTag: record.eTag,
+      lastModified: record.lastModified,
+      startTime: item.startTime / 1000,
+    });
+  } catch (error) {
+    entries.splice(
+      entries.findIndex((entry) => entry.id === id),
+      1,
+    );
+    throw error;
+  }
 }
 
 const log = createLogger('will-download');
@@ -35,6 +61,7 @@ const DOWNLOADS_DIR = 'downloads';
 
 /** will-download 依赖注入（便于测试） */
 export interface WillDownloadDeps {
+  partition?: string;
   /** 读取设置（downloadsPath 等） */
   getSetting: (key: string) => unknown;
   /** 用户数据目录绝对路径（默认下载目录的父目录） */
@@ -51,7 +78,10 @@ export function installWillDownloadForSession(ses: Session, deps: WillDownloadDe
   // 幂等：移除上一次安装的监听，避免热重载/重复初始化叠加
   ses.removeAllListeners('will-download');
   ses.on('will-download', (event, item, contents) => {
-    handleDownload(event, item, deps, contents?.id);
+    const entries = restoring.get(ses);
+    const index = entries?.findIndex((entry) => entry.path === item.getSavePath()) ?? -1;
+    const recoveryId = index >= 0 ? entries?.splice(index, 1)[0]?.id : undefined;
+    handleDownload(event, item, deps, contents?.id, ses, recoveryId);
   });
   log.info('will-download handler installed for session');
 }
@@ -69,6 +99,8 @@ function handleDownload(
   item: Electron.DownloadItem,
   deps: WillDownloadDeps,
   contentsId?: number,
+  ses?: Session,
+  recoveryId?: string,
 ): void {
   const transfer = takeResourceTransfer(contentsId, item.getURLChain?.()[0] ?? item.getURL());
   if (transfer && deps.downloadManager.get(transfer.id)?.state === 'cancelled') {
@@ -76,7 +108,10 @@ function handleDownload(
     transfer.finish();
     return;
   }
-  const filename = safeDownloadFilename(item.getFilename() || 'download');
+  const previous = recoveryId ? deps.downloadManager.get(recoveryId) : undefined;
+  const filename =
+    previous?.filename ??
+    safeDownloadFilename(transfer?.filename ?? (item.getFilename() || 'download'));
   const configured = deps.getSetting('downloadsPath');
   const targetDir =
     !transfer && typeof configured === 'string' && configured.trim()
@@ -84,19 +119,12 @@ function handleDownload(
       : join(deps.getDataDir(), DOWNLOADS_DIR);
   const category = transfer?.category ?? classifyResource(filename, item.getMimeType());
   const directory = join(targetDir, category);
-  let savePath = join(directory, filename);
-  const extension = extname(filename);
-  const stem = basename(filename, extension);
+  let savePath = previous?.savePath ?? '';
   try {
-    mkdirSync(directory, { recursive: true });
-    let suffix = 1;
-    while (reservedPaths.has(savePath.toLowerCase()) || existsSync(savePath)) {
-      savePath = join(directory, `${stem} (${suffix++})${extension}`);
-    }
-    reservedPaths.add(savePath.toLowerCase());
+    if (!previous) savePath = reserveDownloadPath(directory, filename);
     item.setSavePath(savePath);
   } catch (error) {
-    reservedPaths.delete(savePath.toLowerCase());
+    releaseDownloadPath(savePath);
     item.cancel();
     if (transfer) {
       deps.downloadManager.update(transfer.id, { state: 'interrupted' });
@@ -114,12 +142,40 @@ function handleDownload(
     totalBytes: item.getTotalBytes(),
     mimeType: item.getMimeType(),
   };
-  const download = transfer
-    ? deps.downloadManager.update(transfer.id, { ...details, state: 'progressing' })
-    : deps.downloadManager.create(details);
+  const download = previous
+    ? deps.downloadManager.update(previous.id, { state: 'progressing', error: undefined })
+    : transfer
+      ? deps.downloadManager.update(transfer.id, { ...details, state: 'progressing' })
+      : deps.downloadManager.create(details);
 
+  const checkpoint = (): void => {
+    const offset = item.getReceivedBytes();
+    const length = item.getTotalBytes();
+    const isBlob = item.getURL().startsWith('blob:');
+    const recoverable = !isBlob && offset > 0 && length > offset;
+    if (ses && !isBlob)
+      deps.downloadManager.setRecovery(download.id, {
+        partition: deps.partition ?? '',
+        urlChain: item.getURLChain?.() ?? [item.getURL()],
+        offset,
+        length,
+        eTag: item.getETag?.(),
+        lastModified: item.getLastModifiedTime?.(),
+      });
+    if (deps.downloadManager.get(download.id))
+      deps.downloadManager.update(download.id, {
+        engine: isBlob ? 'blob' : 'native',
+        resumable: recoverable,
+        receivedBytes: offset,
+        totalBytes: length,
+      });
+  };
+  checkpoint();
   deps.downloadManager.bindControl(download.id, {
-    pause: () => item.pause(),
+    pause: () => {
+      item.pause();
+      checkpoint();
+    },
     resume: () => {
       if (!item.canResume()) throw new Error('服务器不支持继续下载');
       item.resume();
@@ -129,6 +185,7 @@ function handleDownload(
 
   item.on('updated', (_e, state) => {
     if (!deps.downloadManager.get(download.id)) return;
+    checkpoint();
     deps.downloadManager.update(download.id, {
       receivedBytes: item.getReceivedBytes(),
       totalBytes: item.getTotalBytes(),
@@ -136,7 +193,7 @@ function handleDownload(
     });
   });
   item.on('done', (_e, state) => {
-    reservedPaths.delete(savePath.toLowerCase());
+    releaseDownloadPath(savePath);
     deps.downloadManager.unbindControl(download.id);
     transfer?.finish();
     if (!deps.downloadManager.get(download.id)) return;
@@ -144,11 +201,17 @@ function handleDownload(
       deps.downloadManager.update(download.id, {
         state: 'completed',
         receivedBytes: item.getReceivedBytes(),
+        resumable: false,
       });
     } else {
+      checkpoint();
       deps.downloadManager.update(download.id, {
         state: state === 'cancelled' ? 'cancelled' : 'interrupted',
+        resumable:
+          state !== 'cancelled' && (deps.downloadManager.get(download.id)?.resumable ?? false),
+        error: state === 'interrupted' ? '下载中断，可尝试继续；链接过期时请重新探索' : undefined,
       });
     }
   });
+  if (previous) item.resume();
 }

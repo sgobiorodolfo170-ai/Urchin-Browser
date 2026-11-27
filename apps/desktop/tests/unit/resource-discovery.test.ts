@@ -27,6 +27,12 @@ describe('page resource discovery', () => {
     expect(resources).toHaveLength(1);
     expect(resources[0]?.category).toBe('picture');
   });
+  it('recognizes stream MIME without a filename extension and preserves audio intent', () => {
+    const result = normalizeResources([
+      { url: 'https://example.com/play', mime: 'application/vnd.apple.mpegurl', kind: 'music' },
+    ]);
+    expect(result[0]).toMatchObject({ stream: true, category: 'music' });
+  });
   it('marks HLS and DASH as streams and ignores incidental API calls', () => {
     const resources = normalizeResources([
       { url: 'https://example.com/live.m3u8' },
@@ -36,12 +42,12 @@ describe('page resource discovery', () => {
     expect(resources).toHaveLength(2);
     expect(resources.every((r) => r.stream)).toBe(true);
   });
-  it('discovers DOM, shadow roots, lazy sources and download links with working regexes', () => {
+  it('discovers DOM, shadow roots, lazy sources and download links with working regexes', async () => {
     document.body.innerHTML =
       '<img src="https://example.com/image.png" srcset="https://example.com/large.webp 2x"><audio src="https://example.com/song.mp3"></audio><a href="https://example.com/report.pdf?token=1">Report</a><div id="shadow"></div>';
     document.querySelector('#shadow')!.attachShadow({ mode: 'open' }).innerHTML =
       '<a download href="https://example.com/file">File</a>';
-    const raw = window.eval(RESOURCE_SCAN_SCRIPT) as unknown[];
+    const raw = await (window.eval(RESOURCE_SCAN_SCRIPT) as Promise<unknown[]>);
     const resources = normalizeResources(raw);
     expect(resources.map((r) => r.url)).toEqual(
       expect.arrayContaining([

@@ -1029,7 +1029,7 @@ export const pageResourceSchema = z.object({
     .string()
     .url()
     .max(16384)
-    .refine((value) => /^https?:\/\//i.test(value)),
+    .refine((value) => /^(https?:\/\/|blob:https?:\/\/)/i.test(value)),
   name: z.string().max(500),
   category: resourceCategorySchema,
   thumbnail: z.string().max(16384).optional(),
@@ -1044,6 +1044,15 @@ export const resourceStartReqSchema = z.object({
   ids: z.array(z.string().max(100)).min(1).max(100),
 });
 export const resourceStartResSchema = z.object({ accepted: z.number(), skipped: z.number() });
+
+export const mediaComponentStateSchema = z.object({
+  state: z.enum(['missing', 'installing', 'ready', 'error', 'unsupported']),
+  version: z.string(),
+  receivedBytes: z.number().nonnegative(),
+  totalBytes: z.number().nonnegative(),
+  error: z.string().optional(),
+});
+export type MediaComponentState = z.infer<typeof mediaComponentStateSchema>;
 
 export const downloadIdSchema = z.string().min(1);
 export type DownloadId = z.infer<typeof downloadIdSchema>;
@@ -1069,6 +1078,9 @@ export const downloadItemSchema = z.object({
   startTime: z.number().int().nonnegative(),
   endTime: z.number().int().nonnegative().optional(),
   mimeType: z.string().optional(),
+  engine: z.enum(['native', 'blob', 'media']).optional(),
+  resumable: z.boolean().optional(),
+  error: z.string().max(1000).optional(),
 });
 export type DownloadItem = z.infer<typeof downloadItemSchema>;
 
@@ -2804,6 +2816,8 @@ export const ipcSchema = {
   'ui.find.open': { req: uiFindOpenReqSchema, res: uiFindOpenResSchema },
   'ui.find.query': { req: uiFindQueryReqSchema, res: uiFindQueryResSchema },
   'ui.find.close': { req: uiFindCloseReqSchema, res: uiFindCloseResSchema },
+  'download.mediaState': { req: z.object({}), res: mediaComponentStateSchema },
+  'download.installMedia': { req: z.object({}), res: mediaComponentStateSchema },
   'download.close': { req: z.object({}), res: z.object({ ok: z.literal(true) }) },
   'download.open': { req: resourceScanReqSchema, res: z.object({ ok: z.literal(true) }) },
   'download.scan': { req: resourceScanReqSchema, res: resourceScanResSchema },

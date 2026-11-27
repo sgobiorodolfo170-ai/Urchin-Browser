@@ -37,6 +37,8 @@ function triggerDownload(configured: unknown) {
     bindControl: vi.fn(),
     update: vi.fn(),
     unbindControl: vi.fn(),
+    setRecovery: vi.fn(),
+    get: vi.fn(),
   };
   const ses = new EventEmitter();
   const dataDir = mkdtempSync(join(tmpdir(), 'urchin-download-unit-'));

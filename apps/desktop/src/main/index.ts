@@ -90,7 +90,11 @@ import type { SelectionRect } from './translate/selection-rect';
 import { TrayManager } from './tray';
 import { displayNameForLocale } from '../shared/brand';
 import { resolveDataLocation, inspectDataLocation, setDataLocation } from './storage/data-location';
-import { installWillDownload, installWillDownloadForSession } from './downloads/will-download';
+import {
+  installWillDownload,
+  installWillDownloadForSession,
+  restoreNativeDownload,
+} from './downloads/will-download';
 import {
   WorkspacePartitionRecovery,
   WorkspaceRegistry,
@@ -929,7 +933,7 @@ void app.whenReady().then(async () => {
     });
   }
   ctx.workspaceSessions = new WorkspaceSessionManager();
-  ctx.workspaceSessions.setSessionConfigure((ses) => {
+  ctx.workspaceSessions.setSessionConfigure((ses, workspaceId) => {
     // 分区 session 也需可访问 urchin:// 内部页（settings/ai/newtab 等 React 占位页）
     registerUrchinProtocol(
       {
@@ -939,11 +943,23 @@ void app.whenReady().then(async () => {
     );
     // 账号分区内的下载同样走统一保存位置策略（TP7）。
     installWillDownloadForSession(ses, {
+      partition: `persist:urchin-workspace-${workspaceId}`,
       getSetting: (key) => ctx.settingsManager.get(key),
       getDataDir: () => ctx.currentDataDir,
       downloadManager,
     });
   });
+
+  downloadManager.configurePersistence(sl.mainStore, (id) =>
+    restoreNativeDownload(id, downloadManager, (partition) => {
+      if (partition && !partition.startsWith('persist:urchin-workspace-'))
+        throw new Error('下载工作区不可恢复');
+      return partition
+        ? ctx.workspaceSessions.resolve(partition.slice('persist:urchin-workspace-'.length))
+        : session.defaultSession;
+    }),
+  );
+  ctx.disposeDownloads = () => downloadManager.shutdown();
 
   // 图标解析：按标签所属工作区选择 session（Cookie/代理与页面一致），
   // 由 FaviconService 下载、校验并落盘，返回 urchin://favicon/<hash>。

@@ -70,6 +70,11 @@ function snapshotChildPids(ctx: AppContext): number[] {
 export async function performCleanup(ctx: AppContext): Promise<void> {
   if (ctx.isCleaningUp) return;
   ctx.isCleaningUp = true;
+  try {
+    await ctx.disposeDownloads?.();
+  } catch {
+    log.error('Download shutdown failed');
+  }
   // 0.01 快照子进程 PID：dispose 会清空引用，必须在任何 dispose 之前取（见 snapshotChildPids）。
   const childPids = snapshotChildPids(ctx);
   try {

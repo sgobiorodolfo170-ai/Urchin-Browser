@@ -3,6 +3,8 @@ import {
   resourceScanResSchema,
   resourceStartResSchema,
   type PageResource,
+  type MediaComponentState,
+  mediaComponentStateSchema,
 } from '@urchin/ipc-contract';
 import { DownloadsTab } from './DownloadsTab';
 
@@ -24,6 +26,39 @@ export function ResourcePanelApp() {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [media, setMedia] = useState<MediaComponentState | null>(null);
+  useEffect(() => {
+    let disposed = false;
+    const refresh = async (): Promise<void> => {
+      try {
+        const value = mediaComponentStateSchema.parse(
+          await window.urchin.invoke('download.mediaState', {}),
+        );
+        if (!disposed) setMedia(value);
+      } catch (e) {
+        if (!disposed) setError(String(e));
+      }
+    };
+    void refresh();
+    const timer = setInterval(() => {
+      void refresh();
+    }, 1500);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, []);
+  const installMedia = async (): Promise<void> => {
+    try {
+      setMedia(
+        mediaComponentStateSchema.parse(await window.urchin.invoke('download.installMedia', {})),
+      );
+    } catch (e) {
+      setError(String(e));
+    }
+  };
+  const canSelect = (resource: PageResource): boolean =>
+    !resource.stream || media?.state === 'ready';
   const generation = useRef(0);
   const scan = async (): Promise<void> => {
     const request = ++generation.current;
@@ -49,7 +84,7 @@ export function ResourcePanelApp() {
     };
   }, [tabId]); // eslint-disable-line react-hooks/exhaustive-deps
   const visible = resources.filter((resource) => filter === 'all' || resource.category === filter);
-  const selectable = visible.filter((resource) => !resource.stream);
+  const selectable = visible.filter(canSelect);
   const allSelected =
     selectable.length > 0 && selectable.every((resource) => selected.has(resource.id));
   const start = async (): Promise<void> => {
@@ -127,8 +162,30 @@ export function ResourcePanelApp() {
           </button>
         </div>
         <p className="resource-hint">
-          保存到数据存储 / downloads / 分类目录；流媒体清单仅展示，暂不合并分片。
+          保存到数据存储 / downloads / 分类目录。HLS/DASH 点播按原编码合并，不转码。
         </p>
+        <div className="resource-media-component" role="status">
+          {media?.state === 'ready' ? (
+            <span>媒体下载组件已就绪 · FFmpeg {media.version}</span>
+          ) : media?.state === 'installing' ? (
+            <span>
+              正在安装媒体下载组件… {Math.round(media.receivedBytes / 1024 / 1024)} /{' '}
+              {media.totalBytes ? Math.round(media.totalBytes / 1024 / 1024) : '…'} MB
+            </span>
+          ) : media?.state === 'unsupported' ? (
+            <span>媒体组件当前支持 Windows x64</span>
+          ) : (
+            <>
+              <span>
+                下载 HLS/DASH 点播需安装可选组件（约 114 MB，来自 Gyan FFmpeg，安装后约 250 MB）。
+              </span>
+              <button disabled={!media} onClick={() => void installMedia()}>
+                安装媒体下载组件
+              </button>
+              {media?.error && <span role="alert">{media.error}</span>}
+            </>
+          )}
+        </div>
         <label className="resource-select-all">
           <input
             type="checkbox"
@@ -161,7 +218,9 @@ export function ResourcePanelApp() {
                   type="checkbox"
                   aria-label={`选择 ${r.name}`}
                   checked={selected.has(r.id)}
-                  disabled={r.stream || starting || (!selected.has(r.id) && selected.size >= 100)}
+                  disabled={
+                    !canSelect(r) || starting || (!selected.has(r.id) && selected.size >= 100)
+                  }
                   onChange={() =>
                     setSelected((previous) => {
                       const next = new Set(previous);
@@ -195,7 +254,13 @@ export function ResourcePanelApp() {
                   </div>
                   <small>
                     {LABELS[r.category]}
-                    {r.stream ? ' · 流媒体清单（暂不支持合并下载）' : ''}
+                    {r.stream
+                      ? media?.state === 'ready'
+                        ? ' · HLS/DASH 点播'
+                        : ' · 需安装媒体组件'
+                      : r.url.startsWith('blob:')
+                        ? ' · 页面临时文件'
+                        : ''}
                   </small>
                 </div>
               </label>

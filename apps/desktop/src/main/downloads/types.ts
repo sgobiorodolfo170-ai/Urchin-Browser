@@ -12,6 +12,9 @@ export interface DownloadItem {
   readonly startTime: number;
   endTime?: number;
   mimeType?: string;
+  engine?: 'native' | 'blob' | 'media';
+  resumable?: boolean;
+  error?: string;
 }
 
 export interface DownloadCreateOptions {
@@ -24,3 +27,14 @@ export interface DownloadCreateOptions {
 
 export type DownloadEvent = 'created' | 'updated' | 'completed' | 'cancelled' | 'removed';
 export type DownloadEventListener = (download: DownloadItem) => void;
+
+/** Cookies are never stored here; restored jobs resolve the original browser Session. */
+export interface DownloadRecovery {
+  partition: string;
+  urlChain: string[];
+  offset: number;
+  length: number;
+  eTag?: string;
+  lastModified?: string;
+  referer?: string;
+}

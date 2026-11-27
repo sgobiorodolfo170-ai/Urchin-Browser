@@ -65,6 +65,7 @@ export interface AppContext {
    * 目录落盘的功能读取）。
    */
   currentDataDir: string;
+  disposeDownloads?: () => Promise<void> | void;
 
   /**
    * 全局 HistoryManager 实例（M6）。在 app.whenReady() 中初始化，注入

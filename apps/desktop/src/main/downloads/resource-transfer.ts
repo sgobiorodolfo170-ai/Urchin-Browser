@@ -4,6 +4,7 @@ import type { PageResource } from '@urchin/ipc-contract';
 
 export interface ResourceTransfer {
   id: string;
+  filename?: string;
   category: PageResource['category'];
   finish: () => void;
 }
@@ -23,12 +24,30 @@ export class ResourceDownloadQueue {
   private running = 0;
   private jobs: (() => void)[] = [];
   private active = new Set<string>();
-  constructor(private readonly manager: DownloadManager) {}
+  private stopping = false;
+  constructor(
+    private readonly manager: DownloadManager,
+    private readonly streamDownload?: (
+      contents: WebContents,
+      resource: PageResource,
+      id: string,
+    ) => Promise<void>,
+  ) {}
+  shutdown(): void {
+    this.stopping = true;
+    this.jobs = [];
+  }
+
   enqueue(contents: WebContents, resources: PageResource[]): number {
     let accepted = 0;
     for (const resource of resources) {
       const key = `${contents.id}:${resource.url}`;
-      if (this.active.size >= 300 || this.active.has(key) || resource.stream) continue;
+      if (
+        this.active.size >= 300 ||
+        this.active.has(key) ||
+        (resource.stream && !this.streamDownload)
+      )
+        continue;
       this.active.add(key);
       accepted++;
       const item = this.manager.create({
@@ -76,7 +95,21 @@ export class ResourceDownloadQueue {
           finish();
           return;
         }
-        pending.set(key, { id: item.id, category: resource.category, finish });
+        if (resource.stream && this.streamDownload) {
+          void this.streamDownload(contents, resource, item.id)
+            .catch(() => {
+              if (this.manager.get(item.id))
+                this.manager.update(item.id, { state: 'interrupted', error: '媒体下载失败' });
+            })
+            .finally(finish);
+          return;
+        }
+        pending.set(key, {
+          id: item.id,
+          category: resource.category,
+          filename: resource.url.startsWith('blob:') ? resource.name : undefined,
+          finish,
+        });
         timeout.handle = setTimeout(() => {
           if (!pending.has(key)) return;
           if (this.manager.get(item.id)?.state !== 'cancelled')
@@ -96,7 +129,7 @@ export class ResourceDownloadQueue {
     return accepted;
   }
   private pump(): void {
-    while (this.running < 3 && this.jobs.length) {
+    while (!this.stopping && this.running < 3 && this.jobs.length) {
       this.running++;
       this.jobs.shift()?.();
     }

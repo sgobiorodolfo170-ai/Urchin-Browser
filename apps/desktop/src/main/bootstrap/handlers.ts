@@ -549,7 +549,8 @@ export function registerIpcHandlers(ctx: AppContext): void {
     resourcePanel.close();
     return { ok: true as const };
   });
-  registerResourceHandlers({
+  const disposeResources = registerResourceHandlers({
+    getDataDir: () => ctx.currentDataDir,
     ipcMain,
     tabManager: ctx.tabManager,
     manager: downloadManager,
@@ -558,6 +559,12 @@ export function registerIpcHandlers(ctx: AppContext): void {
       resourcePanel.open(tabId);
     },
   });
+
+  const disposeNativeDownloads = ctx.disposeDownloads;
+  ctx.disposeDownloads = async () => {
+    await disposeResources();
+    await disposeNativeDownloads?.();
+  };
 
   // D 导入域 handler（dev.119）：从其他浏览器导入收藏夹
   // （HTML 文件 + Chrome/Edge/Firefox profile 自动检测；解析器/检测器 DI 注入便于单测）

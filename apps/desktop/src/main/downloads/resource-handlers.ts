@@ -1,19 +1,30 @@
-import { webContents } from 'electron';
+import { webContents, net } from 'electron';
 import type { IpcMain, WebContents } from 'electron';
 import { registerHandler, type PageResource } from '@urchin/ipc-contract';
 import type { TabManager } from '../tabs';
 import type { DownloadManager } from './download-manager';
 import { normalizeResources, RESOURCE_SCAN_SCRIPT } from './resource-discovery';
+import { MediaComponent } from './media-component';
+import { MediaDownloads } from './media-download';
 import { ResourceDownloadQueue } from './resource-transfer';
 
 export function registerResourceHandlers(deps: {
   ipcMain: IpcMain;
   tabManager: TabManager;
   manager: DownloadManager;
+  getDataDir: () => string;
   open: (tabId: number) => void;
-}): void {
+}): () => Promise<void> {
   const snapshots = new Map<number, { url: string; resources: PageResource[] }>();
-  const queue = new ResourceDownloadQueue(deps.manager);
+  const component = new MediaComponent(deps.getDataDir(), (url, options) =>
+    net.fetch(url instanceof URL ? url.toString() : url, options),
+  );
+  const media = new MediaDownloads(deps.manager, component, deps.getDataDir);
+  const queue = new ResourceDownloadQueue(deps.manager, (contents, resource, id) =>
+    media.run(contents, resource, id),
+  );
+  registerHandler(deps.ipcMain, 'download.mediaState', () => component.state());
+  registerHandler(deps.ipcMain, 'download.installMedia', () => component.install());
   const requireContents = (tabId: number): WebContents => {
     const tab = deps.tabManager.getTab(tabId);
     const wc = tab?.webContents;
@@ -58,14 +69,21 @@ export function registerResourceHandlers(deps: {
     snapshots.set(req.tabId, { url: pageUrl, resources });
     return { resources };
   });
-  registerHandler(deps.ipcMain, 'download.start', (req) => {
+  registerHandler(deps.ipcMain, 'download.start', async (req) => {
     const contents = requireContents(req.tabId);
     const snapshot = snapshots.get(req.tabId);
     if (snapshot?.url !== contents.getURL()) throw new Error('页面已变化，请重新探测');
     const ids = new Set(req.ids);
     const selected = snapshot.resources.filter((resource) => ids.has(resource.id));
     if (selected.length !== ids.size) throw new Error('资源列表已变化，请重新选择');
+    if (selected.some((resource) => resource.stream) && (await component.state()).state !== 'ready')
+      throw new Error('请先安装媒体下载组件，再下载 HLS/DASH');
     const accepted = queue.enqueue(contents, selected);
     return { accepted, skipped: ids.size - accepted };
   });
+  return async () => {
+    queue.shutdown();
+    await media.dispose();
+    await component.dispose();
+  };
 }

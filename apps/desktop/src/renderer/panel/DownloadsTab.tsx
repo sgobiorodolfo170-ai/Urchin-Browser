@@ -236,6 +236,11 @@ export function DownloadsTab({ active }: { active: boolean }) {
                       {d.filename}
                     </div>
                     <div className="url dl-meta">{downloadMetaText(d, snapshot.speeds[d.id])}</div>
+                    {d.error && (
+                      <div className="url" title={d.error}>
+                        {d.error}
+                      </div>
+                    )}
                     {(d.state === 'progressing' || d.state === 'paused') && (
                       <div className="progress-bar">
                         <div
@@ -246,7 +251,7 @@ export function DownloadsTab({ active }: { active: boolean }) {
                     )}
                   </div>
                   <div className="dl-actions">
-                    {d.state === 'progressing' && (
+                    {d.state === 'progressing' && d.engine !== 'media' && (
                       <button
                         data-act="pause"
                         data-id={d.id}
@@ -255,7 +260,7 @@ export function DownloadsTab({ active }: { active: boolean }) {
                         暂停
                       </button>
                     )}
-                    {d.state === 'paused' && (
+                    {(d.state === 'paused' || (d.state === 'interrupted' && d.resumable)) && (
                       <button
                         data-act="resume"
                         data-id={d.id}

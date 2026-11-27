@@ -9,9 +9,12 @@
  *
  * 设计理由（AGENTS.md §七.2 + §六 项目特化审查点「Single Source of Truth」）：
  * - 主进程是下载状态的唯一权威源，渲染层 store 只是镜像
- * - 全部方法同步执行（内存操作），持久化由后续 wave 叠加
+ * - 状态由主进程内存管理，历史与断点经现有主库 KV 节流持久化
  * - id / startTime 为 readonly，创建后不可变；其余字段可变
  */
+import { downloadItemSchema } from '@urchin/ipc-contract';
+import type { DatabaseFacade } from '../storage';
+import type { DownloadRecovery } from './types';
 import { randomUUID } from 'node:crypto';
 import type {
   DownloadCreateOptions,
@@ -33,6 +36,9 @@ export type DownloadPatch = Partial<
     | 'savePath'
     | 'endTime'
     | 'mimeType'
+    | 'engine'
+    | 'resumable'
+    | 'error'
   >
 >;
 
@@ -44,6 +50,84 @@ const TERMINAL_STATES: ReadonlySet<DownloadState> = new Set([
 ]);
 
 export class DownloadManager {
+  private store?: DatabaseFacade;
+  private saveTimer?: ReturnType<typeof setTimeout>;
+  private restoring?: (id: string) => void;
+  private readonly recovery = new Map<string, DownloadRecovery>();
+  private disposed = false;
+
+  configurePersistence(store: DatabaseFacade, restore: (id: string) => void): void {
+    this.store = store;
+    this.restoring = restore;
+    const records = store.get<unknown>('downloads.history.v1');
+    if (!Array.isArray(records)) return;
+    for (const raw of records.slice(0, 2000)) {
+      const record = raw as { item?: unknown; recovery?: DownloadRecovery };
+      const parsed = downloadItemSchema.safeParse(record?.item);
+      if (!parsed.success) continue;
+      const item: DownloadItem = parsed.data;
+      if (['progressing', 'paused', 'queued'].includes(item.state)) item.state = 'interrupted';
+      const r = record.recovery;
+      if (
+        r &&
+        typeof r.partition === 'string' &&
+        Array.isArray(r.urlChain) &&
+        r.urlChain.every((url) => typeof url === 'string' && /^https?:\/\//i.test(url)) &&
+        Number.isSafeInteger(r.offset) &&
+        r.offset > 0 &&
+        Number.isSafeInteger(r.length) &&
+        r.length > r.offset
+      ) {
+        this.recovery.set(item.id, r);
+      }
+      item.resumable =
+        item.engine !== 'media' &&
+        item.engine !== 'blob' &&
+        this.recovery.has(item.id) &&
+        item.state !== 'completed' &&
+        item.state !== 'cancelled';
+      this.entries.set(item.id, item);
+    }
+  }
+  getRecovery(id: string): DownloadRecovery | undefined {
+    return this.recovery.get(id);
+  }
+  setRecovery(id: string, recovery: DownloadRecovery): void {
+    this.recovery.set(id, recovery);
+    this.scheduleSave();
+  }
+  flush(): void {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = undefined;
+    if (!this.store || this.disposed) return;
+    this.store.set(
+      'downloads.history.v1',
+      this.list()
+        .slice(0, 2000)
+        .map((item) => ({ item, recovery: this.recovery.get(item.id) })),
+    );
+  }
+  shutdown(): void {
+    for (const [id, control] of this.controls) {
+      try {
+        control.pause();
+      } catch {
+        /* Job may already have finished. */
+      }
+      const item = this.entries.get(id);
+      if (item && !TERMINAL_STATES.has(item.state))
+        this.entries.set(id, { ...item, state: 'interrupted' });
+    }
+    this.flush();
+    this.disposed = true;
+    clearTimeout(this.saveTimer);
+  }
+  private scheduleSave(): void {
+    if (!this.store || this.disposed || this.saveTimer) return;
+    this.saveTimer = setTimeout(() => this.flush(), 1000);
+    this.saveTimer.unref();
+  }
+
   private readonly controls = new Map<string, { pause(): void; resume(): void; cancel(): void }>();
 
   bindControl(id: string, control: { pause(): void; resume(): void; cancel(): void }): void {
@@ -175,6 +259,7 @@ export class DownloadManager {
     const updated: DownloadItem = {
       ...existing,
       state: 'cancelled',
+      resumable: false,
       endTime: Date.now(),
     };
 
@@ -229,11 +314,16 @@ export class DownloadManager {
     }
 
     if (existing.state === 'completed' || existing.state === 'cancelled') return existing;
-    this.controls.get(id)?.resume();
+    const control = this.controls.get(id);
+    if (!control && this.restoring) {
+      if (!existing.resumable) throw new Error('此任务不能续传，请重新探索资源后下载');
+      this.restoring(id);
+    } else control?.resume();
 
     const updated: DownloadItem = {
-      ...existing,
+      ...(this.entries.get(id) ?? existing),
       state: 'progressing',
+      error: undefined,
     };
 
     this.entries.set(id, updated);
@@ -258,6 +348,9 @@ export class DownloadManager {
       if (!existing) {
         return 0;
       }
+      this.controls.get(id)?.cancel();
+      this.controls.delete(id);
+      this.recovery.delete(id);
       this.entries.delete(id);
       this.emit('removed', existing);
       return 1;
@@ -265,7 +358,10 @@ export class DownloadManager {
 
     let count = 0;
     for (const [currentId, download] of this.entries) {
-      if (TERMINAL_STATES.has(download.state)) {
+      if (TERMINAL_STATES.has(download.state) && !download.resumable) {
+        this.controls.get(currentId)?.cancel();
+        this.controls.delete(currentId);
+        this.recovery.delete(currentId);
         this.entries.delete(currentId);
         this.emit('removed', download);
         count++;
@@ -298,6 +394,8 @@ export class DownloadManager {
 
   /** 分发事件。 */
   private emit(event: DownloadEvent, download: DownloadItem): void {
+    this.scheduleSave();
+    if (event === 'completed' || event === 'cancelled' || event === 'removed') this.flush();
     const arr = this.listeners.get(event);
     if (!arr) return;
     for (const listener of arr) {

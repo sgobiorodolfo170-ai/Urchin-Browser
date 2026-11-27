@@ -762,3 +762,22 @@ body {
   font-size: 20px;
   cursor: pointer;
 }
+
+.resource-media-component {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-secondary);
+}
+.resource-media-component button {
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--primary);
+  cursor: pointer;
+}

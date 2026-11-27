@@ -1710,6 +1710,12 @@ export function App() {
         case 'screenshot':
           void handleScreenshot();
           break;
+        case 'download':
+          if (activeTabIdRef.current)
+            void window.urchin
+              .invoke('download.open', { tabId: activeTabIdRef.current })
+              .catch((e: unknown) => setActionToast(`下载面板打开失败：${String(e)}`));
+          break;
         case 'clip':
           void handleClip();
           break;

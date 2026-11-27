@@ -1,4 +1,5 @@
-export type DownloadState = 'progressing' | 'completed' | 'cancelled' | 'interrupted' | 'paused';
+export type DownloadState =
+  'queued' | 'progressing' | 'completed' | 'cancelled' | 'interrupted' | 'paused';
 
 export interface DownloadItem {
   readonly id: string;

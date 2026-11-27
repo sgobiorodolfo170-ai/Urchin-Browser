@@ -209,15 +209,11 @@ test('收藏夹按钮弹出悬浮面板（子窗口置顶于网页之上）', as
     await panelWindow!.waitForLoadState('domcontentloaded');
     await expect(panelWindow!.getByText('收藏夹').first()).toBeVisible();
     await expect(panelWindow!.getByText('历史记录').first()).toBeVisible();
-    await expect(panelWindow!.getByText('下载列表').first()).toBeVisible();
+    await expect(panelWindow!.getByText('下载列表')).toHaveCount(0);
     // 书签选项卡走真实加载链路（隔离空 fixture 库 → 暂无书签；不依赖开发共享书签库）
     await expect(panelWindow!.getByText(/暂无书签|加载失败/).first()).toBeVisible({
       timeout: 5000,
     });
-    await panelWindow!.getByText('下载列表').first().click();
-    await expect(panelWindow!.getByText('暂无下载记录')).toBeVisible();
-    await panelWindow!.getByRole('button', { name: '下载选项' }).click();
-    await expect(panelWindow!.getByRole('menuitem', { name: '下载目录关联设置' })).toBeVisible();
 
     // 5. 点击主窗口（面板外任意处）→ 面板失焦自动关闭
     //    面板以 show() 抢焦点；真实鼠标点击主窗口时 OS 将焦点切回主窗口 → 面板 blur。

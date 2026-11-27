@@ -852,6 +852,7 @@ export const uiStatusBarActionReqSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('bookmark-toggle') }),
   z.object({ type: z.literal('screenshot') }),
   z.object({ type: z.literal('clip') }),
+  z.object({ type: z.literal('download') }),
   z.object({ type: z.literal('translate') }),
   z.object({ type: z.literal('suggestion-query'), query: z.string().max(2048) }),
   z.object({ type: z.literal('focus-page') }),
@@ -1013,10 +1014,42 @@ export type UiPanelCloseRes = z.infer<typeof uiPanelCloseResSchema>;
 // M23 Download Manager
 // ============================================================================
 
+/** 网页资源只允许网络 URL，主进程再次核对探测结果，渲染层不能指定保存路径。 */
+export const resourceCategorySchema = z.enum([
+  'video',
+  'picture',
+  'music',
+  'app',
+  'documents',
+  'other',
+]);
+export const pageResourceSchema = z.object({
+  id: z.string().min(1).max(100),
+  url: z
+    .string()
+    .url()
+    .max(16384)
+    .refine((value) => /^https?:\/\//i.test(value)),
+  name: z.string().max(500),
+  category: resourceCategorySchema,
+  thumbnail: z.string().max(16384).optional(),
+  stream: z.boolean(),
+});
+export type PageResource = z.infer<typeof pageResourceSchema>;
+export const resourceScanReqSchema = z.object({ tabId: tabIdSchema });
+export const resourceScanResSchema = z.object({ resources: z.array(pageResourceSchema).max(2000) });
+export type ResourceScanRes = z.infer<typeof resourceScanResSchema>;
+export const resourceStartReqSchema = z.object({
+  tabId: tabIdSchema,
+  ids: z.array(z.string().max(100)).min(1).max(100),
+});
+export const resourceStartResSchema = z.object({ accepted: z.number(), skipped: z.number() });
+
 export const downloadIdSchema = z.string().min(1);
 export type DownloadId = z.infer<typeof downloadIdSchema>;
 
 export const downloadStateSchema = z.enum([
+  'queued',
   'progressing',
   'completed',
   'cancelled',
@@ -2771,6 +2804,10 @@ export const ipcSchema = {
   'ui.find.open': { req: uiFindOpenReqSchema, res: uiFindOpenResSchema },
   'ui.find.query': { req: uiFindQueryReqSchema, res: uiFindQueryResSchema },
   'ui.find.close': { req: uiFindCloseReqSchema, res: uiFindCloseResSchema },
+  'download.close': { req: z.object({}), res: z.object({ ok: z.literal(true) }) },
+  'download.open': { req: resourceScanReqSchema, res: z.object({ ok: z.literal(true) }) },
+  'download.scan': { req: resourceScanReqSchema, res: resourceScanResSchema },
+  'download.start': { req: resourceStartReqSchema, res: resourceStartResSchema },
   'download.list': { req: downloadListReqSchema, res: downloadListResSchema },
   'download.cancel': { req: downloadCancelReqSchema, res: downloadCancelResSchema },
   'download.pause': { req: downloadPauseReqSchema, res: downloadPauseResSchema },

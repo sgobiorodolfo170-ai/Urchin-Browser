@@ -1,19 +1,6 @@
 /**
- * 下载 tab（P2 Session 4：自 bookmark-panel.ts 内联脚本迁移）
- *
- * 进度条 + 已下载/总大小 + 实时速度（500ms 轮询采样 EMA 平滑）+ completed
- * 状态「📂 在文件夹中显示」按钮（download.showInFolder）。
- *
- * 轮询语义（与原实现一致）：
- * - 间隔 DOWNLOAD_POLL_MS = 500ms（不随拉取耗时漂移）；
- * - 仅在本 tab 激活期间运行（原 loadTab → stopDownloadPolling）；
- * - 进入本 tab 且列表非空时才启动（原 rebuildDownloadList 的启动条件；
- *   空列表不轮询，轮询一旦启动持续到切离本 tab，即使列表变空）；
- * - 速度采样每次轮询恰好一次（原 tickSpeed 在 downloadMetaText 中调用的时机），
- *   采样与平滑值存 ref：跨 tab 切换保留（原 downloadSamples/downloadSpeeds）。
- *
- * 原实现的「增量更新 DOM（updateDownloadRows）避免闪烁/丢失 hover」在 React 下
- * 由协调机制天然获得：同 key 行仅原地更新文本/宽度属性，不重建节点。
+ * 下载列表：激活期间每 500ms 拉取，显示队列、进度、速度及暂停/继续/取消操作。
+ * 空列表也保持轮询，使面板打开后新增的普通下载能及时出现。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DownloadItem, DownloadListRes, DownloadState } from '@urchin/ipc-contract';
@@ -27,6 +14,7 @@ const EMA_ALPHA = 0.5;
 const ICON_DOWNLOAD = '⬇';
 
 const DOWNLOAD_STATE_TEXT: Record<DownloadState, string> = {
+  queued: '排队中',
   completed: '已完成',
   progressing: '下载中',
   paused: '已暂停',
@@ -107,6 +95,8 @@ export function DownloadsTab({ active }: { active: boolean }) {
   const [snapshot, setSnapshot] = useState<DownloadsSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const activeRef = useRef(active);
+  const inFlightRef = useRef(false);
   const samplesRef = useRef<DownloadSamples>({});
   const speedsRef = useRef<Record<string, number>>({});
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -129,8 +119,11 @@ export function DownloadsTab({ active }: { active: boolean }) {
 
   /** 拉取下载列表（原 renderDownloads）+ progressing 项速度采样 + 按需启动轮询 */
   const refresh = useCallback(async (): Promise<void> => {
+    if (inFlightRef.current || !activeRef.current) return;
+    inFlightRef.current = true;
     try {
       const res = await invoke<DownloadListRes>('download.list', {});
+      if (!activeRef.current) return;
       const items = res.downloads ?? [];
       const speeds: Record<string, number> = {};
       for (const d of items) {
@@ -140,11 +133,12 @@ export function DownloadsTab({ active }: { active: boolean }) {
       }
       setError(null);
       setSnapshot({ items, speeds });
-      // 原语义：rebuildDownloadList 仅在列表非空时 startDownloadPolling；
-      // 已启动的轮询不因列表变空而停止（持续到切离本 tab）
-      if (items.length > 0) startPolling();
+      // 保持空列表轮询，以接收此后新增的下载。
+      startPolling();
     } catch (e) {
-      setError(String(e));
+      if (activeRef.current) setError(String(e));
+    } finally {
+      inFlightRef.current = false;
     }
   }, [startPolling]);
 
@@ -154,12 +148,16 @@ export function DownloadsTab({ active }: { active: boolean }) {
 
   // 激活期管理：切入立即拉取；切离/卸载停止轮询（原 loadTab → stopDownloadPolling）
   useEffect(() => {
+    activeRef.current = active;
     if (!active) {
       stopPolling();
       return;
     }
     void refresh();
-    return () => stopPolling();
+    return () => {
+      activeRef.current = false;
+      stopPolling();
+    };
   }, [active, refresh, stopPolling]);
 
   /** 行操作：暂停/恢复/取消/在文件夹中显示（原 bindDownloadActions；show 后不刷新） */
@@ -171,8 +169,8 @@ export function DownloadsTab({ active }: { active: boolean }) {
         else if (act === 'cancel') await invoke('download.cancel', { id });
         else if (act === 'show') await invoke('download.showInFolder', { id });
         if (act !== 'show') await refresh();
-      } catch {
-        /* 忽略：操作失败保持现状 */
+      } catch (e) {
+        setError(String(e));
       }
     },
     [refresh],
@@ -190,7 +188,7 @@ export function DownloadsTab({ active }: { active: boolean }) {
   const openDownloadSettings = useCallback(async (): Promise<void> => {
     setOptionsOpen(false);
     await openUrlInActiveTab('urchin://settings?tab=data');
-    await invoke('ui.panel.close', {}).catch(() => {
+    await invoke('download.close', {}).catch(() => {
       /* 设置页已打开；面板关闭失败时保持现状。 */
     });
   }, []);
@@ -266,7 +264,9 @@ export function DownloadsTab({ active }: { active: boolean }) {
                         恢复
                       </button>
                     )}
-                    {(d.state === 'progressing' || d.state === 'paused') && (
+                    {(d.state === 'progressing' ||
+                      d.state === 'paused' ||
+                      d.state === 'queued') && (
                       <button
                         data-act="cancel"
                         data-id={d.id}

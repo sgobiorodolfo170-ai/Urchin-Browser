@@ -27,6 +27,8 @@ interface PanelHostWindow {
 export type { PanelHostWindow };
 
 export interface ClipperPanelOptions {
+  /** 下载等持续任务面板可以保持打开，由用户显式关闭。 */
+  readonly closeOnBlur?: boolean;
   readonly getParentWindow: () => PanelHostWindow | null;
   readonly preloadPath: string;
   readonly getLayout: () => { leftWidth: number; rightWidth: number; bottomHeight: number };
@@ -103,13 +105,16 @@ export class ClipperPanel {
     this.win = win;
 
     // 点击面板外（主窗口/网页）→ 失焦关闭；与收藏夹面板一致。
-    win.on('blur', () => this.close());
+    if (this.options.closeOnBlur !== false) win.on('blur', () => this.close());
     const onParentMove = (): void => this.reposition(win, parent);
     parent.on('move', onParentMove);
     parent.on('resize', onParentMove);
+    const onParentClosed = (): void => this.close();
+    parent.on('closed', onParentClosed);
     win.on('closed', () => {
       parent.removeListener?.('move', onParentMove);
       parent.removeListener?.('resize', onParentMove);
+      parent.removeListener?.('closed', onParentClosed);
       this.win = null;
     });
 

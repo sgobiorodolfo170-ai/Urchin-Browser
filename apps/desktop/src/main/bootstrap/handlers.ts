@@ -55,6 +55,7 @@ import { registerHistoryHandlers } from '../history';
 import { registerBookmarkHandlers } from '../bookmarks';
 import { registerSettingsHandlers } from '../settings';
 import { registerDownloadHandlers } from '../downloads';
+import { registerResourceHandlers } from '../downloads/resource-handlers';
 import { registerImportHandlers } from '../import';
 import { registerWorkspaceHandlers } from '../workspaces';
 import { createTabTransfer, transferResult } from '../workspaces/tab-transfer';
@@ -527,6 +528,36 @@ export function registerIpcHandlers(ctx: AppContext): void {
 
   // M23 download 域 handler
   registerDownloadHandlers(ipcMain, downloadManager);
+
+  let resourceWindowId = defaultWindowId(ctx);
+  const resourcePanel = new ClipperPanel({
+    closeOnBlur: false,
+    getParentWindow: () => ctx.windowManager.getWindow(resourceWindowId)?.browserWindow ?? null,
+    preloadPath: join(__dirname, '..', 'preload', 'index.js'),
+    getLayout: () => getLayoutState('left', resourceWindowId),
+    onLoad: async (win, tabId) => {
+      const query = { mode: 'downloads', tabId: String(tabId) };
+      if (!app.isPackaged && process.env.NODE_ENV !== 'production') {
+        const url = new URL(process.env.URCHIN_RENDERER_URL ?? 'http://localhost:5173');
+        url.pathname = '/panel.html';
+        Object.entries(query).forEach(([key, value]) => url.searchParams.set(key, value));
+        await win.loadURL(url.toString());
+      } else await win.loadFile(join(__dirname, '..', 'renderer', 'panel.html'), { query });
+    },
+  });
+  registerHandler(ipcMain, 'download.close', () => {
+    resourcePanel.close();
+    return { ok: true as const };
+  });
+  registerResourceHandlers({
+    ipcMain,
+    tabManager: ctx.tabManager,
+    manager: downloadManager,
+    open: (tabId) => {
+      resourceWindowId = ctx.tabManager.getTab(tabId)?.windowId ?? defaultWindowId(ctx);
+      resourcePanel.open(tabId);
+    },
+  });
 
   // D 导入域 handler（dev.119）：从其他浏览器导入收藏夹
   // （HTML 文件 + Chrome/Edge/Firefox profile 自动检测；解析器/检测器 DI 注入便于单测）

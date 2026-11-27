@@ -1,32 +1,18 @@
 /**
- * 收藏夹悬浮面板 · React 根组件（P2 Session 4：自 bookmark-panel.ts 内联脚本迁移）
- *
- * 结构：三 tab 头（收藏夹/历史记录/下载列表）+ 内容区。
- *
- * 状态持久语义（原内联脚本的 IIFE 模块变量，必须完整复现）：
- * - 收藏夹目录轨迹、历史展开状态、下载速度采样在面板生命周期内跨 tab 切换保留
- *   → 三个 tab 面板保持挂载、以 hidden 切换可见性（卸载会丢失上述状态）；
- * - 切入某 tab 时该 tab 重新拉取数据（原 loadTab 每次调用 renderX()）；
- * - 下载轮询仅在 downloads tab 激活期间运行（原 loadTab → stopDownloadPolling）。
- *
- * 书签拖出浏览器窗口（原 contentEl 指针拖拽，v2 自定义拖拽而非系统拖放）：
- * pointerdown 落在带 data-url 的条目主体（非星标/行操作/下载操作/重命名输入框）时
- * 捕获指针，指针移出面板窗口边界 → 经 window.createWithUrl 在新浏览器窗口打开
- * 该 URL（定位到出界屏幕坐标）。此逻辑挂在共享内容区上：收藏夹/历史条目均生效
- * （与原 contentEl 监听范围一致）。
+ * 收藏夹悬浮面板：收藏夹和历史记录两个选项卡。
+ * 目录轨迹和历史展开状态跨选项卡保留；下载列表由 ResourcePanelApp 承载。
+ * 内容区保留书签与历史条目拖出到新窗口的行为。
  */
 import { useRef, useState } from 'react';
 import { BookmarksTab } from './BookmarksTab';
 import { HistoryTab } from './HistoryTab';
-import { DownloadsTab } from './DownloadsTab';
 import { invoke } from './panel-ipc';
 
-export type PanelTab = 'bookmarks' | 'history' | 'downloads';
+export type PanelTab = 'bookmarks' | 'history';
 
 const TABS: readonly { key: PanelTab; label: string }[] = [
   { key: 'bookmarks', label: '收藏夹' },
   { key: 'history', label: '历史记录' },
-  { key: 'downloads', label: '下载列表' },
 ];
 
 /** 进行中的书签拖拽（原 dragBookmark 模块变量） */
@@ -126,9 +112,6 @@ export function BookmarkPanelApp() {
         </div>
         <div className={'tab-panel' + (activeTab === 'history' ? '' : ' hidden')}>
           <HistoryTab active={activeTab === 'history'} />
-        </div>
-        <div className={'tab-panel' + (activeTab === 'downloads' ? '' : ' hidden')}>
-          <DownloadsTab active={activeTab === 'downloads'} />
         </div>
       </div>
     </>

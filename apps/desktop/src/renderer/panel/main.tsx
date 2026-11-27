@@ -11,6 +11,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BookmarkPanelApp } from './BookmarkPanelApp';
+import { ResourcePanelApp } from './ResourcePanelApp';
 import { FolderMenuApp } from './FolderMenuApp';
 // folder-menu 模式复用主页同款组件（BookmarkListPanel 的 Tailwind 类与
 // --color-* token），故先引入主入口全局样式；panel.css 在其后加载以保证
@@ -38,5 +39,13 @@ window.addEventListener('pagehide', () => themeMedia.removeEventListener('change
 });
 
 createRoot(rootEl).render(
-  <StrictMode>{isFolderMenu ? <FolderMenuApp /> : <BookmarkPanelApp />}</StrictMode>,
+  <StrictMode>
+    {isFolderMenu ? (
+      <FolderMenuApp />
+    ) : new URLSearchParams(location.search).get('mode') === 'downloads' ? (
+      <ResourcePanelApp />
+    ) : (
+      <BookmarkPanelApp />
+    )}
+  </StrictMode>,
 );

@@ -649,3 +649,116 @@ body {
 .move-ok:hover:not(:disabled) {
   filter: brightness(1.08);
 }
+
+.resource-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.resource-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.resource-toolbar,
+.resource-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.resource-toolbar select,
+.resource-toolbar button,
+.resource-footer button {
+  color: var(--text);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+.resource-footer {
+  border-top: 1px solid var(--border);
+}
+.resource-footer button {
+  background: var(--primary);
+  color: white;
+}
+.resource-panel button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.resource-hint,
+.resource-notice {
+  padding: 8px 16px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.resource-select-all {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+}
+.resource-list {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+.resource-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.resource-row:hover {
+  background: var(--bg-secondary);
+}
+.resource-thumbnail {
+  width: 64px;
+  height: 48px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  background: var(--bg-secondary);
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: var(--text-secondary);
+}
+.resource-thumbnail img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.resource-details {
+  min-width: 0;
+  flex: 1;
+}
+.resource-name,
+.resource-url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.resource-url,
+.resource-details small {
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.resource-downloads {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.resource-close {
+  padding: 0 16px;
+  color: var(--text-secondary);
+  background: none;
+  border: 0;
+  font-size: 20px;
+  cursor: pointer;
+}

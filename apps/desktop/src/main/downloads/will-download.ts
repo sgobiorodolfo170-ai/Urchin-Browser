@@ -3,15 +3,30 @@
  *
  * 职责：把 Chromium 真实下载接到 Urchin 下载体系——
  * 1. downloadsPath 为空时保存到 <数据存储位置>/downloads；自定义时保存到指定目录。
- * 2. 下载进度/状态同步到 DownloadManager（收藏夹面板「下载」页展示用）。
+ * 2. 下载进度/状态同步到 DownloadManager（独立下载面板展示用）。
  *
  * 默认 session 覆盖默认工作区；自定义工作区（TP7 持久化分区）逐 session 安装。
  */
-import { join } from 'node:path';
+import { mkdirSync, existsSync } from 'node:fs';
+import { basename, extname, join } from 'node:path';
 import { session } from 'electron';
 import type { Session } from 'electron';
 import type { DownloadManager } from './download-manager';
 import { createLogger } from '@urchin/logger';
+
+import { classifyResource } from './resource-discovery';
+import { takeResourceTransfer } from './resource-transfer';
+const reservedPaths = new Set<string>();
+
+export function safeDownloadFilename(name: string): string {
+  const clean =
+    (name.replaceAll('\\', '/').split('/').pop() ?? 'download')
+      // eslint-disable-next-line no-control-regex -- strip Windows-forbidden control characters
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+      .replace(/[. ]+$/g, '')
+      .slice(0, 180) || 'download';
+  return /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(clean) ? `_${clean}` : clean;
+}
 
 const log = createLogger('will-download');
 
@@ -35,8 +50,8 @@ export interface WillDownloadDeps {
 export function installWillDownloadForSession(ses: Session, deps: WillDownloadDeps): void {
   // 幂等：移除上一次安装的监听，避免热重载/重复初始化叠加
   ses.removeAllListeners('will-download');
-  ses.on('will-download', (event, item) => {
-    handleDownload(event, item, deps);
+  ses.on('will-download', (event, item, contents) => {
+    handleDownload(event, item, deps, contents?.id);
   });
   log.info('will-download handler installed for session');
 }
@@ -53,27 +68,67 @@ function handleDownload(
   _event: Electron.Event,
   item: Electron.DownloadItem,
   deps: WillDownloadDeps,
+  contentsId?: number,
 ): void {
-  const filename = item.getFilename() || 'download';
+  const transfer = takeResourceTransfer(contentsId, item.getURLChain?.()[0] ?? item.getURL());
+  if (transfer && deps.downloadManager.get(transfer.id)?.state === 'cancelled') {
+    item.cancel();
+    transfer.finish();
+    return;
+  }
+  const filename = safeDownloadFilename(item.getFilename() || 'download');
   const configured = deps.getSetting('downloadsPath');
   const targetDir =
-    typeof configured === 'string' && configured.trim()
+    !transfer && typeof configured === 'string' && configured.trim()
       ? configured.trim()
       : join(deps.getDataDir(), DOWNLOADS_DIR);
-  item.setSavePath(join(targetDir, filename));
+  const category = transfer?.category ?? classifyResource(filename, item.getMimeType());
+  const directory = join(targetDir, category);
+  let savePath = join(directory, filename);
+  const extension = extname(filename);
+  const stem = basename(filename, extension);
+  try {
+    mkdirSync(directory, { recursive: true });
+    let suffix = 1;
+    while (reservedPaths.has(savePath.toLowerCase()) || existsSync(savePath)) {
+      savePath = join(directory, `${stem} (${suffix++})${extension}`);
+    }
+    reservedPaths.add(savePath.toLowerCase());
+    item.setSavePath(savePath);
+  } catch (error) {
+    reservedPaths.delete(savePath.toLowerCase());
+    item.cancel();
+    if (transfer) {
+      deps.downloadManager.update(transfer.id, { state: 'interrupted' });
+      transfer.finish();
+    }
+    log.error('download directory unavailable', { error: String(error) });
+    return;
+  }
 
-  // 同步到 DownloadManager（收藏夹面板「下载」页展示）
-  const download = deps.downloadManager.create({
+  // 同步到 DownloadManager（独立下载面板展示）
+  const details = {
     filename,
     url: item.getURL(),
     savePath: item.getSavePath(),
     totalBytes: item.getTotalBytes(),
     mimeType: item.getMimeType(),
+  };
+  const download = transfer
+    ? deps.downloadManager.update(transfer.id, { ...details, state: 'progressing' })
+    : deps.downloadManager.create(details);
+
+  deps.downloadManager.bindControl(download.id, {
+    pause: () => item.pause(),
+    resume: () => {
+      if (!item.canResume()) throw new Error('服务器不支持继续下载');
+      item.resume();
+    },
+    cancel: () => item.cancel(),
   });
 
-  deps.downloadManager.bindControl(download.id, item);
-
   item.on('updated', (_e, state) => {
+    if (!deps.downloadManager.get(download.id)) return;
     deps.downloadManager.update(download.id, {
       receivedBytes: item.getReceivedBytes(),
       totalBytes: item.getTotalBytes(),
@@ -81,7 +136,10 @@ function handleDownload(
     });
   });
   item.on('done', (_e, state) => {
+    reservedPaths.delete(savePath.toLowerCase());
     deps.downloadManager.unbindControl(download.id);
+    transfer?.finish();
+    if (!deps.downloadManager.get(download.id)) return;
     if (state === 'completed') {
       deps.downloadManager.update(download.id, {
         state: 'completed',

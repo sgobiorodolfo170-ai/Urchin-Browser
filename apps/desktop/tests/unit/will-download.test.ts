@@ -1,9 +1,14 @@
 import { EventEmitter } from 'node:events';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from 'electron';
 import type { DownloadManager } from '../../src/main/downloads/download-manager';
-import { installWillDownloadForSession } from '../../src/main/downloads/will-download';
+import {
+  installWillDownloadForSession,
+  safeDownloadFilename,
+} from '../../src/main/downloads/will-download';
 
 const dialogs = vi.hoisted(() => ({ showSaveDialog: vi.fn(), showMessageBox: vi.fn() }));
 
@@ -34,7 +39,7 @@ function triggerDownload(configured: unknown) {
     unbindControl: vi.fn(),
   };
   const ses = new EventEmitter();
-  const dataDir = resolve('test-data');
+  const dataDir = mkdtempSync(join(tmpdir(), 'urchin-download-unit-'));
   installWillDownloadForSession(ses as unknown as Session, {
     getSetting: vi.fn(() => configured),
     getDataDir: () => dataDir,
@@ -52,7 +57,7 @@ describe('will-download save location', () => {
     'uses the data downloads directory when downloadsPath is %j',
     (configured) => {
       const { item, downloadManager, dataDir } = triggerDownload(configured);
-      const expected = join(dataDir, 'downloads', 'archive.zip');
+      const expected = join(dataDir, 'downloads', 'other', 'archive.zip');
       expect(item.setSavePath).toHaveBeenCalledWith(expected);
       expect(downloadManager.create).toHaveBeenCalledWith(
         expect.objectContaining({ savePath: expected }),
@@ -63,8 +68,22 @@ describe('will-download save location', () => {
   );
 
   it('uses a trimmed custom downloads directory', () => {
-    const custom = resolve('custom-downloads');
+    const custom = mkdtempSync(join(tmpdir(), 'urchin-custom-download-'));
     const { item } = triggerDownload(`  ${custom}  `);
-    expect(item.setSavePath).toHaveBeenCalledWith(join(custom, 'archive.zip'));
+    expect(item.setSavePath).toHaveBeenCalledWith(join(custom, 'other', 'archive.zip'));
+  });
+});
+
+describe('download filenames', () => {
+  it('removes traversal and Windows reserved names', () => {
+    expect(safeDownloadFilename('../secret.exe')).toBe('secret.exe');
+    expect(safeDownloadFilename('CON.txt')).toBe('_CON.txt');
+    expect(safeDownloadFilename('a:b?.pdf')).toBe('a_b_.pdf');
+  });
+  it('reserves simultaneous same-name destinations without overwriting', () => {
+    const custom = mkdtempSync(join(tmpdir(), 'urchin-collision-'));
+    triggerDownload(custom);
+    const second = triggerDownload(custom);
+    expect(second.item.setSavePath).toHaveBeenCalledWith(join(custom, 'other', 'archive (1).zip'));
   });
 });

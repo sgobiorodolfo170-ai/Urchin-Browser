@@ -11,7 +11,7 @@ import type { EryaPreviewData } from '../../shared/erya-preview-contract';
  * 4. 获得焦点全选（OM7 决策）
  * 5. Escape 恢复原始 URL
  * 6. 加载进度条（OM8 决策）
- * 7. 收藏按钮 + 收藏夹面板（三选项卡：收藏夹 / 历史记录 / 下载列表）
+ * 7. 收藏按钮 + 收藏夹面板（收藏夹 / 历史记录）与资源下载面板
  *
  * 阶段2 解耦决策：
  * 移除 AI 模式（mode 切换 / onAiSend / aiStreaming / submitAi）。
@@ -30,6 +30,7 @@ import {
   Sparkles,
   Scissors,
   NotebookPen,
+  Download,
   Languages,
   Plus,
   ArrowUp,
@@ -85,6 +86,7 @@ export interface OmniboxProps {
   /** 截图按钮是否禁用（如无活跃网页可截） */
   readonly screenshotDisabled?: boolean;
   /** 剪藏当前页面回调（弹出剪藏面板） */
+  readonly onDownload?: () => void;
   readonly onClip?: () => void;
   /** 剪藏按钮是否禁用（无活跃网页或非 http/https） */
   readonly clipDisabled?: boolean;
@@ -129,6 +131,7 @@ export function Omnibox({
   onScreenshot,
   screenshotDisabled = false,
   onClip,
+  onDownload,
   clipDisabled = false,
   onTranslate,
   translateActive = false,
@@ -569,6 +572,18 @@ export function Omnibox({
         title="剪藏（Clipper）"
       >
         <NotebookPen className="h-4 w-4" />
+      </button>
+
+      <button
+        type="button"
+        className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text"
+        onClick={() => onDownload?.()}
+        disabled={!onDownload}
+        aria-label="下载"
+        title="探索网页资源与下载"
+        aria-haspopup="dialog"
+      >
+        <Download className="h-4 w-4" />
       </button>
 
       {/* 二丫按钮：切换地址栏上方的独立对话框。 */}

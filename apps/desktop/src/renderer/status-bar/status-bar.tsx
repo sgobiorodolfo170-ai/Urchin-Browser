@@ -100,6 +100,7 @@ export function StatusBar({ state, focused, onAction, onFocusChange, erya }: Sta
           onBookmarkToggle={() => onAction({ type: 'bookmark-toggle' })}
           onScreenshot={() => onAction({ type: 'screenshot' })}
           screenshotDisabled={state.screenshotDisabled}
+          onDownload={() => onAction({ type: 'download' })}
           onClip={() => onAction({ type: 'clip' })}
           clipDisabled={state.clipDisabled}
           onTranslate={() => onAction({ type: 'translate' })}

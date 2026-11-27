@@ -50,7 +50,6 @@ export function StatusBarRoot() {
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [findMatches, setFindMatches] = useState<number | null>(null);
-  const [historyExpanded, setHistoryExpanded] = useState(false);
   const [controlsExpanded, setControlsExpanded] = useState(false);
   const [eryaMode, setEryaMode] = useState(false),
     [erya, setErya] = useState<EryaPreviewData | null>(null),
@@ -463,11 +462,12 @@ export function StatusBarRoot() {
   // 上报额外面板高度，主进程据此调整窗口高度（向上展开）
   useEffect(() => {
     void window.urchin
-      .invoke('ui.statusbar.setExpanded', { panelHeight, pagePanel: eryaMode && historyExpanded })
+      // 会话开关只切换可见内容；原生承载区域在进入二丫模式时一次性就位。
+      .invoke('ui.statusbar.setExpanded', { panelHeight, pagePanel: eryaMode })
       .catch((e) => {
         log.error('statusbar setExpanded failed:', e);
       });
-  }, [panelHeight, eryaMode, historyExpanded]);
+  }, [panelHeight, eryaMode]);
 
   const handleAction = (action: StatusBarAction): void => {
     void window.urchin.invoke('ui.statusbar.action', action).catch((e) => {
@@ -827,7 +827,6 @@ export function StatusBarRoot() {
             ) : undefined,
           data: erya,
           onDataChange: setErya,
-          onHistoryExpanded: setHistoryExpanded,
           controls: eryaControls,
           controlsExpanded,
           onControlsExpanded: setControlsExpanded,

@@ -256,7 +256,7 @@
   overflow: auto;
 }
 
-body:has(.erya-history-popup) .status-bar-host {
+body:has(.erya-composer) .status-bar-host {
   width: calc(100% - 248px);
 }
 

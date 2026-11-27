@@ -255,9 +255,38 @@ test('普通对话：不选协作目标即可发送提示词，确认外发后�
     await expect.poll(async () => (await getChromePlacement()).cardY).toBe(beforeHistory.cardY);
     expect((await getChromePlacement()).ball).toEqual(beforeHistory.ball);
     // 再次开关完整会话，确认布局刷新不会积累新的磁吸状态。
+    // 按帧记录开关过程，防止仅最终位置正确、过渡期间仍抖动。
+    await bar.evaluate(() => {
+      const samples: string[] = [];
+      const sample = () => {
+        const r = document.querySelector('.erya-composer')!.getBoundingClientRect();
+        samples.push(JSON.stringify([r.x, r.y, r.width, r.height]));
+        if (samples.length < 120) requestAnimationFrame(sample);
+      };
+      Object.assign(window, { composerToggleSamples: samples });
+      sample();
+    });
+    const toggleWindow = await hoverWindow();
     await bar.getByLabel('查看完整会话').click();
     await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toBeVisible();
     await bar.getByLabel('关闭完整会话').click();
+    expect(await hoverWindow()).toEqual(toggleWindow);
+    await expect
+      .poll(() =>
+        bar.evaluate(() => {
+          const samples = (window as unknown as { composerToggleSamples: string[] })
+            .composerToggleSamples;
+          return samples.length;
+        }),
+      )
+      .toBe(120);
+    expect(
+      await bar.evaluate(() =>
+        Array.from(
+          new Set((window as unknown as { composerToggleSamples: string[] }).composerToggleSamples),
+        ),
+      ),
+    ).toHaveLength(1);
     await expect.poll(async () => (await getChromePlacement()).cardY).toBe(beforeHistory.cardY);
     expect((await getChromePlacement()).ball).toEqual(beforeHistory.ball);
     const replyBox = await assistant.locator('main').boundingBox();

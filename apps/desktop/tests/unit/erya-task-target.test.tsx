@@ -180,7 +180,7 @@ describe('Erya task-list target control', () => {
         await waitFor(() =>
           expect(window.urchin.invoke).toHaveBeenCalledWith('ui.statusbar.setExpanded', {
             panelHeight: 480,
-            pagePanel: false,
+            pagePanel: true,
           }),
         );
       }

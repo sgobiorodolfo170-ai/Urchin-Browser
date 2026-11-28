@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { modelSettingsSchema } from './erya-model-settings';
+import { modelSettingsSchema, contextLengthSchema } from './erya-model-settings';
 
 export function normalizeEryaEndpoint(value: string): string {
   const trimmed = value.trim();
@@ -12,6 +12,7 @@ const modelSchema = z
     id,
     model: z.string().trim().max(128),
     maxOutputTokens: z.number().int().min(128).max(4096),
+    contextLength: contextLengthSchema,
     timeoutMs: z.number().int().min(100).max(60000),
   })
   .strict();

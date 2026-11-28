@@ -1,7 +1,8 @@
+import { getCurrentWindowId } from '../lib/current-window';
 import { EryaConversationHistory } from './conversation-history';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { FileText, ChevronRight, ChevronDown, X, ListChecks } from 'lucide-react';
+import { ChevronRight, ChevronDown, X, ListChecks, Check, Search } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 import { ERYA_CHAT_SYSTEM } from '../../shared/erya-chat';
 import { preview, previewError } from './preview-client';
@@ -59,11 +60,32 @@ export function EryaConversationTools({
   onLocalModeChange?: (local: boolean) => void;
 }) {
   const [open, setOpen] = useState<'model' | 'history' | 'actions' | null>(null);
+  const [providerMenu, setProviderMenu] = useState(false);
+  const [modelQuery, setModelQuery] = useState('');
   const [providerId, setProviderId] = useState('');
   const [contextOpen, setContextOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open && !contextOpen) return;
+    const close = () => {
+      setOpen(null);
+      setContextOpen(false);
+    };
+    const outside = (event: Event) => {
+      const target = event.target as Element;
+      if (!rootRef.current?.contains(target) && !target.closest('.erya-tools-popup')) close();
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    window.addEventListener('blur', close);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      window.removeEventListener('blur', close);
+    };
+  }, [open, contextOpen]);
   const [historyStyle, setHistoryStyle] = useState<CSSProperties>({});
   useEffect(() => {
     onHistoryExpanded?.(open === 'history');
@@ -78,7 +100,7 @@ export function EryaConversationTools({
       setHistoryStyle({
         left: bounds.left,
         width: bounds.width,
-        bottom: window.innerHeight - bounds.top + 8,
+        bottom: window.innerHeight - bounds.top,
         top: 8,
       });
     };
@@ -121,6 +143,9 @@ export function EryaConversationTools({
   }, [open, contextOpen]);
   const parts = contextParts(data, draft);
   const total = parts.reduce((n, p) => n + p.chars, 0);
+  const capacity = data?.model?.settings.contextLength;
+  const estimatedTokens = Math.ceil(total / 2);
+  const usage = capacity ? Math.min(100, (estimatedTokens / capacity) * 100) : 100;
   const providers = data?.providers?.config.providers ?? [];
   const selected = data?.providers?.config.selection;
   const provider = providers.find((p) => p.id === providerId);
@@ -159,11 +184,12 @@ export function EryaConversationTools({
     >
       <button
         type="button"
+        className="erya-session-pill"
         aria-label="查看完整会话"
         aria-expanded={open === 'history'}
         onClick={() => setOpen(open === 'history' ? null : 'history')}
       >
-        <FileText size={16} />
+        会话
       </button>
       <button
         type="button"
@@ -267,24 +293,42 @@ export function EryaConversationTools({
               className="erya-tools-popup erya-context-popup"
               role="tooltip"
             >
-              <strong>当前上下文构成</strong>
-              <p>
-                {data?.outbound
-                  ? '本次待批准请求的实际内容'
-                  : '下次普通对话预估（发送时按大小裁剪）'}
-              </p>
+              <header>
+                <strong>上下文容量</strong>
+                <span>
+                  ≈{estimatedTokens.toLocaleString()} /{' '}
+                  {capacity ? capacity.toLocaleString() : '未知'}
+                  {capacity ? ` (${((estimatedTokens / capacity) * 100).toFixed(1)}%)` : ''}
+                </span>
+              </header>
+              <div className="erya-context-bar" aria-label="当前上下文构成">
+                {parts.map((p, i) => (
+                  <span
+                    key={i}
+                    style={{
+                      width: `${total ? (p.chars / total) * usage : 0}%`,
+                      background: ['#1685ff', '#559fff', '#89bcff', '#b1d2ff'][i % 4],
+                    }}
+                  />
+                ))}
+              </div>
               <ul>
                 {parts.map((p, i) => (
                   <li key={i}>
-                    {p.name}：{p.chars.toLocaleString()} 字符
+                    <span
+                      className="erya-context-dot"
+                      style={{ background: ['#1685ff', '#559fff', '#89bcff', '#b1d2ff'][i % 4] }}
+                    />
+                    <span>{p.name}</span>
+                    <b>{total ? ((p.chars / total) * 100).toFixed(1) : '0.0'}%</b>
                   </li>
                 ))}
               </ul>
-              <p>
-                合计 {total.toLocaleString()} 字符，约 {Math.ceil(total / 2).toLocaleString()}{' '}
-                tokens（粗估）。模型容量未知，环形表示内容占比。
-              </p>
-              <p>项目资料按当前模式与授权范围读取；日期和选区在对话选择卡中补充。</p>
+              <footer>
+                <span>平均缓存命中率</span>
+                <span>—</span>
+              </footer>
+              <small>Token 数为估算</small>
             </div>,
             document.body,
           )}
@@ -297,7 +341,9 @@ export function EryaConversationTools({
         aria-expanded={open === 'model'}
         onClick={() => {
           setOpen(open === 'model' ? null : 'model');
-          setProviderId(selected?.providerId ?? '');
+          setProviderId(selected?.providerId ?? providers[0]?.id ?? '');
+          setProviderMenu(false);
+          setModelQuery('');
         }}
         disabled={busy}
       >
@@ -311,67 +357,118 @@ export function EryaConversationTools({
             className="erya-tools-popup erya-model-menu"
             aria-label="提供商与模型"
           >
-            <div role="menu" aria-label="提供商">
-              {onLocalModeChange && (
-                <button
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={localMode}
-                  disabled={!!data?.chatBusy}
-                  onClick={() => {
-                    onLocalModeChange(true);
-                    setOpen(null);
-                  }}
-                >
-                  本地收藏模式
-                </button>
-              )}
-              {providers.length ? (
-                providers.map((p) => (
+            <div className="erya-model-main">
+              <button
+                type="button"
+                className="erya-provider-trigger"
+                aria-label="切换模型提供商"
+                aria-haspopup="menu"
+                aria-expanded={providerMenu}
+                onClick={() => setProviderMenu((value) => !value)}
+              >
+                <span>{localMode ? '本地收藏模式' : (provider?.name ?? '选择提供商')}</span>
+                <ChevronRight size={14} />
+              </button>
+              <hr />
+              <label className="erya-model-search">
+                <span>模型</span>
+                <Search size={13} />
+                <input
+                  aria-label="搜索模型"
+                  placeholder="搜索模型…"
+                  value={modelQuery}
+                  onChange={(e) => setModelQuery(e.target.value)}
+                />
+              </label>
+              <div
+                role="menu"
+                aria-label={`${provider?.name ?? ''}模型`}
+                className="erya-model-options"
+              >
+                {provider?.models
+                  .filter((m) => m.model.toLowerCase().includes(modelQuery.toLowerCase()))
+                  .map((m) => {
+                    const checked =
+                      !localMode &&
+                      selected?.providerId === provider.id &&
+                      selected.modelId === m.id;
+                    return (
+                      <button
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={checked}
+                        key={m.id}
+                        disabled={
+                          busy ||
+                          !!data?.chatBusy ||
+                          !!data?.outbound ||
+                          !m.model.trim() ||
+                          !provider.keys.some((k) => k.hasCredential)
+                        }
+                        onClick={() => void select(m.id)}
+                      >
+                        <span>{m.model || '未配置模型'}</span>
+                        {checked && <Check size={14} />}
+                      </button>
+                    );
+                  })}
+                {!provider?.models.some((m) =>
+                  m.model.toLowerCase().includes(modelQuery.toLowerCase()),
+                ) && <p>暂无模型</p>}
+              </div>
+            </div>
+            {providerMenu && (
+              <div className="erya-provider-menu" role="menu" aria-label="提供商">
+                {onLocalModeChange && (
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={localMode}
+                    disabled={!!data?.chatBusy || !!data?.outbound}
+                    onClick={() => {
+                      onLocalModeChange(true);
+                      setOpen(null);
+                    }}
+                  >
+                    本地收藏模式{localMode && <Check size={14} />}
+                  </button>
+                )}
+                {providers.map((p) => (
                   <button
                     type="button"
                     role="menuitem"
                     key={p.id}
                     aria-haspopup="menu"
                     aria-expanded={provider?.id === p.id}
-                    onClick={() => setProviderId(p.id)}
+                    onClick={() => {
+                      setProviderId(p.id);
+                      setProviderMenu(false);
+                      setModelQuery('');
+                    }}
                   >
-                    {p.name || '未命名提供商'}
-                    <ChevronRight size={12} />
-                  </button>
-                ))
-              ) : (
-                <p>请在设置 → 二丫中添加提供商。</p>
-              )}
-            </div>
-            {provider && (
-              <div role="menu" aria-label={`${provider.name}模型`}>
-                {provider.models.map((m) => (
-                  <button
-                    type="button"
-                    role="menuitemradio"
-                    aria-checked={
-                      !localMode &&
-                      selected?.providerId === provider.id &&
-                      selected.modelId === m.id
-                    }
-                    key={m.id}
-                    disabled={
-                      busy ||
-                      !!data?.chatBusy ||
-                      !!data?.outbound ||
-                      !m.model.trim() ||
-                      !provider.keys.some((k) => k.hasCredential)
-                    }
-                    onClick={() => void select(m.id)}
-                  >
-                    {m.model || '未配置模型'}
+                    <span>
+                      {p.name || '未命名提供商'} <small>API</small>
+                    </span>
+                    {selected?.providerId === p.id && !localMode && <Check size={14} />}
                   </button>
                 ))}
-                {!provider.keys.some((k) => k.hasCredential) && <p>请先配置此提供商密钥。</p>}
-                {(data?.chatBusy === true || data?.outbound != null) && (
-                  <p>当前请求结束后可切换模型。</p>
-                )}
+                <hr />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    void (async () => {
+                      await window.urchin.invoke('tab.create', {
+                        windowId: await getCurrentWindowId(),
+                        url: 'urchin://settings?tab=ai',
+                        active: true,
+                      });
+                      setOpen(null);
+                    })().catch((e) => setError(previewError(e)));
+                  }}
+                >
+                  管理模型
+                </button>
               </div>
             )}
           </div>,

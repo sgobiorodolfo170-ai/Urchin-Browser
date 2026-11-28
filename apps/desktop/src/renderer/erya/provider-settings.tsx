@@ -1,3 +1,4 @@
+import { ERYA_CONTEXT_LENGTHS } from '../../shared/erya-model-settings';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, Server, Check, KeyRound, Boxes, SlidersHorizontal } from 'lucide-react';
 import './provider-settings.css';
@@ -469,8 +470,38 @@ export function EryaProviderSettings({
                       </button>
                     </div>
                     <details>
-                      <summary>输出与超时</summary>
+                      <summary>模型参数</summary>
                       <div className="provider-model-options">
+                        <label>
+                          上下文长度
+                          <select
+                            aria-label={`上下文长度 ${modelIndex + 1}`}
+                            value={model.contextLength ?? ''}
+                            onChange={(e) =>
+                              update((p) => {
+                                p.models[modelIndex]!.contextLength = e.target.value
+                                  ? Number(e.target.value)
+                                  : undefined;
+                              })
+                            }
+                          >
+                            <option value="">未指定</option>
+                            {model.contextLength &&
+                              !(ERYA_CONTEXT_LENGTHS as readonly number[]).includes(
+                                model.contextLength,
+                              ) && (
+                                <option value={model.contextLength}>
+                                  {model.contextLength.toLocaleString()} tokens
+                                </option>
+                              )}
+                            {ERYA_CONTEXT_LENGTHS.map((length) => (
+                              <option key={length} value={length}>
+                                {length >= 1048576 ? `${length / 1048576}M` : `${length / 1024}K`}{' '}
+                                tokens
+                              </option>
+                            ))}
+                          </select>
+                        </label>
                         <label>
                           最大输出 tokens
                           <input

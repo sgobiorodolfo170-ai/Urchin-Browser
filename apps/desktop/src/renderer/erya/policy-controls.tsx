@@ -1,4 +1,6 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronRight, Check as Tick } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 import {
   ERYA_MODE_LABELS,
@@ -9,13 +11,6 @@ import {
 } from '../../shared/erya-policy';
 import { preview, previewError } from './preview-client';
 import './policy-controls.css';
-
-const descriptions = {
-  chat: '问答和公开搜索，不读取项目。',
-  read: '读取已选对象，分析与拟稿，不写入。',
-  autonomous: '读写已授权对象；风险操作经独立模型审核，拿不准时询问。',
-  full: '同一授权范围；可预授权有限批量操作，禁止灾难级操作。',
-};
 function Check({
   checked,
   mixed,
@@ -39,6 +34,7 @@ function Check({
     />
   );
 }
+
 export function EryaPolicyControls({
   data,
   onChange,
@@ -46,59 +42,122 @@ export function EryaPolicyControls({
   data: EryaPreviewData;
   onChange: (data: EryaPreviewData) => void;
 }) {
-  const dialog = useRef<HTMLDialogElement>(null),
-    trigger = useRef<HTMLButtonElement | null>(null);
-  const [panel, setPanel] = useState<'mode' | 'projects'>('mode');
-  const [draft, setDraft] = useState<EryaPolicyConfig | null>(null),
-    [base, setBase] = useState('');
-  const [catalog, setCatalog] = useState<EryaPolicyCatalog>([]),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
+  const [panel, setPanel] = useState<'mode' | 'projects' | null>(null);
+  const [groupId, setGroupId] = useState('');
+  const [category, setCategory] = useState('');
+  const [draft, setDraft] = useState<EryaPolicyConfig | null>(null);
+  const base = useRef('');
+  const catalog = useRef<EryaPolicyCatalog>([]);
+  const [busy, setBusy] = useState(false);
+  const saving = useRef(false);
+  const [error, setError] = useState('');
+  const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const [style, setStyle] = useState<CSSProperties>({});
+  const close = () => {
+    setPanel(null);
+    setGroupId('');
+    setCategory('');
+  };
+  useEffect(() => {
+    if (!panel) return;
+    const outside = (event: Event) => {
+      if (
+        !menu.current?.contains(event.target as Node) &&
+        !trigger.current?.contains(event.target as Node)
+      )
+        close();
+    };
+    const blur = () => close();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      trigger.current?.focus();
+    };
+    document.addEventListener('keydown', escape, true);
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    window.addEventListener('blur', blur);
+    window.addEventListener('resize', blur);
+    return () => {
+      document.removeEventListener('keydown', escape, true);
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('resize', blur);
+    };
+  }, [panel]);
   const policy = data.policy;
   if (!policy) return null;
-  const close = () => {
-    dialog.current?.close();
-    trigger.current?.focus();
-  };
   const open = (kind: 'mode' | 'projects', button: HTMLButtonElement) => {
-    setPanel(kind);
-    setDraft(structuredClone(policy.config));
-    setBase(policy.revision);
-    setCatalog(data.policyCatalog ?? []);
-    setError('');
+    if (saving.current) return;
+    if (panel === kind) {
+      close();
+      return;
+    }
+    const bounds = button.getBoundingClientRect();
+    setStyle({
+      left: Math.max(
+        8,
+        Math.min(bounds.left, window.innerWidth - (kind === 'projects' ? 600 : 220)),
+      ),
+      bottom: window.innerHeight - bounds.top + 8,
+      maxHeight: Math.max(80, bounds.top - 16),
+    });
     trigger.current = button;
-    dialog.current?.showModal();
+    setDraft(structuredClone(policy.config));
+    base.current = policy.revision;
+    catalog.current = data.policyCatalog ?? [];
+    setError('');
+    setGroupId('');
+    setCategory('');
+    setPanel(kind);
   };
-  const save = async (config: EryaPolicyConfig) => {
+  const save = async (config: EryaPolicyConfig, dismiss = false) => {
+    if (saving.current) return;
+    const previous = draft;
+    setDraft(config);
+    saving.current = true;
     setBusy(true);
     setError('');
     try {
-      // Rebind only explicitly selected IDs to the versions visible when this dialog opened.
-      const resources = catalog
+      const resources = catalog.current
         .filter((c) => config.resources.some((r) => policyRefKey(r) === policyRefKey(c.resource)))
         .map((c) => c.resource);
-      onChange(
-        await preview({
-          action: 'policy.set',
-          workspaceId: data.workspaceId,
-          expectedRevision: base,
-          config: { ...config, resources },
-        }),
-      );
-      close();
+      const next = await preview({
+        action: 'policy.set',
+        workspaceId: data.workspaceId,
+        expectedRevision: base.current,
+        config: { ...config, resources },
+      });
+      if (next.policy) {
+        base.current = next.policy.revision;
+        setDraft(next.policy.config);
+      }
+      onChange(next);
+      if (dismiss) {
+        close();
+        trigger.current?.focus();
+      }
     } catch (e) {
+      setDraft(previous);
       setError(previewError(e));
     } finally {
+      saving.current = false;
       setBusy(false);
     }
   };
+  const selected = (entries: EryaPolicyCatalog) =>
+    entries.filter((e) =>
+      draft?.resources.some((r) => policyRefKey(r) === policyRefKey(e.resource)),
+    ).length;
   const toggle = (entries: EryaPolicyCatalog) => {
-    if (!draft) return;
+    if (!draft || !entries.length) return;
     const keys = new Set(entries.map((e) => policyRefKey(e.resource)));
-    const all = entries.every((e) =>
-      draft.resources.some((r) => policyRefKey(r) === policyRefKey(e.resource)),
-    );
-    setDraft({
+    const all = selected(entries) === entries.length;
+    void save({
       ...draft,
       resources: [
         ...draft.resources.filter((r) => !keys.has(policyRefKey(r))),
@@ -106,10 +165,16 @@ export function EryaPolicyControls({
       ],
     });
   };
-  const selected = (entries: EryaPolicyCatalog) =>
-    entries.filter((e) =>
-      draft?.resources.some((r) => policyRefKey(r) === policyRefKey(e.resource)),
-    ).length;
+  const check = (name: string, entries: EryaPolicyCatalog) => (
+    <Check
+      aria-label={'授权' + name}
+      checked={entries.length > 0 && selected(entries) === entries.length}
+      mixed={selected(entries) > 0 && selected(entries) < entries.length}
+      disabled={busy || !entries.length}
+      onChange={() => toggle(entries)}
+    />
+  );
+  const group = ERYA_PROJECTS.find((g) => g.id === groupId);
   return (
     <>
       <button
@@ -117,7 +182,7 @@ export function EryaPolicyControls({
         aria-label="二丫权限等级"
         data-policy-revision={policy.revision}
         aria-haspopup="dialog"
-        aria-expanded={panel === 'mode' && !!draft && dialog.current?.open}
+        aria-expanded={panel === 'mode'}
         onClick={(e) => open('mode', e.currentTarget)}
       >
         {ERYA_MODE_LABELS[policy.config.mode]}
@@ -125,172 +190,139 @@ export function EryaPolicyControls({
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-expanded={panel === 'projects' && !!draft && dialog.current?.open}
+        aria-expanded={panel === 'projects'}
         onClick={(e) => open('projects', e.currentTarget)}
       >
         项目授权
       </button>
-      <dialog
-        ref={dialog}
-        className="erya-policy-dialog"
-        onKeyDown={(event) => event.stopPropagation()}
-        aria-label={panel === 'mode' ? '二丫权限等级' : '项目授权'}
-        onClose={() => {
-          setDraft(null);
-          trigger.current?.focus();
-        }}
-      >
-        <div className="erya-policy-heading">
-          <strong>{panel === 'mode' ? '权限等级' : '项目授权'}</strong>
-          <button type="button" aria-label="关闭权限弹窗" onClick={close}>
-            关闭
-          </button>
-        </div>
-        {draft &&
-          (panel === 'mode' ? (
-            <div className="erya-policy-modes" role="group" aria-label="选择权限等级">
-              {(Object.keys(ERYA_MODE_LABELS) as EryaPolicyConfig['mode'][]).map((mode) => (
-                <button
-                  key={mode}
-                  type="button"
-                  aria-pressed={draft.mode === mode}
-                  disabled={busy}
-                  onClick={() => setDraft({ ...draft, mode })}
-                >
-                  <span>
-                    {ERYA_MODE_LABELS[mode]}
-                    {draft.mode === mode ? ' ✓' : ''}
-                  </span>
-                  <small>{descriptions[mode]}</small>
-                </button>
-              ))}
-              <p>切换会停止在途任务。项目范围不会随等级扩大。</p>
-            </div>
-          ) : (
-            <div className="erya-policy-projects">
-              <p>处理方：{data.model?.settings.endpoint ?? '尚未选择模型'}</p>
-              <p>
-                仅授权下列已列出的对象，不包含以后新增的对象。资料可交由当前所选模型处理；扩大范围在此确认一次。
-              </p>
-              {draft.mode === 'chat' && (
-                <p role="status">当前为仅对话。勾选只作预设，项目工具不会启用。</p>
-              )}
-              {ERYA_PROJECTS.map((group) => {
-                const entries = catalog.filter((c) =>
-                  group.children.some((child) => child.id === c.category),
-                );
-                const count = selected(entries);
-                return (
-                  <fieldset key={group.id}>
-                    <legend>
-                      <Check
-                        aria-label={'授权' + group.name}
-                        checked={entries.length > 0 && count === entries.length}
-                        mixed={count > 0 && count < entries.length}
-                        disabled={!entries.length || busy}
-                        onChange={() => toggle(entries)}
+      {panel &&
+        draft &&
+        createPortal(
+          <div
+            ref={menu}
+            className="erya-policy-dialog"
+            style={style}
+            role="dialog"
+            aria-label={panel === 'mode' ? '二丫权限等级' : '项目授权'}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.stopPropagation();
+                close();
+                trigger.current?.focus();
+              }
+            }}
+          >
+            <div className="erya-policy-menu">
+              {panel === 'mode' ? (
+                (Object.keys(ERYA_MODE_LABELS) as EryaPolicyConfig['mode'][]).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={draft.mode === mode}
+                    disabled={busy}
+                    onClick={() => void save({ ...draft, mode }, true)}
+                  >
+                    <span>{ERYA_MODE_LABELS[mode]}</span>
+                    {draft.mode === mode && <Tick size={14} />}
+                  </button>
+                ))
+              ) : (
+                <>
+                  {ERYA_PROJECTS.map((g) => {
+                    const entries = catalog.current.filter((c) =>
+                      g.children.some((child) => child.id === c.category),
+                    );
+                    return (
+                      <div className="erya-policy-row" key={g.id}>
+                        {check(g.name, entries)}
+                        <button
+                          type="button"
+                          aria-haspopup="menu"
+                          aria-expanded={groupId === g.id}
+                          onClick={() => {
+                            setGroupId(groupId === g.id ? '' : g.id);
+                            setCategory('');
+                          }}
+                        >
+                          {g.name}
+                          <ChevronRight size={14} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <hr />
+                  <label>
+                    <input
+                      type="checkbox"
+                      disabled={busy}
+                      checked={draft.allowOutbound}
+                      onChange={(e) => void save({ ...draft, allowOutbound: e.target.checked })}
+                    />
+                    允许外发
+                  </label>
+                  {draft.mode === 'full' && (
+                    <label>
+                      <input
+                        type="checkbox"
+                        disabled={busy}
+                        checked={draft.preauthorizeBatch}
+                        onChange={(e) =>
+                          void save({ ...draft, preauthorizeBatch: e.target.checked })
+                        }
                       />
-                      {group.name}
-                    </legend>
-                    {group.children.map((child) => {
-                      const children = catalog.filter((c) => c.category === child.id),
-                        n = selected(children);
-                      const reason =
-                        'unavailable' in child
-                          ? child.unavailable
-                          : children.length
-                            ? ''
-                            : '暂无可授权对象';
-                      return (
-                        <details key={child.id}>
-                          <summary>
-                            <span onClick={(e) => e.stopPropagation()}>
-                              <Check
-                                aria-label={'授权' + child.name}
-                                checked={children.length > 0 && n === children.length}
-                                mixed={n > 0 && n < children.length}
-                                disabled={!children.length || busy}
-                                onChange={() => toggle(children)}
-                              />
-                            </span>
-                            {child.name}
-                            {reason && <small> · {reason}</small>}
-                          </summary>
-                          {children.map((entry) => (
-                            <label key={policyRefKey(entry.resource)}>
-                              <Check
-                                aria-label={'授权对象：' + entry.label}
-                                checked={selected([entry]) === 1}
-                                disabled={busy}
-                                onChange={() => toggle([entry])}
-                              />
-                              <span>
-                                {entry.label}
-                                <small>
-                                  {entry.resource.scope === 'profile' ? '档案级' : '当前工作区'} ·{' '}
-                                  {entry.resource.resourceType}
-                                </small>
-                              </span>
-                            </label>
-                          ))}
-                        </details>
-                      );
-                    })}
-                  </fieldset>
-                );
-              })}
-              <p>
-                修改单条笔记、任务或便签时，需同时勾选其所属笔记本、任务清单或画布。版本变化后需重新授权。
-              </p>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={draft.allowOutbound}
-                  onChange={(e) => setDraft({ ...draft, allowOutbound: e.target.checked })}
-                />
-                允许已授权内容外发给当前模型；公开搜索查询也属于外发
-              </label>
-              {draft.mode === 'full' && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={draft.preauthorizeBatch}
-                    onChange={(e) => setDraft({ ...draft, preauthorizeBatch: e.target.checked })}
-                  />
-                  预授权所选画布最多4张文字便签的位置调整
-                </label>
+                      批量位置调整
+                    </label>
+                  )}
+                </>
               )}
-              <p>
-                每个任务最多8次模型调用、16次工具调用。风险审核使用当前模型的独立上下文；审核不可用时交由你判断。超限暂停。
-              </p>
-              <p>
-                当前任务额度：模型 {policy.modelCalls}/8 · 工具 {policy.toolCalls}/16。
-                授权不设有效期，由当前权限等级和项目勾选控制，可随时调整或撤销。
-              </p>
-              {policy.review && (
-                <p role="status">
-                  最近审核：{policy.review.decision} · {policy.review.reason}
-                </p>
-              )}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void save({ ...draft, mode: 'chat', resources: [] })}
-              >
-                撤销所有项目授权
-              </button>
+              {error && <p role="alert">{error}</p>}
             </div>
-          ))}
-        {error && <p role="alert">{error}</p>}
-        <footer>
-          <button type="button" disabled={busy} onClick={close}>
-            取消
-          </button>
-          <button type="button" disabled={busy || !draft} onClick={() => draft && void save(draft)}>
-            {busy ? '正在应用…' : '确认授权范围'}
-          </button>
-        </footer>
-      </dialog>
+            {panel === 'projects' && group && (
+              <div className="erya-policy-menu" role="menu" aria-label={group.name + '授权选项'}>
+                {group.children.map((child) => {
+                  const entries = catalog.current.filter((c) => c.category === child.id);
+                  return (
+                    <div className="erya-policy-row" key={child.id}>
+                      {check(child.name, entries)}
+                      <button
+                        type="button"
+                        aria-haspopup="menu"
+                        aria-expanded={category === child.id}
+                        disabled={!entries.length}
+                        onClick={() => setCategory(category === child.id ? '' : child.id)}
+                      >
+                        {child.name}
+                        <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {panel === 'projects' && category && (
+              <div
+                className="erya-policy-menu erya-policy-objects"
+                role="menu"
+                aria-label="授权对象"
+              >
+                {catalog.current
+                  .filter((c) => c.category === category)
+                  .map((entry) => (
+                    <label key={policyRefKey(entry.resource)}>
+                      <Check
+                        aria-label={'授权对象：' + entry.label}
+                        checked={selected([entry]) === 1}
+                        disabled={busy}
+                        onChange={() => toggle([entry])}
+                      />
+                      <span>{entry.label}</span>
+                    </label>
+                  ))}
+              </div>
+            )}
+          </div>,
+          document.body,
+        )}
     </>
   );
 }

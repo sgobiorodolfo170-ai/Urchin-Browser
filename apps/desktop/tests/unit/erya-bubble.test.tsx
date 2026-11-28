@@ -48,6 +48,30 @@ function data(): EryaPreviewData {
   };
 }
 describe('Erya distinct role bubbles', () => {
+  it('renders concise Markdown key points instead of the full chat response', async () => {
+    const snapshot = data();
+    snapshot.tasks = [];
+    snapshot.latestInteraction = 'chat';
+    snapshot.chats = [
+      {
+        id: crypto.randomUUID(),
+        prompt: '检查结果',
+        state: 'completed',
+        response:
+          '背景'.repeat(200) +
+          '\n\n## 结论\n**完成检查**，可以验收。\n\n```js\nlongImplementation()\n```',
+      },
+    ];
+    Object.defineProperty(window, 'urchin', {
+      configurable: true,
+      value: { erya: vi.fn().mockResolvedValue({ ok: true, data: snapshot }) },
+    });
+    render(<EryaBubble />);
+    expect(await screen.findByRole('heading', { name: '结论' })).toBeInTheDocument();
+    expect(screen.getByText('完成检查').tagName).toBe('STRONG');
+    expect(screen.queryByText(/longImplementation/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('回复要点').textContent.length).toBeLessThan(280);
+  });
   it.each([true, false])(
     'requires independent batch layout approval and disables stale cards: %s',
     async (valid) => {

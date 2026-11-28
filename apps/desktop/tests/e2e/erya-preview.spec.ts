@@ -86,7 +86,7 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
               message: {
                 content: body.includes('长回复')
                   ? '这是一段用于核对气泡尺寸的较长回复。\n'.repeat(12)
-                  : '你好，我是二丫。普通对话已经可以发送。',
+                  : '你好，我是二丫。**普通对话已经可以发送**。',
               },
             },
           ],
@@ -109,12 +109,14 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     bar.on('pageerror', (error) => errors.push(error.message));
     await bar.getByLabel('切换二丫模式').click();
     const input = bar.getByLabel('给二丫下达指令');
-    await input.fill('你好二丫');
+    await input.fill('**你好二丫**');
+    await input.blur();
+    await expect(input.locator('strong')).toHaveText('你好二丫');
 
     await expect(bar.getByLabel('发送给二丫')).toBeEnabled();
     await bar.getByLabel('发送给二丫').click();
     await expect(bar.getByRole('alert')).toContainText(/配置.*模型|当前模式/);
-    await expect(input).toHaveValue('你好二丫');
+    await expect(input).toHaveText('你好二丫');
     // 纯鼠标悬停，不用 focus 掩盖原生弹层伸缩引发的反复 enter/leave。
     await input.blur();
     const hoverWindow = async () =>
@@ -131,7 +133,7 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     const stableComposer = await composer.boundingBox();
     for (let pass = 0; pass < 3; pass++) {
       await bar.getByLabel('上下文使用情况').hover();
-      await expect(bar.getByRole('tooltip')).toContainText('当前上下文构成');
+      await expect(bar.getByRole('tooltip')).toContainText('上下文容量');
       expect(await hoverWindow()).toEqual(stableWindow);
       expect(await composer.boundingBox()).toEqual(stableComposer);
       await input.hover();
@@ -149,21 +151,25 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     await expect(bar.getByText('上下文与权限', { exact: true })).toHaveCount(0);
     await expect(bar.getByLabel('允许本次读取当前页')).toHaveCount(0);
     await bar.getByLabel('选择二丫模型').click();
+    await bar.getByLabel('切换模型提供商').click();
     await expect(bar.getByRole('menu', { name: '提供商', exact: true })).toBeVisible();
-    await bar.getByRole('menuitem', { name: 'Fixture provider' }).click();
+    await bar.screenshot({ path: join(proof, 'model-menu.png') });
+    await bar.getByRole('menuitem', { name: /Fixture provider/ }).click();
     await bar.getByRole('menuitemradio', { name: 'chat-model' }).click();
     await bar.getByLabel('上下文使用情况').focus();
     await bar.getByLabel('上下文使用情况').hover();
-    await expect(bar.getByRole('tooltip')).toContainText('当前上下文构成');
+    await expect(bar.getByRole('tooltip')).toContainText('上下文容量');
+    await bar.screenshot({ path: join(proof, 'context-menu.png') });
     await input.click();
     await bar.getByLabel('发送给二丫').click();
-    await expect(input).toHaveValue('');
+    await expect(input).toBeEmpty();
     const assistant = await bubble(app, 'assistant');
     expect(app.windows().some((w) => w.url().includes('view=erya-user'))).toBe(false);
     await expect(bar.getByText('允许本次发送给模型？', { exact: true })).toHaveCount(0);
     await expect(assistant.getByRole('article', { name: '普通对话回复' })).toContainText(
       '你好，我是二丫。普通对话已经可以发送。',
     );
+    await expect(assistant.locator('.erya-markdown strong')).toHaveText('普通对话已经可以发送');
     expect(bodies).toHaveLength(1);
     expect(authorizations).toEqual(['Bearer synthetic-chat-key']);
     expect(bodies[0]).toContain('你好二丫');
@@ -208,7 +214,7 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
           !!composer &&
           Math.abs(history.width - composer.width) < 1 &&
           Math.abs(history.x - composer.x) < 1 &&
-          history.y + history.height <= composer.y
+          Math.abs(history.y + history.height - composer.y) < 1
         );
       })
       .toBe(true);
@@ -344,9 +350,10 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     await bar.getByRole('button', { name: '定位第 3 条提示词', exact: true }).hover();
     await expect(bar.getByRole('tooltip', { name: '提示词预览' })).toContainText('长回复');
     await bar.getByRole('button', { name: '跳转第 3 条提示词', exact: true }).click();
-    await expect
-      .poll(() => bar.locator('.erya-history-scroll').evaluate((el) => el.scrollTop))
-      .toBeGreaterThan(0);
+    await expect(
+      bar.getByRole('button', { name: '定位第 3 条提示词', exact: true }),
+    ).toHaveAttribute('aria-current', 'location');
+    await expect(bar.getByRole('article', { name: '第 3 轮会话', exact: true })).toBeInViewport();
     await bar.screenshot({ path: join(proof, 'prompt-navigation.png') });
     await bar.getByLabel('关闭完整会话').click();
 
@@ -507,7 +514,10 @@ test('权限与项目弹窗：无箭头无计数、半选、禁用占位、自�
     const projects = bar.getByRole('dialog', { name: '项目授权', exact: true });
     await expect(projects).toBeVisible();
     await expect(projects.getByLabel('授权其他', { exact: true })).toBeDisabled();
+    await projects.getByRole('button', { name: '其他', exact: true }).click();
     await expect(projects.getByLabel('授权DSH', { exact: true })).toBeDisabled();
+    await bar.screenshot({ path: join(tmpdir(), 'erya-policy-projects.png') });
+    await projects.getByRole('button', { name: '页面', exact: true }).click();
     await projects.getByLabel('授权网页', { exact: true }).check();
     await expect(projects.getByLabel('授权页面', { exact: true })).toHaveJSProperty(
       'indeterminate',
@@ -516,13 +526,17 @@ test('权限与项目弹窗：无箭头无计数、半选、禁用占位、自�
     await projects.getByLabel('授权书签', { exact: true }).check();
     await expect(projects.getByLabel('授权有效范围')).toHaveCount(0);
     await expect(projects.getByLabel('授权有效期')).toHaveCount(0);
-    await expect(projects.getByText('授权不设有效期', { exact: false })).toBeVisible();
-    await projects.getByRole('button', { name: '确认授权范围', exact: true }).click();
+    await expect(projects.locator('p:not([role=alert])')).toHaveCount(0);
+    await expect(projects.getByRole('button', { name: '确认授权范围', exact: true })).toHaveCount(
+      0,
+    );
+    await bar.getByRole('button', { name: '项目授权', exact: true }).click();
     await expect(projects).not.toBeVisible();
     await bar.getByRole('button', { name: '二丫权限等级', exact: true }).click();
     const modes = bar.getByRole('dialog', { name: '二丫权限等级', exact: true });
+    await bar.screenshot({ path: join(tmpdir(), 'erya-policy-modes.png') });
     await modes.getByRole('button', { name: /自主模式/ }).click();
-    await modes.getByRole('button', { name: '确认授权范围', exact: true }).click();
+    await expect(modes).not.toBeVisible();
     await expect(bar.getByRole('button', { name: '二丫权限等级', exact: true })).toHaveText(
       '自主模式',
     );
@@ -549,16 +563,21 @@ test('权限与项目弹窗：无箭头无计数、半选、禁用占位、自�
       );
     expect(await count()).toBe(1);
     await bar.getByRole('button', { name: '项目授权', exact: true }).click();
-    await projects.getByRole('button', { name: '撤销所有项目授权', exact: true }).click();
+    await projects.getByLabel('授权页面', { exact: true }).uncheck();
+    await expect(projects.getByLabel('授权页面', { exact: true })).toBeEnabled();
+    await bar.getByRole('button', { name: '项目授权', exact: true }).click();
+    await bar.getByRole('button', { name: '二丫权限等级', exact: true }).click();
+    await modes.getByRole('button', { name: '仅对话', exact: true }).click();
     await expect(bar.getByRole('button', { name: '二丫权限等级', exact: true })).toHaveText(
       '仅对话',
     );
     await bar.getByLabel('给二丫下达指令').fill('收藏当前页');
     await bar.getByLabel('发送给二丫').click();
     await expect(bar.getByRole('alert')).toContainText(/配置.*模型|当前模式/);
-    await expect(bar.getByLabel('给二丫下达指令')).toHaveValue('收藏当前页');
+    await expect(bar.getByLabel('给二丫下达指令')).toHaveText('收藏当前页');
     expect(await count()).toBe(1);
     await bar.getByRole('button', { name: '项目授权', exact: true }).click();
+    await projects.getByRole('button', { name: '页面', exact: true }).click();
     await projects.getByLabel('授权网页', { exact: true }).check();
     await projects.screenshot({ path: join(proof, 'project-authorization.png') });
     await projects.press('Escape');
@@ -656,13 +675,14 @@ test('读取模式真实网页：受限工具循环、禁止写入、禁止外�
     expect(bodies).toHaveLength(3);
     await bar.getByRole('button', { name: '项目授权', exact: true }).click();
     const projectDialog = bar.getByRole('dialog', { name: '项目授权', exact: true });
-    await projectDialog.getByRole('checkbox', { name: /允许已授权内容外发/ }).uncheck();
-    await projectDialog.getByRole('button', { name: '确认授权范围', exact: true }).click();
+    await projectDialog.getByRole('checkbox', { name: '允许外发' }).uncheck();
+    await expect(projectDialog.getByRole('checkbox', { name: '允许外发' })).toBeEnabled();
+    await bar.getByRole('button', { name: '项目授权', exact: true }).click();
     await bar.getByLabel('给二丫下达指令').fill('不要外发');
     await bar.getByLabel('发送给二丫').click();
     await expect(bar.getByRole('alert')).toContainText('已禁止模型');
     expect(bodies).toHaveLength(3);
-    await expect(bar.getByLabel('给二丫下达指令')).toHaveValue('不要外发');
+    await expect(bar.getByLabel('给二丫下达指令')).toHaveText('不要外发');
   } finally {
     await app?.close();
     server.closeAllConnections();

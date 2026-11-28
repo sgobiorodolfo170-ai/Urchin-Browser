@@ -2183,12 +2183,13 @@ export function installEryaPreview(
     raw: unknown,
   ): Promise<z.infer<typeof eryaPreviewResultSchema>> => {
     try {
-      if (Buffer.byteLength(JSON.stringify(raw)) > 1048576) throw Error('VALIDATION');
+      if (Buffer.byteLength(JSON.stringify(raw)) > 30 * 1024 * 1024) throw Error('VALIDATION');
       const checkedRequest = eryaPreviewRequestSchema.safeParse(raw);
       if (!checkedRequest.success) throw Error('VALIDATION');
       const req = checkedRequest.data,
         b = bind(event);
       if (
+        req.action !== 'chat.send' &&
         req.action !== 'memory.restore' &&
         req.action !== 'providers.save' &&
         req.action !== 'policy.set' &&
@@ -2339,6 +2340,8 @@ export function installEryaPreview(
         if (b.group.chat?.busy || b.group.gate.pending) throw Error('STATE');
         const continuationKey =
           b.group.inputRequest?.taskKey ?? internalEvents.get(event) ?? req.idempotencyKey;
+        if ((req.localOnly || !models.read()) && req.attachments?.length)
+          throw Error('MODEL_NOT_CONFIGURED');
         if (req.localOnly || !models.read()) {
           if (!req.policyRevision || req.policyRevision !== b.group.policy.revision())
             throw Error('REVISION_CONFLICT');
@@ -2422,6 +2425,7 @@ export function installEryaPreview(
           req.idempotencyKey,
           () => !!resolve(b) && (!req.policyRevision || b.group.policy.live(req.policyRevision)),
           options,
+          req.attachments,
         );
         b.group.latestInteraction = 'chat';
       }

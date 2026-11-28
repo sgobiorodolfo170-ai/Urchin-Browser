@@ -282,3 +282,198 @@ body:has(.erya-composer) .status-bar-host {
 .erya-action-menu button:hover:not(:disabled) {
   background: var(--color-surface-secondary);
 }
+
+.erya-composer-toolbar {
+  min-height: 36px;
+}
+.erya-composer-toolbar .erya-session-pill {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 76px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  background: linear-gradient(180deg, var(--color-surface), var(--color-surface-secondary));
+  box-shadow:
+    inset 0 1px 1px rgb(255 255 255 / 70%),
+    0 3px 0 var(--color-border),
+    0 5px 8px rgb(0 0 0 / 12%);
+  color: var(--color-text);
+  font-weight: 600;
+}
+.erya-conversation-tools {
+  position: static;
+}
+.erya-session-pill:active {
+  translate: 0 2px;
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 12%);
+}
+.erya-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.erya-attachments > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  font-size: 12px;
+}
+.erya-attachments img {
+  width: 40px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.erya-context-popup {
+  width: 310px;
+  padding: 14px;
+}
+.erya-context-popup header,
+.erya-context-popup footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.erya-context-popup header span {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+.erya-context-bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  background: var(--color-surface-secondary);
+  border-radius: 999px;
+  margin: 16px 0 10px;
+}
+.erya-context-popup ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.erya-context-popup li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  color: var(--color-text-secondary);
+}
+.erya-context-popup li b {
+  margin-left: auto;
+  color: var(--color-text);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.erya-context-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.erya-context-popup footer {
+  border-top: 1px solid var(--color-border);
+  margin-top: 12px;
+  padding-top: 12px;
+  color: var(--color-text-secondary);
+}
+.erya-context-popup > small {
+  display: block;
+  margin-top: 6px;
+  font-size: 10px;
+  color: var(--color-text-secondary);
+}
+.erya-model-menu {
+  width: min(510px, calc(100vw - 16px));
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: transparent;
+  overflow: visible;
+  align-items: flex-start;
+  gap: 6px;
+}
+.erya-model-menu .erya-model-main,
+.erya-model-menu .erya-provider-menu {
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-surface);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 8%);
+  padding: 5px;
+}
+.erya-model-menu .erya-model-main {
+  flex: 1.4;
+}
+.erya-model-menu .erya-provider-menu {
+  flex: 1;
+}
+.erya-model-menu button {
+  align-items: center;
+  min-height: 34px;
+  gap: 8px;
+}
+.erya-model-menu button span {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.erya-model-menu button svg {
+  flex-shrink: 0;
+}
+.erya-model-menu .erya-provider-trigger {
+  background: var(--color-surface-secondary);
+}
+.erya-model-menu hr {
+  border-color: var(--color-border);
+  margin: 6px 0;
+}
+.erya-model-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 6px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+.erya-model-search input {
+  width: 100%;
+  min-width: 0;
+  background: transparent;
+  outline: none;
+  color: var(--color-text);
+}
+.erya-model-options {
+  overflow: auto;
+  max-height: 180px;
+}
+.erya-provider-menu small {
+  font-size: 10px;
+  background: var(--color-surface-secondary);
+  border-radius: 5px;
+  padding: 1px 4px;
+  color: var(--color-text-secondary);
+}
+
+.erya-model-search > span {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.erya-model-search > svg {
+  flex-shrink: 0;
+}
+
+.erya-composer {
+  container-type: inline-size;
+}
+@container (max-width: 800px) {
+  .erya-composer-toolbar > button:disabled[title] {
+    font-size: 0;
+    gap: 0;
+  }
+}

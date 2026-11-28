@@ -51,6 +51,7 @@ export class EryaModelSettingsStore {
         model: model.model,
         maxOutputTokens: model.maxOutputTokens,
         timeoutMs: model.timeoutMs,
+        contextLength: model.contextLength,
       });
       return parsed.success ? { revision: snapshot.revision, settings: parsed.data } : null;
     }
@@ -91,6 +92,7 @@ export class EryaModelSettingsStore {
                 model: old.settings.model,
                 maxOutputTokens: old.settings.maxOutputTokens,
                 timeoutMs: old.settings.timeoutMs,
+                contextLength: old.settings.contextLength,
               },
             ],
           },

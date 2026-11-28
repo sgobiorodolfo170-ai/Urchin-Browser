@@ -1,3 +1,4 @@
+import { EryaMarkdownEditor } from '../erya/markdown-editor';
 import { EryaConversationTools } from '../erya/conversation-tools';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 /**
@@ -19,7 +20,7 @@ import type { EryaPreviewData } from '../../shared/erya-preview-contract';
  * 普通模式保持 URL 输入；二丫本地预览使用独立草稿与显式发送回调，不复用 Pi。
  */
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { importEryaText } from '../erya/text-import';
+import { eryaAttachmentsSchema, type EryaAttachment } from '../../shared/erya-attachments';
 import './erya-composer.css';
 import {
   Lock,
@@ -36,7 +37,6 @@ import {
   ArrowUp,
   BookOpen,
   Network,
-  X,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { parseInput } from './parse-input';
@@ -45,6 +45,7 @@ import type { Suggestion } from './types';
 import { createLogger } from '../lib/logger';
 
 const log = createLogger('omnibox');
+const EMPTY_ATTACHMENTS: EryaAttachment[] = [];
 
 export interface OmniboxProps {
   readonly erya?: {
@@ -61,7 +62,7 @@ export interface OmniboxProps {
     scope: string;
     canSend: boolean;
     onToggle: () => void;
-    onSend: (goal: string, key: string) => Promise<void>;
+    onSend: (goal: string, key: string, attachments?: EryaAttachment[]) => Promise<void>;
   };
   /** 当前 URL */
   readonly currentUrl: string;
@@ -129,7 +130,6 @@ export function Omnibox({
   bookmarkable = false,
   onBookmarkToggle,
   onScreenshot,
-  screenshotDisabled = false,
   onClip,
   onDownload,
   clipDisabled = false,
@@ -142,9 +142,38 @@ export function Omnibox({
   erya,
 }: OmniboxProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [importError, setImportError] = useState('');
   const [addOpen, setAddOpen] = useState(false);
-  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, EryaAttachment[]>>({});
+  const attachments = attachmentDrafts[erya?.scope ?? ''] ?? EMPTY_ATTACHMENTS;
+  const latestAttachments = useRef(attachmentDrafts);
+  latestAttachments.current = attachmentDrafts;
+  const addAttachments = (files: EryaAttachment[], scope: string) => {
+    const next = eryaAttachmentsSchema.parse([
+      ...(latestAttachments.current[scope] ?? []),
+      ...files,
+    ]);
+    latestAttachments.current = { ...latestAttachments.current, [scope]: next };
+    setAttachmentDrafts(latestAttachments.current);
+    messageKey.current = null;
+  };
+  const addRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!addOpen) return;
+    const close = () => setAddOpen(false);
+    const outside = (event: Event) => {
+      if (!addRef.current?.contains(event.target as Node)) close();
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    window.addEventListener('blur', close);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      window.removeEventListener('blur', close);
+    };
+  }, [addOpen]);
+  const [importError, setImportError] = useState('');
+  const composerRef = useRef<HTMLDivElement>(null);
   const [importing, setImporting] = useState(false);
   const importInFlight = useRef(false);
   const textFileRef = useRef<HTMLInputElement>(null);
@@ -177,23 +206,24 @@ export function Omnibox({
     if (
       !erya?.active ||
       !erya.canSend ||
-      !aiDraft.trim() ||
+      (!aiDraft.trim() && !attachments.length) ||
       sendingRef.current ||
       importInFlight.current
     )
       return;
     const scope = erya.scope,
-      text = aiDraft;
+      text = aiDraft || '请分析所附文件。';
     if (messageKey.current?.text !== text || messageKey.current.scope !== scope)
       messageKey.current = { text, scope, key: crypto.randomUUID() };
     sendingRef.current = true;
     setSending(true);
     void erya
-      .onSend(text, messageKey.current.key)
+      .onSend(text, messageKey.current.key, attachments)
       .then(() => {
         messageKey.current = null;
+        setAttachmentDrafts((previous) => ({ ...previous, [scope]: [] }));
         setDrafts((previous) =>
-          previous[scope] === text ? { ...previous, [scope]: '' } : previous,
+          (previous[scope] ?? '') === aiDraft ? { ...previous, [scope]: '' } : previous,
         );
         if (document.hasFocus() && latestErya.current?.active && latestErya.current.scope === scope)
           composerRef.current?.focus();
@@ -205,7 +235,7 @@ export function Omnibox({
         sendingRef.current = false;
         setSending(false);
       });
-  }, [erya, aiDraft]);
+  }, [erya, aiDraft, attachments]);
 
   // 外部 URL 变化时同步输入（非焦点状态）
   useEffect(() => {
@@ -384,16 +414,12 @@ export function Omnibox({
               {erya.permissions}
             </div>
           )}
-          <textarea
+          <EryaMarkdownEditor
             ref={composerRef}
             aria-label="给二丫下达指令"
             disabled={erya.scope === 'pending'}
-            placeholder="提出问题或后续修改要求…"
-            rows={3}
-            maxLength={4096}
             value={aiDraft}
-            onChange={(e) => {
-              const value = e.target.value;
+            onChange={(value) => {
               importEpoch.current++;
               if (messageKey.current?.text !== value) messageKey.current = null;
               setDrafts((previous) => ({ ...previous, [erya.scope]: value }));
@@ -409,14 +435,15 @@ export function Omnibox({
           <input
             ref={textFileRef}
             type="file"
-            accept=".txt,.md"
+            accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.ts,.tsx,.js,.jsx,.py,.html,.css,.sql,.sh,.rs,.go,.java,.c,.cpp,.h"
+            multiple
             className="hidden"
-            aria-label="二丫文本附件"
+            aria-label="二丫附件"
             onChange={(e) => {
               void (async () => {
-                const file = e.target.files?.[0];
+                const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
-                if (!file || importInFlight.current || sendingRef.current) return;
+                if (!files.length || importInFlight.current || sendingRef.current) return;
                 importInFlight.current = true;
                 const scope = erya.scope,
                   original = aiDraft;
@@ -424,7 +451,35 @@ export function Omnibox({
                 setImporting(true);
                 setImportError('');
                 try {
-                  const next = await importEryaText(file, original);
+                  const next = await Promise.all(
+                    files.map(async (file): Promise<EryaAttachment> => {
+                      if (file.size > 20 * 1024 * 1024) throw Error('单个附件不能超过20MB。');
+                      if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+                        const content = await new Promise<string>((resolve, reject) => {
+                          const reader = new FileReader();
+                          reader.onload = () =>
+                            typeof reader.result === 'string'
+                              ? resolve(reader.result)
+                              : reject(Error('图片读取失败'));
+                          reader.onerror = () => reject(Error('图片读取失败'));
+                          reader.readAsDataURL(file);
+                        });
+                        return { name: file.name, kind: 'image', content };
+                      }
+                      if (
+                        !/\.(txt|md|csv|json|xml|ya?ml|log|tsx?|jsx?|py|html|css|sql|sh|rs|go|java|c|cpp|h)$/i.test(
+                          file.name,
+                        )
+                      )
+                        throw Error('请选择图片、文本或代码文件。');
+                      const content = new TextDecoder('utf-8', { fatal: true }).decode(
+                        await file.arrayBuffer(),
+                      );
+                      if (content.includes('\0')) throw Error('不支持二进制文件。');
+                      return { name: file.name, kind: 'text', content };
+                    }),
+                  );
+                  eryaAttachmentsSchema.parse([...attachments, ...next]);
                   if (
                     !latestErya.current?.active ||
                     epoch !== importEpoch.current ||
@@ -434,7 +489,7 @@ export function Omnibox({
                   )
                     throw Error('草稿或工作区已变化，请重新选择文件。');
                   messageKey.current = null;
-                  setDrafts((previous) => ({ ...previous, [scope]: next }));
+                  addAttachments(next, scope);
                 } catch (error) {
                   setImportError(error instanceof Error ? error.message : '无法读取UTF-8文本。');
                 } finally {
@@ -450,43 +505,85 @@ export function Omnibox({
               {importError || erya.error}
             </p>
           )}
+          <div className="erya-attachments" aria-label="待发送附件">
+            {attachments.map((file, index) => (
+              <span key={index}>
+                {file.kind === 'image' && <img src={file.content} alt="" />}
+                {file.name}
+                <button
+                  type="button"
+                  disabled={sending}
+                  aria-label={`移除附件 ${file.name}`}
+                  onClick={() => {
+                    messageKey.current = null;
+                    setAttachmentDrafts((previous) => ({
+                      ...previous,
+                      [erya.scope]: attachments.filter((_, i) => i !== index),
+                    }));
+                  }}
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
           <div className="erya-composer-toolbar">
-            <button
-              type="button"
-              className="erya-composer-add"
-              aria-label="截图和添加附件"
-              aria-expanded={addOpen}
-              onClick={() => setAddOpen((open) => !open)}
-            >
-              <Plus size={18} />
-            </button>
-            {addOpen && (
-              <div className="erya-composer-add-menu" aria-label="添加内容">
-                <button
-                  type="button"
-                  disabled={screenshotDisabled || !onScreenshot}
-                  onClick={() => {
-                    setAddOpen(false);
-                    onScreenshot?.();
-                  }}
-                >
-                  <Scissors size={14} />
-                  截图
-                </button>
-                <button
-                  type="button"
-                  aria-label="添加文本附件到草稿"
-                  disabled={importing || sending}
-                  onClick={() => {
-                    setAddOpen(false);
-                    textFileRef.current?.click();
-                  }}
-                >
-                  <Plus size={14} />
-                  添加附件 <small>TXT / Markdown</small>
-                </button>
-              </div>
-            )}
+            <div ref={addRef}>
+              <button
+                type="button"
+                className="erya-composer-add"
+                aria-label="截图和添加附件"
+                aria-expanded={addOpen}
+                onClick={() => setAddOpen((open) => !open)}
+              >
+                <Plus size={18} />
+              </button>
+              {addOpen && (
+                <div className="erya-composer-add-menu" aria-label="添加内容">
+                  <button
+                    type="button"
+                    disabled={importing || sending}
+                    onClick={() => {
+                      setAddOpen(false);
+                      const scope = erya.scope;
+                      setImportError('');
+                      void window.urchin
+                        .invoke('screenshot.capture', { attachment: true })
+                        .then((result) => {
+                          const capture = result as { dataUri?: string };
+                          if (capture.dataUri && latestErya.current?.scope === scope) {
+                            const file: EryaAttachment = {
+                              name: `截图-${Date.now()}.png`,
+                              kind: 'image',
+                              content: capture.dataUri,
+                            };
+                            eryaAttachmentsSchema.parse([...attachments, file]);
+                            addAttachments([file], scope);
+                          }
+                        })
+                        .catch((error) =>
+                          setImportError(error instanceof Error ? error.message : '截图失败'),
+                        );
+                    }}
+                  >
+                    <Scissors size={14} />
+                    截图
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="添加附件到草稿"
+                    disabled={importing || sending}
+                    onClick={() => {
+                      setAddOpen(false);
+                      textFileRef.current?.click();
+                    }}
+                  >
+                    <Plus size={14} />
+                    添加附件 <small>图片 / 文本 / 代码 · 单文件20MB</small>
+                  </button>
+                </div>
+              )}
+            </div>
             {erya.policyControls}
             <button type="button" disabled title="知识库（开发中）">
               <BookOpen size={14} />
@@ -508,20 +605,12 @@ export function Omnibox({
             />
             <button
               type="button"
-              aria-label="关闭二丫对话框"
-              onClick={() => {
-                erya.onToggle();
-                inputRef.current?.focus();
-              }}
-            >
-              <X size={16} />
-            </button>
-            <button
-              type="button"
               className="erya-composer-send"
               aria-label="发送给二丫"
               title="发送（Enter）；Shift+Enter 换行"
-              disabled={sending || importing || !erya.canSend || !aiDraft.trim()}
+              disabled={
+                sending || importing || !erya.canSend || (!aiDraft.trim() && !attachments.length)
+              }
               onClick={sendErya}
             >
               <ArrowUp size={18} />
@@ -547,7 +636,7 @@ export function Omnibox({
         type="button"
         className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text disabled:opacity-40 disabled:hover:bg-transparent"
         onClick={() => onScreenshot?.()}
-        disabled={screenshotDisabled || !onScreenshot}
+        disabled={importing || sending}
         aria-label="截图当前网页"
         title="截图当前网页"
       >

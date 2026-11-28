@@ -1,0 +1,85 @@
+.erya-markdown {
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  user-select: text;
+}
+.erya-markdown :is(p, ul, ol, blockquote, pre, table) {
+  margin: 0.5em 0;
+  white-space: normal;
+}
+.erya-markdown > :first-child {
+  margin-top: 0;
+}
+.erya-markdown > :last-child {
+  margin-bottom: 0;
+}
+.erya-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-weight: 650;
+  line-height: 1.4;
+  margin: 0.7em 0 0.35em;
+}
+.erya-markdown h1 {
+  font-size: 1.4em;
+}
+.erya-markdown h2 {
+  font-size: 1.25em;
+}
+.erya-markdown h3 {
+  font-size: 1.1em;
+}
+.erya-markdown ul {
+  list-style: disc;
+  padding-left: 1.5em;
+}
+.erya-markdown ol {
+  list-style: decimal;
+  padding-left: 1.5em;
+}
+.erya-markdown blockquote {
+  border-left: 3px solid var(--color-border);
+  padding-left: 10px;
+  color: var(--color-text-secondary);
+}
+.erya-markdown pre {
+  overflow-x: auto;
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--color-surface-secondary);
+}
+.erya-markdown code {
+  font-family: monospace;
+  white-space: pre-wrap;
+}
+.erya-markdown :not(pre) > code {
+  background: var(--color-surface-secondary);
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+.erya-markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.erya-markdown :is(th, td) {
+  border: 1px solid var(--color-border);
+  padding: 4px 8px;
+}
+.erya-markdown a {
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+.erya-markdown-editor {
+  min-height: 80px;
+  max-height: 280px;
+  overflow: auto;
+  outline: none;
+  padding: 3px 4px;
+  font-size: 14px;
+}
+.erya-markdown-editor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--color-text-secondary);
+  pointer-events: none;
+}

@@ -1,3 +1,4 @@
+import { eryaAttachmentsSchema } from './erya-attachments';
 import { dialogueKindSchema, dialogueInputSchema, dialogueRequestSchema } from './erya-dialogue';
 /** 二丫产品的单通道UI合同；模型配置限可信助手，不开放任意工具、SQL或调用者身份。 */
 import { z } from 'zod';
@@ -194,6 +195,7 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
   z
     .object({
       action: z.literal('chat.send'),
+      attachments: eryaAttachmentsSchema.optional(),
       localOnly: z.boolean().optional(),
       policyRevision: z.string().uuid().optional(),
       ...scope,
@@ -357,12 +359,16 @@ export const eryaPreviewDataSchema = z
       .object({
         ticketId: z.string().uuid(),
         revision: z.string().uuid(),
-        bytes: z.number().int().positive().max(65536),
+        bytes: z
+          .number()
+          .int()
+          .positive()
+          .max(30 * 1024 * 1024),
         endpoint: z.string().max(2048),
         model: z.string().max(128),
         purpose: z.literal('chat').optional(),
         payloadHash: z.string().length(64),
-        body: z.string().max(65536),
+        body: z.string().max(30 * 1024 * 1024),
         expiresAt: z.number(),
       })
       .strict()

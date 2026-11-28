@@ -91,13 +91,18 @@ export function StatusBarRoot() {
     setEryaMode((mode) => !mode);
     setEryaError('');
   };
-  const sendErya = async (prompt: string, key: string) => {
+  const sendErya = async (
+    prompt: string,
+    key: string,
+    attachments?: import('../../shared/erya-attachments').EryaAttachment[],
+  ) => {
     if (!erya) throw Error('STATE');
     setEryaError('');
     try {
       setErya(
         await preview({
           action: 'chat.send',
+          attachments,
           workspaceId: erya.workspaceId,
           policyRevision: erya.policy?.revision,
           modelRevision: useModel ? erya.model?.revision : undefined,

@@ -49,6 +49,16 @@ function fill() {
   fireEvent.change(screen.getByLabelText('API 密钥 1'), { target: { value: 'synthetic-key' } });
 }
 describe('二丫设置', () => {
+  it('autosaves the selected context length for each model', async () => {
+    const f = fixture();
+    render(<EryaProviderSettings data={data} onChange={vi.fn()} />);
+    fill();
+    await screen.findByText('已自动保存');
+    fireEvent.click(screen.getByRole('tab', { name: /模型/ }));
+    fireEvent.change(screen.getByLabelText('上下文长度 1'), { target: { value: '131072' } });
+    await screen.findByText('已自动保存');
+    expect(f.requests.at(-1)!.config.providers[0]!.models[0]!.contextLength).toBe(131072);
+  });
   it('autosaves provider input without a save button, clears secrets and reads persisted metadata after re-entry', async () => {
     const f = fixture();
     const view = render(<AiSection />);

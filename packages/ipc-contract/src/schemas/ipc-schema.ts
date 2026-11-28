@@ -1671,13 +1671,16 @@ export type DshStopRes = z.infer<typeof dshStopResSchema>;
 // ============================================================================
 
 /** 截图请求：无参数，主进程弹出全屏框选覆盖窗口 */
-export const screenshotCaptureReqSchema = z.object({}).default({});
+export const screenshotCaptureReqSchema = z
+  .object({ attachment: z.boolean().optional() })
+  .default({});
 export type ScreenshotCaptureReq = z.infer<typeof screenshotCaptureReqSchema>;
 
 /** 截图响应：是否成功弹出框选窗口 */
 export const screenshotCaptureResSchema = z.object({
   /** 是否已打开覆盖窗口（true = 本次弹出；false = 已有一个在进行中） */
   started: z.boolean(),
+  dataUri: z.string().optional(),
 });
 export type ScreenshotCaptureRes = z.infer<typeof screenshotCaptureResSchema>;
 

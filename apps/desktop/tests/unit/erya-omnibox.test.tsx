@@ -10,6 +10,22 @@ const props = {
   onSuggestionQuery: vi.fn(),
 };
 describe('Erya separate address-bar drafts', () => {
+  it('closes the add menu on outside focus and window blur, and removes the close button', () => {
+    render(
+      <Omnibox
+        {...props}
+        erya={{ active: true, scope: 'one', canSend: true, onToggle: vi.fn(), onSend: vi.fn() }}
+      />,
+    );
+    expect(screen.queryByLabelText('关闭二丫对话框')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('查看完整会话')).toHaveTextContent('会话');
+    fireEvent.click(screen.getByLabelText('截图和添加附件'));
+    fireEvent.focusIn(screen.getByLabelText('给二丫下达指令'));
+    expect(screen.queryByLabelText('添加内容')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('截图和添加附件'));
+    fireEvent(window, new Event('blur'));
+    expect(screen.queryByLabelText('添加内容')).not.toBeInTheDocument();
+  });
   it('shows permission requests above the composer input', () => {
     render(
       <Omnibox
@@ -40,9 +56,10 @@ describe('Erya separate address-bar drafts', () => {
     expect(screen.getByRole('dialog', { name: '二丫对话输入框' })).toBeInTheDocument();
     expect(screen.getByLabelText('地址栏')).toHaveValue(props.currentUrl);
     const composer = screen.getByLabelText('给二丫下达指令');
-    expect(composer.tagName).toBe('TEXTAREA');
+    expect(composer).toHaveAttribute('contenteditable', 'true');
     expect(composer).toHaveFocus();
-    fireEvent.change(composer, { target: { value: '保留草稿\n第二行' } });
+    composer.textContent = '保留草稿\n第二行';
+    fireEvent.input(composer);
     fireEvent.keyDown(composer, { key: 'Enter', shiftKey: true });
     expect(erya.onSend).not.toHaveBeenCalled();
     fireEvent.keyDown(composer, { key: 'Escape' });
@@ -50,10 +67,12 @@ describe('Erya separate address-bar drafts', () => {
     rerender(<Omnibox {...props} erya={erya} />);
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     rerender(<Omnibox {...props} erya={{ ...erya, active: true }} />);
-    expect(screen.getByLabelText('给二丫下达指令')).toHaveValue('保留草稿\n第二行');
+    expect(screen.getByLabelText('给二丫下达指令')).toHaveTextContent('保留草稿');
   });
   it('provides screenshot and attachment actions under plus and leaves knowledge/agents as placeholders', () => {
     const screenshot = vi.fn();
+    const invoke = vi.fn().mockResolvedValue({ started: true, dataUri: '' });
+    Object.defineProperty(window, 'urchin', { configurable: true, value: { invoke } });
     render(
       <Omnibox
         {...props}
@@ -65,11 +84,12 @@ describe('Erya separate address-bar drafts', () => {
     expect(screen.getByRole('button', { name: 'Agent 集群' })).toBeDisabled();
     fireEvent.click(screen.getByLabelText('截图和添加附件'));
     fireEvent.click(screen.getByRole('button', { name: /^截图$/ }));
-    expect(screenshot).toHaveBeenCalledOnce();
+    expect(screenshot).not.toHaveBeenCalled();
+    expect(invoke).toHaveBeenCalledWith('screenshot.capture', { attachment: true });
     expect(screen.getByLabelText('截图和添加附件')).toHaveAttribute('aria-expanded', 'false');
-    const choose = vi.spyOn(screen.getByLabelText('二丫文本附件'), 'click');
+    const choose = vi.spyOn(screen.getByLabelText('二丫附件'), 'click');
     fireEvent.click(screen.getByLabelText('截图和添加附件'));
-    fireEvent.click(screen.getByLabelText('添加文本附件到草稿'));
+    fireEvent.click(screen.getByLabelText('添加附件到草稿'));
     expect(choose).toHaveBeenCalledOnce();
   });
   it('imports selected text without sending and rejects a late import after scope switching', async () => {
@@ -77,7 +97,7 @@ describe('Erya separate address-bar drafts', () => {
       erya = { active: true, scope: 'one', canSend: true, onToggle: vi.fn(), onSend: send };
     const { rerender } = render(<Omnibox {...props} erya={erya} />);
     const bytes = new TextEncoder().encode('selected text');
-    fireEvent.change(screen.getByLabelText('二丫文本附件'), {
+    fireEvent.change(screen.getByLabelText('二丫附件'), {
       target: {
         files: [
           {
@@ -88,12 +108,10 @@ describe('Erya separate address-bar drafts', () => {
         ],
       },
     });
-    await waitFor(() =>
-      expect(screen.getByLabelText('给二丫下达指令')).toHaveValue('selected text'),
-    );
+    await waitFor(() => expect(screen.getByLabelText('移除附件 note.txt')).toBeInTheDocument());
     expect(send).not.toHaveBeenCalled();
     let finish!: (value: ArrayBuffer) => void;
-    fireEvent.change(screen.getByLabelText('二丫文本附件'), {
+    fireEvent.change(screen.getByLabelText('二丫附件'), {
       target: {
         files: [
           {
@@ -113,9 +131,9 @@ describe('Erya separate address-bar drafts', () => {
     rerender(<Omnibox {...props} erya={{ ...erya, scope: 'two' }} />);
     finish(bytes.buffer);
     await waitFor(() => expect(screen.getByRole('alert')).toBeInTheDocument());
-    expect(screen.getByLabelText('给二丫下达指令')).toHaveValue('');
+    expect(screen.getByLabelText('给二丫下达指令')).toBeEmptyDOMElement();
     rerender(<Omnibox {...props} erya={erya} />);
-    expect(screen.getByLabelText('给二丫下达指令')).toHaveValue('selected text');
+    expect(screen.getByLabelText('移除附件 note.txt')).toBeInTheDocument();
   });
   it('does not navigate or search for assistant input, respects IME and preserves scope drafts', async () => {
     const send = vi.fn().mockResolvedValue(undefined),
@@ -127,15 +145,16 @@ describe('Erya separate address-bar drafts', () => {
       <Omnibox {...props} onNavigate={nav} onSuggestionQuery={suggest} erya={erya} />,
     );
     const input = screen.getByLabelText('给二丫下达指令');
-    fireEvent.change(input, { target: { value: '收藏当前页' } });
+    input.textContent = '收藏当前页';
+    fireEvent.input(input);
     fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
     expect(send).not.toHaveBeenCalled();
     rerender(<Omnibox {...props} erya={{ ...erya, scope: 'two' }} />);
-    expect(input).toHaveValue('');
+    expect(input).toBeEmptyDOMElement();
     rerender(<Omnibox {...props} onNavigate={nav} onSuggestionQuery={suggest} erya={erya} />);
-    expect(input).toHaveValue('收藏当前页');
+    expect(input).toHaveTextContent('收藏当前页');
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(input).toHaveValue(''));
+    await waitFor(() => expect(input).toBeEmptyDOMElement());
     expect(send).toHaveBeenCalledTimes(1);
     expect(nav).not.toHaveBeenCalled();
     expect(suggest).not.toHaveBeenCalled();
@@ -151,14 +170,16 @@ describe('Erya separate address-bar drafts', () => {
       />,
     );
     const input = screen.getByLabelText('给二丫下达指令');
-    fireEvent.change(input, { target: { value: '收藏当前页' } });
+    input.textContent = '收藏当前页';
+    fireEvent.input(input);
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(screen.getByLabelText('发送给二丫')).not.toBeDisabled());
-    expect(input).toHaveValue('收藏当前页');
+    expect(input).toHaveTextContent('收藏当前页');
     fireEvent.keyDown(input, { key: 'Enter' });
-    await waitFor(() => expect(input).toHaveValue(''));
+    await waitFor(() => expect(input).toBeEmptyDOMElement());
     expect(send.mock.calls[0]![1]).toBe(send.mock.calls[1]![1]);
-    fireEvent.change(input, { target: { value: '收藏当前页' } });
+    input.textContent = '收藏当前页';
+    fireEvent.input(input);
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     expect(send.mock.calls[2]![1]).not.toBe(send.mock.calls[1]![1]);

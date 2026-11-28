@@ -52,13 +52,29 @@ function install(data: EryaPreviewData) {
   return api;
 }
 describe('二丫会话工具', () => {
+  it('filters model choices and shows context proportions without fabricated capacity metrics', () => {
+    const data = snapshot();
+    render(<EryaConversationTools data={data} draft="草稿" />);
+    fireEvent.click(screen.getByLabelText('选择二丫模型'));
+    expect(screen.getByRole('menuitemradio', { name: '模型甲' })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: '无匹配' } });
+    expect(screen.queryByRole('menuitemradio', { name: '模型甲' })).not.toBeInTheDocument();
+    expect(screen.getByText('暂无模型')).toBeInTheDocument();
+    fireEvent(window, new Event('blur'));
+    expect(screen.queryByLabelText('搜索模型')).not.toBeInTheDocument();
+    fireEvent.mouseEnter(screen.getByLabelText('上下文使用情况').parentElement!);
+    expect(screen.getByRole('tooltip')).toHaveTextContent('上下文容量');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('未知');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('平均缓存命中率—');
+  });
   it('opens the provider submenu and selects its configured model without exposing credentials', async () => {
     const data = snapshot(),
       api = install(data),
       onChange = vi.fn();
     render(<EryaConversationTools data={data} draft="草稿" onChange={onChange} />);
     fireEvent.click(screen.getByLabelText('选择二丫模型'));
-    fireEvent.click(screen.getByRole('menuitem', { name: '提供商甲' }));
+    fireEvent.click(screen.getByLabelText('切换模型提供商'));
+    fireEvent.click(screen.getByRole('menuitem', { name: /提供商甲/ }));
     fireEvent.click(screen.getByRole('menuitemradio', { name: '模型甲' }));
     await waitFor(() => expect(onChange).toHaveBeenCalledWith(data));
     expect(api).toHaveBeenCalledWith(
@@ -81,7 +97,7 @@ describe('二丫会话工具', () => {
     expect(contextParts(data, '当前输入').at(-1)?.chars).toBe(4);
     act(() => screen.getByLabelText('上下文使用情况').focus());
     fireEvent.mouseLeave(screen.getByLabelText('上下文使用情况').parentElement!);
-    expect(screen.getByRole('tooltip')).toHaveTextContent('当前上下文构成');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('上下文容量');
   });
   it('previews nearby prompt bars and jumps to the exact turn without sending a request', () => {
     const data = snapshot(),

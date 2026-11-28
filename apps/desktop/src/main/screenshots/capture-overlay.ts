@@ -54,6 +54,22 @@ export interface SelectionRect {
 export class CaptureOverlay {
   private window: BrowserWindow | null = null;
   private starting = false;
+  private attachmentDone?: (data: string) => void;
+  async captureAttachment(): Promise<string> {
+    if (this.isOpen || this.starting) throw Error('截图正在进行');
+    let done!: (data: string) => void;
+    const result = new Promise<string>((resolve) => {
+      done = resolve;
+    });
+    this.attachmentDone = done;
+    try {
+      if (!(await this.start())) this.close();
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+    return result;
+  }
   /** 整屏截图缓存（物理像素 NativeImage） */
   private screenshot: NativeImage | null = null;
   /** 主显示器缩放因子（物理 → 逻辑换算） */
@@ -178,6 +194,8 @@ export class CaptureOverlay {
     // 窗口关闭（用户 Alt+F4 / 系统）时清缓存
     win.on('closed', () => {
       if (this.window === win) {
+        this.attachmentDone?.('');
+        this.attachmentDone = undefined;
         this.window = null;
         this.screenshot = null;
       }
@@ -231,6 +249,13 @@ export class CaptureOverlay {
       width: Math.round(rect.width),
       height: Math.round(rect.height),
     });
+    if (this.attachmentDone) {
+      const done = this.attachmentDone;
+      this.attachmentDone = undefined;
+      done(cropped.toDataURL());
+      this.close();
+      return '';
+    }
     const png = cropped.toPNG();
 
     const dir = join(this.options.dataDir, SCREENSHOTS_DIR);
@@ -267,6 +292,13 @@ export class CaptureOverlay {
       width: Math.round(rect.width),
       height: Math.round(rect.height),
     });
+    if (this.attachmentDone) {
+      const done = this.attachmentDone;
+      this.attachmentDone = undefined;
+      done(cropped.toDataURL());
+      this.close();
+      return '';
+    }
     const png = cropped.toPNG();
 
     const dir = join(this.options.dataDir, SCREENSHOTS_DIR);
@@ -296,6 +328,8 @@ export class CaptureOverlay {
 
   // 关闭并清理。
   private close(): void {
+    this.attachmentDone?.('');
+    this.attachmentDone = undefined;
     if (this.window && !this.window.isDestroyed()) {
       this.window.destroy();
     }

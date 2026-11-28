@@ -152,6 +152,19 @@ describe('CaptureOverlay', () => {
     rmSync(dataDir, { recursive: true, force: true });
   });
 
+  it('returns an attachment without saving or opening a folder', async () => {
+    const result = overlay.captureAttachment();
+    await vi.waitFor(() => expect(overlay.isOpen).toBe(true));
+    overlay.confirm({ x: 0, y: 0, width: 100, height: 100 });
+    expect(await result).toBe('data:image/png;base64,ZmFrZQ==');
+    expect(existsSync(join(dataDir, 'screenshots'))).toBe(false);
+  });
+  it('resolves cancelled attachments without a file', async () => {
+    const result = overlay.captureAttachment();
+    await vi.waitFor(() => expect(overlay.isOpen).toBe(true));
+    overlay.cancel();
+    expect(await result).toBe('');
+  });
   it('start should capture primary screen at physical size and open transparent overlay', async () => {
     const started = await overlay.start();
     expect(started).toBe(true);

@@ -82,6 +82,28 @@ async function fixture() {
   };
 }
 describe('二丫普通对话', () => {
+  it('includes attachment contents in the approved model payload and idempotency identity', async () => {
+    const f = await fixture();
+    try {
+      const key = randomUUID();
+      const attachments = [
+        { name: 'screen.png', kind: 'image' as const, content: 'data:image/png;base64,ZmFrZQ==' },
+        { name: 'note.txt', kind: 'text' as const, content: '附件资料' },
+      ];
+      f.chat.start('分析附件', key, () => true, undefined, attachments);
+      expect(f.gate.pending?.body).toContain('image_url');
+      expect(f.gate.pending?.body).toContain('附件资料');
+      expect(f.bodies).toHaveLength(0);
+      f.approve();
+      await vi.waitFor(() => expect(f.chat.messages[0]?.state).toBe('completed'));
+      expect(f.bodies[0]).toContain('data:image/png;base64,ZmFrZQ==');
+      expect(() => f.chat.start('分析附件', key, () => true, undefined, [])).toThrow(
+        'IDEMPOTENCY_CONFLICT',
+      );
+    } finally {
+      await f.close();
+    }
+  });
   it('sends a plain prompt with no page or write target only after exact outbound approval', async () => {
     const f = await fixture();
     try {

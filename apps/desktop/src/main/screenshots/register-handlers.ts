@@ -36,7 +36,8 @@ export function registerScreenshotHandlers(
   deps: ScreenshotDeps,
 ): void {
   // 地址栏截图按钮：弹出整屏框选覆盖窗口
-  registerHandler(ipcMain, 'screenshot.capture', async () => {
+  registerHandler(ipcMain, 'screenshot.capture', async (req) => {
+    if (req.attachment) return { started: true, dataUri: await deps.overlay.captureAttachment() };
     const started = await deps.overlay.start();
     return { started };
   });

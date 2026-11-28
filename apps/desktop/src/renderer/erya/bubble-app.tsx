@@ -1,3 +1,4 @@
+import { EryaMarkdown, summarizeEryaReply } from './markdown';
 import { bubbleReadingMs } from '../../shared/erya-bubble';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { EryaPreviewData, EryaPreviewRequest } from '../../shared/erya-preview-contract';
@@ -143,7 +144,10 @@ export function EryaBubble() {
                         : '请求未完成'}
               </small>
               {message.response && (
-                <p style={{ whiteSpace: 'pre-wrap', userSelect: 'text' }}>{message.response}</p>
+                <section aria-label="回复要点">
+                  <EryaMarkdown source={summarizeEryaReply(message.response)} />
+                  <small>完整内容见“会话”</small>
+                </section>
               )}
               {message.error && <p role="alert">{message.error}</p>}
             </>
@@ -226,16 +230,7 @@ export function EryaBubble() {
                 (task.readResult.valid ? (
                   <section aria-label="日历读取结果">
                     <p>本次授权范围的日历读取结果（空闲仅代表所选本地日历）：</p>
-                    <pre
-                      style={{
-                        whiteSpace: 'pre-wrap',
-                        overflowWrap: 'anywhere',
-                        maxHeight: 240,
-                        overflow: 'auto',
-                      }}
-                    >
-                      {task.readResult.content}
-                    </pre>
+                    <EryaMarkdown source={summarizeEryaReply(task.readResult.content ?? '')} />
                   </section>
                 ) : (
                   <p role="alert">日历读取版本或授权已失效，请重新读取。</p>

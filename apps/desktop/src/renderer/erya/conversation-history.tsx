@@ -1,3 +1,4 @@
+import { EryaMarkdown } from './markdown';
 import { EryaTaskHistoryControls } from './task-history-controls';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
@@ -120,10 +121,10 @@ export function EryaConversationHistory({
             }}
           >
             <div className="erya-history-message erya-history-user" aria-label="用户消息">
-              <p>{turn.prompt}</p>
+              <EryaMarkdown source={turn.prompt} />
             </div>
             <div className="erya-history-message erya-history-assistant" aria-label="二丫回复">
-              <p>{turn.reply}</p>
+              <EryaMarkdown source={turn.reply} />
             </div>
           </article>
         ))}
@@ -133,6 +134,7 @@ export function EryaConversationHistory({
           className="erya-prompt-rail"
           aria-label="提示词定位"
           ref={railRef}
+          style={{ height: `${Math.min(160, turns.length * 5)}px` }}
           onMouseLeave={closePreview}
           onBlur={(e) => {
             if (!e.currentTarget.contains(e.relatedTarget)) {
@@ -172,7 +174,10 @@ export function EryaConversationHistory({
               className="erya-prompt-lens"
               aria-label="放大提示词定位"
               style={{
-                top: `clamp(58px, ${((lens + 0.5) / turns.length) * 100}%, calc(100% - 58px))`,
+                top:
+                  turns.length * 5 < 116
+                    ? '50%'
+                    : `clamp(58px, ${((lens + 0.5) / turns.length) * 100}%, calc(100% - 58px))`,
               }}
             >
               {neighbors.map(({ turn, index }) => (
@@ -207,7 +212,7 @@ export function EryaConversationHistory({
             onBlur={closePreview}
           >
             <small>第 {previewIndex! + 1} 条提示词</small>
-            <p>{current.prompt}</p>
+            <EryaMarkdown source={current.prompt} />
           </aside>,
           document.body,
         )}

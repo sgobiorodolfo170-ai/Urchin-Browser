@@ -47,6 +47,20 @@ function fixture() {
   return { store, records, secrets, secretStore, config, keyId, modelId };
 }
 describe('二丫提供商持久化', () => {
+  it('persists model context lengths and keeps old settings without a limit compatible', async () => {
+    const f = fixture();
+    f.config.providers[0]!.models[0]!.contextLength = 131072;
+    const snapshot = await f.store.saveCatalog(
+      f.config,
+      [{ keyId: f.keyId, credential: 'synthetic-key' }],
+      null,
+    );
+    expect(f.store.read()?.settings.contextLength).toBe(131072);
+    expect(snapshot.config.providers[0]!.models[0]!.contextLength).toBe(131072);
+    delete snapshot.config.providers[0]!.models[0]!.contextLength;
+    await f.store.saveCatalog(snapshot.config, [], snapshot.revision);
+    expect(f.store.read()?.settings.contextLength).toBeUndefined();
+  });
   it('normalizes common base URLs, trims pasted keys and keeps secrets out of config and responses', async () => {
     const f = fixture();
     const snapshot = await f.store.saveCatalog(

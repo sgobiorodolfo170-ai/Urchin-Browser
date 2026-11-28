@@ -7,6 +7,7 @@ import type { DownloadManager } from './download-manager';
 import {
   galleryBatchRename,
   normalizeResources,
+  pickPageTitle,
   RESOURCE_SCAN_SCRIPT,
   ResourceHistory,
 } from './resource-discovery';
@@ -79,9 +80,21 @@ export function registerResourceHandlers(deps: {
     for (const key of previewCache.keys())
       if (key.startsWith(contents.id + ':')) previewCache.delete(key);
     const cleaned = history.clean(pageUrl, resources);
-    // 页面标题在扫描时定格进快照，供批量套图下载命名（套图标题+序号）使用
-    const title = String(
-      await contents.mainFrame.executeJavaScript('document.title').catch(() => ''),
+    // 页面标题在扫描时定格进快照，供批量套图下载命名使用；
+    // 探查范围含页面内临时网页（iframe/内嵌 viewer 等子框架）：主框架优先，子框架兜底
+    const titleResults = await Promise.allSettled(
+      frames.map((frame) =>
+        Promise.race([
+          frame.executeJavaScript('document.title'),
+          new Promise<never>((_, reject) => {
+            const timer = setTimeout(() => reject(new Error('标题探查超时')), 2000);
+            timer.unref();
+          }),
+        ]),
+      ),
+    );
+    const title = pickPageTitle(
+      titleResults.map((r) => (r.status === 'fulfilled' ? r.value : '')),
     ).slice(0, 300);
     snapshots.set(req.tabId, { url: pageUrl, title, resources: cleaned });
     return { resources: cleaned };

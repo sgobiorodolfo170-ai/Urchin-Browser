@@ -3,6 +3,7 @@ import {
   classifyResource,
   galleryBatchRename,
   normalizeResources,
+  pickPageTitle,
   RESOURCE_SCAN_SCRIPT,
   ResourceHistory,
 } from '../../src/main/downloads/resource-discovery';
@@ -140,14 +141,19 @@ describe('galleryBatchRename', () => {
     expect(renamed[2]).toMatchObject({ id: '2', saveAs: '旅行相册02.png' });
     expect(batch[0]).not.toHaveProperty('saveAs');
   });
-  it('sanitizes illegal title characters, caps length and falls back to 套图', () => {
+  it('sanitizes illegal title characters, caps length and falls back to date+minute', () => {
     expect(galleryBatchRename('  旅/行:*?"相<>|册  ', [picture()])[0]?.saveAs).toBe(
       '旅 行 相 册01.jpg',
     );
     expect(galleryBatchRename('标'.repeat(80), [picture(), picture()])[1]?.saveAs).toBe(
       `${'标'.repeat(60)}02.jpg`,
     );
-    expect(galleryBatchRename('   ', [picture()])[0]?.saveAs).toBe('套图01.jpg');
+    expect(galleryBatchRename('   ', [picture()], new Date(2026, 10, 28, 20, 50))[0]?.saveAs).toBe(
+      '2026-11-28_2050_01.jpg',
+    );
+    expect(
+      galleryBatchRename('', [picture(), picture()], new Date(2026, 0, 3, 8, 5))[1]?.saveAs,
+    ).toBe('2026-01-03_0805_02.jpg');
   });
   it('numbers past 99 without truncation and prefers name extension over URL', () => {
     const many = galleryBatchRename(
@@ -161,5 +167,13 @@ describe('galleryBatchRename', () => {
         picture({ url: 'https://example.com/a/uuid', name: 'photo.webp' }),
       ])[0]?.saveAs,
     ).toBe('套图01.webp');
+  });
+});
+
+describe('pickPageTitle', () => {
+  it('prefers the main frame title and falls back to inner frame documents', () => {
+    expect(pickPageTitle(['  主标题 ', '', '   内嵌套图页', null])).toBe('主标题');
+    expect(pickPageTitle(['', null, '临时网页标题'])).toBe('临时网页标题');
+    expect(pickPageTitle([undefined, 42, '   '])).toBe('');
   });
 });

@@ -56,13 +56,35 @@ function resourceExt(resource: PageResource): string {
   return 'jpg';
 }
 
+/** 从各框架的 document.title 探测结果中取首个非空标题：主框架优先，子框架（含临时内嵌页）兜底。 */
+export function pickPageTitle(values: unknown[]): string {
+  for (const value of values) {
+    if (typeof value !== 'string') continue;
+    const trimmed = value.trim();
+    if (trimmed) return trimmed;
+  }
+  return '';
+}
+
+/** 无标题时的套图命名兜底：本地日期 + 时间（精确到分钟），末尾下划线用于分隔后续序号，如 2026-11-28_2050_。 */
+function fallbackStem(now: Date): string {
+  const pad = (value: number): string => String(value).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}_`;
+}
+
 /**
  * 批量套图命名：页面标题 + 两位序号（01、02…，超过 99 自然进位）。
+ * 标题来自快照（主框架或页面内临时网页/iframe），清洗后仍为空时兜底「日期_分钟」+ 序号。
  * 仅改写图片类资源的落盘名（saveAs），其余资源保持原命名行为；不改 id，选择与去重不受影响。
  * 同标题跨批次由 reserveDownloadPath 的既有碰撞后缀兜底。
  */
-export function galleryBatchRename(title: string, resources: PageResource[]): NamedResource[] {
-  const stem = title.replace(TITLE_ILLEGAL, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '套图';
+export function galleryBatchRename(
+  title: string,
+  resources: PageResource[],
+  now: Date = new Date(),
+): NamedResource[] {
+  const stem =
+    title.replace(TITLE_ILLEGAL, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || fallbackStem(now);
   let sequence = 0;
   return resources.map((resource) => {
     if (resource.category !== 'picture') return resource;

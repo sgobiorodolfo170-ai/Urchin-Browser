@@ -57,4 +57,15 @@ describe('page resource discovery', () => {
       ]),
     );
   });
+  it('finds CSS backgrounds, picture source sets and additional lazy image attributes', async () => {
+    document.body.innerHTML =
+      '<div style="background-image:url(https://example.com/background)"></div><img data-original="https://example.com/original"><picture><source srcset="https://example.com/wide 2x"><img data-lazy-src="https://example.com/lazy"></picture>';
+    const resources = normalizeResources(
+      await (window.eval(RESOURCE_SCAN_SCRIPT) as Promise<unknown[]>),
+    );
+    for (const name of ['background', 'original', 'wide', 'lazy'])
+      expect(resources.find((r) => r.url === 'https://example.com/' + name)?.category).toBe(
+        'picture',
+      );
+  });
 });

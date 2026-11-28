@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path';
 import { getStatusBarPage, waitForShellReady } from './helpers/status-bar';
 
 test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async () => {
+  const inlineImage =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
   const files = {
     'clip.mp4': 'video',
     'image.svg': 'picture',
@@ -40,7 +42,9 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
     res.end(
       `<title>资源下载验收</title>${Object.keys(files)
         .map((name) => `<a download href="/${name}">${name}</a>`)
-        .join('')}<video src="/live.m3u8"></video>`,
+        .join(
+          '',
+        )}<video src="/live.m3u8"></video><img alt="inline" src="data:image/png;base64,${inlineImage}">`,
     );
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -76,6 +80,7 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
     await bar.getByRole('button', { name: '下载', exact: true }).click();
     const panel = await panelPromise;
     await expect(panel.getByRole('tab', { name: '资源列表' })).toBeVisible();
+    await expect(panel.getByLabel('选择 inline.png', { exact: true })).toBeEnabled();
     await expect(panel.getByLabel('选择 clip.mp4', { exact: true })).toBeEnabled();
     await expect(panel.getByLabel('选择 live.m3u8', { exact: true })).toBeDisabled();
     await panel.screenshot({ path: join(dataDir, 'resources.png') });
@@ -91,8 +96,12 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
         .poll(() => existsSync(path) && readFileSync(path, 'utf8'))
         .toBe(`resource:${name}`);
     }
-    await expect(panel.locator('#dl-list .dl-item')).toHaveCount(6);
-    await expect(panel.locator('[data-act=show]')).toHaveCount(6);
+    const inlinePath = join(dataDir, 'data', 'downloads', 'picture', 'inline.png');
+    await expect
+      .poll(() => existsSync(inlinePath) && readFileSync(inlinePath).toString('base64'))
+      .toBe(inlineImage);
+    await expect(panel.locator('#dl-list .dl-item')).toHaveCount(7);
+    await expect(panel.locator('[data-act=show]')).toHaveCount(7);
     await panel.screenshot({ path: join(dataDir, 'downloads.png') });
     await panel.getByRole('button', { name: '下载选项' }).click();
     await expect(panel.getByRole('menuitem', { name: '下载目录关联设置' })).toBeVisible();

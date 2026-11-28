@@ -56,7 +56,14 @@ export function normalizeResources(raw: unknown[]): PageResource[] {
       continue;
     url.hash = '';
     const key = url.href;
-    if (found.has(key)) continue;
+    if (found.has(key)) {
+      const existing = found.get(key)!;
+      if (existing.category === 'other' && r.kind === 'picture') {
+        existing.category = 'picture';
+        existing.thumbnail = key;
+      }
+      continue;
+    }
     let filename = url.pathname.split('/').pop() ?? 'resource';
     try {
       filename = decodeURIComponent(filename);
@@ -105,15 +112,57 @@ export const RESOURCE_SCAN_SCRIPT = String.raw`(async () => {
       const tag = el.tagName.toLowerCase();
       if (tag === 'img') {
         add(el.currentSrc || el.src || el.dataset.src, 'picture', el.alt || el.title);
-        if (el.dataset.src) add(el.dataset.src, 'picture', el.alt);
+        for (const attr of ['data-src', 'data-original', 'data-lazy-src', 'data-actualsrc', 'data-url']) {
+          if (el.getAttribute(attr)) add(el.getAttribute(attr), 'picture', el.alt);
+        }
+        for (const attr of ['data-srcset', 'data-lazy-srcset']) {
+          for (const part of (el.getAttribute(attr) || '').split(',')) add(part.trim().split(/\s+/)[0], 'picture', el.alt);
+        }
         for (const part of (el.srcset || '').split(',')) add(part.trim().split(/\s+/)[0], 'picture', el.alt);
       }
       if (tag === 'video' || tag === 'audio') add(el.currentSrc || el.src, tag === 'audio' ? 'music' : 'video', el.title, el.poster);
-      if (tag === 'source') add(el.src, el.parentElement?.tagName === 'AUDIO' ? 'music' : el.parentElement?.tagName === 'PICTURE' ? 'picture' : 'video', '', '', el.type);
+      if (tag === 'source') {
+        const kind = el.parentElement?.tagName === 'AUDIO' ? 'music' : el.parentElement?.tagName === 'PICTURE' ? 'picture' : 'video';
+        add(el.src, kind, '', '', el.type);
+        if (kind === 'picture') for (const part of (el.srcset || '').split(',')) add(part.trim().split(/\s+/)[0], kind);
+      }
+      for (const attr of ['data-bg', 'data-background', 'data-background-image']) {
+        const value = el.getAttribute(attr);
+        if (value && !value.includes('url(')) add(value, 'picture', el.title);
+      }
+      if (visited <= 5000) {
+        for (const background of [el.style?.backgroundImage, getComputedStyle(el).backgroundImage]) {
+          for (const match of (background || '').matchAll(/url\(\s*['"]?([^'"\)]+)['"]?\s*\)/g)) add(match[1], 'picture', el.title);
+        }
+      }
       if (tag === 'a' && (el.hasAttribute('download') || /\.(mp4|webm|mkv|mov|m3u8|mpd|mp3|m4a|wav|flac|ogg|jpg|jpeg|png|gif|webp|svg|avif|pdf|docx?|xlsx?|pptx?|txt|csv|epub|exe|msi|apk|dmg|zip|7z|rar|gz|tar|iso)(?:$|[?#])/i.test(el.href))) add(el.href, 'link', el.getAttribute('download') || el.textContent);
     }
   }
-  for (const entry of performance.getEntriesByType('resource').slice(-2000)) add(entry.name, 'performance');
+  for (const entry of performance.getEntriesByType('resource').slice(-2000)) add(entry.name, entry.initiatorType === 'img' ? 'picture' : 'performance');
+
+  // Materialize only images the page has already loaded; no remote fetching or access-control changes.
+  const cacheKey = Symbol.for('urchin.resource.inlineImages');
+  const cache = globalThis[cacheKey] ||= { images: new Map(), bytes: 0 };
+  const inline = [...new Set(rows.filter(r => /^data:image\//i.test(r.url)).map(r => r.url))].slice(0, 100);
+  for (const url of inline) {
+    if (cache.images.has(url)) continue;
+    if (!/^data:image\/(png|jpeg|webp|gif|avif|bmp);base64,/i.test(url) || url.length > 12 * 1024 * 1024 || cache.images.size >= 100) continue;
+    try {
+      const response = await fetch(url);
+      const blob = await response.blob();
+      if (!blob.size || blob.size > 8 * 1024 * 1024 || cache.bytes + blob.size > 32 * 1024 * 1024) continue;
+      cache.images.set(url, { url: URL.createObjectURL(blob), mime: blob.type });
+      cache.bytes += blob.size;
+    } catch {}
+  }
+  for (let index = 0; index < rows.length; index++) {
+    const row = rows[index], image = cache.images.get(row.url);
+    if (image) {
+      const ext = image.mime.split('/')[1].replace('jpeg', 'jpg');
+      rows[index] = { ...row, url: image.url, kind: 'picture', mime: image.mime, name: (row.name || 'image-' + (index + 1)) + '.' + ext };
+    }
+  }
+
   const blobs = [...new Set(rows.filter((r) => r.url.startsWith('blob:')).map((r) => r.url))].slice(0, 100);
   const valid = new Map();
   await Promise.all(blobs.map(async (url) => {

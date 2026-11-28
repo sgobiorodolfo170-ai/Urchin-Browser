@@ -52,16 +52,14 @@ function install(data: EryaPreviewData) {
   return api;
 }
 describe('二丫会话工具', () => {
-  it('filters model choices and shows context proportions without fabricated capacity metrics', () => {
+  it('shows model choices without a search field and context proportions without fabricated capacity metrics', () => {
     const data = snapshot();
     render(<EryaConversationTools data={data} draft="草稿" />);
     fireEvent.click(screen.getByLabelText('选择二丫模型'));
-    expect(screen.getByRole('menuitemradio', { name: '模型甲' })).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: '无匹配' } });
-    expect(screen.queryByRole('menuitemradio', { name: '模型甲' })).not.toBeInTheDocument();
-    expect(screen.getByText('暂无模型')).toBeInTheDocument();
-    fireEvent(window, new Event('blur'));
     expect(screen.queryByLabelText('搜索模型')).not.toBeInTheDocument();
+    expect(screen.getByRole('menuitemradio', { name: '模型甲' })).toBeInTheDocument();
+    fireEvent(window, new Event('blur'));
+    expect(screen.queryByRole('menuitemradio', { name: '模型甲' })).not.toBeInTheDocument();
     fireEvent.mouseEnter(screen.getByLabelText('上下文使用情况').parentElement!);
     expect(screen.getByRole('tooltip')).toHaveTextContent('上下文容量');
     expect(screen.getByRole('tooltip')).toHaveTextContent('未知');

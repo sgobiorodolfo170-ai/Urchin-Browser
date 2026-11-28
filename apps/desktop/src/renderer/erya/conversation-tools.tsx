@@ -2,7 +2,7 @@ import { getCurrentWindowId } from '../lib/current-window';
 import { EryaConversationHistory } from './conversation-history';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { ChevronRight, ChevronDown, X, ListChecks, Check, Search } from 'lucide-react';
+import { ChevronRight, ChevronDown, X, ListChecks, Check } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 import { ERYA_CHAT_SYSTEM } from '../../shared/erya-chat';
 import { preview, previewError } from './preview-client';
@@ -61,7 +61,6 @@ export function EryaConversationTools({
 }) {
   const [open, setOpen] = useState<'model' | 'history' | 'actions' | null>(null);
   const [providerMenu, setProviderMenu] = useState(false);
-  const [modelQuery, setModelQuery] = useState('');
   const [providerId, setProviderId] = useState('');
   const [contextOpen, setContextOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -343,7 +342,6 @@ export function EryaConversationTools({
           setOpen(open === 'model' ? null : 'model');
           setProviderId(selected?.providerId ?? providers[0]?.id ?? '');
           setProviderMenu(false);
-          setModelQuery('');
         }}
         disabled={busy}
       >
@@ -370,51 +368,35 @@ export function EryaConversationTools({
                 <ChevronRight size={14} />
               </button>
               <hr />
-              <label className="erya-model-search">
-                <span>模型</span>
-                <Search size={13} />
-                <input
-                  aria-label="搜索模型"
-                  placeholder="搜索模型…"
-                  value={modelQuery}
-                  onChange={(e) => setModelQuery(e.target.value)}
-                />
-              </label>
               <div
                 role="menu"
                 aria-label={`${provider?.name ?? ''}模型`}
                 className="erya-model-options"
               >
-                {provider?.models
-                  .filter((m) => m.model.toLowerCase().includes(modelQuery.toLowerCase()))
-                  .map((m) => {
-                    const checked =
-                      !localMode &&
-                      selected?.providerId === provider.id &&
-                      selected.modelId === m.id;
-                    return (
-                      <button
-                        type="button"
-                        role="menuitemradio"
-                        aria-checked={checked}
-                        key={m.id}
-                        disabled={
-                          busy ||
-                          !!data?.chatBusy ||
-                          !!data?.outbound ||
-                          !m.model.trim() ||
-                          !provider.keys.some((k) => k.hasCredential)
-                        }
-                        onClick={() => void select(m.id)}
-                      >
-                        <span>{m.model || '未配置模型'}</span>
-                        {checked && <Check size={14} />}
-                      </button>
-                    );
-                  })}
-                {!provider?.models.some((m) =>
-                  m.model.toLowerCase().includes(modelQuery.toLowerCase()),
-                ) && <p>暂无模型</p>}
+                {provider?.models.map((m) => {
+                  const checked =
+                    !localMode && selected?.providerId === provider.id && selected.modelId === m.id;
+                  return (
+                    <button
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={checked}
+                      key={m.id}
+                      disabled={
+                        busy ||
+                        !!data?.chatBusy ||
+                        !!data?.outbound ||
+                        !m.model.trim() ||
+                        !provider.keys.some((k) => k.hasCredential)
+                      }
+                      onClick={() => void select(m.id)}
+                    >
+                      <span>{m.model || '未配置模型'}</span>
+                      {checked && <Check size={14} />}
+                    </button>
+                  );
+                })}
+                {!provider?.models.length && <p>暂无模型</p>}
               </div>
             </div>
             {providerMenu && (
@@ -443,7 +425,6 @@ export function EryaConversationTools({
                     onClick={() => {
                       setProviderId(p.id);
                       setProviderMenu(false);
-                      setModelQuery('');
                     }}
                   >
                     <span>

@@ -391,7 +391,8 @@ body:has(.erya-composer) .status-bar-host {
   color: var(--color-text-secondary);
 }
 .erya-model-menu {
-  width: min(510px, calc(100vw - 16px));
+  position: relative;
+  width: min(255px, calc(100vw - 16px));
   padding: 0;
   border: 0;
   box-shadow: none;
@@ -408,11 +409,14 @@ body:has(.erya-composer) .status-bar-host {
   box-shadow: 0 3px 12px rgb(0 0 0 / 8%);
   padding: 5px;
 }
-.erya-model-menu .erya-model-main {
-  flex: 1.4;
-}
+/* 次级提供商弹窗绝对定位于主弹窗左侧，不参与布局，主弹窗位置与宽度保持不变。 */
 .erya-model-menu .erya-provider-menu {
-  flex: 1;
+  position: absolute;
+  top: 0;
+  right: calc(100% + 6px);
+  width: min(190px, calc(100vw - 277px));
+  max-height: 100%;
+  overflow: auto;
 }
 .erya-model-menu button {
   align-items: center;
@@ -433,21 +437,6 @@ body:has(.erya-composer) .status-bar-host {
   border-color: var(--color-border);
   margin: 6px 0;
 }
-.erya-model-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 6px;
-  color: var(--color-text-secondary);
-  font-size: 12px;
-}
-.erya-model-search input {
-  width: 100%;
-  min-width: 0;
-  background: transparent;
-  outline: none;
-  color: var(--color-text);
-}
 .erya-model-options {
   overflow: auto;
   max-height: 180px;
@@ -458,14 +447,6 @@ body:has(.erya-composer) .status-bar-host {
   border-radius: 5px;
   padding: 1px 4px;
   color: var(--color-text-secondary);
-}
-
-.erya-model-search > span {
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.erya-model-search > svg {
-  flex-shrink: 0;
 }
 
 .erya-composer {

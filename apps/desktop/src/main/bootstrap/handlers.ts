@@ -76,7 +76,7 @@ import { DEFAULT_STATUS_BAR_STATE } from '../status-bar/status-bar-overlay';
 import { PI_DIR_NAME } from '../storage/data-location';
 import { CaptureOverlay } from '../screenshots/capture-overlay';
 import { registerScreenshotHandlers } from '../screenshots/register-handlers';
-import { ClipperPanel } from '../clipper/panel';
+import { ClipperPanel, DOWNLOAD_PANEL_WIDTH } from '../clipper/panel';
 import { ClipperStore } from '../clipper/store';
 import { registerClipperHandlers } from '../clipper/register-handlers';
 import { TranslateManager, TRANSLATE_PROGRESS_CHANNEL } from '../translate/translate-manager';
@@ -532,6 +532,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
   let resourceWindowId = defaultWindowId(ctx);
   const resourcePanel = new ClipperPanel({
     closeOnBlur: false,
+    // 下载面板（2026-11-28 用户指令）：宽度缩至剪藏 2/3，贴网页右缘放置且不遮挡页面滚动条
+    width: DOWNLOAD_PANEL_WIDTH,
+    align: 'right-edge',
     getParentWindow: () => ctx.windowManager.getWindow(resourceWindowId)?.browserWindow ?? null,
     preloadPath: join(__dirname, '..', 'preload', 'index.js'),
     getLayout: () => getLayoutState('left', resourceWindowId),

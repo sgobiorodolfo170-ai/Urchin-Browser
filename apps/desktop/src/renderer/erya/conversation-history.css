@@ -26,6 +26,8 @@
   border-radius: 14px;
   padding: 9px 12px;
   overflow-wrap: anywhere;
+  /* 会话正文 +2 号（2026-11-28 用户指令）：比输入区其他文字多增一级，长对话更易读 */
+  font-size: 14px;
 }
 .erya-history-message p {
   margin: 0;
@@ -137,7 +139,7 @@
   background: var(--color-surface);
   color: var(--color-text);
   box-shadow: 0 4px 18px rgb(0 0 0 / 14%);
-  font-size: 12px;
+  font-size: 13px;
   pointer-events: auto;
 }
 .erya-prompt-preview small {
@@ -166,7 +168,7 @@
   margin-bottom: 12px;
   padding: 8px;
   border-bottom: 1px solid var(--color-border);
-  font-size: 12px;
+  font-size: 13px;
 }
 .erya-history-tasks > div {
   padding: 8px 0;
@@ -178,7 +180,7 @@
   border-radius: 6px;
 }
 .erya-dialogue-card {
-  font-size: 12px;
+  font-size: 13px;
 }
 .erya-dialogue-card label {
   display: flex;

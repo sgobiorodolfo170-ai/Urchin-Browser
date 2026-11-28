@@ -328,7 +328,9 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     expect(await assistantVisible()).toBe(true);
     await assistant.mouse.move(-20, -20);
     await bar.getByLabel('给二丫下达指令').hover();
-    await expect.poll(assistantVisible).toBe(false);
+    // 气泡隐藏定时 ≈6.6s（正文含“完整内容见会话”的阅读时长），后台页计时器受系统负载
+    // 抖动可超出 10s 默认预算（实测偶发，2026-11-28）：放宽到 20s，断言语义不变。
+    await expect.poll(assistantVisible, { timeout: 20_000 }).toBe(false);
 
     await expect(bar.getByLabel('发送给二丫')).toBeDisabled(); // 空草稿不能发送。
     await input.fill('继续聊');

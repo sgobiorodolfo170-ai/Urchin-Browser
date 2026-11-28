@@ -76,7 +76,7 @@
   overflow: auto;
   outline: none;
   padding: 3px 4px;
-  font-size: 14px;
+  font-size: 15px;
 }
 .erya-markdown-editor:empty::before {
   content: attr(data-placeholder);

@@ -51,7 +51,7 @@
   min-height: 30px;
   padding: 5px 7px;
   border-radius: 9px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-text-secondary);
 }
 .erya-composer-toolbar button:hover:not(:disabled) {
@@ -76,7 +76,7 @@
   text-align: right;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: 13px;
 }
 .erya-composer-add-menu {
   position: absolute;
@@ -97,7 +97,7 @@
 }
 .erya-composer-error {
   margin: 4px;
-  font-size: 12px;
+  font-size: 13px;
   color: var(--color-error);
   overflow-wrap: anywhere;
 }
@@ -131,6 +131,15 @@
   border-radius: 12px;
   background: var(--color-surface-secondary);
   overflow-wrap: anywhere;
+}
+/* 输入区文字整体 +1 号（2026-11-28 用户指令）：权限卡片与回复气泡共用 erya.css
+ * 基础类（.erya-model/.erya-url/.erya-error），+1 仅在输入区作用域内生效，不影响气泡窗口。 */
+.erya-permissions,
+.erya-permissions .erya-model,
+.erya-permissions .erya-url,
+.erya-permissions .erya-error,
+.erya-permissions button {
+  font-size: 13px;
 }
 .erya-permissions .erya-model > p {
   display: none;
@@ -174,7 +183,7 @@
   border: 1px solid var(--color-border);
   border-radius: 12px;
   box-shadow: 0 4px 18px rgb(0 0 0 / 14%);
-  font-size: 12px;
+  font-size: 13px;
   white-space: normal;
 }
 .erya-tools-popup p {
@@ -325,7 +334,7 @@ body:has(.erya-composer) .status-bar-host {
   padding: 4px 8px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
-  font-size: 12px;
+  font-size: 13px;
 }
 .erya-attachments img {
   width: 40px;
@@ -346,7 +355,7 @@ body:has(.erya-composer) .status-bar-host {
   gap: 12px;
 }
 .erya-context-popup header span {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--color-text-secondary);
 }
 .erya-context-bar {
@@ -389,7 +398,7 @@ body:has(.erya-composer) .status-bar-host {
 .erya-context-popup > small {
   display: block;
   margin-top: 6px;
-  font-size: 10px;
+  font-size: 11px;
   color: var(--color-text-secondary);
 }
 .erya-model-menu {
@@ -411,12 +420,13 @@ body:has(.erya-composer) .status-bar-host {
   box-shadow: 0 3px 12px rgb(0 0 0 / 8%);
   padding: 5px;
 }
-/* 次级提供商弹窗绝对定位于主弹窗左侧，不参与布局，主弹窗位置与宽度保持不变。 */
+/* 次级提供商弹窗绝对定位于主弹窗右侧，不参与布局，主弹窗位置与宽度保持不变。
+ * 二丫模式下悬浮层卡片为回复气泡预留 248px 右侧空间，次级弹窗（190px + 6px 间距）恰好落在其中。 */
 .erya-model-menu .erya-provider-menu {
   position: absolute;
   top: 0;
-  right: calc(100% + 6px);
-  width: min(190px, calc(100vw - 277px));
+  left: calc(100% + 6px);
+  width: 190px;
   max-height: 100%;
   overflow: auto;
 }

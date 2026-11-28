@@ -21,3 +21,9 @@ export type {
 } from './workspace-partition-recovery';
 export { registerWorkspaceHandlers } from './register-handlers';
 export type { WorkspaceHandlerDeps } from './register-handlers';
+export { createWorkspaceMetricsSampler } from './workspace-metrics';
+export type {
+  WorkspaceDebuggerLike,
+  WorkspaceMetricsSampler,
+  WorkspaceMetricsTarget,
+} from './workspace-metrics';

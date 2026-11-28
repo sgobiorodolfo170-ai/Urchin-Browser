@@ -32,6 +32,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { Check, Plus } from 'lucide-react';
+import type { WorkspaceResourceMetrics } from '@urchin/ipc-contract';
 import { suppressNextClick } from '../lib/suppress-next-click';
 import { cn } from '../lib/utils';
 import type { Workspace, WorkspaceColor } from './types';
@@ -56,6 +57,8 @@ export interface WorkspaceOverviewItem {
   readonly workspace: Workspace;
   /** 整窗截图（JPEG data URL）；无快照时渲染占位色块。 */
   readonly snapshot?: string;
+  /** 工作区关联进程的实时资源使用；首帧或采集不可用时字段为 null。 */
+  readonly metrics?: WorkspaceResourceMetrics;
 }
 
 export interface WorkspaceOverviewPageProps {
@@ -277,6 +280,25 @@ function useGridRowHeight(pageRef: React.RefObject<HTMLDivElement | null>): numb
   return rowHeight;
 }
 
+function formatMetricBytes(bytes: number | null | undefined): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1024;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+  return `${value.toFixed(digits)} ${units[unitIndex]}`;
+}
+
+function formatMetricRate(bytesPerSecond: number | null | undefined): string {
+  const formatted = formatMetricBytes(bytesPerSecond);
+  return formatted === '—' ? formatted : `${formatted}/s`;
+}
+
 const WorkspaceCardPreview = memo(function WorkspaceCardPreview({
   snapshot,
   name,
@@ -315,6 +337,7 @@ const WorkspaceCardPreview = memo(function WorkspaceCardPreview({
 const WorkspaceCard = memo(function WorkspaceCard({
   workspace,
   snapshot,
+  metrics,
   active,
   onSwitch,
   dragging = false,
@@ -324,6 +347,7 @@ const WorkspaceCard = memo(function WorkspaceCard({
 }: {
   readonly workspace: Workspace;
   readonly snapshot?: string;
+  readonly metrics?: WorkspaceResourceMetrics;
   readonly active: boolean;
   readonly onSwitch: (workspaceId: string) => void;
   /** 拖拽中的卡片：视觉层加描边提示（顺序在预览中已生效）。 */
@@ -426,9 +450,25 @@ const WorkspaceCard = memo(function WorkspaceCard({
           }}
         />
         {/* 工作区名：实色胶囊标签（无渐变/无阴影），保持整窗截图比例不被底部遮罩侵占 */}
-        <span className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-[11px] font-medium text-text">
+        <span
+          data-workspace-card-name
+          className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-[13px] font-medium text-text"
+        >
           <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', colorInfo.avatar)} />
           <span className="min-w-0 truncate">{workspace.name}</span>
+        </span>
+        <span
+          data-workspace-card-metrics
+          aria-hidden="true"
+          className="pointer-events-none absolute right-2 top-2 z-20 flex max-w-[calc(100%-1rem)] flex-col items-end gap-0.5 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-[10px] font-medium leading-tight tabular-nums text-text-secondary"
+        >
+          <span data-workspace-memory>内存 {formatMetricBytes(metrics?.memoryBytes)}</span>
+          <span className="flex gap-1.5">
+            <span data-workspace-upload>↑ {formatMetricRate(metrics?.uploadBytesPerSecond)}</span>
+            <span data-workspace-download>
+              ↓ {formatMetricRate(metrics?.downloadBytesPerSecond)}
+            </span>
+          </span>
         </span>
       </span>
     </button>
@@ -604,6 +644,7 @@ export function WorkspaceOverviewPage({
             key={defaultItem.workspace.id}
             workspace={defaultItem.workspace}
             snapshot={defaultItem.snapshot}
+            metrics={defaultItem.metrics}
             active={defaultItem.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
           />
@@ -614,6 +655,7 @@ export function WorkspaceOverviewPage({
             key={item.workspace.id}
             workspace={item.workspace}
             snapshot={item.snapshot}
+            metrics={item.metrics}
             active={item.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
             onCardPointerDown={handleCardPointerDown}

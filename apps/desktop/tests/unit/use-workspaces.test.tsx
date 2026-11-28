@@ -247,6 +247,52 @@ describe('useWorkspaces pending switch', () => {
     expect(result.current.openTabCounts).toEqual({ default: 1, w1: 2 });
   });
 
+  it('polls workspace metrics only while an overview tab exists', async () => {
+    vi.useFakeTimers();
+    const measured = {
+      memoryBytes: 1024,
+      downloadBytesPerSecond: 2048,
+      uploadBytesPerSecond: 0,
+    };
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === 'workspace.list')
+        return Promise.resolve({ workspaces: WORKSPACES, openTabCounts: {} });
+      if (channel === 'workspace.metrics')
+        return Promise.resolve({ sampledAt: 1, metrics: { default: measured } });
+      return Promise.resolve({});
+    });
+    const overviewTab = { ...makeTab(1, 'default'), url: 'urchin://workspaces' };
+    const options = makeOptions([overviewTab], overviewTab.id);
+    const { result, rerender } = renderHook((props) => useWorkspaces(props), {
+      initialProps: options,
+    });
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(invokeMock).toHaveBeenCalledWith('workspace.metrics', {});
+    expect(
+      result.current.workspaceOverviewItems.find((item) => item.workspace.id === 'default')
+        ?.metrics,
+    ).toEqual(measured);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(
+      invokeMock.mock.calls.filter(([channel]) => channel === 'workspace.metrics'),
+    ).toHaveLength(2);
+
+    rerender({ ...options, tabs: [makeTab(1, 'default')] });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4000);
+    });
+    expect(
+      invokeMock.mock.calls.filter(([channel]) => channel === 'workspace.metrics'),
+    ).toHaveLength(2);
+  });
+
   it('shows a visible error and refreshes workspaces when the target was deleted', async () => {
     const showToast = vi.fn();
     const options = { ...makeOptions([makeTab(1, 'default')], 1), showToast };

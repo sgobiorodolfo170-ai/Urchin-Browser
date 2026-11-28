@@ -12,6 +12,7 @@
  * （refactor-plan-p2 §2.3 步骤 6，代码自 App.tsx 原样迁出）
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { WorkspaceMetricsRes, WorkspaceResourceMetrics } from '@urchin/ipc-contract';
 import { captureWindowSnapshot, type WindowSnapshotContentRect } from './window-snapshot';
 import type { WorkspaceOverviewItem } from './WorkspaceOverviewPage';
 import {
@@ -24,6 +25,7 @@ import type { TabSnapshot } from '../tabs/types';
 import { getCurrentWindowId } from '../lib/current-window';
 
 const SNAPSHOT_INTERVAL_MS = 2500;
+const WORKSPACE_METRICS_INTERVAL_MS = 2000;
 
 function elementRect(element: HTMLElement | null): WindowSnapshotContentRect | null {
   const rect = element?.getBoundingClientRect();
@@ -172,6 +174,40 @@ export function useWorkspaces({
 
   const activeTab = tabs.find((t) => t.id === activeTabId) ?? null;
   const isWorkspacesTab = !!activeTab?.url?.startsWith('urchin://workspaces');
+  const hasWorkspacesPage = tabs.some((tab) => tab.url.startsWith('urchin://workspaces'));
+
+  const [workspaceMetrics, setWorkspaceMetrics] = useState<
+    Readonly<Record<string, WorkspaceResourceMetrics>>
+  >({});
+
+  useEffect(() => {
+    if (!hasWorkspacesPage) {
+      setWorkspaceMetrics({});
+      return;
+    }
+
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const poll = async (): Promise<void> => {
+      try {
+        const result = (await window.urchin.invoke('workspace.metrics', {})) as WorkspaceMetricsRes;
+        if (!cancelled) setWorkspaceMetrics(result.metrics ?? {});
+      } catch (error) {
+        if (!cancelled) {
+          setWorkspaceMetrics({});
+          console.error('Failed to load workspace metrics:', error);
+        }
+      } finally {
+        if (!cancelled) timer = setTimeout(() => void poll(), WORKSPACE_METRICS_INTERVAL_MS);
+      }
+    };
+
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer !== null) clearTimeout(timer);
+    };
+  }, [hasWorkspacesPage]);
 
   const activeTabUrl = activeTab?.url ?? '';
   const activeTabLoading = activeTab?.loading ?? false;
@@ -654,8 +690,9 @@ export function useWorkspaces({
       workspaces.map((ws) => ({
         workspace: ws,
         snapshot: workspaceSnapshots[ws.id],
+        metrics: workspaceMetrics[ws.id],
       })),
-    [workspaces, workspaceSnapshots],
+    [workspaces, workspaceSnapshots, workspaceMetrics],
   );
 
   // 当前工作区的标签（展开/折叠列表都按工作区过滤，TP7）

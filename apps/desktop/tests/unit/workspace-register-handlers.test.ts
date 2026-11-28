@@ -67,17 +67,23 @@ function createDeps() {
     query: vi.fn(() => []),
   } as unknown as TabManager;
 
+  const metrics = {
+    sample: vi.fn(() => Promise.resolve({ sampledAt: 1, metrics: {} })),
+  };
+
   const broadcastChanged = vi.fn();
 
   return {
     registry,
     sessions,
     tabManager,
+    metrics,
     broadcastChanged,
     deps: {
       registry,
       sessions,
       tabManager,
+      metrics,
       broadcastChanged,
     } as Parameters<typeof registerWorkspaceHandlers>[1],
   };
@@ -126,6 +132,22 @@ describe('registerWorkspaceHandlers', () => {
 
     const res = (await handlers.get('workspace.list')?.({})) as { workspaces: unknown[] };
     expect(res?.workspaces).toHaveLength(1);
+  });
+
+  it('should return workspace resource metrics from the sampler', async () => {
+    const { ipcMain, handlers } = createMockIpcMain();
+    const { deps, metrics } = createDeps();
+    const result = {
+      sampledAt: 2,
+      metrics: {
+        default: { memoryBytes: 1024, downloadBytesPerSecond: 0, uploadBytesPerSecond: 0 },
+      },
+    };
+    metrics.sample.mockResolvedValueOnce(result);
+    registerWorkspaceHandlers(ipcMain, deps);
+
+    await expect(handlers.get('workspace.metrics')?.({})).resolves.toEqual(result);
+    expect(metrics.sample).toHaveBeenCalledTimes(1);
   });
 
   it('should count open tabs across windows for each workspace', async () => {

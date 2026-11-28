@@ -9,6 +9,7 @@ import {
   urlSchema,
   tabCreateReqSchema,
   tabSnapshotSchema,
+  workspaceMetricsResSchema,
 } from '../src/index';
 
 describe('tabIdSchema', () => {
@@ -108,6 +109,60 @@ describe('tabSnapshotSchema', () => {
   });
 });
 
+describe('workspaceMetricsResSchema', () => {
+  it('should accept measured and unavailable resource values', () => {
+    expect(
+      workspaceMetricsResSchema.parse({
+        sampledAt: 1,
+        metrics: {
+          default: { memoryBytes: 1024, downloadBytesPerSecond: 2048, uploadBytesPerSecond: 0 },
+          empty: { memoryBytes: 0, downloadBytesPerSecond: 0, uploadBytesPerSecond: 0 },
+          starting: { memoryBytes: null, downloadBytesPerSecond: null, uploadBytesPerSecond: null },
+        },
+      }),
+    ).toEqual({
+      sampledAt: 1,
+      metrics: {
+        default: { memoryBytes: 1024, downloadBytesPerSecond: 2048, uploadBytesPerSecond: 0 },
+        empty: { memoryBytes: 0, downloadBytesPerSecond: 0, uploadBytesPerSecond: 0 },
+        starting: { memoryBytes: null, downloadBytesPerSecond: null, uploadBytesPerSecond: null },
+      },
+    });
+  });
+
+  it('should reject negative, fractional memory, and non-finite rates', () => {
+    const base = { sampledAt: 1, metrics: {} };
+    expect(() =>
+      workspaceMetricsResSchema.parse({
+        ...base,
+        metrics: {
+          default: { memoryBytes: -1, downloadBytesPerSecond: 0, uploadBytesPerSecond: 0 },
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      workspaceMetricsResSchema.parse({
+        ...base,
+        metrics: {
+          default: { memoryBytes: 1.5, downloadBytesPerSecond: 0, uploadBytesPerSecond: 0 },
+        },
+      }),
+    ).toThrow();
+    expect(() =>
+      workspaceMetricsResSchema.parse({
+        ...base,
+        metrics: {
+          default: {
+            memoryBytes: 1,
+            downloadBytesPerSecond: Number.POSITIVE_INFINITY,
+            uploadBytesPerSecond: 0,
+          },
+        },
+      }),
+    ).toThrow();
+  });
+});
+
 describe('ipcSchema', () => {
   it('should contain all expected channels', () => {
     const channels = Object.keys(ipcSchema);
@@ -129,6 +184,7 @@ describe('ipcSchema', () => {
     expect(channels).toContain('window.createWithUrl');
     expect(channels).toContain('window.getCurrent');
     expect(channels).toContain('window.captureUi');
+    expect(channels).toContain('workspace.metrics');
     // CUT-01：旧通用AI表面不再进入RPC契约，Pi使用独立pihost。
     expect(channels.some((channel) => channel.startsWith('ai.'))).toBe(false);
     expect(channels).not.toContain('provider.list');

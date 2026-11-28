@@ -19,6 +19,7 @@ import { restoreSavedTabs, type SavedWorkspaceTab } from './restore-tabs';
 import type { WorkspaceRegistry } from './workspace-registry';
 import type { WorkspaceSessionManager } from './workspace-session-manager';
 import type { WorkspacePartitionRecovery } from './workspace-partition-recovery';
+import type { WorkspaceMetricsSampler } from './workspace-metrics';
 
 const log = createLogger('workspace-ipc');
 
@@ -29,6 +30,8 @@ export interface WorkspaceHandlerDeps {
   readonly sessions: WorkspaceSessionManager;
   /** 用于「删除/清空前必须无打开标签」检查。 */
   readonly tabManager: TabManager;
+  /** 工作区资源使用采样（仅总览页轮询时启用）。 */
+  readonly metrics: WorkspaceMetricsSampler;
   /** 孤儿分区只读检查、确认后隔离与恢复。 */
   readonly partitionRecovery?: WorkspacePartitionRecovery;
   /** 工作区变更广播（create/update/remove/clearData 后调用，通知所有窗口刷新）。 */
@@ -49,6 +52,8 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     }
     return { workspaces: deps.registry.list(), openTabCounts };
   });
+
+  registerHandler(ipcMain, 'workspace.metrics', () => deps.metrics.sample());
 
   // workspace.create：创建工作区
   registerHandler(ipcMain, 'workspace.create', (req) => {

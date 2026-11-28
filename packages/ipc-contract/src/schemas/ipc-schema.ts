@@ -317,6 +317,22 @@ export const workspaceListResSchema = z.object({
 });
 export type WorkspaceListRes = z.infer<typeof workspaceListResSchema>;
 
+export const workspaceMetricsReqSchema = z.object({}).default({});
+export type WorkspaceMetricsReq = z.infer<typeof workspaceMetricsReqSchema>;
+
+export const workspaceResourceMetricsSchema = z.object({
+  memoryBytes: z.number().int().nonnegative().nullable(),
+  downloadBytesPerSecond: z.number().finite().nonnegative().nullable(),
+  uploadBytesPerSecond: z.number().finite().nonnegative().nullable(),
+});
+export type WorkspaceResourceMetrics = z.infer<typeof workspaceResourceMetricsSchema>;
+
+export const workspaceMetricsResSchema = z.object({
+  sampledAt: z.number().int().nonnegative(),
+  metrics: z.record(workspaceIdSchema, workspaceResourceMetricsSchema),
+});
+export type WorkspaceMetricsRes = z.infer<typeof workspaceMetricsResSchema>;
+
 export const workspaceCreateReqSchema = z.object({
   name: workspaceSchema.shape.name,
   color: workspaceColorSchema,
@@ -2815,6 +2831,7 @@ export const ipcSchema = {
   'window.captureUi': { req: windowCaptureUiReqSchema, res: windowCaptureUiResSchema },
   // Workspace 域（TP7 工作区）：CRUD + 清空数据；变更经 'workspace:changed' 事件广播。
   'workspace.list': { req: workspaceListReqSchema, res: workspaceListResSchema },
+  'workspace.metrics': { req: workspaceMetricsReqSchema, res: workspaceMetricsResSchema },
   'workspace.create': { req: workspaceCreateReqSchema, res: workspaceCreateResSchema },
   'workspace.update': { req: workspaceUpdateReqSchema, res: workspaceUpdateResSchema },
   'workspace.restoreTabs': {

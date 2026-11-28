@@ -605,6 +605,13 @@ export class TabManager {
       .map((t) => this.toSnapshot(t));
   }
 
+  getResourceTargets(): readonly { workspaceId: string; webContents: WebContentsLike }[] {
+    return Array.from(this.tabs.values(), (tab) => ({
+      workspaceId: tab.workspaceId,
+      webContents: tab.webContents,
+    }));
+  }
+
   /**
    * 在同一工作区内将标签移至目标标签的位置，不改变当前激活页。
    *

@@ -325,6 +325,13 @@ test.describe('工作区（TP7）', () => {
       const overview = window.locator('button[title^="切换到工作区"]');
       await expect(overview.filter({ hasText: '工作A' })).toBeVisible();
       await expect(overview.filter({ hasText: '默认' })).toBeVisible();
+      const workACard = overview.filter({ hasText: '工作A' }).first();
+      const cardMetrics = workACard.locator('[data-workspace-card-metrics="true"]');
+      await expect(cardMetrics).toBeVisible();
+      await expect(cardMetrics).toContainText('内存');
+      await expect(cardMetrics).toContainText('↑');
+      await expect(cardMetrics).toContainText('↓');
+      await expect(workACard.locator('[data-workspace-card-name]')).toHaveCSS('font-size', '13px');
       const newCard = window.getByRole('button', { name: '新建工作区' });
       await expect(newCard).toBeVisible();
       // 新建卡只保留「+」图标，不再显示可见文字（aria-label 仍保留可访问名称）
@@ -352,7 +359,6 @@ test.describe('工作区（TP7）', () => {
       expect(scrollState.scrollHeight).toBe(scrollState.clientHeight);
 
       // ── 3D 悬浮：内层视觉层随指针倾斜，移开后复位（命中区不抖动） ──
-      const workACard = overview.filter({ hasText: '工作A' });
       const cardVisual = workACard.locator('[data-workspace-card-visual="true"]');
       const restingTransform = await cardVisual.evaluate((el) => getComputedStyle(el).transform);
       const cardBox = await workACard.boundingBox();

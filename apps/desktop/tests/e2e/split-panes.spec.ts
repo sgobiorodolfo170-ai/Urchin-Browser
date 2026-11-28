@@ -149,7 +149,9 @@ test('双栏切换后两栏分别显示且右栏可独立切换工作区', async
       return win.getContentBounds();
     }, window.url());
     await moveSystemCursor(mainBounds.x + sourceX, mainBounds.y + sourceY);
-    await rightSidebar.dispatchEvent('dblclick', { clientX: sourceX, clientY: sourceY });
+    // 右侧栏 toggle 已改用自研 pointer 双击检测（lib/double-tap.ts），须走真实
+    // 输入管线（合成 pointer 事件）；dispatchEvent('dblclick') 不再触发
+    await window.mouse.dblclick(sourceX, sourceY);
     const expectedCursor = {
       x: mainBounds.x + sidebarBox.x + sidebarBox.width - 60,
       y: mainBounds.y + sourceY,
@@ -584,7 +586,12 @@ test('分隔条和侧栏拖动保持原生视图对齐并隔离另一窗口', as
       const dividerError = resizedDivider.x - dividerBox.x - 110;
       const dividerDrag = await readMetrics();
 
-      await leftSidebar.dispatchEvent('dblclick');
+      // 真实输入双击展开（pointer 双击检测，见 lib/double-tap.ts）；点底部空白带
+      const foldedBox = (await leftSidebar.boundingBox())!;
+      await window.mouse.dblclick(
+        foldedBox.x + foldedBox.width / 2,
+        foldedBox.y + foldedBox.height - 28,
+      );
       const handle = leftSidebar.getByLabel('调节右侧栏宽度');
       await expect(handle).toBeVisible();
       const expandedWidth = await leftSidebar.evaluate((el) => (el as HTMLElement).style.width);
@@ -618,7 +625,12 @@ test('分隔条和侧栏拖动保持原生视图对齐并隔离另一窗口', as
       const rightBox = (await rightSidebar.boundingBox())!;
       const leftOverlap = moved[0]!.x + moved[0]!.width - leftBox.x;
       const rightOverlap = moved[1]!.x + moved[1]!.width - rightBox.x;
-      await leftSidebar.dispatchEvent('dblclick');
+      // 真实输入双击折叠（pointer 双击检测，见 lib/double-tap.ts）；点底部空白带
+      const expandedBox = (await leftSidebar.boundingBox())!;
+      await window.mouse.dblclick(
+        expandedBox.x + expandedBox.width / 2,
+        expandedBox.y + expandedBox.height - 28,
+      );
       await expect(leftSidebar).toHaveCSS('width', '44px');
       const foldedEdge = (await leftSidebar.boundingBox())!.x;
       await expect
@@ -710,7 +722,13 @@ test('左右栏的下载使用各自会话，Ctrl+O 在右栏打开本地文件'
       const right = window.locator('[data-pane="right"]');
       const sidebar = right.getByLabel('右侧边栏');
       await expect(sidebar).toBeVisible();
-      await sidebar.dispatchEvent('dblclick');
+      // 真实输入双击展开（pointer 双击检测，见 lib/double-tap.ts）；点底部空白带，
+      // 避免命中标签图标（data-tab-card 不参与整栏 toggle）
+      const collapsedBox = (await sidebar.boundingBox())!;
+      await window.mouse.dblclick(
+        collapsedBox.x + collapsedBox.width / 2,
+        collapsedBox.y + collapsedBox.height - 28,
+      );
       await sidebar.getByRole('button', { name: '右栏独立下载', exact: true }).click();
       await expect(right).toHaveAttribute('data-workspace-id', workspace.id);
 
@@ -912,7 +930,12 @@ test('跨工作区拖动先确认，再移动原生会话中不同路径和分�
       const leftSidebar = left.getByLabel('右侧边栏');
       const rightSidebar = right.getByLabel('右侧边栏');
       await expect(rightSidebar).toBeVisible();
-      await rightSidebar.dispatchEvent('dblclick');
+      // 真实输入双击展开（pointer 双击检测，见 lib/double-tap.ts）；点底部空白带
+      const collapsedBox = (await rightSidebar.boundingBox())!;
+      await window.mouse.dblclick(
+        collapsedBox.x + collapsedBox.width / 2,
+        collapsedBox.y + collapsedBox.height - 28,
+      );
       await rightSidebar.getByRole('button', { name: '移交目标', exact: true }).click();
       await expect(right).toHaveAttribute('data-workspace-id', workspace.id);
       const { tab: source } = (await invokeInPage(window, 'tab.create', {

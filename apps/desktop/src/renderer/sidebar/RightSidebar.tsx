@@ -15,6 +15,7 @@ import type { TabSnapshot } from '../tabs/types';
 import { WorkspaceBar } from '../workspaces/WorkspaceBar';
 import { WorkspaceSwitcher, type WorkspaceSwitcherMode } from '../workspaces/WorkspaceSwitcher';
 import type { Workspace, WorkspaceColor } from '../workspaces/types';
+import type { DoubleTapHandlers } from '../lib/use-double-tap';
 import type { useWindowDrag } from '../lib/use-window-drag';
 import { cn } from '../lib/utils';
 
@@ -32,7 +33,8 @@ export interface RightSidebarProps {
   readonly windowDrag: ReturnType<typeof useWindowDrag>;
   readonly onMouseEnter: (event: React.MouseEvent) => void;
   readonly onMouseLeave: () => void;
-  readonly onDoubleClick: (e: React.MouseEvent) => void;
+  /** 双击展开/折叠（自研 pointer 双击检测，见 lib/double-tap.ts 顶部说明） */
+  readonly doubleTap: DoubleTapHandlers;
   readonly onResizeStart: (e: React.PointerEvent) => void;
   readonly onResizeMove: (e: React.PointerEvent) => void;
   readonly onResizeEnd: (e: React.PointerEvent) => void;
@@ -75,7 +77,7 @@ export function RightSidebar({
   windowDrag,
   onMouseEnter,
   onMouseLeave,
-  onDoubleClick,
+  doubleTap,
   onResizeStart,
   onResizeMove,
   onResizeEnd,
@@ -116,11 +118,19 @@ export function RightSidebar({
       style={{ width }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      onDoubleClick={onDoubleClick}
-      onPointerDown={windowDrag.startDrag}
+      onPointerDown={(event) => {
+        windowDrag.startDrag(event);
+        doubleTap.onPointerDown(event);
+      }}
       onPointerMove={windowDrag.moveDrag}
-      onPointerUp={windowDrag.endDrag}
-      onPointerCancel={windowDrag.endDrag}
+      onPointerUp={(event) => {
+        windowDrag.endDrag();
+        doubleTap.onPointerUp(event);
+      }}
+      onPointerCancel={(event) => {
+        windowDrag.endDrag();
+        doubleTap.onPointerCancel(event);
+      }}
       aria-label="右侧边栏"
     >
       {/* 宽度调节手柄：展开态下渲染于栏左缘内侧（避免与 BrowserView 重叠），
@@ -241,7 +251,7 @@ export function RightSidebar({
       <div data-sidebar-blank className="h-14 w-full shrink-0" title="双击展开/折叠右侧边栏" />
 
       {/* 底部折叠/展开按钮已移除（2026-08-14）：改为双击右侧边栏空白处展开/折叠，
-       *  由 aside 的 onDoubleClick 处理；与悬停自动展开互斥（设置开关控制）。 */}
+       *  由 doubleTap（自研 pointer 双击检测）处理；与悬停自动展开互斥（设置开关控制）。 */}
     </aside>
   );
 }

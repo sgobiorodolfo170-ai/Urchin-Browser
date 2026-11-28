@@ -98,16 +98,31 @@ async function launchApp(): Promise<{ electronApp: ElectronApplication; window: 
   return { electronApp, window };
 }
 
-/** 派发 aside 的 dblclick（确定性切换折叠/展开）。
- *  不用真实 mouse.dblclick：鼠标移入会触发悬停自动展开，导致定位/展开状态漂移。 */
+/** 派发 aside 的双击（确定性切换折叠/展开）。
+ *  右侧栏 toggle 改用自研 pointer 双击检测（lib/double-tap.ts）后 DOM dblclick
+ *  不再触发，改为合成 pointerdown/up ×2。仍不用真实 mouse.dblclick：鼠标移入
+ *  会触发悬停自动展开，导致定位/展开状态漂移。 */
 async function toggleRightSidebar(window: Page): Promise<void> {
   await window.mouse.move(10, 10);
-  await window
-    .locator('[aria-label="右侧边栏"]')
-    .first()
-    .evaluate((el) => {
-      el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-    });
+  const tap = async (): Promise<void> =>
+    window
+      .locator('[aria-label="右侧边栏"]')
+      .first()
+      .evaluate((el) => {
+        const init: PointerEventInit = {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          pointerId: 1,
+          isPrimary: true,
+          clientX: 20,
+          clientY: 300,
+        };
+        el.dispatchEvent(new PointerEvent('pointerdown', init));
+        el.dispatchEvent(new PointerEvent('pointerup', init));
+      });
+  await tap();
+  await tap();
   await window.waitForTimeout(50);
 }
 
@@ -239,12 +254,8 @@ test.describe('工作区（TP7）', () => {
           }),
         );
       });
-      await window
-        .locator('[aria-label="右侧边栏"]')
-        .first()
-        .evaluate((el) => {
-          el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-        });
+      // 折叠右侧栏（pointer 双击检测，见 toggleRightSidebar 注释）
+      await toggleRightSidebar(window);
       // 移开鼠标，避免悬停自动展开把折叠态的 switcher 顶掉（滚动切换目标随之消失）
       await window.mouse.move(10, 10);
       const switcher = window.locator('[aria-label^="切换工作区"]').first();

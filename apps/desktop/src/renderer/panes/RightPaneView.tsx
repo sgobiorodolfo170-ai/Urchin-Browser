@@ -14,6 +14,7 @@ import { RightSidebar } from '../sidebar/RightSidebar';
 import type { ContentAreaProps } from '../content/ContentArea';
 import type { RightSidebarProps } from '../sidebar/RightSidebar';
 import { RIGHT_COLLAPSED, RIGHT_EXPANDED } from '../lib/layout-constants';
+import { useDoubleTap } from '../lib/use-double-tap';
 import { PaneFocusRing } from './PaneFocusRing';
 import { centerSidebarPointer } from './center-sidebar-pointer';
 
@@ -29,7 +30,7 @@ export interface RightPaneViewProps
       | 'retracting'
       | 'onMouseEnter'
       | 'onMouseLeave'
-      | 'onDoubleClick'
+      | 'doubleTap'
       | 'onResizeStart'
       | 'onResizeMove'
       | 'onResizeEnd'
@@ -124,8 +125,10 @@ export function RightPaneView(props: RightPaneViewProps) {
     [],
   );
 
+  // 切换本栏右侧栏展开/折叠。事件参数只用到点击坐标（React.MouseEvent 与
+  // 双击检测的普通坐标对象均满足该结构）
   const handleToggle = useCallback(
-    (event?: React.MouseEvent) => {
+    (point?: { clientX: number; clientY: number }) => {
       if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
       hoverTimerRef.current = null;
       if (retractTimerRef.current) clearTimeout(retractTimerRef.current);
@@ -134,12 +137,17 @@ export function RightPaneView(props: RightPaneViewProps) {
       setExpanded(next);
       setHovered(false);
       setRetracting(false);
-      if (next && event) {
-        centerSidebarPointer(asideRef.current, expandedWidth, event.clientX, event.clientY);
+      if (next && point) {
+        centerSidebarPointer(asideRef.current, expandedWidth, point.clientX, point.clientY);
       }
     },
     [expanded, expandedWidth],
   );
+
+  // 双击本栏右侧栏空白处展开/折叠：自研 pointer 双击检测（与 App 左栏同一机制）。
+  // 不用 DOM onDoubleClick 的原因见 lib/double-tap.ts 顶部说明——侧栏同时是拖窗
+  // 表面，DOM dblclick 落点容差太紧导致双击丢步。
+  const doubleTap = useDoubleTap(handleToggle);
 
   const handleMouseEnter = useCallback(
     (event: React.MouseEvent) => {
@@ -169,15 +177,6 @@ export function RightPaneView(props: RightPaneViewProps) {
       setRetracting(false);
     }, 320);
   }, [expanded, hovered]);
-
-  const handleDoubleClick = useCallback(
-    (e: React.MouseEvent) => {
-      const target = e.target as Element;
-      if (target.closest('button, [role="separator"], [data-tab-card]')) return;
-      handleToggle(e);
-    },
-    [handleToggle],
-  );
 
   const handleResizeStart = useCallback(
     (e: React.PointerEvent) => {
@@ -238,7 +237,7 @@ export function RightPaneView(props: RightPaneViewProps) {
         retracting={retracting}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
-        onDoubleClick={handleDoubleClick}
+        doubleTap={doubleTap}
         onResizeStart={handleResizeStart}
         onResizeMove={handleResizeMove}
         onResizeEnd={handleResizeEnd}

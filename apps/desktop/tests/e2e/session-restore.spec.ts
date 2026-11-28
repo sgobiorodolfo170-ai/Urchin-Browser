@@ -22,6 +22,19 @@ import { tmpdir } from 'node:os';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
+/**
+ * 真实输入双击侧栏底部空白带（pointer 双击检测，见 src/renderer/lib/double-tap.ts）。
+ * 右侧栏 toggle 不再监听 DOM dblclick，dispatchEvent('dblclick') 不触发；走真实
+ * 输入管线（合成 pointer 事件）且点底部空白带，避免命中标签图标（不参与整栏 toggle）。
+ */
+async function dblclickSidebarBlank(
+  window: Page,
+  sidebar: ReturnType<Page['locator']>,
+): Promise<void> {
+  const box = (await sidebar.boundingBox())!;
+  await window.mouse.dblclick(box.x + box.width / 2, box.y + box.height - 28);
+}
+
 /** 本地页面：标题固定，便于断言标签恢复后的 title。 */
 function startPageServer(): Promise<{ server: Server; base: string }> {
   const server = createServer((req, res) => {
@@ -205,12 +218,12 @@ test.describe('重启恢复（TP4 / TP7）', () => {
 
       // ── 4. 切到自定义工作区：显示上次打开的标签 ──
       await restoredWindow.mouse.move(10, 10);
-      await restoredWindow
-        .locator('[aria-label="右侧边栏"]')
-        .first()
-        .evaluate((el) => {
-          el.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
-        });
+      // 右侧栏 toggle 为 pointer 双击检测（lib/double-tap.ts），合成 dblclick 不再触发，
+      // 改走真实输入管线双击底部空白带（悬停自动展开默认关闭，无状态漂移）
+      await dblclickSidebarBlank(
+        restoredWindow,
+        restoredWindow.locator('[aria-label="右侧边栏"]').first(),
+      );
       await restoredWindow
         .getByRole('button', { name: '新建标签' })
         .waitFor({ state: 'visible', timeout: 15_000 });
@@ -265,7 +278,7 @@ for (const mode of ['shared', 'separate'] as const) {
       const rightSidebar = window.locator('[data-pane="right"]').getByLabel('右侧边栏');
       const leftHandle = leftSidebar.getByRole('separator', { name: '调节右侧栏宽度' });
       const rightHandle = rightSidebar.getByRole('separator', { name: '调节右侧栏宽度' });
-      if (!(await leftHandle.isVisible())) await leftSidebar.dispatchEvent('dblclick');
+      if (!(await leftHandle.isVisible())) await dblclickSidebarBlank(window, leftSidebar);
       await expect(leftHandle).toBeVisible();
       const expandedWidth = await leftSidebar.evaluate((el) => (el as HTMLElement).style.width);
       await expect(leftSidebar).toHaveCSS('width', expandedWidth);
@@ -287,11 +300,11 @@ for (const mode of ['shared', 'separate'] as const) {
           }),
         )) as { workspace: { id: string } };
         rightWorkspace = workspace.id;
-        if (!(await rightHandle.isVisible())) await rightSidebar.dispatchEvent('dblclick');
+        if (!(await rightHandle.isVisible())) await dblclickSidebarBlank(window, rightSidebar);
         await rightSidebar.getByRole('button', { name: '右栏重启工作区', exact: true }).click();
         await window.mouse.move(4, 4);
       }
-      if (await rightHandle.isVisible()) await rightSidebar.dispatchEvent('dblclick');
+      if (await rightHandle.isVisible()) await dblclickSidebarBlank(window, rightSidebar);
       await expect(rightHandle).toHaveCount(0);
 
       const rightTabId = await window.evaluate(

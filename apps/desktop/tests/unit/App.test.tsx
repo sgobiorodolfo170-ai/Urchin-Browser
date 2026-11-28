@@ -92,13 +92,28 @@ function renderApp() {
 }
 
 /**
+ * 模拟 pointer 双击（真实输入的事件序列：pointerdown/up ×2）。
+ * 右侧栏展开/折叠已改用自研 pointer 双击检测（lib/double-tap.ts，修复
+ * DOM dblclick 被拖窗表面与 OS 4px 落点容差吃掉的「双击丢步」），不再监听
+ * DOM dblclick，测试须以 pointer 事件驱动。
+ */
+function pointerDoubleClick(el: HTMLElement): void {
+  const base = { button: 0, pointerId: 1, isPrimary: true, bubbles: true };
+  fireEvent.pointerDown(el, { ...base, screenX: 30, screenY: 300, clientX: 30, clientY: 300 });
+  fireEvent.pointerUp(el, { ...base, screenX: 30, screenY: 300, clientX: 30, clientY: 300 });
+  // 第二击带 2px 手抖（真实双击常态，自研检测容差内）
+  fireEvent.pointerDown(el, { ...base, screenX: 32, screenY: 301, clientX: 32, clientY: 301 });
+  fireEvent.pointerUp(el, { ...base, screenX: 32, screenY: 301, clientX: 32, clientY: 301 });
+}
+
+/**
  * 展开右侧栏（默认折叠态）。
  * 2026-08-14：底部折叠/展开按钮已移除，改为双击右侧边栏空白处展开/折叠。
  * 测试通过双击右侧栏（aside aria-label="右侧边栏"）模拟展开。
  */
 async function expandRightSidebar(): Promise<void> {
   const sidebar = await screen.findByLabelText('右侧边栏');
-  fireEvent.doubleClick(sidebar);
+  pointerDoubleClick(sidebar);
 }
 
 /** 取 App 最近一次注册的 ui.statusbar.action 监听（用于模拟悬浮层转发用户动作） */
@@ -1248,7 +1263,7 @@ describe('App (Browser Shell)', () => {
     // 而非固定 RIGHT_EXPANDED（120）——否则主进程 BrowserView 布局与栏显示不一致，
     // 网页滚动条与分割线间出现空白。
     mockInvoke.mockClear();
-    fireEvent.doubleClick(screen.getByLabelText('右侧边栏')); // 折叠
+    pointerDoubleClick(screen.getByLabelText('右侧边栏')); // 折叠
     await waitFor(() =>
       expect(mockInvoke).toHaveBeenCalledWith(
         'ui.layout.setState',
@@ -1256,7 +1271,7 @@ describe('App (Browser Shell)', () => {
       ),
     );
     mockInvoke.mockClear();
-    fireEvent.doubleClick(screen.getByLabelText('右侧边栏')); // 再展开
+    pointerDoubleClick(screen.getByLabelText('右侧边栏')); // 再展开
     await waitFor(() =>
       expect(mockInvoke).toHaveBeenCalledWith(
         'ui.layout.setState',
@@ -1423,7 +1438,7 @@ describe('App split right pane sidebar and bookmarks', () => {
     await new Promise((resolve) => setTimeout(resolve, 160));
     expect(sidebar).toHaveStyle({ width: '44px' });
 
-    fireEvent.doubleClick(sidebar);
+    pointerDoubleClick(sidebar);
     await waitFor(() => expect(sidebar).toHaveStyle({ width: '120px' }));
   });
 
@@ -1525,7 +1540,7 @@ describe('App right sidebar double-click toggle (替代底部按钮)', () => {
     renderApp();
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
     const sidebar = screen.getByLabelText('右侧边栏');
-    fireEvent.doubleClick(sidebar);
+    pointerDoubleClick(sidebar);
     // 展开 → 标签标题可见
     await waitFor(() => expect(screen.getByText('One')).toBeInTheDocument());
   });
@@ -1535,9 +1550,9 @@ describe('App right sidebar double-click toggle (替代底部按钮)', () => {
     renderApp();
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
     const sidebar = screen.getByLabelText('右侧边栏');
-    fireEvent.doubleClick(sidebar); // 展开
+    pointerDoubleClick(sidebar); // 展开
     await waitFor(() => expect(screen.getByText('One')).toBeInTheDocument());
-    fireEvent.doubleClick(sidebar); // 折叠
+    pointerDoubleClick(sidebar); // 折叠
     await waitFor(() => expect(screen.queryByText('One')).toBeNull());
   });
 

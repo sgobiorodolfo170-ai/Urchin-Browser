@@ -50,6 +50,7 @@ import type { TabEventPayload, TabSnapshot } from './tabs/types';
 import { LeftSidebar, type PiServiceState } from './sidebar/LeftSidebar';
 import { RightSidebar } from './sidebar/RightSidebar';
 import { useWindowDrag } from './lib/use-window-drag';
+import { useDoubleTap } from './lib/use-double-tap';
 import { createLayoutDeduper } from './lib/layout-dedupe';
 import { useSplitPanes } from './panes/use-split-panes';
 import { SPLIT_DIVIDER_WIDTH } from '../shared/pane-layout';
@@ -868,19 +869,21 @@ export function App() {
     );
   }, [leftExpandedWidth, leftExpanded, rightExpanded, rightExpandedWidth, notifyLayout]);
 
+  // 切换右侧栏展开/折叠。事件参数只用到点击坐标（悬停展开、双击切换两处传入，
+  // React.MouseEvent 与双击检测的普通坐标对象均满足该结构）
   const handleToggleRight = useCallback(
-    (event?: React.MouseEvent) => {
+    (point?: { clientX: number; clientY: number }) => {
       const next = !rightExpanded;
       setRightExpanded(next);
       // 手动切换时清除悬停/回弹状态
       setRightHovered(false);
       setRightRetracting(false);
-      if (next && event) {
+      if (next && point) {
         centerSidebarPointer(
           rightAsideRef.current,
           rightExpandedWidth,
-          event.clientX,
-          event.clientY,
+          point.clientX,
+          point.clientY,
         );
       }
       void notifyLayout(
@@ -894,15 +897,11 @@ export function App() {
   // 双击右侧边栏空白处：展开/折叠切换（替代已移除的底部折叠/展开按钮）
   // 与悬停自动展开/自动折叠互斥（右侧栏自动展开开关控制后者）
   // 仅空白区域触发：标签卡片（data-tab-card）、按钮、宽度拖拽手柄（role=separator）
-  // 等交互元素各自处理自己的点击，双击其上不应折叠/展开整栏
-  const handleRightDoubleClick = useCallback(
-    (e: React.MouseEvent) => {
-      const target = e.target as Element;
-      if (target.closest('button, [role="separator"], [data-tab-card]')) return;
-      handleToggleRight(e);
-    },
-    [handleToggleRight],
-  );
+  // 等交互元素各自处理自己的点击，双击其上不应折叠/展开整栏。
+  // 用自研 pointer 双击检测而非 DOM onDoubleClick：侧栏同时是拖窗表面，手抖
+  // ≥3px 会变成拖窗并移动窗口，叠加系统对双击约 4px 的落点容差，DOM dblclick
+  // 经常不派发（用户反馈「双击时好时坏没反应」）；容差与机制见 lib/double-tap.ts。
+  const rightDoubleTap = useDoubleTap(handleToggleRight);
 
   // 右侧栏悬停展开：仅当栏处于折叠状态（rightExpanded=false）且设置允许自动展开时触发
   // 使用设置中配置的延迟（debug.sidebarHoverDelay），0 = 立即展开
@@ -1891,7 +1890,7 @@ export function App() {
               windowDrag={windowDrag}
               onMouseEnter={handleRightMouseEnter}
               onMouseLeave={handleRightMouseLeave}
-              onDoubleClick={handleRightDoubleClick}
+              doubleTap={rightDoubleTap}
               onResizeStart={handleRightResizeStart}
               onResizeMove={handleRightResizeMove}
               onResizeEnd={handleRightResizeEnd}

@@ -19,6 +19,7 @@ import {
   PenLine,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import type { DoubleTapHandlers } from '../lib/use-double-tap';
 import { useTheme } from '../theme/theme-provider';
 import { useWindowDrag } from '../lib/use-window-drag';
 import { TransitPanel } from '../transit/TransitPanel';
@@ -40,7 +41,8 @@ export interface LeftSidebarProps {
   readonly onToggle: () => void;
   readonly onMouseEnter: () => void;
   readonly onMouseLeave: () => void;
-  readonly onDoubleClick: (e: React.MouseEvent) => void;
+  /** 双击展开/折叠（自研 pointer 双击检测，见 lib/double-tap.ts 顶部说明） */
+  readonly doubleTap: DoubleTapHandlers;
   readonly onOpenDeepSeekHarness: () => void;
   readonly onOpenPi: () => void;
   readonly onOpenNotebook: () => void;
@@ -65,7 +67,7 @@ export function LeftSidebar({
   onToggle,
   onMouseEnter,
   onMouseLeave,
-  onDoubleClick,
+  doubleTap,
   onOpenDeepSeekHarness,
   onOpenPi,
   onOpenNotebook,
@@ -99,11 +101,19 @@ export function LeftSidebar({
       style={{ width }}
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      onDoubleClick={onDoubleClick}
-      onPointerDown={windowDrag.startDrag}
+      onPointerDown={(event) => {
+        windowDrag.startDrag(event);
+        doubleTap.onPointerDown(event);
+      }}
       onPointerMove={windowDrag.moveDrag}
-      onPointerUp={windowDrag.endDrag}
-      onPointerCancel={windowDrag.endDrag}
+      onPointerUp={(event) => {
+        windowDrag.endDrag();
+        doubleTap.onPointerUp(event);
+      }}
+      onPointerCancel={(event) => {
+        windowDrag.endDrag();
+        doubleTap.onPointerCancel(event);
+      }}
       aria-label="左侧边栏"
     >
       {effectiveExpanded && (

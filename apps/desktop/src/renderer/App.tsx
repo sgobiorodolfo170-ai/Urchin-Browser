@@ -971,15 +971,13 @@ export function App() {
     window.setTimeout(() => setRightRetracting(false), 320);
   }, [leftExpandedWidth, rightExpanded, rightHovered, leftExpanded, leftHovered, notifyLayout]);
 
-  const handleLeftDoubleClick = useCallback(
-    (e: React.MouseEvent) => {
-      const target = e.target as Element;
-      if (target.closest('button, input, textarea, [role="separator"], [data-transit-item]')) {
-        return;
-      }
-      handleToggleLeft();
-    },
-    [handleToggleLeft],
+  // 双击左侧边栏空白处：展开/折叠切换。与右侧栏同一自研 pointer 双击检测
+  // （DOM dblclick 会被拖窗表面与 OS 落点容差吃掉，机制见 lib/double-tap.ts
+  // 顶部说明）；豁免选择器含中转区登记项（data-transit-item）与输入框，
+  // 其双击有自身语义，不切换整栏。
+  const leftDoubleTap = useDoubleTap(
+    handleToggleLeft,
+    'button, input, textarea, [role="separator"], [data-transit-item]',
   );
 
   const handleLeftMouseEnter = useCallback(() => {
@@ -1826,7 +1824,7 @@ export function App() {
             onToggle={handleToggleLeft}
             onMouseEnter={handleLeftMouseEnter}
             onMouseLeave={handleLeftMouseLeave}
-            onDoubleClick={handleLeftDoubleClick}
+            doubleTap={leftDoubleTap}
             onOpenDeepSeekHarness={() => void handleOpenDeepSeekHarness(split.focusedPane)}
             onOpenPi={() => void handleOpenPi(split.focusedPane)}
             onOpenNotebook={() => void handleOpenNotebook()}

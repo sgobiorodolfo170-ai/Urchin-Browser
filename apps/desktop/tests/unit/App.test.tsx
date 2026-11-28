@@ -1598,7 +1598,8 @@ describe('App left sidebar double-click / hover expand', () => {
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
 
     const sidebar = screen.getByLabelText('左侧边栏');
-    fireEvent.doubleClick(sidebar);
+    // 左侧栏与右侧栏同用自研 pointer 双击检测（lib/double-tap.ts），DOM dblclick 不再触发
+    pointerDoubleClick(sidebar);
     await waitFor(() => expect(screen.getByLabelText('折叠左侧栏')).toBeInTheDocument());
   });
 

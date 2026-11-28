@@ -316,50 +316,54 @@ export function NewTabPage({ onNavigate }: NewTabPageProps) {
     ));
 
   return (
-    <div className="flex h-full flex-col items-center overflow-y-auto bg-surface px-6 pt-16 pb-10 text-text">
-      <img src={BROWSER_ICON} alt="" className="h-16 w-16 rounded-2xl shadow-lg" />
-      <h1 className="mt-3 font-brand text-2xl font-semibold">
-        {displayNameForLocale(navigator.language)}
-      </h1>
-      <div className="mt-6 h-0.5 w-4/5 shrink-0 rounded-full bg-gradient-to-r from-red-500 via-orange-400 to-red-500" />
-      {drag && (
-        <div
-          data-testid="dragged-site-icon"
-          className="pointer-events-none fixed z-50"
-          style={{ left: drag.x - 20, top: drag.y - 20 }}
-        >
-          <SiteFavicon url={drag.site.url} favicon={drag.site.favicon} className="h-10 w-10" />
-        </div>
-      )}
-      <section className="mt-6 w-4/5" aria-label="常用网站" data-site-zone="frequent">
-        <div
-          data-testid="frequent-sites"
-          className="grid min-h-[72px] max-h-[40vh] grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-x-4 gap-y-6 overflow-y-auto p-4"
-        >
-          {renderSites(frequent, false)}
-        </div>
-      </section>
-      <div className="mt-6 h-0.5 w-4/5 shrink-0 rounded-full bg-gradient-to-r from-blue-500 via-teal-400 to-green-500" />
-      {loading && <Loader2 aria-label="加载中" className="mt-4 h-4 w-4 animate-spin" />}
-      {error && (
-        <p role="alert" className="mt-4 text-sm text-text-secondary">
-          加载失败，请重新打开主页重试
-        </p>
-      )}
-      {notice && (
-        <p role="status" className="mt-3 text-sm text-text-secondary">
-          {notice}
-        </p>
-      )}
-      <section className="mt-8 w-4/5" aria-label="最近浏览" data-site-zone="recent">
-        <h2 className="text-xs font-medium text-text-secondary">最近浏览</h2>
-        <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-x-4 gap-y-6">
-          {renderSites(recent, true)}
-          {!loading && !error && !recent.length && (
-            <p className="col-span-full text-center text-sm text-text-secondary">暂无浏览记录</p>
-          )}
-        </div>
-      </section>
+    // 根节点 relative 且不滚动：书签弹窗覆盖层以它定位，split 双栏下只覆盖本栏
+    // 主页（弹窗放滚动容器外，主页滚动时覆盖层仍钉住本栏可视区）。
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface text-text">
+      <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-16 pb-10">
+        <img src={BROWSER_ICON} alt="" className="h-16 w-16 rounded-2xl shadow-lg" />
+        <h1 className="mt-3 font-brand text-2xl font-semibold">
+          {displayNameForLocale(navigator.language)}
+        </h1>
+        <div className="mt-6 h-0.5 w-4/5 shrink-0 rounded-full bg-gradient-to-r from-red-500 via-orange-400 to-red-500" />
+        {drag && (
+          <div
+            data-testid="dragged-site-icon"
+            className="pointer-events-none fixed z-50"
+            style={{ left: drag.x - 20, top: drag.y - 20 }}
+          >
+            <SiteFavicon url={drag.site.url} favicon={drag.site.favicon} className="h-10 w-10" />
+          </div>
+        )}
+        <section className="mt-6 w-4/5" aria-label="常用网站" data-site-zone="frequent">
+          <div
+            data-testid="frequent-sites"
+            className="grid min-h-[72px] max-h-[40vh] grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-x-4 gap-y-6 overflow-y-auto p-4"
+          >
+            {renderSites(frequent, false)}
+          </div>
+        </section>
+        <div className="mt-6 h-0.5 w-4/5 shrink-0 rounded-full bg-gradient-to-r from-blue-500 via-teal-400 to-green-500" />
+        {loading && <Loader2 aria-label="加载中" className="mt-4 h-4 w-4 animate-spin" />}
+        {error && (
+          <p role="alert" className="mt-4 text-sm text-text-secondary">
+            加载失败，请重新打开主页重试
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="mt-3 text-sm text-text-secondary">
+            {notice}
+          </p>
+        )}
+        <section className="mt-8 w-4/5" aria-label="最近浏览" data-site-zone="recent">
+          <h2 className="text-xs font-medium text-text-secondary">最近浏览</h2>
+          <div className="mt-4 grid grid-cols-[repeat(auto-fill,minmax(72px,1fr))] gap-x-4 gap-y-6">
+            {renderSites(recent, true)}
+            {!loading && !error && !recent.length && (
+              <p className="col-span-full text-center text-sm text-text-secondary">暂无浏览记录</p>
+            )}
+          </div>
+        </section>
+      </div>
       <BookmarkListDialog
         open={!!active}
         heading={

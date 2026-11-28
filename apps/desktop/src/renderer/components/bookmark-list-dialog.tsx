@@ -1,12 +1,14 @@
 /**
  * 书签列表：主页「常用网站 / 最近浏览」弹窗与收藏栏文件夹菜单子窗口共用同一
  * 内容组件（BookmarkListPanel），保证两处的组件结构、设计风格与排版一致；
- * 列表行前统一显示网站图标。容器不同：主页为居中模态 <dialog>，收藏栏为
- * 定位在文件夹按钮下方的独立子窗口（悬浮于网页之上，见 folder-menu-window.ts）。
+ * 列表行前统一显示网站图标。容器不同：主页为栏内居中覆盖层（刻意不用
+ * <dialog>.showModal()——top layer 以窗口视口居中，split 双栏下会横跨两栏；
+ * 改为绝对定位覆盖本栏主页区域，遮罩点击 / Esc 关闭），收藏栏为定位在
+ * 文件夹按钮下方的独立子窗口（悬浮于网页之上，见 folder-menu-window.ts）。
  * 层级模式在组件内部维护文件夹栈，支持进入子文件夹与返回，并沿用原原生菜单
  * 的循环文件夹禁用与空文件夹提示语义（原为 bookmark.openFolderMenu）。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronLeft, Folder, Trash2 } from 'lucide-react';
 import { cn } from '../lib/utils';
 
@@ -214,7 +216,13 @@ export function BookmarkListPanel({
   );
 }
 
-/** 主页用容器：居中模态 dialog（backdrop 点击 / Esc 关闭），内容复用 BookmarkListPanel。 */
+/**
+ * 主页用容器：栏内居中覆盖层（遮罩点击 / Esc 关闭），内容复用 BookmarkListPanel。
+ * 刻意不用 <dialog>.showModal()：modal dialog 进入 top layer 并以窗口视口居中，
+ * split 双栏布局下会横跨两栏；改为绝对定位层，锚定调用方的 relative 根节点
+ * （NewTabPage 根），弹窗只覆盖本栏主页区域。宽度上限相对覆盖层而非窗口，
+ * 窄栏下不会溢出。
+ */
 export function BookmarkListDialog({
   open,
   heading,
@@ -232,46 +240,43 @@ export function BookmarkListDialog({
   readonly onNavigate: (url: string) => void;
   readonly onDelete?: (url: string) => Promise<void>;
 }) {
-  const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    if (open) dialogRef.current?.showModal();
-    else dialogRef.current?.close();
-  }, [open]);
+    if (!open) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
   return (
-    <dialog
-      ref={dialogRef}
-      onCancel={onClose}
-      onClose={onClose}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          const r = e.currentTarget.getBoundingClientRect();
-          if (
-            e.clientX < r.left ||
-            e.clientX > r.right ||
-            e.clientY < r.top ||
-            e.clientY > r.bottom
-          )
-            onClose();
-        }
-      }}
-      aria-label={heading}
-      className="m-auto w-[min(560px,90vw)] rounded-xl border border-border bg-surface p-5 text-text shadow-xl backdrop:bg-black/30"
+    <div
+      className="absolute inset-0 z-50 flex items-center justify-center bg-black/30 p-4"
+      onClick={onClose}
     >
-      {/* key 强制切换站点/打开状态时重挂载，重置层级栈与删除状态 */}
-      <BookmarkListPanel
-        key={`${open}-${heading}`}
-        className="max-h-[65vh]"
-        heading={heading}
-        entries={entries}
-        rootId={rootId}
-        onNavigate={(url) => {
-          onNavigate(url);
-          onClose();
-        }}
-        onDelete={onDelete}
-        showClose
-        onClose={onClose}
-      />
-    </dialog>
+      <div
+        role="dialog"
+        aria-label={heading}
+        onClick={(e) => e.stopPropagation()}
+        className="w-[min(560px,100%)] rounded-xl border border-border bg-surface p-5 text-text shadow-xl"
+      >
+        {/* key 强制切换站点时重挂载，重置层级栈与删除状态 */}
+        <BookmarkListPanel
+          key={heading}
+          className="max-h-[65vh]"
+          heading={heading}
+          entries={entries}
+          rootId={rootId}
+          onNavigate={(url) => {
+            onNavigate(url);
+            onClose();
+          }}
+          onDelete={onDelete}
+          showClose
+          onClose={onClose}
+        />
+      </div>
+    </div>
   );
 }

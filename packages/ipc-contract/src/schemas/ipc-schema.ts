@@ -1259,6 +1259,56 @@ export const importBookmarksFromBrowserResSchema = z.object({
 export type ImportBookmarksFromBrowserRes = z.infer<typeof importBookmarksFromBrowserResSchema>;
 
 // ============================================================================
+// Backup 域（设置-数据 · 数据备份与恢复，H-存储层 ST7）：
+// zip 备份档案 = manifest.json + 库快照（urchin.db / pi.db）+ 文档树（documents 等）。
+// 安全边界（FR-SEC-04/05）：密钥库（secrets）与 API 密钥永不进入备份。
+// ============================================================================
+
+// backup.create：弹出保存对话框 → 在线快照两库 + 打包 → 落盘 zip
+export const backupCreateReqSchema = z.object({}).default({});
+export type BackupCreateReq = z.infer<typeof backupCreateReqSchema>;
+
+export const backupCreateResSchema = z.object({
+  canceled: z.boolean().default(false),
+  /** 备份文件落盘路径（canceled 时为 null） */
+  path: z.string().min(1).nullable(),
+});
+export type BackupCreateRes = z.infer<typeof backupCreateResSchema>;
+
+/** 从备份档案 manifest.json 读出的摘要（恢复安排成功后回显给用户）。 */
+export const backupRestoreInfoSchema = z.object({
+  appVersion: z.string().min(1),
+  createdAt: z.string().min(1),
+  /** 备份是否包含 AI 对话（pi 库快照） */
+  includesAiConversations: z.boolean(),
+  /** AI 对话恢复是否已安排（pi 槽位机制处于维护状态时为 false，见 aiRestoreNote） */
+  aiRestoreScheduled: z.boolean(),
+  /** AI 恢复未安排 / 部分跳过时的说明 */
+  aiRestoreNote: z.string().optional(),
+});
+export type BackupRestoreInfo = z.infer<typeof backupRestoreInfoSchema>;
+
+// backup.restoreFromFile：弹出打开对话框 → 校验 + 安全解包到暂存区 → 写恢复标记（重启生效）
+export const backupRestoreFromFileReqSchema = z.object({}).default({});
+export type BackupRestoreFromFileReq = z.infer<typeof backupRestoreFromFileReqSchema>;
+
+export const backupRestoreFromFileResSchema = z.object({
+  canceled: z.boolean().default(false),
+  /** 恢复安排成功时返回 manifest 摘要；取消或校验失败为 null（失败走 IpcError） */
+  info: backupRestoreInfoSchema.nullable(),
+});
+export type BackupRestoreFromFileRes = z.infer<typeof backupRestoreFromFileResSchema>;
+
+// backup.restart：恢复已安排后立即重启（relaunch + 正常 quit，让退出清理与恢复应用各归其位）
+export const backupRestartReqSchema = z.object({}).default({});
+export type BackupRestartReq = z.infer<typeof backupRestartReqSchema>;
+
+export const backupRestartResSchema = z.object({
+  ok: z.boolean(),
+});
+export type BackupRestartRes = z.infer<typeof backupRestartResSchema>;
+
+// ============================================================================
 // Dialog 域（原生对话框：目录选择器）—— 原位置
 // ============================================================================
 
@@ -2856,6 +2906,20 @@ export const ipcSchema = {
   'import.bookmarksFromBrowser': {
     req: importBookmarksFromBrowserReqSchema,
     res: importBookmarksFromBrowserResSchema,
+  },
+  // Backup 域（设置-数据 · 数据备份与恢复，ST7）：超时放宽——备份打包 / 解包
+  // 携带文档树，可能远超 30s 默认值（IP7 per-channel 覆盖）。
+  'backup.create': {
+    req: backupCreateReqSchema,
+    res: backupCreateResSchema,
+  },
+  'backup.restoreFromFile': {
+    req: backupRestoreFromFileReqSchema,
+    res: backupRestoreFromFileResSchema,
+  },
+  'backup.restart': {
+    req: backupRestartReqSchema,
+    res: backupRestartResSchema,
   },
   'dialog.selectDirectory': {
     req: dialogSelectDirectoryReqSchema,

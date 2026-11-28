@@ -72,6 +72,7 @@ import { abortOnSqliteLoadFailure } from './bootstrap/native-module-guard';
 import { parsePiMaintenanceCommand, runPiMaintenanceCommand } from './storage/pi-upgrade-command';
 import { runPiUpgradeWorker } from './storage/pi-upgrade-maintenance';
 import { resolvePiRuntimeStorage } from './storage/pi-upgrade-startup';
+import { applyPendingRestore, createProdPiRestorePlan } from './backup';
 import { ElectronPiUpgradeCrypto } from './storage/pi-upgrade-electron-crypto';
 import { registerUrchinSchemePrivileged, registerUrchinProtocol } from './protocol';
 import { FaviconService } from './favicons/favicon-service';
@@ -818,6 +819,20 @@ void app.whenReady().then(async () => {
     console.log('URCHIN_PI_MAINTENANCE_RESULT ' + JSON.stringify(result));
     app.exit(result.status === 'blocked' ? 1 : 0);
     return;
+  }
+  // 数据恢复应用点（Backup 域，设置-数据页「导入备份」）：存在恢复标记时，
+  // 在任何数据库打开之前把暂存内容落位——主库/文档树替换 <dataDir> 对应文件；
+  // pi 库经槽位感知规划写入当前生效槽位并剥离实例元数据（防止外部整文件替换
+  // 触发 startup-unreviewed-target 等维护死锁）。失败不阻断启动：弹窗提示 +
+  // 清标记防循环（详见 backup/apply-restore.ts 模块注释）。
+  const restoreOutcome = await applyPendingRestore({
+    userDataPath: startupUserDataPath,
+    dataDir: currentDataDir,
+    planPiRestore: createProdPiRestorePlan(),
+    showErrorBox: (title, content) => dialog.showErrorBox(title, content),
+  });
+  if (restoreOutcome.applied) {
+    markStartup('main:pending-restore-applied');
   }
   const startupSelection = await runPiUpgradeWorker(upgradeWorkerFile, {
     action: 'select-startup',

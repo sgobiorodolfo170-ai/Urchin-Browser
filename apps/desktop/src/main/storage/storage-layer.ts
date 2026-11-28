@@ -90,6 +90,12 @@ export class StorageLayer {
   readonly dataDir: string;
   /** pi 目录根（固定 userData/pi，不随数据目录）：迁移前旧密码密文所在 */
   readonly piDataDir: string;
+  /**
+   * pi 库实际生效路径。可能被 pi 升级槽位机制重定向（options.piDatabasePath，
+   * 如 piLegacy 槽位 = pi/ai.db），并非恒等于 pi/pi.db——备份（backup 域）必须
+   * 按此路径快照在线库，不能写死 pi/pi.db。
+   */
+  readonly piDatabasePath: string;
   private readonly main: IDatabase;
   private readonly piDatabase: IDatabase;
   private readonly connectionPool = new Map<string, IDatabase>();
@@ -122,8 +128,10 @@ export class StorageLayer {
 
     // 主库（书签/历史/非 pi 设置）在用户数据目录；Pi 库（pi 对话/pi 设置）在 pi 目录。
     // DD1 决策：pi 数据与用户个人数据隔离，pi 目录固定 userData/pi，不随数据目录配置变动。
+    const resolvedPiDatabasePath = options?.piDatabasePath ?? join(piDataDir, 'pi.db');
+    this.piDatabasePath = resolvedPiDatabasePath;
     this.main = this.dbFactory(join(dataDir, 'urchin.db'));
-    this.piDatabase = this.dbFactory(options?.piDatabasePath ?? join(piDataDir, 'pi.db'));
+    this.piDatabase = this.dbFactory(resolvedPiDatabasePath);
     this.main.pragma('journal_mode = WAL');
     this.piDatabase.pragma('journal_mode = WAL');
 

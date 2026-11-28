@@ -57,6 +57,7 @@ import { registerSettingsHandlers } from '../settings';
 import { registerDownloadHandlers } from '../downloads';
 import { registerResourceHandlers } from '../downloads/resource-handlers';
 import { registerImportHandlers } from '../import';
+import { registerBackupHandlers } from '../backup';
 import { registerWorkspaceHandlers } from '../workspaces';
 import { createTabTransfer, transferResult } from '../workspaces/tab-transfer';
 import { openTransferCookieStore } from '../workspaces/transfer-cookie-store';
@@ -572,6 +573,17 @@ export function registerIpcHandlers(ctx: AppContext): void {
   // D 导入域 handler（dev.119）：从其他浏览器导入收藏夹
   // （HTML 文件 + Chrome/Edge/Firefox profile 自动检测；解析器/检测器 DI 注入便于单测）
   registerImportHandlers({ ipcMain, bookmarkManager: ctx.bookmarkManager });
+
+  // Backup 域 handler（设置-数据 · 数据备份与恢复，H-存储层 ST7）：快照打包 /
+  // 暂存恢复安排（真正落位在下次启动 apply-restore，index.ts 恢复应用点）/
+  // 恢复后立即重启。pi 库路径取实际生效槽位（piRuntimeStorage 重定向后可能
+  // 不是 pi/pi.db，见 StorageLayer.piDatabasePath）。
+  registerBackupHandlers({
+    ipcMain,
+    dataDir: ctx.currentDataDir,
+    userDataPath: startupUserDataPath,
+    piDatabasePath: ctx.storageLayer?.piDatabasePath ?? null,
+  });
 
   // M20 update 域 handler（dev.114 提前落地）：设置页更新按钮 → GitHub Releases
   // dev 预发布通道。electron-updater 懒加载（首次检查才 dynamic import，不拖

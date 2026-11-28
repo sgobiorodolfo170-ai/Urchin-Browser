@@ -1,6 +1,6 @@
 # 版本迭代记录
 
-> 状态：活跃（追加式）· 建立：2026-07-27 · 最近更新：2026-11-28
+> 状态：活跃（追加式）· 建立：2026-07-27 · 最近更新：2026-11-29
 > 关联：AGENTS.md §四（版本迭代记录）· scripts/build-version.mjs（表尾版本号真源）· docs/文档索引.md
 > 行格式：`| vX.Y.Z[-dev.NNN] | YYYY-MM-DD | 摘要 |`，受 `pnpm check:docs` R4 保护；打包版本号取表尾最后一行
 > 摘要只写「做了什么 + 效果」，验收数字由 `pnpm verify` / CI 提供；精简前的详细版见 `git log --follow -p CHANGELOG.md`
@@ -404,6 +404,6 @@
 | v0.4.0-dev.340 | 2026-11-29 | 回复气泡避让规则按用户二次明确修正：气泡整体锚定地址栏右侧预留带——左缘 = 会话弹窗滑动带（地址栏卡片）右缘 + 8px，右缘 ≤ 页面滚动条左缘，宽度上限收窄为带宽 223px，变宽向右生长不越界；双栏时落在右栏上层（右栏右上），完整会话弹窗打开时不再被气泡压住 |
 | v0.4.0-dev.341 | 2026-11-29 | 回复气泡定位按用户截图红框第三次修正：卡片宽度/居中由主进程动态控制、静态推导失效，左界改为实时读取悬浮层窗口真实 bounds（卡片右缘 = overlay 右缘 − 248，临时诊断 spec 实测误差 1px）；右界 = 内容右缘 − 外框 − 右栏宽 − 滚动条（修正旧版越过滑块与图标栏）；顶界 = 书签栏下沿 + 8px；下方不做约束（高度只兜底到窗口底缘），气泡宽度上限随带宽自适应 |
 | v0.4.0-dev.342 | 2026-11-29 | 二丫完整会话弹窗并入对话输入弹窗为同一弹窗：「会话」按钮改为管控弹窗内会话区的折叠/展开（展开时弹窗整体升高至原会话弹窗视觉范围、会话区内部滚动，底边仍贴地址栏卡片），展开状态经 localStorage 持久化（重开对话框与重启应用后保持）；删除独立会话弹窗与头部关闭按钮，提示词预览改以弹窗右缘定位（仍落在气泡预留带） |
-| v0.4.0-dev.343 | 2026-11-29 | 设置-数据页新增数据备份与恢复（H-存储层 ST7 落地）：backup.create 在线快照 urchin.db/pi.db（better-sqlite3 backup()，WAL 一致）+ 文档树（documents/summaries/editor-drafts/pages）流式打包 zip，导出净化剥除 provider_config/pi.apiKey/provider_secrets_index/providers.config（凭据与 API 密钥永不入包）；backup.restoreFromFile 校验（manifest strict + 白名单条目 + zip 炸弹防御）后解包暂存并写恢复标记，backup.restart 支持立即重启；恢复在下次启动任何库打开前落位（index.ts 恢复应用点），pi 库经槽位感知规划写入当前生效槽位并剥离 pi_upgrade_metadata（防 startup-unreviewed-target 维护死锁）；StorageLayer 暴露 piDatabasePath；新增 Backup 域 IPC 3 通道（create 超时放宽 5min）与单测 36 例 |
-| v0.4.0-dev.342 | 2026-11-29 | 右侧栏双击改用自研 pointer 双击检测修复「双击时好时坏没反应」（拖窗表面 ≥3px 即拖 + OS 对 dblclick 约 4px 落点容差叠加导致丢步）：新增 lib/double-tap.ts 纯判定核心（落点间距 16px/时间窗 650ms/按压漂移 10px）与 use-double-tap hook，主侧栏与分屏右栏（RightPaneView）同机制，移除 aside onDoubleClick 旧路径；新增单测 20 例，App.test 双击改 pointer 序列，E2E 侧栏双击改真实输入/合成 pointer 序列（session-restore/workspaces/split-panes） |
-| v0.4.0-dev.343 | 2026-11-29 | 左侧栏双击与右侧栏同机制：接入自研 pointer 双击检测（use-double-tap），移除 aside onDoubleClick 旧路径，豁免选择器保留 input/textarea/data-transit-item；App.test 左栏双击用例改 pointer 序列 |
+| v0.4.0-dev.343 | 2026-11-29 | 设置-数据页新增数据备份与恢复（H-存储层 ST7 落地）：backup.create 在线快照 urchin.db/pi.db（better-sqlite3 backup()，WAL 一致）+ 文档树（documents/summaries/editor-drafts/pages）流式打包 zip，导出净化剥除 provider_config/pi.apiKey/provider_secrets_index/providers.config（凭据与 API 密钥永不入包）；backup.restoreFromFile 校验（manifest strict + 白名单条目 + zip 炸弹防御）后解包暂存并写恢复标记，backup.restart 支持立即重启；恢复在下次启动任何库打开前落位（index.ts 恢复应用点），pi 库经槽位感知规划写入当前生效槽位并剥离 pi_upgrade_metadata（防 startup-unreviewed-target 维护死锁）；StorageLayer 暴露 piDatabasePath；新增 Backup 域 IPC 3 通道（create 超时放宽 5min）与单测 36 例；过程中发现并绕过本机 Node v24.22.3 的 `.then(fn, onRejected)` 不捕获 onFulfilled 同步 throw 回归（异步错误统一改 `.then(fn).catch()`，记入避坑清单 #55） |
+| v0.4.0-dev.344 | 2026-11-29 | 右侧栏双击改用自研 pointer 双击检测修复「双击时好时坏没反应」（拖窗表面 ≥3px 即拖 + OS 对 dblclick 约 4px 落点容差叠加导致丢步）：新增 lib/double-tap.ts 纯判定核心（落点间距 16px/时间窗 650ms/按压漂移 10px）与 use-double-tap hook，主侧栏与分屏右栏（RightPaneView）同机制，移除 aside onDoubleClick 旧路径；新增单测 20 例，App.test 双击改 pointer 序列，E2E 侧栏双击改真实输入/合成 pointer 序列（session-restore/workspaces/split-panes） |
+| v0.4.0-dev.345 | 2026-11-29 | 左侧栏双击与右侧栏同机制：接入自研 pointer 双击检测（use-double-tap），移除 aside onDoubleClick 旧路径，豁免选择器保留 input/textarea/data-transit-item；App.test 左栏双击用例改 pointer 序列 |

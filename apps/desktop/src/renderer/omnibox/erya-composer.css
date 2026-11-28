@@ -421,14 +421,13 @@ body:has(.erya-composer) .status-bar-host {
   padding: 5px;
 }
 /* 次级提供商弹窗绝对定位于主弹窗右侧，不参与布局，主弹窗位置与宽度保持不变。
- * 二丫模式下悬浮层卡片为回复气泡预留 248px 右侧空间，次级弹窗（190px + 6px 间距）恰好落在其中。 */
+ * 二丫模式下悬浮层卡片为回复气泡预留 248px 右侧空间，次级弹窗（190px + 6px 间距）恰好落在其中。
+ * 提供商列表完整显示、不出滚动条（2026-11-29 用户指令）：底边与主弹窗对齐，内容变高时向上生长。 */
 .erya-model-menu .erya-provider-menu {
   position: absolute;
-  top: 0;
+  bottom: 0;
   left: calc(100% + 6px);
   width: 190px;
-  max-height: 100%;
-  overflow: auto;
 }
 .erya-model-menu button {
   align-items: center;

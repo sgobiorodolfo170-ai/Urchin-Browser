@@ -684,6 +684,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
     },
   });
   const clipperPanel = new ClipperPanel({
+    // 2026-11-29 用户指令：剪藏弹窗与下载弹窗同尺寸同位置（373×700、右缘贴齐避让滚动条）
+    width: DOWNLOAD_PANEL_WIDTH,
+    align: 'right-edge',
     getParentWindow: () => ctx.windowManager.getAllWindows()[0]?.browserWindow ?? null,
     preloadPath: join(__dirname, '..', 'preload', 'index.js'),
     getLayout: () => {

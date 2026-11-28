@@ -14,7 +14,13 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import type { AppContext } from '../bootstrap/app-context';
-import { getFocusedPane } from '../tabs/view-integration';
+import {
+  getFocusedPane,
+  getLayoutState,
+  SHELL_BOTTOM_INSET,
+  WINDOW_FRAME_WIDTH,
+  WINDOW_TITLEBAR_HEIGHT,
+} from '../tabs/view-integration';
 import {
   eryaPreviewRequestSchema,
   eryaPreviewResultSchema,
@@ -136,6 +142,27 @@ export function installEryaPreview(
     },
     preload: options.preload,
     url: (id, role) => surfaceUrl(id, 'erya-' + role),
+    // 网页区几何（2026-11-29 用户指令：气泡默认位于网页区右上）：与 view-integration
+    // 的 BrowserView bounds 同一公式——顶部让出外框+标签栏+书签栏，右侧让出外框+右栏，
+    // 高度再扣除底部状态栏悬浮区，气泡不遮标签栏/滚动条/地址栏。
+    pageArea: (id) => {
+      const parent = ctx.windowManager.getWindow(id)?.browserWindow;
+      if (!parent || parent.isDestroyed()) return undefined;
+      const b = parent.getContentBounds();
+      const ls = getLayoutState('left', id);
+      const bookmarksBar = ls.bookmarksBarHeight ?? 0;
+      return {
+        right: b.x + b.width - WINDOW_FRAME_WIDTH - ls.rightWidth,
+        top: b.y + WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + bookmarksBar,
+        height:
+          b.height -
+          WINDOW_FRAME_WIDTH * 2 -
+          WINDOW_TITLEBAR_HEIGHT -
+          bookmarksBar -
+          SHELL_BOTTOM_INSET -
+          ls.bottomHeight,
+      };
+    },
   });
   const profile = () => {
     const store = ctx.storageLayer!.mainStore;

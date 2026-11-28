@@ -37,7 +37,6 @@ import {
   installTabViewIntegration,
   getLayoutState,
   getFocusedPane,
-  WINDOW_FRAME_WIDTH,
   type BrowserViewLike,
   type PaneId,
 } from './tabs';
@@ -1523,12 +1522,10 @@ void app.whenReady().then(async () => {
       getParentWindow: () => windowManager.getWindow(mainWindow.id)?.browserWindow ?? null,
       preloadPath: join(__dirname, '..', 'preload', 'index.js'),
       getLayout: () => {
-        const state = getLayoutState('left', mainWindow.id);
-        // 面板吸附在内容区右下角：额外让出外框（Windows 为 8px；其他平台 0）。
-        return {
-          rightWidth: state.rightWidth + WINDOW_FRAME_WIDTH,
-          bottomHeight: state.bottomHeight + WINDOW_FRAME_WIDTH,
-        };
+        // 2026-11-29 用户指令：收藏夹面板与下载弹窗同尺寸同位置——
+        // 布局来源与下载/剪藏面板一致（原始 left/right/bottom 值），
+        // 外框与滚动条避让由共用的 computeClipperPanelBounds 统一处理。
+        return getLayoutState('left', mainWindow.id);
       },
       onLoad: async (win, mode) => {
         const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';

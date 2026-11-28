@@ -5,7 +5,8 @@
  * 1. toggle 状态机：首次开、再次关
  * 2. 未创建主窗口时 open 不崩溃
  * 3. 子窗口创建参数（frameless / skipTaskbar / sandbox preload）
- * 4. 定位：主窗口内容区右下角吸附
+ * 4. 定位：与下载弹窗同尺寸同位置（2026-11-29：373×700、右缘贴齐避让滚动条，
+ *    几何单一真源 computeClipperPanelBounds）
  * 5. blur 自动关闭
  * 6. 随主窗口 move/resize 重定位 + closed 清理监听
  * 7. onLoad 注入：open('picker') / openPicker 重载按模式回调（P2 Session 4：
@@ -14,12 +15,8 @@
  * （面板 React 组件的交互测试见 tests/unit/panel/bookmark-panel-app.test.tsx）
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-  BookmarkPanel,
-  PANEL_WIDTH,
-  PANEL_HEIGHT,
-  type PanelHostWindow,
-} from '../../src/main/panel/bookmark-panel';
+import { BookmarkPanel, type PanelHostWindow } from '../../src/main/panel/bookmark-panel';
+import { DOWNLOAD_PANEL_WIDTH } from '../../src/main/clipper/panel';
 import type { BrowserWindow } from 'electron';
 
 /** mock BrowserWindow 的最小结构 */
@@ -27,6 +24,7 @@ function createMockPanelWindow(overrides: Partial<Record<string, unknown>> = {})
   const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
   const w = {
     setPosition: vi.fn(),
+    setBounds: vi.fn(),
     loadURL: vi.fn().mockResolvedValue(undefined),
     show: vi.fn(),
     showInactive: vi.fn(),
@@ -53,6 +51,7 @@ function createMockPanelWindow(overrides: Partial<Record<string, unknown>> = {})
   return w as unknown as BrowserWindow & {
     _emit: (event: string, ...args: unknown[]) => void;
     setPosition: ReturnType<typeof vi.fn>;
+    setBounds: ReturnType<typeof vi.fn>;
     loadURL: ReturnType<typeof vi.fn>;
     showInactive: ReturnType<typeof vi.fn>;
     destroy: ReturnType<typeof vi.fn>;
@@ -82,7 +81,7 @@ function setup(
   overrides: {
     parent?: PanelHostWindow | null;
     createWindow?: (o: unknown) => unknown;
-    getLayout?: () => { rightWidth: number; bottomHeight: number };
+    getLayout?: () => { leftWidth: number; rightWidth: number; bottomHeight: number };
     onLoad?: (win: BrowserWindow, mode: 'normal' | 'picker') => Promise<void>;
   } = {},
 ) {
@@ -99,7 +98,7 @@ function setup(
   const panel = new BookmarkPanel({
     getParentWindow: () => parent,
     preloadPath: 'C:\\preload\\index.js',
-    getLayout: overrides.getLayout ?? (() => ({ rightWidth: 44, bottomHeight: 48 })),
+    getLayout: overrides.getLayout ?? (() => ({ leftWidth: 44, rightWidth: 44, bottomHeight: 48 })),
     onLoad: onLoad as (win: BrowserWindow, mode: 'normal' | 'picker') => Promise<void>,
     createWindow: createWindow,
   });
@@ -146,8 +145,9 @@ describe('BookmarkPanel', () => {
     expect(c.resizable).toBe(false);
     expect(c.skipTaskbar).toBe(true);
     expect(c.show).toBe(false);
-    expect(c.width).toBe(PANEL_WIDTH);
-    expect(c.height).toBe(PANEL_HEIGHT);
+    // 与下载弹窗同尺寸：宽 = DOWNLOAD_PANEL_WIDTH（373 = 剪藏 560 × 2/3），高 700
+    expect(c.width).toBe(DOWNLOAD_PANEL_WIDTH);
+    expect(c.height).toBe(700);
     const wp = c.webPreferences as Record<string, unknown>;
     expect(wp.preload).toBe('C:\\preload\\index.js');
     expect(wp.sandbox).toBe(true);
@@ -155,24 +155,24 @@ describe('BookmarkPanel', () => {
     expect(wp.nodeIntegration).toBe(false);
   });
 
-  it('should position panel clear of scrollbars and side bars (2px gap)', () => {
+  it('should share the download panel geometry (right edge past scrollbar, above status bar)', () => {
     const { panel, created } = setup();
     panel.open();
     const w = created[0]!;
-    // parent: x=100,y=50,w=1280,h=800；布局：右侧栏 44 / 底部地址栏 48；
-    // 滚动条 17 + 间隙 2
-    // x = 100+1280-44-17-280-2 = 1037；y = 50+800-48-17-430-2 = 353
-    expect(w.setPosition).toHaveBeenCalledWith(1037, 353);
+    // parent: x=100,y=50,w=1280,h=800；布局：左栏 44 / 右栏 44 / 底部 48；
+    // 宽 = min(373, 1280-88-16) = 373；高 = min(700, 800-48-24) = 700；
+    // x = 100+1280-44-17-373-8 = 938；y = 50+800-48-700-8 = 94（与下载弹窗恒等）
+    expect(w.setBounds).toHaveBeenCalledWith({ x: 938, y: 94, width: 373, height: 700 });
   });
 
   it('should respect layout insets from getLayout (expanded sidebars)', () => {
     const { panel, created } = setup({
-      getLayout: () => ({ rightWidth: 360, bottomHeight: 48 }),
+      getLayout: () => ({ leftWidth: 44, rightWidth: 360, bottomHeight: 48 }),
     });
     panel.open();
     const w = created[0]!;
-    // x = 100+1280-360-17-280-2 = 721；y = 50+800-48-17-430-2 = 353
-    expect(w.setPosition).toHaveBeenCalledWith(721, 353);
+    // x = 100+1280-360-17-373-8 = 622；y = 94（同上，宽度仍 373/700）
+    expect(w.setBounds).toHaveBeenCalledWith({ x: 622, y: 94, width: 373, height: 700 });
   });
 
   it('should close on blur (click outside)', () => {
@@ -214,11 +214,11 @@ describe('BookmarkPanel', () => {
     const { panel, created } = setup({ parent });
     panel.open();
     const w = created[0]!;
-    w.setPosition.mockClear();
+    w.setBounds.mockClear();
 
     // 主窗口移动 → 面板重定位
     parent._emit('move');
-    expect(w.setPosition).toHaveBeenCalledTimes(1);
+    expect(w.setBounds).toHaveBeenCalledTimes(1);
 
     // 关闭 → 移除 move/resize 监听
     panel.close();

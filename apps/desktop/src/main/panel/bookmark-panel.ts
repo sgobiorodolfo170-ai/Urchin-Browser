@@ -32,22 +32,16 @@
  */
 import { BrowserWindow } from 'electron';
 import { createLogger } from '@urchin/logger';
+import { computeClipperPanelBounds, DOWNLOAD_PANEL_WIDTH } from '../clipper/panel';
 
 const log = createLogger('bookmark-panel');
 
-/** 面板窗口尺寸（悬浮小窗，避开底部地址栏与右侧边栏） */
-export const PANEL_WIDTH = 280;
-export const PANEL_HEIGHT = 430;
 /**
- * 网页滚动条宽度（px）。
- *
- * 网页（BrowserView）的右/下滚动条紧贴两栏边界，面板需让出滚动条宽度，
- * 否则会盖住滑块。Windows 经典滚动条约 17px；overlay scrollbar（自动隐藏）为 0。
- * 取 17 覆盖经典样式。
+ * 面板窗口尺寸与定位（2026-11-29 用户指令）：与下载弹窗完全一致——
+ * 373×700（下载面板 = 剪藏 560 × 2/3），贴网页右缘避让滚动条，底部贴状态栏上方。
+ * 几何单一真源为 clipper/panel.ts 的 computeClipperPanelBounds，收藏夹/剪藏/下载
+ * 三个弹窗共用同一计算，保证大小与位置恒等。
  */
-const SCROLLBAR_WIDTH = 17;
-/** 面板与网页滚动条/两栏边界的间隙（px） */
-const PANEL_GAP = 2;
 
 /** 面板加载模式：'normal' = 三 tab 浏览；'picker' = 收藏夹 tab 进入「选择文件夹保存」 */
 export type BookmarkPanelMode = 'normal' | 'picker';
@@ -74,12 +68,10 @@ export interface BookmarkPanelOptions {
   /** 主窗口 preload 脚本路径（子窗口复用，file/urchin 下暴露 window.urchin） */
   preloadPath: string;
   /**
-   * 读取浏览器布局尺寸（右侧栏宽度 / 底部地址栏高度）。
-   *
-   * 面板定位避开两栏：x = 内容区右缘 - rightWidth - 面板宽 - 2px，
-   * y = 内容区下缘 - bottomHeight - 面板高 - 2px（地址栏上方、右侧栏左侧）。
+   * 读取浏览器布局尺寸（左栏宽 / 右栏宽 / 底部地址栏高度），与下载/剪藏面板同一来源
+   * （getLayoutState），经 computeClipperPanelBounds 计算出与下载弹窗恒等的 bounds。
    */
-  getLayout?: () => { rightWidth: number; bottomHeight: number };
+  getLayout?: () => { leftWidth: number; rightWidth: number; bottomHeight: number };
   /**
    * 加载面板页面（dev: vite dev server /panel.html；prod: loadFile
    * dist/renderer/panel.html + query）。mode='picker' 时页面以 ?mode=picker 加载，
@@ -137,9 +129,13 @@ export class BookmarkPanel {
     }
 
     const create = this.options.createWindow ?? ((opts) => new BrowserWindow(opts));
+    const layout = this.options.getLayout?.() ?? {
+      leftWidth: 44,
+      rightWidth: 44,
+      bottomHeight: 48,
+    };
     const panel = create({
-      width: PANEL_WIDTH,
-      height: PANEL_HEIGHT,
+      ...bookmarkPanelBounds(parent.getContentBounds(), layout),
       show: false,
       frame: false,
       resizable: false,
@@ -244,21 +240,32 @@ export class BookmarkPanel {
    */
   private reposition(panel: BrowserWindow, parent: PanelHostWindow): void {
     const parentBounds = parent.getContentBounds();
-    const layout = this.options.getLayout?.() ?? { rightWidth: 44, bottomHeight: 48 };
-    const x =
-      parentBounds.x +
-      parentBounds.width -
-      layout.rightWidth -
-      SCROLLBAR_WIDTH -
-      PANEL_WIDTH -
-      PANEL_GAP;
-    const y =
-      parentBounds.y +
-      parentBounds.height -
-      layout.bottomHeight -
-      SCROLLBAR_WIDTH -
-      PANEL_HEIGHT -
-      PANEL_GAP;
-    panel.setPosition(Math.round(x), Math.round(y));
+    const layout = this.options.getLayout?.() ?? {
+      leftWidth: 44,
+      rightWidth: 44,
+      bottomHeight: 48,
+    };
+    // 与下载弹窗同一几何源：同宽同高、右缘贴齐避让滚动条、底部贴状态栏上方
+    panel.setBounds(
+      computeClipperPanelBounds({
+        contentBounds: parentBounds,
+        ...layout,
+        width: DOWNLOAD_PANEL_WIDTH,
+        align: 'right-edge',
+      }),
+    );
   }
+}
+
+/** 面板初始 bounds：与下载弹窗恒等（供 open() 创建窗口时使用）。 */
+export function bookmarkPanelBounds(
+  parentBounds: { x: number; y: number; width: number; height: number },
+  layout: { leftWidth: number; rightWidth: number; bottomHeight: number },
+): { x: number; y: number; width: number; height: number } {
+  return computeClipperPanelBounds({
+    contentBounds: parentBounds,
+    ...layout,
+    width: DOWNLOAD_PANEL_WIDTH,
+    align: 'right-edge',
+  });
 }

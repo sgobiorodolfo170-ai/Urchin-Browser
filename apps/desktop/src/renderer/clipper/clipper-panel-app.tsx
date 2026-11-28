@@ -376,6 +376,38 @@ export function ClipperPanelApp() {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+        {/* 剪藏预览框置顶 + 选项行紧随其下（2026-11-29 用户指令）；快照类格式无正文预览 */}
+        {!isSnapshot && (
+          <>
+            <textarea
+              className="h-64 w-full resize-y rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs leading-5 text-text outline-none focus:border-primary"
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+              spellCheck={false}
+            />
+            <div className="mb-4 mt-2 flex flex-wrap items-center gap-3">
+              <span className="text-xs font-medium text-text-secondary">正文 Markdown</span>
+              <label className="flex items-center gap-1 text-xs text-text-secondary">
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-primary"
+                  checked={clipImages}
+                  onChange={(e) => setClipImages(e.target.checked)}
+                />
+                剪藏图片
+              </label>
+              <label className="flex items-center gap-1 text-xs text-text-secondary">
+                <input
+                  type="checkbox"
+                  className="h-3.5 w-3.5 accent-primary"
+                  checked={trimBoilerplate}
+                  onChange={(e) => handleTrimBoilerplateChange(e.target.checked)}
+                />
+                去掉尾部信息栏
+              </label>
+            </div>
+          </>
+        )}
         {error && (
           <div className="mb-3 flex items-start gap-2 rounded-md border border-error/40 bg-error/5 px-3 py-2 text-xs text-error">
             <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -525,71 +557,42 @@ export function ClipperPanelApp() {
               </p>
             )}
           </div>
-        ) : (
+        ) : rows.length > 0 ? (
           <div className="mt-5">
-            {rows.length > 0 && (
-              <div className="mb-4">
-                <div className="mb-2 text-xs font-medium text-text-secondary">页面属性</div>
-                <div className="space-y-1.5">
-                  {rows.map((row, index) => {
-                    const label = propertyLabel(row.key);
-                    return (
+            <div className="mb-4">
+              <div className="mb-2 text-xs font-medium text-text-secondary">页面属性</div>
+              <div className="space-y-1.5">
+                {rows.map((row, index) => {
+                  const label = propertyLabel(row.key);
+                  return (
+                    <div
+                      key={`${row.key}-${index}`}
+                      className="grid grid-cols-[96px_minmax(0,1fr)] gap-2"
+                    >
                       <div
-                        key={`${row.key}-${index}`}
-                        className="grid grid-cols-[96px_minmax(0,1fr)] gap-2"
+                        className="min-w-0 rounded-md bg-surface-secondary px-2 py-1.5"
+                        title={label ? `${label}（${row.key}）` : row.key}
                       >
-                        <div
-                          className="min-w-0 rounded-md bg-surface-secondary px-2 py-1.5"
-                          title={label ? `${label}（${row.key}）` : row.key}
-                        >
-                          <div className="truncate text-xs text-text">{label ?? row.key}</div>
-                          {label && (
-                            <div className="truncate text-[10px] leading-4 text-text-secondary">
-                              {row.key}
-                            </div>
-                          )}
-                        </div>
-                        <Input
-                          className="h-8"
-                          value={row.value}
-                          aria-label={label ? `${label}（${row.key}）` : row.key}
-                          onChange={(e) => updateRow(index, e.target.value)}
-                        />
+                        <div className="truncate text-xs text-text">{label ?? row.key}</div>
+                        {label && (
+                          <div className="truncate text-[10px] leading-4 text-text-secondary">
+                            {row.key}
+                          </div>
+                        )}
                       </div>
-                    );
-                  })}
-                </div>
+                      <Input
+                        className="h-8"
+                        value={row.value}
+                        aria-label={label ? `${label}（${row.key}）` : row.key}
+                        onChange={(e) => updateRow(index, e.target.value)}
+                      />
+                    </div>
+                  );
+                })}
               </div>
-            )}
-            <div className="mb-1 flex flex-wrap items-center gap-3">
-              <span className="text-xs font-medium text-text-secondary">正文 Markdown</span>
-              <label className="flex items-center gap-1 text-xs text-text-secondary">
-                <input
-                  type="checkbox"
-                  className="h-3.5 w-3.5 accent-primary"
-                  checked={clipImages}
-                  onChange={(e) => setClipImages(e.target.checked)}
-                />
-                剪藏图片
-              </label>
-              <label className="flex items-center gap-1 text-xs text-text-secondary">
-                <input
-                  type="checkbox"
-                  className="h-3.5 w-3.5 accent-primary"
-                  checked={trimBoilerplate}
-                  onChange={(e) => handleTrimBoilerplateChange(e.target.checked)}
-                />
-                去掉尾部信息栏
-              </label>
             </div>
-            <textarea
-              className="h-64 w-full resize-y rounded-md border border-border bg-surface px-3 py-2 font-mono text-xs leading-5 text-text outline-none focus:border-primary"
-              value={body}
-              onChange={(e) => setBody(e.target.value)}
-              spellCheck={false}
-            />
           </div>
-        )}
+        ) : null}
       </div>
 
       <footer className="shrink-0 border-t border-border px-4 py-3">

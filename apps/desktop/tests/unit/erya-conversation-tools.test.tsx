@@ -87,6 +87,7 @@ describe('二丫会话工具', () => {
     const data = snapshot();
     render(<EryaConversationTools data={data} draft="当前输入" />);
     fireEvent.click(screen.getByLabelText('查看完整会话'));
+    expect(screen.queryByRole('button', { name: '显示回复气泡' })).not.toBeInTheDocument();
     expect(screen.getByText('问题0')).toBeVisible();
     expect(screen.getByText('回复39')).toBeVisible();
     expect(document.querySelectorAll('.erya-history-message small')).toHaveLength(0);

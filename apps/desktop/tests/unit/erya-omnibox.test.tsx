@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { Omnibox } from '../../src/renderer/omnibox/omnibox';
 const props = {
   currentUrl: 'https://example.invalid/',
@@ -109,6 +109,12 @@ describe('Erya separate address-bar drafts', () => {
       },
     });
     await waitFor(() => expect(screen.getByLabelText('移除附件 note.txt')).toBeInTheDocument());
+    expect(
+      screen
+        .getByLabelText('待发送附件')
+        .compareDocumentPosition(screen.getByLabelText('给二丫下达指令')) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(send).not.toHaveBeenCalled();
     let finish!: (value: ArrayBuffer) => void;
     fireEvent.change(screen.getByLabelText('二丫附件'), {
@@ -183,5 +189,58 @@ describe('Erya separate address-bar drafts', () => {
     fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     expect(send.mock.calls[2]![1]).not.toBe(send.mock.calls[1]![1]);
+  });
+  it('collapses on outside pointerdown and window blur, but not inside the composer, popups or the toggle button', () => {
+    const toggle = vi.fn();
+    render(
+      <Omnibox
+        {...props}
+        erya={{ active: true, scope: 'one', canSend: true, onToggle: toggle, onSend: vi.fn() }}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByLabelText('发送给二丫'));
+    fireEvent.pointerDown(screen.getByLabelText('切换二丫模式'));
+    expect(toggle).not.toHaveBeenCalled();
+    fireEvent.pointerDown(document.body);
+    expect(toggle).toHaveBeenCalledTimes(1);
+    // 折叠后同帧连发的 blur 不再二次 toggle（避免先折叠又被开关按钮重新展开）
+    fireEvent(window, new Event('blur'));
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+  it('keeps the composer open while the screenshot overlay holds focus and collapses after it returns', async () => {
+    const toggle = vi.fn(),
+      invoke = vi.fn().mockResolvedValue({ dataUri: '' });
+    Object.defineProperty(window, 'urchin', { configurable: true, value: { invoke } });
+    render(
+      <Omnibox
+        {...props}
+        erya={{ active: true, scope: 'one', canSend: true, onToggle: toggle, onSend: vi.fn() }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('截图和添加附件'));
+    fireEvent.click(screen.getByRole('button', { name: /^截图$/ }));
+    fireEvent(window, new Event('blur'));
+    expect(toggle).not.toHaveBeenCalled();
+    await act(async () => {
+      await Promise.resolve(); // 截图调用结算，解除抑制
+    });
+    fireEvent(window, new Event('blur'));
+    expect(toggle).toHaveBeenCalledTimes(1);
+  });
+  it('keeps the composer open while the native file dialog holds focus and collapses after it closes', () => {
+    const toggle = vi.fn();
+    render(
+      <Omnibox
+        {...props}
+        erya={{ active: true, scope: 'one', canSend: true, onToggle: toggle, onSend: vi.fn() }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('截图和添加附件'));
+    fireEvent.click(screen.getByLabelText('添加附件到草稿'));
+    fireEvent(window, new Event('blur'));
+    expect(toggle).not.toHaveBeenCalled();
+    fireEvent(window, new Event('focus')); // 对话框关闭，焦点回到悬浮层，解除抑制
+    fireEvent(window, new Event('blur'));
+    expect(toggle).toHaveBeenCalledTimes(1);
   });
 });

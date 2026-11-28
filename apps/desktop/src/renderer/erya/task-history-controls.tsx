@@ -24,13 +24,6 @@ export function EryaTaskHistoryControls({
   };
   return (
     <section className="erya-history-tasks" aria-label="任务与恢复">
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void act({ action: 'show', workspaceId: data.workspaceId })}
-      >
-        显示回复气泡
-      </button>
       {data.recoverable.map((item) => (
         <div key={item.sessionId}>
           <p>上次会话有{item.pendingCount}项未完成任务；认领后先查看状态与原回执。</p>

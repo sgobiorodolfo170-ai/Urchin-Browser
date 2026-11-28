@@ -177,6 +177,10 @@ export function Omnibox({
   const [importing, setImporting] = useState(false);
   const importInFlight = useRef(false);
   const textFileRef = useRef<HTMLInputElement>(null);
+  // 失焦折叠的防误判标记：原生文件选择对话框与截图框选覆盖窗会短暂夺走系统焦点，
+  // 期间不折叠对话框；窗口重新拿到焦点（对话框关闭）后解除文件选择抑制。
+  const fileDialogOpen = useRef(false);
+  const captureInFlight = useRef(false);
   const latestDrafts = useRef(drafts);
   latestDrafts.current = drafts;
   const importEpoch = useRef(0);
@@ -201,6 +205,48 @@ export function Omnibox({
     if (debounceTimer.current) clearTimeout(debounceTimer.current);
     if (erya?.active) composerRef.current?.focus();
     else setAddOpen(false);
+  }, [erya?.active]);
+  // 对话框失焦自动折叠（2026-11-28 用户指令）：指针点在对话框与其弹层之外，
+  // 或悬浮层窗口失去系统焦点（点击网页/其他应用）时收起。例外：
+  // ① 二丫开关按钮自带 toggle，折叠会与点击各折叠一次导致重新展开，故排除；
+  // ② 门控弹层（模型/会话/权限/提示词预览）虽 portal 到 body，仍属于对话框交互；
+  // ③ 文件选择与截图框选期间的系统焦点转移是流程内环节，不折叠；
+  // ④ 纯 DOM blur（脚本 blur/Tab 移焦）不代表用户离开，不折叠。
+  const composerLive = useRef({ active: false, toggle: undefined as (() => void) | undefined });
+  composerLive.current = { active: erya?.active ?? false, toggle: erya?.onToggle };
+  useEffect(() => {
+    if (!erya?.active) return;
+    const collapse = () => {
+      const live = composerLive.current;
+      if (!live.active || !live.toggle) return;
+      live.active = false; // 防抖：同帧内 pointerdown 与 blur 连发只折叠一次
+      live.toggle();
+    };
+    const outside = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest(
+          '.erya-composer, .erya-tools-popup, .erya-policy-dialog, .erya-prompt-preview, .erya-toggle',
+        )
+      )
+        return;
+      collapse();
+    };
+    const blur = () => {
+      if (!fileDialogOpen.current && !captureInFlight.current) collapse();
+    };
+    const focus = () => {
+      fileDialogOpen.current = false;
+    };
+    document.addEventListener('pointerdown', outside);
+    window.addEventListener('blur', blur);
+    window.addEventListener('focus', focus);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      window.removeEventListener('blur', blur);
+      window.removeEventListener('focus', focus);
+    };
   }, [erya?.active]);
   const sendErya = useCallback(() => {
     if (
@@ -414,6 +460,30 @@ export function Omnibox({
               {erya.permissions}
             </div>
           )}
+          {attachments.length > 0 && (
+            <div className="erya-attachments" aria-label="待发送附件">
+              {attachments.map((file, index) => (
+                <span key={index}>
+                  {file.kind === 'image' && <img src={file.content} alt="" />}
+                  {file.name}
+                  <button
+                    type="button"
+                    disabled={sending}
+                    aria-label={`移除附件 ${file.name}`}
+                    onClick={() => {
+                      messageKey.current = null;
+                      setAttachmentDrafts((previous) => ({
+                        ...previous,
+                        [erya.scope]: attachments.filter((_, i) => i !== index),
+                      }));
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
           <EryaMarkdownEditor
             ref={composerRef}
             aria-label="给二丫下达指令"
@@ -440,6 +510,7 @@ export function Omnibox({
             className="hidden"
             aria-label="二丫附件"
             onChange={(e) => {
+              fileDialogOpen.current = false;
               void (async () => {
                 const files = Array.from(e.target.files ?? []);
                 e.target.value = '';
@@ -505,28 +576,6 @@ export function Omnibox({
               {importError || erya.error}
             </p>
           )}
-          <div className="erya-attachments" aria-label="待发送附件">
-            {attachments.map((file, index) => (
-              <span key={index}>
-                {file.kind === 'image' && <img src={file.content} alt="" />}
-                {file.name}
-                <button
-                  type="button"
-                  disabled={sending}
-                  aria-label={`移除附件 ${file.name}`}
-                  onClick={() => {
-                    messageKey.current = null;
-                    setAttachmentDrafts((previous) => ({
-                      ...previous,
-                      [erya.scope]: attachments.filter((_, i) => i !== index),
-                    }));
-                  }}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
           <div className="erya-composer-toolbar">
             <div ref={addRef}>
               <button
@@ -547,6 +596,7 @@ export function Omnibox({
                       setAddOpen(false);
                       const scope = erya.scope;
                       setImportError('');
+                      captureInFlight.current = true;
                       void window.urchin
                         .invoke('screenshot.capture', { attachment: true })
                         .then((result) => {
@@ -563,7 +613,10 @@ export function Omnibox({
                         })
                         .catch((error) =>
                           setImportError(error instanceof Error ? error.message : '截图失败'),
-                        );
+                        )
+                        .finally(() => {
+                          captureInFlight.current = false;
+                        });
                     }}
                   >
                     <Scissors size={14} />
@@ -575,6 +628,7 @@ export function Omnibox({
                     disabled={importing || sending}
                     onClick={() => {
                       setAddOpen(false);
+                      fileDialogOpen.current = true;
                       textFileRef.current?.click();
                     }}
                   >
@@ -668,10 +722,11 @@ export function Omnibox({
         <Download className="h-4 w-4" />
       </button>
 
-      {/* 二丫按钮：切换地址栏上方的独立对话框。 */}
+      {/* 二丫按钮：切换地址栏上方的独立对话框。erya-toggle：失焦折叠时排除此按钮，
+       *  其点击自身完成开/关，折叠再折叠会抵消成重新展开。 */}
       <button
         type="button"
-        className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text"
+        className="erya-toggle flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text"
         onClick={() => erya?.onToggle()}
         aria-label={erya ? '切换二丫模式' : 'AI 助手（开发中）'}
         aria-pressed={erya?.active ?? false}

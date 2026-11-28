@@ -309,10 +309,12 @@ body:has(.erya-composer) .status-bar-host {
   translate: 0 2px;
   box-shadow: inset 0 1px 3px rgb(0 0 0 / 12%);
 }
+/* 待发送附件展示在输入框上方（2026-11-28 用户指令），仅在有附件时渲染。 */
 .erya-attachments {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  margin-bottom: 8px;
 }
 .erya-attachments > span {
   display: inline-flex;

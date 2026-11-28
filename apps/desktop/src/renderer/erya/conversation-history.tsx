@@ -60,7 +60,8 @@ export function EryaConversationHistory({
   useLayoutEffect(() => {
     if (previewIndex === null) return;
     const rail = railRef.current;
-    const panel = rail?.closest('.erya-history-popup');
+    // 会话区已并入输入弹窗：预览相对弹窗本体右缘定位（落在气泡预留带内）。
+    const panel = rail?.closest('.erya-composer');
     if (!rail || !panel) return;
     const bounds = rail.getBoundingClientRect(),
       panelBounds = panel.getBoundingClientRect();

@@ -213,43 +213,45 @@
 .erya-context-anchor {
   display: flex;
 }
-.erya-history-popup header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-.erya-history-popup p {
-  white-space: pre-wrap;
-  user-select: text;
-}
 .erya-context-popup {
   pointer-events: none;
 }
 
-.erya-history-popup {
-  position: fixed;
+/* 会话区并入输入弹窗（2026-11-29 用户指令）：展开时弹窗整体升高，会话区占满
+ * 输入区上方剩余高度、内部滚动；输入区（权限卡/附件/编辑器/工具行）保持自然
+ * 高度不被压缩。高度沿用原弹窗上限（视口高 − 72px），展开视觉范围与旧独立
+ * 会话弹窗一致，但收为一个弹窗。 */
+.erya-composer.erya-composer-expanded {
   display: flex;
   flex-direction: column;
-  height: auto;
-  max-height: none;
-  min-height: 0;
-  box-sizing: border-box;
-  overflow: hidden;
-  z-index: 100;
-  color: var(--color-text);
+  height: calc(100vh - 72px);
+  /* 保留纵向滚动兜底：极矮窗口下输入区自身超过弹窗高时仍可滚动，而非裁掉工具行。 */
+  overflow-y: auto;
 }
-.erya-history-popup header {
+.erya-composer.erya-composer-expanded > * {
   flex-shrink: 0;
-  padding-bottom: 8px;
 }
-.erya-history-popup header button {
-  padding: 6px;
-  border-radius: 6px;
+.erya-composer.erya-composer-expanded > .erya-composer-history {
+  flex: 1 1 0;
+  min-height: 0;
 }
-.erya-history-scroll {
+.erya-composer-history {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 10px;
+}
+.erya-composer-history .erya-history-body {
+  flex: 1;
+  min-height: 0;
+}
+.erya-composer-history .erya-history-scroll {
   min-height: 0;
   flex: 1;
   overflow: auto;
+}
+.erya-composer-history p {
+  white-space: pre-wrap;
+  user-select: text;
 }
 
 body:has(.erya-composer) .status-bar-host {
@@ -316,6 +318,11 @@ body:has(.erya-composer) .status-bar-host {
 }
 .erya-session-pill:active {
   translate: 0 2px;
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 12%);
+}
+/* 展开态的会话按钮保持按压观感，提示当前会话区已展开。 */
+.erya-composer-toolbar .erya-session-pill[aria-expanded='true'] {
+  background: var(--color-surface-secondary);
   box-shadow: inset 0 1px 3px rgb(0 0 0 / 12%);
 }
 /* 待发送附件展示在输入框上方（2026-11-28 用户指令），仅在有附件时渲染。 */

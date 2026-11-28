@@ -1,6 +1,6 @@
-/* 会话与回复共用凸起边缘：上沿受光，下沿压暗，内侧倒角不依赖窗外阴影。 */
-html body .erya-bubble,
-html body .erya-history-popup {
+/* 回复气泡凸起边缘：上沿受光，下沿压暗，内侧倒角不依赖窗外阴影。
+ * （完整会话已并入输入弹窗，不再有独立会话弹窗表面。） */
+html body .erya-bubble {
   --erya-edge-light: rgb(255 255 255 / 80%);
   --erya-edge-shade: rgb(15 23 42 / 16%);
   background: linear-gradient(
@@ -18,8 +18,7 @@ html body .erya-history-popup {
     inset 0 -3px 4px var(--erya-edge-shade),
     0 4px 12px rgb(15 23 42 / 16%);
 }
-html[data-theme='dark'] body .erya-bubble,
-html[data-theme='dark'] body .erya-history-popup {
+html[data-theme='dark'] body .erya-bubble {
   --erya-edge-light: rgb(255 255 255 / 16%);
   --erya-edge-shade: rgb(0 0 0 / 42%);
   border-top-color: color-mix(in srgb, var(--color-border, #46505e) 75%, white);

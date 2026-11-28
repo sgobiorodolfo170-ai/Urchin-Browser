@@ -1,5 +1,6 @@
 import { EryaMarkdownEditor } from '../erya/markdown-editor';
 import { EryaConversationTools } from '../erya/conversation-tools';
+import { EryaConversationHistory } from '../erya/conversation-history';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 /**
  * M4 Omnibox · 地址栏与独立二丫指令草稿
@@ -46,6 +47,17 @@ import { createLogger } from '../lib/logger';
 
 const log = createLogger('omnibox');
 const EMPTY_ATTACHMENTS: EryaAttachment[] = [];
+/** 会话区展开状态持久化键（localStorage；悬浮层窗口默认分区，重启后仍生效）。 */
+const SESSION_EXPANDED_KEY = 'erya.sessionExpanded';
+
+/** 读取持久化的会话区展开状态；localStorage 不可用时回退折叠（等同旧弹窗关闭态）。 */
+function readSessionExpanded(): boolean {
+  try {
+    return localStorage.getItem(SESSION_EXPANDED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 export interface OmniboxProps {
   readonly erya?: {
@@ -53,7 +65,6 @@ export interface OmniboxProps {
     permissions?: ReactNode;
     localMode?: boolean;
     onLocalModeChange?: (local: boolean) => void;
-    onHistoryExpanded?: (expanded: boolean) => void;
     modelLabel?: string;
     data?: EryaPreviewData | null;
     onDataChange?: (data: EryaPreviewData) => void;
@@ -142,6 +153,16 @@ export function Omnibox({
   erya,
 }: OmniboxProps) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  // 会话区并入输入弹窗（2026-11-29 用户指令）：「会话」按钮只折叠/展开弹窗内的
+  // 会话区；展开状态持久化，重开对话框乃至重启应用后保持上次的展开/折叠选择。
+  const [sessionExpanded, setSessionExpanded] = useState(readSessionExpanded);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SESSION_EXPANDED_KEY, sessionExpanded ? '1' : '0');
+    } catch {
+      /* 写不进去（如存储被禁）就只在当前会话内生效。 */
+    }
+  }, [sessionExpanded]);
   const [addOpen, setAddOpen] = useState(false);
   const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, EryaAttachment[]>>({});
   const attachments = attachmentDrafts[erya?.scope ?? ''] ?? EMPTY_ATTACHMENTS;
@@ -436,7 +457,7 @@ export function Omnibox({
 
       {erya?.active && (
         <section
-          className="erya-composer"
+          className={cn('erya-composer', sessionExpanded && 'erya-composer-expanded')}
           role="dialog"
           aria-label="二丫对话输入框"
           onKeyDown={(e) => {
@@ -455,6 +476,12 @@ export function Omnibox({
             }
           }}
         >
+          {/* 会话区：与输入区同一弹窗，展开时占据输入区上方剩余高度（内部滚动）。 */}
+          {sessionExpanded && (
+            <section className="erya-composer-history" aria-label="完整会话">
+              <EryaConversationHistory data={erya.data} onChange={erya.onDataChange} />
+            </section>
+          )}
           {erya.permissions && (
             <div className="erya-permissions" role="region" aria-label="二丫权限请求">
               {erya.permissions}
@@ -655,7 +682,8 @@ export function Omnibox({
               onChange={erya.onDataChange}
               localMode={erya.localMode}
               onLocalModeChange={erya.onLocalModeChange}
-              onHistoryExpanded={erya.onHistoryExpanded}
+              sessionExpanded={sessionExpanded}
+              onSessionToggle={() => setSessionExpanded((value) => !value)}
             />
             <button
               type="button"

@@ -1,6 +1,7 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { Omnibox } from '../../src/renderer/omnibox/omnibox';
+import type { EryaPreviewData } from '../../src/shared/erya-preview-contract';
 const props = {
   currentUrl: 'https://example.invalid/',
   loading: false,
@@ -9,6 +10,28 @@ const props = {
   onNavigate: vi.fn(),
   onSuggestionQuery: vi.fn(),
 };
+// 40 轮已完成对话快照：覆盖会话区双方消息、提示词定位条与跳转。
+function chatSnapshot(): EryaPreviewData {
+  return {
+    workspaceId: 'default',
+    mode: 'local-bookmark-preview',
+    theme: 'light',
+    page: null,
+    folders: [],
+    tasks: [],
+    recoverable: [],
+    chats: Array.from({ length: 40 }, (_, i) => ({
+      id: crypto.randomUUID(),
+      prompt: '问题' + i,
+      response: '回复' + i,
+      state: 'completed' as const,
+    })),
+  };
+}
+afterEach(() => {
+  // 展开状态写 localStorage，清掉避免影响同文件后续用例的默认折叠前提。
+  localStorage.removeItem('erya.sessionExpanded');
+});
 describe('Erya separate address-bar drafts', () => {
   it('closes the add menu on outside focus and window blur, and removes the close button', () => {
     render(
@@ -242,5 +265,76 @@ describe('Erya separate address-bar drafts', () => {
     fireEvent(window, new Event('focus')); // 对话框关闭，焦点回到悬浮层，解除抑制
     fireEvent(window, new Event('blur'));
     expect(toggle).toHaveBeenCalledTimes(1);
+  });
+  it('merges the session area into the composer popup, toggles it and persists expansion', () => {
+    const data = chatSnapshot();
+    const erya = {
+      active: true,
+      scope: 'one',
+      canSend: true,
+      onToggle: vi.fn(),
+      onSend: vi.fn(),
+      data,
+    };
+    const { rerender, unmount } = render(<Omnibox {...props} erya={erya} />);
+    // 默认折叠：弹窗内没有会话区
+    expect(screen.queryByRole('region', { name: '完整会话' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('查看完整会话'));
+    // 展开后会话区渲染在对话输入弹窗内部（同一弹窗），40 轮双方消息齐全
+    const composer = screen.getByRole('dialog', { name: '二丫对话输入框' });
+    const session = screen.getByRole('region', { name: '完整会话' });
+    expect(composer).toContainElement(session);
+    expect(screen.getByText('问题0')).toBeVisible();
+    expect(screen.getByText('回复39')).toBeVisible();
+    expect(document.querySelectorAll('.erya-history-message small')).toHaveLength(0);
+    expect(screen.getByLabelText('收起完整会话')).toHaveAttribute('aria-expanded', 'true');
+    expect(localStorage.getItem('erya.sessionExpanded')).toBe('1');
+    // 工作区切换重挂载工具条，但会话区归 Omnibox 管，展开状态保持
+    rerender(<Omnibox {...props} erya={{ ...erya, scope: 'two' }} />);
+    expect(screen.getByRole('region', { name: '完整会话' })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('收起完整会话'));
+    expect(screen.queryByRole('region', { name: '完整会话' })).not.toBeInTheDocument();
+    expect(localStorage.getItem('erya.sessionExpanded')).toBe('0');
+    // 关闭再重开对话框：按持久化状态保持折叠
+    rerender(<Omnibox {...props} erya={{ ...erya, active: false }} />);
+    rerender(<Omnibox {...props} erya={{ ...erya, active: true }} />);
+    expect(screen.queryByRole('region', { name: '完整会话' })).not.toBeInTheDocument();
+    unmount();
+    // 重启模拟：重新挂载读取持久化状态，上次展开则默认展开
+    localStorage.setItem('erya.sessionExpanded', '1');
+    render(<Omnibox {...props} erya={{ ...erya, active: true }} />);
+    expect(screen.getByRole('region', { name: '完整会话' })).toBeInTheDocument();
+  });
+  it('previews nearby prompt bars and jumps to the exact turn inside the merged session area', () => {
+    render(
+      <Omnibox
+        {...props}
+        erya={{
+          active: true,
+          scope: 'one',
+          canSend: true,
+          onToggle: vi.fn(),
+          onSend: vi.fn(),
+          data: chatSnapshot(),
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('查看完整会话'));
+    const turn = screen.getByRole('article', { name: '第 21 轮会话' });
+    const scroll = vi.fn();
+    turn.scrollIntoView = scroll;
+    fireEvent.focus(screen.getByRole('button', { name: '定位第 20 条提示词' }));
+    expect(screen.getByLabelText('放大提示词定位').querySelectorAll('button')).toHaveLength(5);
+    expect(screen.getByRole('tooltip', { name: '提示词预览' })).toHaveTextContent('问题19');
+    fireEvent.mouseEnter(screen.getByRole('button', { name: '跳转第 21 条提示词' }));
+    expect(screen.getByRole('tooltip', { name: '提示词预览' })).toHaveTextContent('问题20');
+    fireEvent.click(screen.getByRole('button', { name: '跳转第 21 条提示词' }));
+    expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'start' });
+    expect(screen.getByRole('button', { name: '定位第 21 条提示词' })).toHaveAttribute(
+      'aria-current',
+      'location',
+    );
+    expect(turn.querySelector('.erya-history-user')).toHaveTextContent('问题20');
+    expect(turn.querySelector('.erya-history-assistant')).toHaveTextContent('回复20');
   });
 });

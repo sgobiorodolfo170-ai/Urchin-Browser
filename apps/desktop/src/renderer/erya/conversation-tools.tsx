@@ -1,8 +1,7 @@
 import { getCurrentWindowId } from '../lib/current-window';
-import { EryaConversationHistory } from './conversation-history';
 import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { ChevronRight, ChevronDown, X, ListChecks, Check } from 'lucide-react';
+import { ChevronRight, ChevronDown, ListChecks, Check } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 import { ERYA_CHAT_SYSTEM } from '../../shared/erya-chat';
 import { preview, previewError } from './preview-client';
@@ -47,7 +46,8 @@ export function EryaConversationTools({
   draft,
   label,
   onChange,
-  onHistoryExpanded,
+  sessionExpanded,
+  onSessionToggle,
   localMode = false,
   onLocalModeChange,
 }: {
@@ -55,11 +55,13 @@ export function EryaConversationTools({
   draft: string;
   label?: string;
   onChange?: (data: EryaPreviewData) => void;
-  onHistoryExpanded?: (expanded: boolean) => void;
+  /** 会话区已并入本输入弹窗（2026-11-29 用户指令），展开/收起状态由 Omnibox 持有并持久化 */
+  sessionExpanded: boolean;
+  onSessionToggle: () => void;
   localMode?: boolean;
   onLocalModeChange?: (local: boolean) => void;
 }) {
-  const [open, setOpen] = useState<'model' | 'history' | 'actions' | null>(null);
+  const [open, setOpen] = useState<'model' | 'actions' | null>(null);
   const [providerMenu, setProviderMenu] = useState(false);
   const [providerId, setProviderId] = useState('');
   const [contextOpen, setContextOpen] = useState(false);
@@ -85,34 +87,6 @@ export function EryaConversationTools({
       window.removeEventListener('blur', close);
     };
   }, [open, contextOpen]);
-  const [historyStyle, setHistoryStyle] = useState<CSSProperties>({});
-  useEffect(() => {
-    onHistoryExpanded?.(open === 'history');
-    return () => onHistoryExpanded?.(false);
-  }, [open, onHistoryExpanded]);
-  useLayoutEffect(() => {
-    if (open !== 'history') return;
-    const composer = rootRef.current?.closest('.erya-composer');
-    if (!composer) return;
-    const measure = () => {
-      const bounds = composer.getBoundingClientRect();
-      setHistoryStyle({
-        left: bounds.left,
-        width: bounds.width,
-        bottom: window.innerHeight - bounds.top,
-        top: 8,
-      });
-    };
-    measure();
-    window.addEventListener('resize', measure);
-    const observer =
-      typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
-    observer?.observe(composer);
-    return () => {
-      window.removeEventListener('resize', measure);
-      observer?.disconnect();
-    };
-  }, [open]);
   const [floatingStyle, setFloatingStyle] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     if (!contextOpen && open !== 'model' && open !== 'actions') return;
@@ -181,12 +155,16 @@ export function EryaConversationTools({
         }
       }}
     >
+      {/* 「会话」只切换输入弹窗内会话区的折叠/展开，不再弹出独立会话弹窗。 */}
       <button
         type="button"
         className="erya-session-pill"
-        aria-label="查看完整会话"
-        aria-expanded={open === 'history'}
-        onClick={() => setOpen(open === 'history' ? null : 'history')}
+        aria-label={sessionExpanded ? '收起完整会话' : '查看完整会话'}
+        aria-expanded={sessionExpanded}
+        onClick={() => {
+          setOpen(null);
+          onSessionToggle();
+        }}
       >
         会话
       </button>
@@ -453,24 +431,6 @@ export function EryaConversationTools({
               </div>
             )}
           </div>,
-          document.body,
-        )}
-      {open === 'history' &&
-        createPortal(
-          <section
-            style={historyStyle}
-            className="erya-tools-popup erya-history-popup"
-            role="dialog"
-            aria-label="完整会话"
-          >
-            <header>
-              <strong>完整会话</strong>
-              <button type="button" aria-label="关闭完整会话" onClick={() => setOpen(null)}>
-                <X size={16} />
-              </button>
-            </header>
-            <EryaConversationHistory data={data} onChange={onChange} />
-          </section>,
           document.body,
         )}
       {error && (

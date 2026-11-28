@@ -194,41 +194,36 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     await main.evaluate(() =>
       window.urchin.invoke('ui.layout.setState', { bookmarksBarHeight: 36 }),
     );
+    // 会话区并入输入弹窗（2026-11-29 用户指令）：「会话」按钮折叠/展开弹窗内会话区，
+    // 不再有独立完整会话弹窗。
+    const composerDialog = bar.getByRole('dialog', { name: '二丫对话输入框', exact: true });
+    const collapsedComposer = await composerDialog.boundingBox();
     await bar.getByLabel('查看完整会话').click();
-    await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toContainText(
-      '你好二丫',
-    );
-    await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toContainText(
-      '普通对话已经可以发送',
-    );
+    const session = bar.getByRole('region', { name: '完整会话', exact: true });
+    await expect(session).toContainText('你好二丫');
+    await expect(session).toContainText('普通对话已经可以发送');
+    // 展开的是同一个弹窗：宽度与横位不变、底边仍贴地址栏卡片，整体向上生长。
     await expect
       .poll(async () => {
-        const history = await bar
-          .getByRole('dialog', { name: '完整会话', exact: true })
-          .boundingBox();
-        const composer = await bar
-          .getByRole('dialog', { name: '二丫对话输入框', exact: true })
-          .boundingBox();
+        const expanded = await composerDialog.boundingBox();
         return (
-          !!history &&
-          !!composer &&
-          Math.abs(history.width - composer.width) < 1 &&
-          Math.abs(history.x - composer.x) < 1 &&
-          Math.abs(history.y + history.height - composer.y) < 1
+          !!expanded &&
+          !!collapsedComposer &&
+          Math.abs(expanded.width - collapsedComposer.width) < 1 &&
+          Math.abs(expanded.x - collapsedComposer.x) < 1 &&
+          Math.abs(
+            expanded.y + expanded.height - (collapsedComposer.y + collapsedComposer.height),
+          ) < 1 &&
+          expanded.height > collapsedComposer.height + 160
         );
       })
       .toBe(true);
-    const composerGeometry = await bar
-      .getByRole('dialog', { name: '二丫对话输入框', exact: true })
-      .boundingBox();
+    const composerGeometry = await composerDialog.boundingBox();
     const addressGeometry = await bar.locator('.status-bar-card').boundingBox();
     expect(
       Math.abs(composerGeometry!.y + composerGeometry!.height - addressGeometry!.y),
     ).toBeLessThan(1);
     await expect(bar.locator('.erya-history-message small')).toHaveCount(0);
-    expect(
-      await bar.locator('.erya-history-popup').evaluate((el) => getComputedStyle(el).boxShadow),
-    ).toContain('inset');
     expect(
       await assistant.locator('main').evaluate((el) => getComputedStyle(el).boxShadow),
     ).toContain('inset');
@@ -239,10 +234,7 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     await expect(bar.getByLabel('放大提示词定位')).toBeVisible();
     await expect(bar.getByRole('tooltip', { name: '提示词预览' })).toContainText('你好二丫');
     const previewBounds = await bar.getByRole('tooltip', { name: '提示词预览' }).boundingBox();
-    const historyBounds = await bar
-      .getByRole('dialog', { name: '完整会话', exact: true })
-      .boundingBox();
-    expect(previewBounds!.x).toBeGreaterThan(historyBounds!.x + historyBounds!.width);
+    expect(previewBounds!.x).toBeGreaterThan(composerGeometry!.x + composerGeometry!.width);
     const nativeGeometry = await app.evaluate(({ BrowserWindow }) => {
       const bar = BrowserWindow.getAllWindows().find((w) =>
         w.webContents.getURL().includes('view=statusbar'),
@@ -251,18 +243,23 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     });
     expect(nativeGeometry.bar.y).toBeGreaterThanOrEqual(nativeGeometry.parent.y + 76);
     await bar.screenshot({ path: join(proof, 'conversation.png') });
-    await bar.getByLabel('关闭完整会话').click();
+    await bar.getByLabel('收起完整会话').click();
+    await expect(session).toHaveCount(0);
+    await expect
+      .poll(async () => (await composerDialog.boundingBox())!.height)
+      .toBe(collapsedComposer!.height);
     await main.evaluate(() =>
       window.urchin.invoke('ui.layout.setState', { bookmarksBarHeight: 0 }),
     );
     await expect.poll(async () => (await getChromePlacement()).cardY).toBe(beforeHistory.cardY);
     expect((await getChromePlacement()).ball).toEqual(beforeHistory.ball);
-    // 再次开关完整会话，确认布局刷新不会积累新的磁吸状态。
-    // 按帧记录开关过程，防止仅最终位置正确、过渡期间仍抖动。
+    // 再次开关会话区，确认布局刷新不会积累新的磁吸状态。
+    // 按帧记录开关过程，防止仅最终位置正确、过渡期间仍抖动；展开只改变输入弹窗
+    // 高度（弹窗内布局），地址栏卡片与原生窗口必须纹丝不动。
     await bar.evaluate(() => {
       const samples: string[] = [];
       const sample = () => {
-        const r = document.querySelector('.erya-composer')!.getBoundingClientRect();
+        const r = document.querySelector('.status-bar-card')!.getBoundingClientRect();
         samples.push(JSON.stringify([r.x, r.y, r.width, r.height]));
         if (samples.length < 120) requestAnimationFrame(sample);
       };
@@ -271,8 +268,8 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     });
     const toggleWindow = await hoverWindow();
     await bar.getByLabel('查看完整会话').click();
-    await expect(bar.getByRole('dialog', { name: '完整会话', exact: true })).toBeVisible();
-    await bar.getByLabel('关闭完整会话').click();
+    await expect(bar.getByRole('region', { name: '完整会话', exact: true })).toBeVisible();
+    await bar.getByLabel('收起完整会话').click();
     expect(await hoverWindow()).toEqual(toggleWindow);
     await expect
       .poll(() =>
@@ -357,7 +354,7 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     ).toHaveAttribute('aria-current', 'location');
     await expect(bar.getByRole('article', { name: '第 3 轮会话', exact: true })).toBeInViewport();
     await bar.screenshot({ path: join(proof, 'prompt-navigation.png') });
-    await bar.getByLabel('关闭完整会话').click();
+    await bar.getByLabel('收起完整会话').click();
 
     expect(errors).toEqual([]);
     console.log('[erya-chat-proof]', proof);
@@ -473,7 +470,7 @@ test('二丫产品恢复：新身份显式认领已退出进程的任务，只�
       });
     expect(await count()).toBe(1);
     await bar.getByRole('button', { name: '核查原回执' }).click();
-    await bar.getByLabel('关闭完整会话').click();
+    await bar.getByLabel('收起完整会话').click();
     await expect(assistant.getByText('已创建并核验', { exact: true })).toBeVisible();
     expect(await count()).toBe(1);
   } finally {

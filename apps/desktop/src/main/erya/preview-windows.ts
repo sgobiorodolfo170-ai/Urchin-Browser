@@ -2,15 +2,15 @@
 import { BrowserWindow, screen, type WebContents } from 'electron';
 export type BubbleRole = 'assistant';
 
-/** 网页区几何：气泡的可用区域盒（四边均为最终值），由 bootstrap 按窗口布局计算后提供。 */
+/** 气泡可用区域盒（四边均为最终值），由 bootstrap 按「会话弹窗右缘 → 页面滚动条左缘」实时计算。 */
 export interface BubblePageArea {
-  /** 左边界：会话弹窗滑动带（地址栏卡片）右缘 + 间隙，气泡左缘不得越过 */
+  /** 左边界：会话弹窗（地址栏卡片）右缘 + 间隙，气泡左缘不得越过 */
   left: number;
-  /** 右边界：页面滚动条左缘（内容右缘 - 外框 - 滚动条宽） */
+  /** 右边界：页面滚动条左缘（内容右缘 - 外框 - 右栏宽 - 滚动条宽） */
   right: number;
   /** 顶边界：标签栏/书签栏之下 + 间隙 */
   top: number;
-  /** 可用高度：扣除底部状态栏悬浮区后 */
+  /** 下方不做约束：高度只兜底到窗口内容区底缘 */
   height: number;
 }
 
@@ -67,9 +67,9 @@ export class EryaPreviewWindows {
     if (!win || win.isDestroyed()) {
       const b = parent.getContentBounds();
       const page = this.options.pageArea?.(parentId);
-      // 默认位置（2026-11-29 用户指令）：地址栏右侧预留带内、顶部与页面区顶对齐——
-      // 左缘 = 会话弹窗滑动带右缘（不遮完整会话弹窗），右缘 ≤ 页面滚动条左缘，
-      // 双栏时该带位于右栏上层（右栏右上）
+      // 默认位置（2026-11-29 用户指令，以截图红框为准）：会话弹窗右缘与页面滚动条
+      // 左缘之间的带内、顶部与书签栏下沿对齐；左缘贴弹窗右缘（不遮完整会话弹窗），
+      // 双栏时该带自然落在右栏上层（右栏右上）
       const x = page === undefined ? Math.round(b.x + b.width - 292) : Math.round(page.left);
       const y = page === undefined ? Math.round(b.y + 74) : Math.round(page.top);
       win = new BrowserWindow({

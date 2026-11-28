@@ -17,7 +17,6 @@ import type { AppContext } from '../bootstrap/app-context';
 import {
   getFocusedPane,
   getLayoutState,
-  SHELL_BOTTOM_INSET,
   WINDOW_FRAME_WIDTH,
   WINDOW_TITLEBAR_HEIGHT,
 } from '../tabs/view-integration';
@@ -145,31 +144,30 @@ export function installEryaPreview(
     },
     preload: options.preload,
     url: (id, role) => surfaceUrl(id, 'erya-' + role),
-    // 气泡可用区域（2026-11-29 用户指令二次明确：气泡左缘不得越过地址栏上方
-    // 会话弹窗滑动带的右缘，即地址栏卡片右缘）：二丫模式下地址栏卡片让出右侧
-    // 248px 预留带（erya-composer.css `calc(100% - 248px)`，卡片右缘 = 内容右缘
-    // - 248 - 8 内边距），气泡左缘 = 卡片右缘 + 8px 间隙 = 内容右缘 - 248；
-    // 右缘 = 内容右缘 - 外框 8 - 页面滚动条 17。双栏时该带落在右栏上层，
-    // 即「右栏右上」，且不遮页面滚动条；顶部让出外框+标签栏+书签栏并留 8px，
-    // 高度扣除底部状态栏悬浮区，气泡整体不进地址栏/对话框区。
+    // 气泡可用区域（2026-11-29 用户指令第三次明确，以截图红框为准）：
+    // - 左界 = 会话弹窗（= 地址栏卡片）右缘 + 8px。卡片宽度/居中由主进程
+    //   computeStatusBarBounds 动态决定（3/5 中区宽、随球让位左移），静态推导
+    //   不可靠，直接读悬浮层窗口真实 bounds：卡片右缘 = overlay 右缘 - 248
+    //   （host 收缩）- 8（p-2 内边距）。
+    // - 右界 = 页面滚动条左缘 = 内容右缘 - 外框 8 - 右栏宽 - 滚动条 17。
+    // - 顶界 = 书签栏之下 + 8px（不遮标签栏/书签栏）。
+    // - 下方不做约束：高度只兜底到窗口内容区底缘。
     pageArea: (id) => {
       const parent = ctx.windowManager.getWindow(id)?.browserWindow;
       if (!parent || parent.isDestroyed()) return undefined;
       const b = parent.getContentBounds();
       const ls = getLayoutState('left', id);
       const bookmarksBar = ls.bookmarksBarHeight ?? 0;
+      const overlay = ctx.statusBars?.getOverlayBounds(id) ?? null;
+      const top = b.y + WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + bookmarksBar + 8;
       return {
-        left: b.x + b.width - 248,
-        right: b.x + b.width - WINDOW_FRAME_WIDTH - ERYA_BUBBLE_SCROLLBAR_WIDTH,
-        top: b.y + WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + bookmarksBar + 8,
-        height:
-          b.height -
-          WINDOW_FRAME_WIDTH * 2 -
-          WINDOW_TITLEBAR_HEIGHT -
-          bookmarksBar -
-          SHELL_BOTTOM_INSET -
-          ls.bottomHeight -
-          8,
+        left:
+          overlay === null
+            ? b.x + b.width - WINDOW_FRAME_WIDTH - ls.rightWidth - ERYA_BUBBLE_SCROLLBAR_WIDTH - 223
+            : overlay.x + overlay.width - 248,
+        right: b.x + b.width - WINDOW_FRAME_WIDTH - ls.rightWidth - ERYA_BUBBLE_SCROLLBAR_WIDTH,
+        top,
+        height: b.y + b.height - WINDOW_FRAME_WIDTH - top,
       };
     },
   });

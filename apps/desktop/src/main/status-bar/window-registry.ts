@@ -162,6 +162,23 @@ export class StatusBarWindowRegistry {
     for (const entry of this.entries.values()) this.refreshPosition(entry.windowId);
   }
 
+  /**
+   * 悬浮层窗口 bounds（屏幕坐标；不存在/不可见返回 null）。
+   *
+   * 供回复气泡定位推导地址栏卡片右缘：卡片在悬浮层视口内左对齐、宽 = 视口宽
+   * − 248（二丫模式下 erya-composer.css 的 host 收缩规则）− 两侧 p-2 内边距，
+   * 故卡片右缘 = overlay.x + overlay.width − 248 − 8。卡片居中与否由主进程
+   * computeStatusBarBounds 决定，调用方无需（也不应）静态重推。
+   */
+  getOverlayBounds(windowId: number): {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null {
+    return this.entries.get(windowId)?.overlay.getBounds() ?? null;
+  }
+
   setHtmlFullscreen(windowId: number, suppressed: boolean): void {
     const entry = this.entries.get(windowId);
     entry?.overlay.setHtmlFullscreen(suppressed);

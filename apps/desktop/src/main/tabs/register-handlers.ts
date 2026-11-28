@@ -108,8 +108,15 @@ export function registerTabHandlers(
   // tab.close：关闭指定标签
   // 阶段 2：genoffice 标签先过编辑器自己的关闭守卫（原生三键对话框）；
   // 用户取消时 closed=false，标签保留（渲染层无需回滚——主进程未发事件）。
+  // 2026-11-29：固定/冷冻标签不可关闭（用户指令），同 closed=false 语义
+  // （渲染层已隐藏关闭入口，此处兜底双击/快捷键等旁路入口）。
   registerHandler(ipcMain, 'tab.close', async (req) => {
     log.info('tab.close', { tabId: req.tabId });
+
+    const closing = tabManager.getTab(req.tabId);
+    if (closing?.pinned || closing?.frozen) {
+      return { ok: true as const, tabId: req.tabId, closed: false };
+    }
 
     const allowed = (await deps.genoffice?.guardTabClose(req.tabId)) ?? true;
     if (!allowed) {
@@ -119,6 +126,21 @@ export function registerTabHandlers(
     tabManager.remove(req.tabId);
 
     return { ok: true as const, tabId: req.tabId, closed: true };
+  });
+
+  // tab.setPinned / tab.setFrozen：固定/冷冻标签（2026-11-29 用户指令）。
+  // 互斥与状态推送由 TabManager 强制；标签不存在时静默成功
+  // （与 setDirty 同策略：快照竞态下的迟到调用无副作用）。
+  registerHandler(ipcMain, 'tab.setPinned', (req) => {
+    log.info('tab.setPinned', { tabId: req.tabId, pinned: req.pinned });
+    tabManager.setPinned(req.tabId, req.pinned);
+    return { ok: true as const };
+  });
+
+  registerHandler(ipcMain, 'tab.setFrozen', (req) => {
+    log.info('tab.setFrozen', { tabId: req.tabId, frozen: req.frozen });
+    tabManager.setFrozen(req.tabId, req.frozen);
+    return { ok: true as const };
   });
 
   // tab.list：查询标签列表

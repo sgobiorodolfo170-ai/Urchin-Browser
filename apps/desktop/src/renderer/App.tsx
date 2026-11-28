@@ -442,6 +442,20 @@ export function App() {
     }
   }, []);
 
+  // 固定/冷冻标签（2026-11-29 用户指令）：右键菜单入口；状态经 tab:event updated
+  // 推送回流（TabManager.setPinned/setFrozen → emitUpdated），渲染层无需本地回滚。
+  const handleSetTabPinned = useCallback((tabId: number, pinned: boolean) => {
+    void window.urchin.invoke('tab.setPinned', { tabId, pinned }).catch((e: unknown) => {
+      log.error('Failed to set tab pinned:', e);
+    });
+  }, []);
+
+  const handleSetTabFrozen = useCallback((tabId: number, frozen: boolean) => {
+    void window.urchin.invoke('tab.setFrozen', { tabId, frozen }).catch((e: unknown) => {
+      log.error('Failed to set tab frozen:', e);
+    });
+  }, []);
+
   const doSelectTab = useCallback(async (tabId: number, paneId?: 'left' | 'right') => {
     try {
       const { tab } = (await window.urchin.invoke('tab.setActive', {
@@ -2049,7 +2063,7 @@ export function App() {
           )}
         </div>
 
-        {/* 标签卡片右键菜单（TP7）：在另一工作区打开当前页 / 新工作区 / 关闭标签 */}
+        {/* 标签卡片右键菜单（TP7）：在另一工作区打开当前页 / 新工作区 / 固定 / 冷冻 / 关闭标签 */}
         {tabCardMenu && (
           <TabCardContextMenu
             x={tabCardMenu.x}
@@ -2060,6 +2074,8 @@ export function App() {
             onOpenInWorkspace={(workspaceId, tab) => void handleOpenInWorkspace(workspaceId, tab)}
             onOpenInNewWorkspace={(tab) => void handleOpenInNewWorkspace(tab)}
             onCloseTab={(tabId) => handleCloseTab(tabId)}
+            onSetPinned={handleSetTabPinned}
+            onSetFrozen={handleSetTabFrozen}
           />
         )}
 

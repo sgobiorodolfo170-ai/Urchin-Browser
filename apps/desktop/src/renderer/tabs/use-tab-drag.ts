@@ -38,6 +38,9 @@ export interface TabCardMenuState {
     url: string;
     title: string;
     workspaceId: string;
+    /** 固定/冷冻态决定菜单项形态（固定↔解除固定、冷冻↔解除冷冻、隐藏关闭） */
+    pinned: boolean;
+    frozen: boolean;
   };
 }
 
@@ -153,6 +156,9 @@ export function useTabDrag(showToast: (text: string) => void) {
   const handleTabPointerDown = useCallback((e: React.PointerEvent, tab: TabSnapshot) => {
     // TP7：右键不触发拖拽（右键弹出工作区菜单）
     if (e.button !== 0) return;
+
+    // 固定/冷冻标签不可拖拽（2026-11-29 用户指令）：侧栏排序与拖出窗口一并禁用
+    if (tab.pinned || tab.frozen) return;
 
     // 关闭按钮等交互元素上不启动拖拽：setPointerCapture 会把 pointerup 后的
     // click 事件重定向到卡片（捕获目标），关闭按钮的 onClick 永远不触发（关闭阻塞）
@@ -280,7 +286,7 @@ export function useTabDrag(showToast: (text: string) => void) {
     [showToast],
   );
 
-  /** 标签卡片右键菜单：记录点击位置与标签快照（跨工作区打开/关闭标签）。 */
+  /** 标签卡片右键菜单：记录点击位置与标签快照（跨工作区打开/关闭、固定/冷冻）。 */
   const handleTabContextMenu = useCallback((e: React.MouseEvent, tab: TabSnapshot) => {
     e.preventDefault();
     setTabCardMenu({
@@ -291,6 +297,8 @@ export function useTabDrag(showToast: (text: string) => void) {
         url: tab.url,
         title: tab.title || tab.url || '新标签页',
         workspaceId: tab.workspaceId ?? DEFAULT_WORKSPACE_ID,
+        pinned: tab.pinned ?? false,
+        frozen: tab.frozen ?? false,
       },
     });
   }, []);

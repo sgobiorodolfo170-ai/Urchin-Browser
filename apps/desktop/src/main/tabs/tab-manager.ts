@@ -244,6 +244,8 @@ export class TabManager {
       viewKind,
       genofficeKind: opts.genofficeKind,
       dirty: false,
+      pinned: false,
+      frozen: false,
       webContents,
       view,
     };
@@ -296,6 +298,35 @@ export class TabManager {
     if (tab.viewKind !== 'genoffice') return;
     if (tab.dirty === dirty) return;
     tab.dirty = dirty;
+    this.emitUpdated(tab);
+  }
+
+  /**
+   * 设置标签固定态（2026-11-29 用户指令）：固定 = 不可拖拽、不可关闭。
+   * 与冷冻互斥：固定时清除冷冻。无变化的调用不重复推送。
+   * 关闭/激活/拖拽的行为拦截分布在 tab.close / setActive / reorder /
+   * moveTabToPane / detachDrag 各执行入口，本方法只管状态本身。
+   */
+  setPinned(tabId: number, pinned: boolean): void {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return;
+    if (tab.pinned === pinned) return;
+    tab.pinned = pinned;
+    if (pinned) tab.frozen = false;
+    this.emitUpdated(tab);
+  }
+
+  /**
+   * 设置标签冷冻态（2026-11-29 用户指令）：冷冻 = 不可拖拽、不可关闭、不可激活。
+   * 与固定互斥：冷冻时清除固定。当前正在激活的冷冻标签保持展示
+   * （拦截的是「后续激活动作」，不强行切走用户正在看的页面）。
+   */
+  setFrozen(tabId: number, frozen: boolean): void {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return;
+    if (tab.frozen === frozen) return;
+    tab.frozen = frozen;
+    if (frozen) tab.pinned = false;
     this.emitUpdated(tab);
   }
 
@@ -371,7 +402,11 @@ export class TabManager {
    * （跨工作区接管，沿用旧行为）。
    */
   private pickAdjacentActiveId(remaining: Set<number>, closed: Tab): number | undefined {
-    const inactive = [...remaining].filter((id) => !this.tabs.get(id)?.active);
+    // 冷冻标签不可激活（2026-11-29 用户指令）：接任挑选同样跳过，
+    // 否则关闭激活标签会把冷冻标签顶成活动页，绕过 setActive 的拦截。
+    const inactive = [...remaining].filter(
+      (id) => !this.tabs.get(id)?.active && !this.tabs.get(id)?.frozen,
+    );
     const sameWorkspace = inactive.filter(
       (id) => this.tabs.get(id)?.workspaceId === closed.workspaceId,
     );
@@ -396,6 +431,10 @@ export class TabManager {
       throw new Error(`Tab not found: ${tabId}`);
     }
 
+    // 冷冻标签不可激活（2026-11-29 用户指令）：静默拒绝（含跨栏聚焦请求），
+    // 渲染层已拦点击，此处兜底 IPC 直调与事件弹回路径。
+    if (tab.frozen) return;
+
     if (tab.active) {
       // 共享列表中跨栏选择已经显示的标签时，原生焦点也应切换到宿主视图。
       if (paneId !== undefined && paneId !== tab.paneId) tab.webContents.focus?.();
@@ -417,6 +456,8 @@ export class TabManager {
   /** 同工作区内移动视图。拖动活动标签时交换两栏的活动视图。 */
   moveTabToPane(tabId: number, destination: PaneId): boolean {
     const tab = this.tabs.get(tabId);
+    // 固定/冷冻标签不可拖拽（2026-11-29 用户指令），跨栏移动一并拦截
+    if (tab?.pinned || tab?.frozen) return false;
     if (tab?.viewKind !== 'browser') return false;
     const source = tab.paneId;
     const destinationKey = paneKey(tab.windowId, destination);
@@ -577,6 +618,9 @@ export class TabManager {
     const tab = this.tabs.get(tabId);
     const target = this.tabs.get(targetTabId);
     if (!tab || !target) return;
+    // 固定/冷冻标签不可拖拽（2026-11-29 用户指令）：被拖标签拦截；
+    // 目标标签不拦——其它标签仍可插入其前后（固定/冷冻只锁自身位置）。
+    if (tab.pinned || tab.frozen) return;
     if (
       tab.windowId !== target.windowId ||
       tab.workspaceId !== target.workspaceId ||
@@ -975,6 +1019,8 @@ export class TabManager {
       snapshot.paneId,
       snapshot.viewKind,
       snapshot.dirty ? '1' : '0',
+      snapshot.pinned ? '1' : '0',
+      snapshot.frozen ? '1' : '0',
     ].join('\u0000');
     if (this.lastUpdatedKeys.get(tab.id) === key) return;
     this.lastUpdatedKeys.set(tab.id, key);
@@ -999,6 +1045,8 @@ export class TabManager {
       paneId: tab.paneId ?? DEFAULT_PANE_ID,
       viewKind: tab.viewKind,
       dirty: tab.dirty,
+      pinned: tab.pinned,
+      frozen: tab.frozen,
     };
   }
 

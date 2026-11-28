@@ -61,6 +61,8 @@ function createMockTabManager(exists = true): TabManager & {
     dirty: false,
     workspaceId: 'default',
     paneId: 'left',
+    pinned: false,
+    frozen: false,
   };
   const webContents = createMockWebContents();
   const tab: Tab = {

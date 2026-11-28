@@ -38,6 +38,8 @@ function createMockTabManager(): TabManager & {
     dirty: false,
     workspaceId: 'default',
     paneId: 'left',
+    pinned: false,
+    frozen: false,
   };
 
   const tab: Tab = {
@@ -68,6 +70,8 @@ function createMockTabManager(): TabManager & {
     create: vi.fn().mockReturnValue(tab),
     remove: vi.fn(),
     setActive: vi.fn(),
+    setPinned: vi.fn(),
+    setFrozen: vi.fn(),
     getTab: vi.fn().mockReturnValue(tab),
     getCount: vi.fn().mockReturnValue(1),
     query: vi.fn().mockReturnValue([snapshot]),
@@ -146,6 +150,55 @@ describe('registerTabHandlers', () => {
     expect(mgr.remove).toHaveBeenCalledWith(1);
     expect(result.ok).toBe(true);
     expect(result.tabId).toBe(1);
+  });
+
+  // 固定/冷冻标签不可关闭（2026-11-29 用户指令）：tab.close 返回 closed=false
+  // 且不调用 remove（渲染层已隐藏关闭入口，此处兜底双击/快捷键等旁路）。
+  it('tab.close 对固定标签返回 closed=false 且不移除', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    registerTabHandlers(ipcMain as never, mgr);
+    mgr._createResult.pinned = true;
+
+    const result = (await ipcMain.invoke('tab.close', { tabId: 1 })) as { closed: boolean };
+    expect(result.closed).toBe(false);
+    expect(mgr.remove).not.toHaveBeenCalled();
+  });
+
+  it('tab.close 对冷冻标签返回 closed=false 且不移除', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    registerTabHandlers(ipcMain as never, mgr);
+    mgr._createResult.frozen = true;
+
+    const result = (await ipcMain.invoke('tab.close', { tabId: 1 })) as { closed: boolean };
+    expect(result.closed).toBe(false);
+    expect(mgr.remove).not.toHaveBeenCalled();
+  });
+
+  // 固定/冷冻入口通道（2026-11-29 用户指令）：透传 TabManager.setPinned / setFrozen
+  it('should register tab.setPinned handler', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    registerTabHandlers(ipcMain as never, mgr);
+
+    const result = (await ipcMain.invoke('tab.setPinned', { tabId: 1, pinned: true })) as {
+      ok: true;
+    };
+    expect(mgr.setPinned).toHaveBeenCalledWith(1, true);
+    expect(result.ok).toBe(true);
+  });
+
+  it('should register tab.setFrozen handler', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    registerTabHandlers(ipcMain as never, mgr);
+
+    const result = (await ipcMain.invoke('tab.setFrozen', { tabId: 1, frozen: true })) as {
+      ok: true;
+    };
+    expect(mgr.setFrozen).toHaveBeenCalledWith(1, true);
+    expect(result.ok).toBe(true);
   });
 
   it('should register tab.list handler', async () => {

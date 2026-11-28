@@ -1311,6 +1311,13 @@ export function registerIpcHandlers(ctx: AppContext): void {
       url: req.url,
       workspaceId: req.workspaceId,
     });
+    // 固定/冷冻标签不可拖拽（2026-11-29 用户指令）：拒绝看护（看护提交会关闭
+    // 原标签，绕过 tab.close 的固定/冷冻守卫）。渲染层已拦拖拽启动，此处兜底。
+    const dragging = ctx.tabManager.getTab(req.tabId);
+    if (dragging?.pinned || dragging?.frozen) {
+      log.warn('tab.detachDrag.start: tab pinned/frozen, supervision refused');
+      return { ok: true as const };
+    }
     const managed = ctx.windowManager.getWindowByWebContents(callCtx.event.sender);
     if (!managed) {
       log.warn('tab.detachDrag.start: sender window not managed, supervision skipped');

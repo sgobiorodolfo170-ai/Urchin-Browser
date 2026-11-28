@@ -200,6 +200,16 @@ export interface Tab {
   readonly genofficeKind?: string;
   /** 编辑器未保存修改标记（仅 genoffice；进入快照供侧栏脏点渲染） */
   dirty: boolean;
+  /**
+   * 是否固定（2026-11-29 用户指令）：固定标签不可拖拽、不可关闭；可与激活并存。
+   * 与 frozen 互斥（setPinned/setFrozen 强制），仅运行期状态（不进会话恢复）。
+   */
+  pinned: boolean;
+  /**
+   * 是否冷冻（2026-11-29 用户指令）：冷冻标签不可拖拽、不可关闭、不可激活
+   * （setActive 拦截 + 关闭接任挑选跳过）。与 pinned 互斥。
+   */
+  frozen: boolean;
   /** 底层 webContents（仅主进程持有） */
   readonly webContents: WebContentsLike;
   /** 底层 BrowserView / GenOffice WebContentsView（仅主进程持有） */
@@ -230,6 +240,10 @@ export interface TabSnapshot {
   readonly viewKind: TabViewKind;
   /** 编辑器未保存修改标记 */
   readonly dirty: boolean;
+  /** 是否固定（不可拖拽/不可关闭；与 frozen 互斥） */
+  readonly pinned: boolean;
+  /** 是否冷冻（不可拖拽/不可关闭/不可激活；与 pinned 互斥） */
+  readonly frozen: boolean;
 }
 
 /**

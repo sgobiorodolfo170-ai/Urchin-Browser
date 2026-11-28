@@ -523,6 +523,115 @@ describe('TabManager', () => {
 });
 
 /**
+ * 固定/冷冻标签（2026-11-29 用户指令）。
+ *
+ * 状态语义：固定 = 不可拖拽 + 不可关闭；冷冻 = 额外不可激活。
+ * 关闭拦截在 tab.close IPC handler（tab-ipc-handlers.test.ts 覆盖），
+ * 本块验证状态本体、互斥性与 TabManager 内的激活/排序/接任守卫。
+ */
+describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
+  it('setPinned 设置固定态并进入快照，解除后恢复', () => {
+    const mgr = new TabManager(createMockFactory());
+    const t = mgr.create({ windowId: 1, active: false });
+
+    mgr.setPinned(t.id, true);
+    expect(t.pinned).toBe(true);
+    expect(mgr.getSnapshot(t.id)?.pinned).toBe(true);
+    expect(mgr.getSnapshot(t.id)?.frozen).toBe(false);
+
+    mgr.setPinned(t.id, false);
+    expect(t.pinned).toBe(false);
+    expect(mgr.getSnapshot(t.id)?.pinned).toBe(false);
+  });
+
+  it('setFrozen 与 setPinned 互斥：后设者生效（冷冻清除固定）', () => {
+    const mgr = new TabManager(createMockFactory());
+    const t = mgr.create({ windowId: 1, active: false });
+
+    mgr.setPinned(t.id, true);
+    mgr.setFrozen(t.id, true);
+    expect(t.frozen).toBe(true);
+    expect(t.pinned).toBe(false);
+
+    // 反向：固定清除冷冻
+    mgr.setPinned(t.id, true);
+    expect(t.pinned).toBe(true);
+    expect(t.frozen).toBe(false);
+  });
+
+  it('setActive 对冷冻标签静默无效（状态不变、不发 activated 事件）', () => {
+    const mgr = new TabManager(createMockFactory());
+    const t1 = mgr.create({ windowId: 1, active: true });
+    const t2 = mgr.create({ windowId: 1, active: false });
+    mgr.setFrozen(t2.id, true);
+
+    const listener = vi.fn();
+    mgr.on('activated', listener);
+    mgr.setActive(t2.id);
+
+    expect(t2.active).toBe(false);
+    expect(t1.active).toBe(true);
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('reorder 拒绝拖动固定/冷冻标签（其它标签排序不受影响）', () => {
+    const mgr = new TabManager(createMockFactory());
+    const a = mgr.create({ windowId: 1, active: true });
+    const b = mgr.create({ windowId: 1 });
+    const c = mgr.create({ windowId: 1 });
+
+    // 固定标签 b 作为被拖标签：位置不变
+    mgr.setPinned(b.id, true);
+    mgr.reorder(b.id, a.id);
+    expect(mgr.query({ windowId: 1 }).map((t) => t.id)).toEqual([c.id, b.id, a.id]);
+
+    // 冷冻标签同样不可拖动
+    mgr.setFrozen(c.id, true);
+    mgr.reorder(c.id, a.id);
+    expect(mgr.query({ windowId: 1 }).map((t) => t.id)).toEqual([c.id, b.id, a.id]);
+
+    // 固定标签仅作参照（目标）时其它标签仍可插入其前后
+    mgr.reorder(a.id, b.id);
+    expect(mgr.query({ windowId: 1 }).map((t) => t.id)).toEqual([c.id, a.id, b.id]);
+  });
+
+  it('moveTabToPane 拒绝固定/冷冻标签', () => {
+    const mgr = new TabManager(createMockFactory());
+    const left = mgr.create({ windowId: 1, active: true });
+    // 右栏活动标签：保证守卫外（未固定/未冷冻）时 moveTabToPane 本可成功
+    mgr.create({ windowId: 1, paneId: 'right', active: true });
+
+    mgr.setFrozen(left.id, true);
+    expect(mgr.moveTabToPane(left.id, 'right')).toBe(false);
+    expect(left.paneId).toBe('left');
+
+    mgr.setFrozen(left.id, false);
+    mgr.setPinned(left.id, true);
+    expect(mgr.moveTabToPane(left.id, 'right')).toBe(false);
+    expect(left.paneId).toBe('left');
+  });
+
+  it('关闭激活标签时接任挑选跳过冷冻标签', () => {
+    const mgr = new TabManager(createMockFactory());
+    const t1 = mgr.create({ windowId: 1, active: true });
+    const t2 = mgr.create({ windowId: 1, active: false });
+    mgr.setFrozen(t2.id, true);
+
+    mgr.remove(t1.id);
+
+    // 视觉正下方（t2）已冷冻：不得被顶成活动页
+    expect(t2.active).toBe(false);
+    expect(mgr.getActiveTabInPane(1, 'left')).toBeUndefined();
+  });
+
+  it('setPinned/setFrozen 对不存在的标签静默返回', () => {
+    const mgr = new TabManager(createMockFactory());
+    expect(() => mgr.setPinned(999, true)).not.toThrow();
+    expect(() => mgr.setFrozen(999, true)).not.toThrow();
+  });
+});
+
+/**
  * webContents 生命周期事件绑定（bindWebContentsEvents）与退出清理测试。
  *
  * 通过 mock webContents 的 _emitEvent 触发真实事件，验证 Tab 状态同步与事件分发。

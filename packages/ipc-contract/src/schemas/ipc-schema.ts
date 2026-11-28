@@ -87,6 +87,16 @@ export const tabSnapshotSchema = z.object({
   dirty: z.boolean().default(false),
   /** 所属栏（双栏布局；缺省视为 left，单栏等价） */
   paneId: z.enum(['left', 'right']).optional(),
+  /**
+   * 固定（2026-11-29 用户指令）：固定标签不可拖拽、不可关闭；
+   * 与 frozen 互斥（主进程 setPinned/setFrozen 强制）。
+   */
+  pinned: z.boolean().default(false),
+  /**
+   * 冷冻（2026-11-29 用户指令）：冷冻标签不可拖拽、不可关闭、不可激活；
+   * 与 pinned 互斥（主进程 setPinned/setFrozen 强制）。
+   */
+  frozen: z.boolean().default(false),
 });
 export type TabSnapshot = z.infer<typeof tabSnapshotSchema>;
 
@@ -141,6 +151,32 @@ export const tabSetActiveResSchema = z.object({
   tab: tabSnapshotSchema,
 });
 export type TabSetActiveRes = z.infer<typeof tabSetActiveResSchema>;
+
+// --- tab.setPinned / tab.setFrozen（2026-11-29 用户指令：固定/冷冻标签） ---
+// 目标标签不存在时主进程抛 NOT_FOUND（与 tab.reload 一致）；
+// 固定/冷冻互斥由 TabManager 强制（设一个自动清除另一个）。
+
+export const tabSetPinnedReqSchema = z.object({
+  tabId: tabIdSchema,
+  pinned: z.boolean(),
+});
+export type TabSetPinnedReq = z.infer<typeof tabSetPinnedReqSchema>;
+
+export const tabSetPinnedResSchema = z.object({
+  ok: z.literal(true),
+});
+export type TabSetPinnedRes = z.infer<typeof tabSetPinnedResSchema>;
+
+export const tabSetFrozenReqSchema = z.object({
+  tabId: tabIdSchema,
+  frozen: z.boolean(),
+});
+export type TabSetFrozenReq = z.infer<typeof tabSetFrozenReqSchema>;
+
+export const tabSetFrozenResSchema = z.object({
+  ok: z.literal(true),
+});
+export type TabSetFrozenRes = z.infer<typeof tabSetFrozenResSchema>;
 
 export const tabReloadReqSchema = z.object({
   tabId: tabIdSchema,
@@ -2716,6 +2752,8 @@ export const ipcSchema = {
   },
   'tab.list': { req: tabListReqSchema, res: tabListResSchema },
   'tab.setActive': { req: tabSetActiveReqSchema, res: tabSetActiveResSchema },
+  'tab.setPinned': { req: tabSetPinnedReqSchema, res: tabSetPinnedResSchema },
+  'tab.setFrozen': { req: tabSetFrozenReqSchema, res: tabSetFrozenResSchema },
   'tab.moveToPane': {
     req: tabSetActiveReqSchema.extend({ paneId: z.enum(['left', 'right']) }),
     res: z.object({ moved: z.boolean() }),

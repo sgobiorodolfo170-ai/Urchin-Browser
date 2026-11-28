@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 import { getStatusBarPage, waitForShellReady } from './helpers/status-bar';
 
 test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async () => {
-  const inlineImage =
+  let inlineImage =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
   const files = {
     'clip.mp4': 'video',
@@ -19,6 +19,19 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
   };
   const server = createServer((req, res) => {
     const name = req.url?.slice(1) ?? '';
+    if (name === 'private.png') {
+      if (
+        !req.headers.cookie?.includes('resource_test=1') ||
+        !req.headers.referer?.includes('/page')
+      ) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'image/png' });
+      res.end(Buffer.from(inlineImage, 'base64'));
+      return;
+    }
     if (name in files) {
       if (
         !req.headers.cookie?.includes('resource_test=1') ||
@@ -44,7 +57,7 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
         .map((name) => `<a download href="/${name}">${name}</a>`)
         .join(
           '',
-        )}<video src="/live.m3u8"></video><img alt="inline" src="data:image/png;base64,${inlineImage}">`,
+        )}<a download href="/private.png">private.png</a><video src="/live.m3u8"></video><img alt="inline" src="data:image/png;base64,${inlineImage}">`,
     );
   });
   await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
@@ -64,6 +77,12 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
     },
   });
   try {
+    inlineImage = await app.evaluate(({ nativeImage }) =>
+      nativeImage
+        .createFromBitmap(Buffer.from([20, 50, 100, 255]), { width: 1, height: 1 })
+        .toPNG()
+        .toString('base64'),
+    );
     const shell = await app.firstWindow();
     await waitForShellReady(shell);
     const bar = await getStatusBarPage(app, 20000);
@@ -80,7 +99,37 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
     await bar.getByRole('button', { name: '下载', exact: true }).click();
     const panel = await panelPromise;
     await expect(panel.getByRole('tab', { name: '资源列表' })).toBeVisible();
+    await expect(panel.getByLabel('选择 inline.png', { exact: true })).toHaveCount(0);
+    await panel.getByLabel(/显示被过滤资源/).check();
     await expect(panel.getByLabel('选择 inline.png', { exact: true })).toBeEnabled();
+    const remotePreview = panel.getByRole('button', { name: '预览 private.png', exact: true });
+    await remotePreview.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        remotePreview
+          .locator('img')
+          .evaluateAll((images) =>
+            images.some((image) => (image as HTMLImageElement).naturalWidth > 0),
+          ),
+      )
+      .toBe(true);
+    await remotePreview.click();
+    await panel.screenshot({ path: join(dataDir, 'picture-preview.png') });
+    await expect(panel.getByRole('dialog', { name: '图片预览' })).toBeVisible();
+    await expect(panel.getByLabel('选择 private.png', { exact: true })).not.toBeChecked();
+    await panel.getByLabel('关闭图片预览').click();
+    const inlinePreview = panel.getByRole('button', { name: '预览 inline.png', exact: true });
+    await inlinePreview.scrollIntoViewIfNeeded();
+    await expect
+      .poll(() =>
+        inlinePreview
+          .locator('img')
+          .evaluateAll((images) =>
+            images.some((image) => (image as HTMLImageElement).naturalWidth > 0),
+          ),
+      )
+      .toBe(true);
+
     await expect(panel.getByLabel('选择 clip.mp4', { exact: true })).toBeEnabled();
     await expect(panel.getByLabel('选择 live.m3u8', { exact: true })).toBeDisabled();
     await panel.screenshot({ path: join(dataDir, 'resources.png') });
@@ -96,12 +145,16 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
         .poll(() => existsSync(path) && readFileSync(path, 'utf8'))
         .toBe(`resource:${name}`);
     }
+    const privatePath = join(dataDir, 'data', 'downloads', 'picture', 'private.png');
+    await expect
+      .poll(() => existsSync(privatePath) && readFileSync(privatePath).toString('base64'))
+      .toBe(inlineImage);
     const inlinePath = join(dataDir, 'data', 'downloads', 'picture', 'inline.png');
     await expect
       .poll(() => existsSync(inlinePath) && readFileSync(inlinePath).toString('base64'))
       .toBe(inlineImage);
-    await expect(panel.locator('#dl-list .dl-item')).toHaveCount(7);
-    await expect(panel.locator('[data-act=show]')).toHaveCount(7);
+    await expect(panel.locator('#dl-list .dl-item')).toHaveCount(8);
+    await expect(panel.locator('[data-act=show]')).toHaveCount(8);
     await panel.screenshot({ path: join(dataDir, 'downloads.png') });
     await panel.getByRole('button', { name: '下载选项' }).click();
     await expect(panel.getByRole('menuitem', { name: '下载目录关联设置' })).toBeVisible();
@@ -118,6 +171,7 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
       .windows()
       .find((w) => w.url().includes('panel.html') && !w.url().includes('mode=downloads'))!;
     await expect(bookmark.getByRole('button', { name: '下载列表', exact: true })).toHaveCount(0);
+    console.log('[resource-preview-proof]', dataDir);
   } finally {
     await app.close();
     server.closeAllConnections();

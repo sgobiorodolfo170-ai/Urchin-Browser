@@ -1,9 +1,10 @@
+import { previewResource } from './resource-preview';
 import { webContents, net } from 'electron';
 import type { IpcMain, WebContents } from 'electron';
 import { registerHandler, type PageResource } from '@urchin/ipc-contract';
 import type { TabManager } from '../tabs';
 import type { DownloadManager } from './download-manager';
-import { normalizeResources, RESOURCE_SCAN_SCRIPT } from './resource-discovery';
+import { normalizeResources, RESOURCE_SCAN_SCRIPT, ResourceHistory } from './resource-discovery';
 import { MediaComponent } from './media-component';
 import { MediaDownloads } from './media-download';
 import { ResourceDownloadQueue } from './resource-transfer';
@@ -15,6 +16,10 @@ export function registerResourceHandlers(deps: {
   getDataDir: () => string;
   open: (tabId: number) => void;
 }): () => Promise<void> {
+  const history = new ResourceHistory();
+  const previewCache = new Map<string, string>();
+  let previewRunning = 0;
+  const previewWaiters: (() => void)[] = [];
   const snapshots = new Map<number, { url: string; resources: PageResource[] }>();
   const component = new MediaComponent(deps.getDataDir(), (url, options) =>
     net.fetch(url instanceof URL ? url.toString() : url, options),
@@ -66,8 +71,42 @@ export function registerResourceHandlers(deps: {
       ),
     );
     if (snapshots.size >= 20) snapshots.delete(snapshots.keys().next().value!);
-    snapshots.set(req.tabId, { url: pageUrl, resources });
-    return { resources };
+    for (const key of previewCache.keys())
+      if (key.startsWith(contents.id + ':')) previewCache.delete(key);
+    const cleaned = history.clean(pageUrl, resources);
+    snapshots.set(req.tabId, { url: pageUrl, resources: cleaned });
+    return { resources: cleaned };
+  });
+  registerHandler(deps.ipcMain, 'download.preview', async (req) => {
+    const contents = requireContents(req.tabId);
+    const snapshot = snapshots.get(req.tabId);
+    const resource = snapshot?.resources.find((r) => r.id === req.id);
+    if (resource?.category !== 'picture' || snapshot?.url !== contents.getURL())
+      throw Error('资源列表已变化，请重新探索');
+    const cacheKey = contents.id + ':' + snapshot.url + ':' + resource.id;
+    if (previewCache.has(cacheKey)) return { dataUrl: previewCache.get(cacheKey) };
+    if (previewWaiters.length >= 50) return {};
+    if (previewRunning >= 3) await new Promise<void>((resolve) => previewWaiters.push(resolve));
+    else previewRunning++;
+    try {
+      if (contents.isDestroyed() || contents.getURL() !== snapshot.url) return {};
+      const dataUrl = await previewResource(contents, resource).catch(() => undefined);
+      if (
+        contents.isDestroyed() ||
+        contents.getURL() !== snapshot.url ||
+        snapshots.get(req.tabId) !== snapshot
+      )
+        return {};
+      if (dataUrl) {
+        if (previewCache.size >= 100) previewCache.delete(previewCache.keys().next().value!);
+        previewCache.set(cacheKey, dataUrl);
+      }
+      return { dataUrl };
+    } finally {
+      const next = previewWaiters.shift();
+      if (next) next();
+      else previewRunning--;
+    }
   });
   registerHandler(deps.ipcMain, 'download.start', async (req) => {
     const contents = requireContents(req.tabId);

@@ -65,6 +65,46 @@ afterEach(() => {
 });
 
 describe('ResourcePanelApp · tab 结构', () => {
+  it('hides filtered noise by default and opens a safe image preview without selecting it', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'download.scan')
+        return {
+          resources: [
+            {
+              id: 'photo',
+              url: 'https://example.com/photo.jpg',
+              name: 'photo',
+              category: 'picture',
+              stream: false,
+            },
+            {
+              id: 'icon',
+              url: 'https://example.com/icon.jpg',
+              name: 'icon',
+              category: 'picture',
+              stream: false,
+              excludedReason: '图标或页面装饰',
+            },
+          ],
+        };
+      if (channel === 'download.preview') return { dataUrl: 'data:image/jpeg;base64,AA==' };
+      if (channel === 'download.mediaState') return MEDIA_READY;
+      return {};
+    });
+    render(<ResourcePanelApp />);
+    await screen.findByLabelText('选择 photo');
+    expect(screen.queryByLabelText('选择 icon')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText(/显示被过滤资源/));
+    expect(screen.getByLabelText('选择 icon')).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByLabelText('预览 photo').querySelector('img')).not.toBeNull(),
+    );
+    fireEvent.click(screen.getByLabelText('预览 photo'));
+    expect(screen.getByRole('dialog', { name: '图片预览' })).toBeInTheDocument();
+    expect(screen.getByLabelText('选择 photo')).not.toBeChecked();
+    fireEvent.click(screen.getByLabelText('关闭图片预览'));
+    expect(screen.queryByRole('dialog', { name: '图片预览' })).not.toBeInTheDocument();
+  });
   it('renders resource and downloads tabs, lazy-loading downloads on activation', async () => {
     render(<ResourcePanelApp />);
     // 挂载即扫描资源 tab；下载列表未激活不拉取

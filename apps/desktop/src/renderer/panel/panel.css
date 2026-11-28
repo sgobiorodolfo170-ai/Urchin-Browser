@@ -781,3 +781,56 @@ body {
   color: var(--primary);
   cursor: pointer;
 }
+
+.resource-filter-toggle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 16px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+button.resource-thumbnail {
+  border: 1px solid var(--border);
+  cursor: zoom-in;
+  padding: 0;
+  font-size: 11px;
+}
+.resource-preview-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgb(0 0 0 / 40%);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+}
+.resource-preview-dialog {
+  width: 100%;
+  max-height: 95vh;
+  background: var(--bg-primary, #fff);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px;
+  overflow: auto;
+  outline: none;
+}
+.resource-preview-dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+}
+.resource-preview-dialog header button {
+  font-size: 22px;
+  padding: 2px 8px;
+}
+.resource-preview-dialog > img {
+  display: block;
+  max-width: 100%;
+  max-height: 72vh;
+  margin: auto;
+  object-fit: contain;
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   resourceScanResSchema,
+  resourcePreviewResSchema,
   resourceStartResSchema,
   type PageResource,
   type MediaComponentState,
@@ -16,9 +17,87 @@ const LABELS = {
   documents: '文档',
   other: '其他',
 };
+function ResourceThumbnail({
+  resource,
+  tabId,
+  onOpen,
+}: {
+  resource: PageResource;
+  tabId: number;
+  onOpen: (preview: { name: string; url: string }) => void;
+}) {
+  const root = useRef<HTMLButtonElement>(null);
+  const [dataUrl, setDataUrl] = useState<string>();
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let alive = true,
+      started = false;
+    const load = () => {
+      if (started) return;
+      started = true;
+      setState('loading');
+      void window.urchin
+        .invoke('download.preview', { tabId, id: resource.id })
+        .then((raw) => {
+          if (!alive) return;
+          const result = resourcePreviewResSchema.parse(raw);
+          setDataUrl(result.dataUrl);
+          setState(result.dataUrl ? 'ready' : 'failed');
+        })
+        .catch(() => {
+          if (alive) setState('failed');
+        });
+    };
+    if (typeof IntersectionObserver === 'undefined') load();
+    const observer =
+      typeof IntersectionObserver === 'undefined'
+        ? undefined
+        : new IntersectionObserver(
+            (entries) => {
+              if (entries.some((entry) => entry.isIntersecting)) {
+                observer?.disconnect();
+                load();
+              }
+            },
+            { rootMargin: '160px' },
+          );
+    if (root.current) observer?.observe(root.current);
+    return () => {
+      alive = false;
+      observer?.disconnect();
+    };
+  }, [resource.id, tabId, attempt]);
+  return (
+    <button
+      type="button"
+      ref={root}
+      className="resource-thumbnail"
+      aria-label={`${state === 'failed' ? '重试预览' : '预览'} ${resource.name}`}
+      onClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (dataUrl && state === 'ready') onOpen({ name: resource.name, url: dataUrl });
+        else if (state === 'failed') setAttempt((value) => value + 1);
+      }}
+    >
+      {dataUrl && state === 'ready' ? (
+        <img src={dataUrl} alt={resource.name} onError={() => setState('failed')} />
+      ) : (
+        <span>{state === 'loading' ? '预览中…' : '重试预览'}</span>
+      )}
+    </button>
+  );
+}
 export function ResourcePanelApp() {
   const tabId = Number(new URLSearchParams(location.search).get('tabId'));
   const [tab, setTab] = useState<'resources' | 'downloads'>('resources');
+  const [showFiltered, setShowFiltered] = useState(false);
+  const [preview, setPreview] = useState<{ name: string; url: string } | null>(null);
+  const previewRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (preview) previewRef.current?.focus();
+  }, [preview]);
   const [resources, setResources] = useState<PageResource[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [filter, setFilter] = useState('all');
@@ -65,6 +144,7 @@ export function ResourcePanelApp() {
     setLoading(true);
     setError('');
     setSelected(new Set());
+    setPreview(null);
     try {
       const result = resourceScanResSchema.parse(
         await window.urchin.invoke('download.scan', { tabId }),
@@ -83,7 +163,9 @@ export function ResourcePanelApp() {
       scanGeneration.current++;
     };
   }, [tabId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const visible = resources.filter((resource) => filter === 'all' || resource.category === filter);
+  const available = resources.filter((resource) => showFiltered || !resource.excludedReason);
+  const filteredCount = resources.filter((resource) => resource.excludedReason).length;
+  const visible = available.filter((resource) => filter === 'all' || resource.category === filter);
   const selectable = visible.filter(canSelect);
   const allSelected =
     selectable.length > 0 && selectable.every((resource) => selected.has(resource.id));
@@ -150,10 +232,10 @@ export function ResourcePanelApp() {
       >
         <div className="resource-toolbar">
           <select aria-label="资源分类" value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option value="all">全部资源（{resources.length}）</option>
+            <option value="all">全部资源（{available.length}）</option>
             {Object.entries(LABELS).map(([key, label]) => (
               <option key={key} value={key}>
-                {label}（{resources.filter((r) => r.category === key).length}）
+                {label}（{available.filter((r) => r.category === key).length}）
               </option>
             ))}
           </select>
@@ -161,6 +243,25 @@ export function ResourcePanelApp() {
             {loading ? '探索中…' : '重新探索'}
           </button>
         </div>
+        <label className="resource-filter-toggle">
+          <input
+            type="checkbox"
+            checked={showFiltered}
+            onChange={(event) => {
+              setShowFiltered(event.target.checked);
+              if (!event.target.checked)
+                setSelected(
+                  (previous) =>
+                    new Set(
+                      [...previous].filter(
+                        (id) => !resources.find((r) => r.id === id)?.excludedReason,
+                      ),
+                    ),
+                );
+            }}
+          />
+          显示被过滤资源（{filteredCount}）
+        </label>
         <p className="resource-hint">
           保存到数据存储 / downloads / 分类目录。HLS/DASH 点播按原编码合并，不转码。
         </p>
@@ -230,21 +331,13 @@ export function ResourcePanelApp() {
                     })
                   }
                 />
-                <div className="resource-thumbnail">
-                  {r.thumbnail ? (
-                    <img
-                      src={r.thumbnail}
-                      alt=""
-                      loading="lazy"
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        e.currentTarget.style.display = 'none';
-                      }}
-                    />
-                  ) : (
+                {r.category === 'picture' ? (
+                  <ResourceThumbnail resource={r} tabId={tabId} onOpen={setPreview} />
+                ) : (
+                  <div className="resource-thumbnail">
                     <span>{LABELS[r.category]}</span>
-                  )}
-                </div>
+                  </div>
+                )}
                 <div className="resource-details">
                   <div className="resource-name" title={r.name}>
                     {r.name}
@@ -254,6 +347,7 @@ export function ResourcePanelApp() {
                   </div>
                   <small>
                     {LABELS[r.category]}
+                    {r.excludedReason ? ` · 已过滤：${r.excludedReason}` : ''}
                     {r.stream
                       ? media?.state === 'ready'
                         ? ' · HLS/DASH 点播'
@@ -274,6 +368,37 @@ export function ResourcePanelApp() {
           </button>
         </div>
       </div>
+      {preview && (
+        <div
+          className="resource-preview-backdrop"
+          role="presentation"
+          onClick={() => setPreview(null)}
+        >
+          <section
+            className="resource-preview-dialog"
+            role="dialog"
+            aria-label="图片预览"
+            aria-modal="true"
+            tabIndex={-1}
+            ref={previewRef}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                setPreview(null);
+              }
+            }}
+          >
+            <header>
+              <strong>{preview.name}</strong>
+              <button type="button" aria-label="关闭图片预览" onClick={() => setPreview(null)}>
+                ×
+              </button>
+            </header>
+            <img src={preview.url} alt={preview.name} />
+          </section>
+        </div>
+      )}
       <div
         className={tab === 'downloads' ? 'content resource-downloads' : 'hidden'}
         role="tabpanel"

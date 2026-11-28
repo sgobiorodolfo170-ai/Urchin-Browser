@@ -3,6 +3,7 @@ import {
   classifyResource,
   normalizeResources,
   RESOURCE_SCAN_SCRIPT,
+  ResourceHistory,
 } from '../../src/main/downloads/resource-discovery';
 
 describe('page resource discovery', () => {
@@ -67,5 +68,44 @@ describe('page resource discovery', () => {
       expect(resources.find((r) => r.url === 'https://example.com/' + name)?.category).toBe(
         'picture',
       );
+  });
+  it('keeps noise flags when performance entries repeat the same decorative image', () => {
+    const resources = normalizeResources([
+      { url: 'https://example.com/banner.png', kind: 'picture', excludedReason: '广告或页面装饰' },
+      { url: 'https://example.com/banner.png', kind: 'picture', fromPerformance: true },
+    ]);
+    expect(resources[0]?.excludedReason).toBe('广告或页面装饰');
+  });
+  it('deduplicates responsive variants and identical inline contents without changing download URLs', () => {
+    const resources = normalizeResources([
+      { url: 'https://example.com/photo.jpg?w=100&utm_source=test' },
+      { url: 'https://example.com/photo.jpg?w=600' },
+      { url: 'blob:https://example.com/one', kind: 'picture', contentHash: 'a'.repeat(64) },
+      { url: 'blob:https://example.com/two', kind: 'picture', contentHash: 'a'.repeat(64) },
+    ]);
+    expect(resources).toHaveLength(2);
+    expect(resources[0]?.url).toContain('w=100');
+  });
+  it('removes repeated resources across pages, preserving same-page scans and separate sites', () => {
+    const history = new ResourceHistory();
+    const resources = normalizeResources([{ url: 'https://cdn.example.com/photo.jpg' }]);
+    expect(history.clean('https://example.com/one', resources)[0]?.excludedReason).toBeUndefined();
+    expect(history.clean('https://example.com/one', resources)[0]?.excludedReason).toBeUndefined();
+    expect(history.clean('https://example.com/two', resources)[0]?.excludedReason).toBe(
+      '同站跨页重复',
+    );
+    expect(
+      history.clean('https://another.example.com/two', resources)[0]?.excludedReason,
+    ).toBeUndefined();
+  });
+  it('marks header, sidebar and modal imagery while retaining article images', async () => {
+    document.body.innerHTML =
+      '<header><img src="https://example.com/brand.png"></header><aside><img src="https://example.com/side.png"></aside><div role="dialog"><img src="https://example.com/promo.png"></div><article><img src="https://example.com/main.png"></article>';
+    const resources = normalizeResources(
+      await (window.eval(RESOURCE_SCAN_SCRIPT) as Promise<unknown[]>),
+    );
+    expect(resources.filter((r) => !r.excludedReason).map((r) => r.url)).toEqual([
+      'https://example.com/main.png',
+    ]);
   });
 });

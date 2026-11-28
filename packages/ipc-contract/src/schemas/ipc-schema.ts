@@ -1033,12 +1033,21 @@ export const pageResourceSchema = z.object({
   name: z.string().max(500),
   category: resourceCategorySchema,
   thumbnail: z.string().max(16384).optional(),
+  excludedReason: z.string().max(100).optional(),
   stream: z.boolean(),
 });
 export type PageResource = z.infer<typeof pageResourceSchema>;
 export const resourceScanReqSchema = z.object({ tabId: tabIdSchema });
 export const resourceScanResSchema = z.object({ resources: z.array(pageResourceSchema).max(2000) });
 export type ResourceScanRes = z.infer<typeof resourceScanResSchema>;
+export const resourcePreviewReqSchema = z.object({ tabId: tabIdSchema, id: z.string().max(100) });
+export const resourcePreviewResSchema = z.object({
+  dataUrl: z
+    .string()
+    .max(524288)
+    .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/)
+    .optional(),
+});
 export const resourceStartReqSchema = z.object({
   tabId: tabIdSchema,
   ids: z.array(z.string().max(100)).min(1).max(100),
@@ -2824,6 +2833,7 @@ export const ipcSchema = {
   'download.close': { req: z.object({}), res: z.object({ ok: z.literal(true) }) },
   'download.open': { req: resourceScanReqSchema, res: z.object({ ok: z.literal(true) }) },
   'download.scan': { req: resourceScanReqSchema, res: resourceScanResSchema },
+  'download.preview': { req: resourcePreviewReqSchema, res: resourcePreviewResSchema },
   'download.start': { req: resourceStartReqSchema, res: resourceStartResSchema },
   'download.list': { req: downloadListReqSchema, res: downloadListResSchema },
   'download.cancel': { req: downloadCancelReqSchema, res: downloadCancelResSchema },

@@ -35,6 +35,39 @@ export function classifyResource(name: string, mime = ''): PageResource['categor
   if (/pdf|document|text\/|spreadsheet|presentation/.test(mime)) return 'documents';
   return 'other';
 }
+export function resourceIdentity(value: string): string {
+  const url = new URL(value);
+  url.hash = '';
+  for (const name of [...url.searchParams.keys()]) {
+    if (/^(utm_.+|fbclid|gclid|_t|timestamp|cachebust|width|height|w|h|quality|q)$/i.test(name))
+      url.searchParams.delete(name);
+  }
+  url.searchParams.sort();
+  return url.href;
+}
+/** Session-only, origin-scoped deduplication. Re-scanning the same page keeps its resources visible. */
+export class ResourceHistory {
+  private sites = new Map<string, Map<string, string>>();
+  clean(page: string, resources: PageResource[]): PageResource[] {
+    const origin = new URL(page).origin;
+    let seen = this.sites.get(origin);
+    if (!seen) {
+      if (this.sites.size >= 20) this.sites.delete(this.sites.keys().next().value!);
+      seen = new Map();
+      this.sites.set(origin, seen);
+    }
+    return resources.map((resource) => {
+      const previous = seen.get(resource.id);
+      if (!resource.excludedReason && previous && previous !== page)
+        return { ...resource, excludedReason: '同站跨页重复' };
+      if (!resource.excludedReason && !previous) {
+        if (seen.size >= 2000) seen.delete(seen.keys().next().value!);
+        seen.set(resource.id, page);
+      }
+      return resource;
+    });
+  }
+}
 export function normalizeResources(raw: unknown[]): PageResource[] {
   const found = new Map<string, PageResource>();
   for (const value of raw) {
@@ -55,12 +88,15 @@ export function normalizeResources(raw: unknown[]): PageResource[] {
     )
       continue;
     url.hash = '';
-    const key = url.href;
+    const key =
+      typeof r.contentHash === 'string' && /^[a-f0-9]{64}$/.test(r.contentHash)
+        ? r.contentHash
+        : resourceIdentity(url.href);
     if (found.has(key)) {
       const existing = found.get(key)!;
       if (existing.category === 'other' && r.kind === 'picture') {
         existing.category = 'picture';
-        existing.thumbnail = key;
+        existing.thumbnail = existing.url;
       }
       continue;
     }
@@ -77,17 +113,34 @@ export function normalizeResources(raw: unknown[]): PageResource[] {
       (hint === 'video' || hint === 'music' || hint === 'picture')
         ? hint
         : category;
-    if (r.kind === 'performance' && category === 'other') continue;
+    if (
+      r.kind === 'performance' &&
+      (category === 'other' || /\.(txt|json|xml)(?:$|[?#])/i.test(url.href))
+    )
+      continue;
+    const noiseName =
+      /(?:^|[/_.-])(favicon|logo|icon|avatar|badge|spinner|loading|loader|placeholder|skeleton|banner|advert|advertisement|popup|sidebar|masthead|title|header|footer|arrow|button|close|tracking|pixel)(?:[/_.-]|\d|$)/i.test(
+        url.pathname,
+      );
+    const excludedReason =
+      typeof r.excludedReason === 'string'
+        ? r.excludedReason.slice(0, 100)
+        : noiseName
+          ? '图标或页面装饰'
+          : /\.(ico|gif)(?:$|[?#])/i.test(url.href) || r.mime === 'image/gif'
+            ? '图标或动图'
+            : undefined;
     const thumb =
       typeof r.thumbnail === 'string' && /^https?:\/\//i.test(r.thumbnail)
         ? r.thumbnail.slice(0, 16384)
         : undefined;
     found.set(key, {
       id: createHash('sha256').update(key).digest('hex'),
-      url: key,
+      url: url.href,
+      excludedReason,
       name: (typeof r.name === 'string' && r.name.trim() ? r.name.trim() : filename).slice(0, 500),
       category: actual,
-      thumbnail: actual === 'picture' ? key : thumb,
+      thumbnail: actual === 'picture' ? url.href : thumb,
       stream: /\.(m3u8|mpd)(?:$|[?#])/i.test(key) || /mpegurl|dash\+xml/i.test(String(r.mime)),
     });
     if (found.size >= 2000) break;
@@ -98,9 +151,25 @@ export function normalizeResources(raw: unknown[]): PageResource[] {
 /** Runs inside each frame. Bounded traversal includes lazy images and open shadow roots. */
 export const RESOURCE_SCAN_SCRIPT = String.raw`(async () => {
   const rows = [];
+  let sourceElement = null;
+  const reasonFor = (el) => {
+    if (!el) return '';
+    if (el.closest('header, nav, aside, footer, [role="banner"], [role="navigation"], [role="complementary"], [role="dialog"], [aria-modal="true"]')) return '标题、侧栏或弹窗区域';
+    let ancestor = el;
+    for (let depth = 0; ancestor && depth < 5; depth++, ancestor = ancestor.parentElement) {
+      const label = String(ancestor.id || '') + ' ' + String(ancestor.getAttribute('class') || '');
+      if (/(?:^|[\s_-])(ad|ads|advert|advertisement|sponsor|popup|modal|overlay|banner|sidebar|logo|icon|avatar|spinner|loading)(?:$|[\s_-])/i.test(label)) return '广告或页面装饰';
+    }
+    if (el.tagName === 'IMG' && el.complete && el.getAttribute('src') && !el.naturalWidth && !['data-src', 'data-original', 'data-lazy-src', 'data-actualsrc'].some(name => el.hasAttribute(name))) return '加载失败或占位图片';
+    if (el.tagName === 'IMG' && el.complete && el.naturalWidth > 0) {
+      if (el.naturalWidth <= 64 && el.naturalHeight <= 64) return '小图标或追踪图片';
+      if (el.naturalWidth / el.naturalHeight > 6 || el.naturalHeight / el.naturalWidth > 6) return '横幅或侧栏长条';
+    }
+    return '';
+  };
   const add = (url, kind, name = '', thumbnail = '', mime = '') => {
     if (!url || rows.length >= 4000) return;
-    try { rows.push({url: new URL(url, document.baseURI).href, kind, name, thumbnail, mime}); } catch {}
+    try { rows.push({url: new URL(url, document.baseURI).href, kind, name, thumbnail, mime, excludedReason: reasonFor(sourceElement) || undefined}); } catch {}
   };
   const roots = [document];
   let visited = 0;
@@ -109,6 +178,7 @@ export const RESOURCE_SCAN_SCRIPT = String.raw`(async () => {
     for (const el of root.querySelectorAll('*')) {
       if (++visited > 20000) break;
       if (el.shadowRoot) roots.push(el.shadowRoot);
+      sourceElement = el;
       const tag = el.tagName.toLowerCase();
       if (tag === 'img') {
         add(el.currentSrc || el.src || el.dataset.src, 'picture', el.alt || el.title);
@@ -138,7 +208,8 @@ export const RESOURCE_SCAN_SCRIPT = String.raw`(async () => {
       if (tag === 'a' && (el.hasAttribute('download') || /\.(mp4|webm|mkv|mov|m3u8|mpd|mp3|m4a|wav|flac|ogg|jpg|jpeg|png|gif|webp|svg|avif|pdf|docx?|xlsx?|pptx?|txt|csv|epub|exe|msi|apk|dmg|zip|7z|rar|gz|tar|iso)(?:$|[?#])/i.test(el.href))) add(el.href, 'link', el.getAttribute('download') || el.textContent);
     }
   }
-  for (const entry of performance.getEntriesByType('resource').slice(-2000)) add(entry.name, entry.initiatorType === 'img' ? 'picture' : 'performance');
+  sourceElement = null;
+  for (const entry of performance.getEntriesByType('resource').slice(-2000)) { const before = rows.length; add(entry.name, entry.initiatorType === 'img' ? 'picture' : 'performance'); if (rows.length > before) rows[rows.length - 1].fromPerformance = true; }
 
   // Materialize only images the page has already loaded; no remote fetching or access-control changes.
   const cacheKey = Symbol.for('urchin.resource.inlineImages');
@@ -163,6 +234,20 @@ export const RESOURCE_SCAN_SCRIPT = String.raw`(async () => {
     }
   }
 
+  const hashes = cache.hashes ||= new Map();
+  for (const url of [...new Set(rows.filter(r => r.kind === 'picture' && r.url.startsWith('blob:')).map(r => r.url))].slice(0, 100)) {
+    if (!crypto.subtle || hashes.has(url)) continue;
+    try {
+      const response = await fetch(url, {signal: AbortSignal.timeout(3000)});
+      const blob = await response.blob();
+      if (blob.size <= 8 * 1024 * 1024) {
+        const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()))).map(b => b.toString(16).padStart(2, '0')).join('');
+        if (hashes.size >= 100) hashes.delete(hashes.keys().next().value);
+        hashes.set(url, hash);
+      }
+    } catch {}
+  }
+  for (const row of rows) if (hashes.has(row.url)) row.contentHash = hashes.get(row.url);
   const blobs = [...new Set(rows.filter((r) => r.url.startsWith('blob:')).map((r) => r.url))].slice(0, 100);
   const valid = new Map();
   await Promise.all(blobs.map(async (url) => {

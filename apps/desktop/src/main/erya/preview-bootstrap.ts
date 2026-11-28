@@ -21,6 +21,9 @@ import {
   WINDOW_FRAME_WIDTH,
   WINDOW_TITLEBAR_HEIGHT,
 } from '../tabs/view-integration';
+
+/** 网页经典滚动条宽度（Windows；与收藏夹面板/悬浮球避让同值） */
+const ERYA_BUBBLE_SCROLLBAR_WIDTH = 17;
 import {
   eryaPreviewRequestSchema,
   eryaPreviewResultSchema,
@@ -142,9 +145,13 @@ export function installEryaPreview(
     },
     preload: options.preload,
     url: (id, role) => surfaceUrl(id, 'erya-' + role),
-    // 网页区几何（2026-11-29 用户指令：气泡默认位于网页区右上）：与 view-integration
-    // 的 BrowserView bounds 同一公式——顶部让出外框+标签栏+书签栏，右侧让出外框+右栏，
-    // 高度再扣除底部状态栏悬浮区，气泡不遮标签栏/滚动条/地址栏。
+    // 气泡可用区域（2026-11-29 用户指令二次明确：气泡左缘不得越过地址栏上方
+    // 会话弹窗滑动带的右缘，即地址栏卡片右缘）：二丫模式下地址栏卡片让出右侧
+    // 248px 预留带（erya-composer.css `calc(100% - 248px)`，卡片右缘 = 内容右缘
+    // - 248 - 8 内边距），气泡左缘 = 卡片右缘 + 8px 间隙 = 内容右缘 - 248；
+    // 右缘 = 内容右缘 - 外框 8 - 页面滚动条 17。双栏时该带落在右栏上层，
+    // 即「右栏右上」，且不遮页面滚动条；顶部让出外框+标签栏+书签栏并留 8px，
+    // 高度扣除底部状态栏悬浮区，气泡整体不进地址栏/对话框区。
     pageArea: (id) => {
       const parent = ctx.windowManager.getWindow(id)?.browserWindow;
       if (!parent || parent.isDestroyed()) return undefined;
@@ -152,15 +159,17 @@ export function installEryaPreview(
       const ls = getLayoutState('left', id);
       const bookmarksBar = ls.bookmarksBarHeight ?? 0;
       return {
-        right: b.x + b.width - WINDOW_FRAME_WIDTH - ls.rightWidth,
-        top: b.y + WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + bookmarksBar,
+        left: b.x + b.width - 248,
+        right: b.x + b.width - WINDOW_FRAME_WIDTH - ERYA_BUBBLE_SCROLLBAR_WIDTH,
+        top: b.y + WINDOW_FRAME_WIDTH + WINDOW_TITLEBAR_HEIGHT + bookmarksBar + 8,
         height:
           b.height -
           WINDOW_FRAME_WIDTH * 2 -
           WINDOW_TITLEBAR_HEIGHT -
           bookmarksBar -
           SHELL_BOTTOM_INSET -
-          ls.bottomHeight,
+          ls.bottomHeight -
+          8,
       };
     },
   });

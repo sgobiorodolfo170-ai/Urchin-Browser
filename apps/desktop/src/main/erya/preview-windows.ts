@@ -2,21 +2,19 @@
 import { BrowserWindow, screen, type WebContents } from 'electron';
 export type BubbleRole = 'assistant';
 
-/** 网页区几何：气泡默认位置与生长边界由 bootstrap 按窗口布局计算后提供。 */
+/** 网页区几何：气泡的可用区域盒（四边均为最终值），由 bootstrap 按窗口布局计算后提供。 */
 export interface BubblePageArea {
-  /** 网页区右缘（不含右栏；右缘再让出滚动条与间隙） */
+  /** 左边界：会话弹窗滑动带（地址栏卡片）右缘 + 间隙，气泡左缘不得越过 */
+  left: number;
+  /** 右边界：页面滚动条左缘（内容右缘 - 外框 - 滚动条宽） */
   right: number;
-  /** 网页区顶缘（标签栏/书签栏之下） */
+  /** 顶边界：标签栏/书签栏之下 + 间隙 */
   top: number;
-  /** 网页区可用高度（扣除状态栏悬浮区后） */
+  /** 可用高度：扣除底部状态栏悬浮区后 */
   height: number;
 }
 
-/** 气泡右缘距网页右缘的总内缩：滚动条 17px + 间隙 8px */
-const BUBBLE_RIGHT_INSET = 25;
-/** 气泡顶边与网页区顶边的间隙 */
-const BUBBLE_TOP_GAP = 8;
-/** 气泡初始宽度（随后按内容自适应） */
+/** 气泡初始宽度（随后按内容自适应，受 pageArea 带宽收窄） */
 const BUBBLE_WIDTH = 280;
 
 export class EryaPreviewWindows {
@@ -27,7 +25,7 @@ export class EryaPreviewWindows {
       parent: (id: number) => BrowserWindow | undefined;
       preload: string;
       url: (id: number, role: BubbleRole) => string;
-      /** 网页区几何（缺省时退回旧的窗口右上角定位） */
+      /** 气泡可用区域盒（缺省时退回旧的窗口右上角定位） */
       pageArea?: (parentId: number) => BubblePageArea | undefined;
     },
   ) {}
@@ -41,9 +39,10 @@ export class EryaPreviewWindows {
     const area = screen.getDisplayMatching(win.getBounds()).workArea;
     const page = owner && this.options.pageArea?.(owner.parentId);
     return {
-      width: Math.max(80, Math.min(560, area.width - 24)),
+      // 宽度不超出预留带（左不过会话弹窗滑动带、右不过页面滚动条）
+      width: Math.max(80, Math.min(560, area.width - 24, page ? page.right - page.left : 560)),
       // 高度不超出网页区（不进状态栏/地址栏悬浮区），顶不遮标签栏
-      height: Math.max(40, Math.min(900, area.height - 24, page ? page.height - 8 : 900)),
+      height: Math.max(40, Math.min(900, area.height - 24, page ? page.height : 900)),
     };
   }
   resize(sender: WebContents, width: number, height: number) {
@@ -55,11 +54,9 @@ export class EryaPreviewWindows {
     const nextWidth = Math.min(Math.ceil(width), limits.width),
       nextHeight = Math.min(Math.ceil(height), limits.height);
     if (old.width !== nextWidth || old.height !== nextHeight) {
-      // 右缘锚定：变宽时向左生长，右缘不越过网页滚动条；用户手动拖动后的位置仍被尊重
+      // 变宽时右缘不越过页面滚动条；用户手动拖动后的位置仍被尊重
       const page = this.options.pageArea?.(owner.parentId);
-      const rightLimit = page ? page.right - BUBBLE_RIGHT_INSET : undefined;
-      const x =
-        rightLimit === undefined ? old.x : Math.min(old.x, Math.round(rightLimit - nextWidth));
+      const x = page ? Math.min(old.x, Math.round(page.right - nextWidth)) : old.x;
       win.setBounds({ x, y: old.y, width: nextWidth, height: nextHeight });
     }
   }
@@ -70,13 +67,11 @@ export class EryaPreviewWindows {
     if (!win || win.isDestroyed()) {
       const b = parent.getContentBounds();
       const page = this.options.pageArea?.(parentId);
-      // 默认位置（2026-11-29 用户指令）：网页区右上角——顶不遮标签栏、右不遮滚动条、
-      // 双栏时贴右栏左侧（x 轴随布局右移），为左侧完整会话弹窗让出空间
-      const x =
-        page === undefined
-          ? Math.round(b.x + b.width - 292)
-          : Math.round(page.right - BUBBLE_RIGHT_INSET - BUBBLE_WIDTH);
-      const y = page === undefined ? Math.round(b.y + 74) : Math.round(page.top + BUBBLE_TOP_GAP);
+      // 默认位置（2026-11-29 用户指令）：地址栏右侧预留带内、顶部与页面区顶对齐——
+      // 左缘 = 会话弹窗滑动带右缘（不遮完整会话弹窗），右缘 ≤ 页面滚动条左缘，
+      // 双栏时该带位于右栏上层（右栏右上）
+      const x = page === undefined ? Math.round(b.x + b.width - 292) : Math.round(page.left);
+      const y = page === undefined ? Math.round(b.y + 74) : Math.round(page.top);
       win = new BrowserWindow({
         parent,
         show: false,
@@ -89,7 +84,10 @@ export class EryaPreviewWindows {
         backgroundColor: '#00000000',
         x,
         y,
-        width: BUBBLE_WIDTH,
+        width:
+          page === undefined
+            ? BUBBLE_WIDTH
+            : Math.min(BUBBLE_WIDTH, Math.round(page.right - page.left)),
         height: 64,
         minWidth: 80,
         minHeight: 40,

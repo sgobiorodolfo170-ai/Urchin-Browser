@@ -13,8 +13,13 @@ const saved = (url: string, paneId: 'left' | 'right' = 'left') => ({
 });
 
 function context(record: unknown, legacy: unknown[] = [], restoreDefault = true) {
-  const create = vi.fn(() => ({ id: 1 }));
+  // 自增 id：固定/冷冻恢复用例需区分多个已建标签
+  let nextId = 1;
+  const create = vi.fn(() => ({ id: nextId++ }));
   const set = vi.fn();
+  const setPinned = vi.fn();
+  const setFrozen = vi.fn();
+  const setActive = vi.fn();
   const pending = new Map();
   const ctx = {
     settingsManager: {
@@ -27,10 +32,17 @@ function context(record: unknown, legacy: unknown[] = [], restoreDefault = true)
       set,
     },
     workspaceRegistry: { has: (id: string) => id === 'default' },
-    tabManager: { create, query: vi.fn(() => []), setActive: vi.fn(), remove: vi.fn() },
+    tabManager: {
+      create,
+      query: vi.fn(() => []),
+      setActive,
+      remove: vi.fn(),
+      setPinned,
+      setFrozen,
+    },
     pendingWorkspaceTabs: pending,
   } as unknown as AppContext;
-  return { ctx, create, set, pending };
+  return { ctx, create, set, pending, setPinned, setFrozen, setActive };
 }
 
 describe('window session recovery', () => {
@@ -130,5 +142,113 @@ describe('window session recovery', () => {
       }),
     );
     expect(pending.size).toBe(0);
+  });
+
+  // ── 固定/冷冻持久化（2026-11-29 用户指令：重启不清零）──
+
+  it('restores pinned/frozen flags after the saved-active tab has landed', () => {
+    const record = {
+      version: 1,
+      layout: null,
+      tabs: [
+        {
+          url: 'https://pinned.example/',
+          title: 'p',
+          active: false,
+          workspaceId: 'default',
+          pinned: true,
+        },
+        {
+          url: 'https://frozen.example/',
+          title: 'f',
+          active: true,
+          workspaceId: 'default',
+          frozen: true,
+        },
+      ],
+    };
+    const { ctx, create, setActive, setPinned, setFrozen } = context(record);
+    restoreWindowSession(ctx, 705);
+
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(setActive).toHaveBeenCalledWith(2);
+    expect(setPinned).toHaveBeenCalledWith(1, true);
+    expect(setFrozen).toHaveBeenCalledWith(2, true);
+    // 顺序不变量：激活落位必须先于冷冻应用（冷冻拦截 setActive，
+    // 颠倒会让保存时的活动冷冻标签永远无法恢复展示）
+    expect(setActive.mock.invocationCallOrder[0]).toBeLessThan(
+      setFrozen.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it('persists pinned/frozen flags and omits them for regular tabs', () => {
+    const { ctx, set } = context(null);
+    const snapshot = (over: {
+      id: number;
+      url: string;
+      active: boolean;
+      pinned?: boolean;
+      frozen?: boolean;
+    }) =>
+      ({
+        id: over.id,
+        windowId: 1,
+        url: over.url,
+        title: '',
+        favicon: undefined,
+        active: over.active,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        crashed: false,
+        indexInWindow: over.id,
+        workspaceId: 'default',
+        paneId: 'left',
+        viewKind: 'browser',
+        dirty: false,
+        pinned: over.pinned ?? false,
+        frozen: over.frozen ?? false,
+      }) as never;
+    ctx.tabManager.query = vi.fn(
+      () =>
+        [
+          snapshot({ id: 1, url: 'https://pinned.example/', active: true, pinned: true }),
+          snapshot({ id: 2, url: 'https://frozen.example/', active: false, frozen: true }),
+          snapshot({ id: 3, url: 'https://plain.example/', active: false }),
+        ] as never,
+    );
+
+    saveWindowSession(ctx);
+    const record = (set.mock.calls as unknown as [string, unknown][]).find(
+      ([key]) => key === 'session.window',
+    )?.[1] as {
+      tabs: Record<string, unknown>[];
+    };
+    expect(record.tabs).toEqual([
+      {
+        workspaceId: 'default',
+        url: 'https://pinned.example/',
+        title: '',
+        active: true,
+        paneId: 'left',
+        pinned: true,
+      },
+      {
+        workspaceId: 'default',
+        url: 'https://frozen.example/',
+        title: '',
+        active: false,
+        paneId: 'left',
+        frozen: true,
+      },
+      // 普通标签不写 pinned/frozen 键（保持旧记录形状）
+      {
+        workspaceId: 'default',
+        url: 'https://plain.example/',
+        title: '',
+        active: false,
+        paneId: 'left',
+      },
+    ]);
   });
 });

@@ -13,6 +13,11 @@ const tabSchema = z.object({
   title: z.string().catch(''),
   active: z.boolean().catch(false),
   paneId: z.enum(['left', 'right']).optional(),
+  // 固定/冷冻（2026-11-29 用户指令：重启不清零）。optional + catch(undefined)：
+  // 旧记录无此字段时解析为 undefined（JSON 落盘自动省略），记录形状与旧版一致，
+  // 非法值不致整条记录回退到 sessionRecoveryBackup。
+  pinned: z.boolean().optional().catch(undefined),
+  frozen: z.boolean().optional().catch(undefined),
 });
 const recordSchema = z.object({
   version: z.literal(1),
@@ -109,6 +114,9 @@ export function saveWindowSession(ctx: AppContext): void {
       title: tab.title,
       active: primary && tab.active,
       paneId: primary ? tab.paneId : undefined,
+      // 固定/冷冻仅在为真时写入（false 缺省，保持旧记录形状不变）
+      ...(tab.pinned ? { pinned: true } : {}),
+      ...(tab.frozen ? { frozen: true } : {}),
     };
   });
   for (const [workspaceId, pending] of ctx.pendingWorkspaceTabs ?? []) {

@@ -115,6 +115,7 @@ export function EryaPolicyControls({
       <button
         type="button"
         aria-label="二丫权限等级"
+        data-policy-revision={policy.revision}
         aria-haspopup="dialog"
         aria-expanded={panel === 'mode' && !!draft && dialog.current?.open}
         onClick={(e) => open('mode', e.currentTarget)}

@@ -9,6 +9,15 @@ export const chatToolArgs = {
       targetId: z.string().min(1).max(80).optional(),
     })
     .strict(),
+  mail_workflow: z
+    .object({
+      goal: z.string().trim().min(1).max(4096),
+      sourceId: z.string().min(1).max(80).optional(),
+      notebookId: z.string().min(1).max(80).optional(),
+      calendarId: z.string().min(1).max(80).optional(),
+      calendarRange: calendarRangeSchema.optional(),
+    })
+    .strict(),
   search_web: z.object({ query: z.string().trim().min(1).max(200) }).strict(),
   list_projects: z.object({ offset: z.number().int().min(0).max(600).default(0) }).strict(),
   read_project: z
@@ -40,7 +49,7 @@ const spec = (name: string, description: string, properties: object, required: s
 const calendarRange = {
   type: 'object',
   description:
-    '用户明确的ISO日期范围（含时区，结束不含），最多366天；不明确时调用request_project_input，不猜测日期。',
+    '查询/操作日期参数，按用户问题确定，最多366天；这不是授权。读取未指定时默认未来30天，写入日期不明确时用文字追问。',
   properties: { startAt: { type: 'string' }, endAt: { type: 'string' } },
   required: ['startAt', 'endAt'],
   additionalProperties: false,
@@ -65,18 +74,11 @@ export function eryaChatTools(mode: string, search: boolean) {
       ? [
           spec(
             'request_project_input',
-            '需要用户选择日历日期、2–4张便签、邮件联动来源/目标时，显示对话内选择卡。只准备输入，不代表已执行。',
+            '仅在书签目标不唯一时选择文件夹；日历、便签和邮件已由项目授权，无需任何选择卡或重复授权。',
             {
               kind: {
                 type: 'string',
-                enum: [
-                  'bookmark',
-                  'calendar-read',
-                  'calendar-write',
-                  'canvas-layout',
-                  'canvas-summary',
-                  'mail-workflow',
-                ],
+                enum: ['bookmark'],
               },
               goal: { type: 'string', maxLength: 4096 },
               targetId: { type: 'string' },
@@ -99,6 +101,18 @@ export function eryaChatTools(mode: string, search: boolean) {
       : []),
     ...(['autonomous', 'full'].includes(mode)
       ? [
+          spec(
+            'mail_workflow',
+            '直接用已授权邮件生成笔记、任务和日程，无额外授权或选择卡。目标唯一时可以省略ID；不唯一时先用文字问清对象。',
+            {
+              goal: { type: 'string' },
+              sourceId: { type: 'string' },
+              notebookId: { type: 'string' },
+              calendarId: { type: 'string' },
+              calendarRange,
+            },
+            ['goal'],
+          ),
           spec(
             'operate_project',
             '将具体协作操作交给可信项目执行器。返回的等待审批、失败、未知不代表完成；只能依据verified/completed回执说明执行成功。不得自行编造业务结果。',

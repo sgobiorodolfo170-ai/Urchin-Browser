@@ -123,74 +123,17 @@ describe('controlled collaboration UI', () => {
   beforeEach(() => {
     h.preview.mockReset();
   });
-  it('selects explicit mail workflow inputs in an on-demand dialogue card', async () => {
-    const current = data(),
-      changed = vi.fn();
-    const resources = [
-      {
-        resourceType: 'mail-message' as const,
-        resourceId: 'd'.repeat(64),
-        resourceRevision: 'e'.repeat(64),
-        scope: 'profile' as const,
-      },
-      ...(['notebook', 'task-list'] as const).map((resourceType) => ({
-        resourceType,
-        resourceId: 'nb',
-        resourceRevision: 'a'.repeat(64),
-        scope: 'profile' as const,
-      })),
-      {
-        resourceType: 'calendar' as const,
-        resourceId: 'cal',
-        resourceRevision: 'b'.repeat(64),
-        scope: 'profile' as const,
-      },
-    ];
-    current.policy = {
-      version: 1,
-      revision: crypto.randomUUID(),
-      config: {
-        mode: 'autonomous',
-        resources,
-        scope: 'session',
-        durationMinutes: 15,
-        allowOutbound: true,
-        preauthorizeBatch: false,
-      },
-      expiresAt: Date.now() + 900000,
-      used: false,
-      modelCalls: 0,
-      toolCalls: 0,
-      providerEndpoint: null,
-      review: null,
-    };
-    current.policyCatalog = resources.map((resource) => ({
-      category: resource.resourceType,
-      label: resource.resourceId,
-      resource,
-    }));
+  it('does not render an extra mail authorization form', () => {
+    const current = data();
     current.inputRequest = {
       id: crypto.randomUUID(),
       kind: 'mail-workflow',
-      goal: 'Save facts and prepare meeting',
-      policyRevision: current.policy.revision,
+      goal: 'save meeting',
+      policyRevision: crypto.randomUUID(),
     };
-    h.preview.mockResolvedValue(current);
-    render(<EryaDialogueCard data={current} onChange={changed} />);
-    fireEvent.click(screen.getByText('按所选内容继续'));
-    expect(h.preview).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByLabelText('联动邮件来源'), { target: { value: 'd'.repeat(64) } });
-    fireEvent.change(screen.getByLabelText('联动目标笔记本'), { target: { value: 'nb' } });
-    fireEvent.change(screen.getByLabelText('联动目标日历'), { target: { value: 'cal' } });
-    fireEvent.change(screen.getByLabelText('协作起始日期'), { target: { value: '2026-11-26' } });
-    fireEvent.change(screen.getByLabelText('协作结束日期'), { target: { value: '2026-11-27' } });
-    fireEvent.click(screen.getByText('按所选内容继续'));
-    await waitFor(() => expect(changed).toHaveBeenCalledWith(current));
-    expect(h.preview.mock.calls[0]?.[0]).toMatchObject({
-      action: 'dialogue.submit',
-      requestId: current.inputRequest.id,
-      input: { sourceId: 'd'.repeat(64), notebookId: 'nb', calendarId: 'cal' },
-    });
+    render(<EryaDialogueCard data={current} onChange={vi.fn()} />);
+    expect(screen.queryByLabelText('联动邮件来源')).not.toBeInTheDocument();
+    expect(screen.queryByText('按所选内容继续')).not.toBeInTheDocument();
   });
   it('renders no selector without a pending dialogue request', () => {
     render(<EryaDialogueCard data={data()} onChange={vi.fn()} />);

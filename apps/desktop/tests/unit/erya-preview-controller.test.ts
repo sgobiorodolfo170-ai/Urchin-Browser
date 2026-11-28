@@ -357,70 +357,28 @@ describe('Erya product controller with real SQL and execution', () => {
       await f.cleanup();
     }
   });
-  it('invalidates an on-demand selector on revocation and denies write selectors in read mode', async () => {
+  it('rejects retired calendar, canvas and mail authorization cards', async () => {
     const f = await fixture(undefined, false);
     try {
-      const c = f.context.data;
-      const granted = await f.request({
-        action: 'policy.set',
-        workspaceId: 'default',
-        expectedRevision: c.policy!.revision,
-        config: {
-          ...c.policy!.config,
-          mode: 'read',
-          resources: c.policyCatalog!.map((c) => c.resource),
-        },
-      });
-      if (!granted.ok) throw Error(granted.code);
-      expect(
-        await f.request({
-          action: 'dialogue.prepare',
-          workspaceId: 'default',
-          kind: 'calendar-write',
-          goal: 'create',
-        }),
-      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
-      const read = await f.request({
-        action: 'dialogue.prepare',
-        workspaceId: 'default',
-        kind: 'calendar-read',
-        goal: 'list events',
-      });
-      if (!read.ok) throw Error(read.code);
-      const pending = read.data.inputRequest!;
-      expect(pending.kind).toBe('calendar-read');
-      const assistant = await f.assistant();
-      expect(
-        await assistant({
-          action: 'dialogue.submit',
-          workspaceId: 'default',
-          requestId: pending.id,
-          input: {
-            targetId: 'local-default',
-            calendarRange: { startAt: '2026-11-28T00:00:00Z', endAt: '2026-11-29T00:00:00Z' },
-          },
-        }),
-      ).toMatchObject({ ok: false, code: 'STATE' });
-      const revoked = await f.request({
-        action: 'policy.set',
-        workspaceId: 'default',
-        expectedRevision: granted.data.policy!.revision,
-        config: { ...c.policy!.config, mode: 'chat', resources: [] },
-      });
-      expect(revoked.ok).toBe(true);
-      expect(
-        await f.request({
-          action: 'dialogue.submit',
-          workspaceId: 'default',
-          requestId: pending.id,
-          input: { targetId: 'local-default' },
-        }),
-      ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+      for (const kind of [
+        'calendar-read',
+        'calendar-write',
+        'canvas-layout',
+        'canvas-summary',
+        'mail-workflow',
+      ] as const)
+        expect(
+          await f.request({
+            action: 'dialogue.prepare',
+            workspaceId: 'default',
+            kind,
+            goal: 'operate',
+          }),
+        ).toMatchObject({ ok: false, code: 'VALIDATION' });
     } finally {
       await f.cleanup();
     }
   });
-
   it('resets scope when leaving and returning to a workspace', async () => {
     const f = await fixture(undefined, false);
     try {

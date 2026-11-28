@@ -3,6 +3,7 @@ import {
   eryaPolicyConfigSchema,
   policyRefKey,
   samePolicyRef,
+  samePolicyResource,
   type EryaPolicySnapshot,
   type EryaPolicyCatalog,
 } from '../../shared/erya-policy';
@@ -42,7 +43,7 @@ export class EryaPolicy {
         mode: 'chat',
         resources: [],
         allowOutbound: true,
-        scope: 'task',
+        scope: 'session',
         durationMinutes: 15,
         preauthorizeBatch: false,
       },
@@ -65,7 +66,7 @@ export class EryaPolicy {
     const rank = { chat: 0, read: 1, autonomous: 2, full: 3 };
     for (const ref of config.resources) {
       const fresh = catalog.some((c) => samePolicyRef(c.resource, ref));
-      const retained = this.value.config.resources.some((r) => samePolicyRef(r, ref));
+      const retained = this.value.config.resources.some((r) => samePolicyResource(r, ref));
       if (!fresh && !(retained && rank[config.mode] <= rank[this.value.config.mode]))
         throw Error('REVISION_CONFLICT');
     }
@@ -120,7 +121,7 @@ export class EryaPolicy {
     if (refs.length && (mode === 'chat' || (write && mode === 'read')))
       throw Error('PERMISSION_DENIED');
     for (const ref of refs)
-      if (!resources.some((r) => samePolicyRef(r, ref))) throw Error('PERMISSION_DENIED');
+      if (!resources.some((r) => samePolicyResource(r, ref))) throw Error('PERMISSION_DENIED');
   }
   outbound(endpoint: string, revision: string, consume = true) {
     if (revision !== this.revision()) throw Error('REVISION_CONFLICT');

@@ -107,3 +107,16 @@ export function samePolicyRef(
     a.resourceRevision === b.resourceRevision
   );
 }
+
+/** Business grants cover the selected object until expiry; webpage navigation still requires its original page version. */
+export function samePolicyResource(
+  a: Parameters<typeof samePolicyRef>[0],
+  b: Parameters<typeof samePolicyRef>[0],
+) {
+  return (
+    a.resourceType === b.resourceType &&
+    a.resourceId === b.resourceId &&
+    a.scope === b.scope &&
+    (a.resourceType !== 'tab' || a.resourceRevision === b.resourceRevision)
+  );
+}

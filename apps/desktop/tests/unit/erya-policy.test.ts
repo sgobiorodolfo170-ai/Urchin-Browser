@@ -47,14 +47,25 @@ describe('二丫权限程序边界', () => {
       'operate_project',
     );
   });
-  it('binds object identity, scope and version, and blocks writes in read mode', () => {
+  it('keeps business object grants across versions, binds webpage versions and blocks read-mode writes', () => {
     const policy = new EryaPolicy(null);
     grant(policy, { mode: 'read' });
     policy.check([ref]);
+    policy.check([{ ...ref, resourceRevision: 'b'.repeat(64) }]);
+    const page = { ...ref, resourceType: 'tab' as const, scope: 'workspace' as const };
+    const web = new EryaPolicy(null);
+    web.update(
+      { ...web.snapshot().config, mode: 'read', resources: [page] },
+      web.revision(),
+      [{ category: 'tab', label: 'page', resource: page }],
+      null,
+    );
+    expect(() => web.check([{ ...page, resourceRevision: 'b'.repeat(64) }])).toThrow(
+      'PERMISSION_DENIED',
+    );
     expect(() => policy.tool(bookmark, [ref])).toThrow('PERMISSION_DENIED');
     for (const other of [
       { ...ref, resourceId: 'other' },
-      { ...ref, resourceRevision: 'b'.repeat(64) },
       { ...ref, scope: 'workspace' as const },
     ])
       expect(() => policy.check([other])).toThrow('PERMISSION_DENIED');

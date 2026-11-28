@@ -182,16 +182,7 @@ export function EryaConversationTools({
             style={floatingStyle}
             className="erya-tools-popup erya-action-menu"
           >
-            {(
-              [
-                ['bookmark', '选择书签位置'],
-                ['calendar-read', '日历读取范围'],
-                ['calendar-write', '日历操作范围'],
-                ['canvas-layout', '便签布局选区'],
-                ['canvas-summary', '便签总结来源'],
-                ['mail-workflow', '邮件生成笔记、任务与日程'],
-              ] as const
-            ).map(([kind, name]) => (
+            {([['bookmark', '选择书签位置']] as const).map(([kind, name]) => (
               <button
                 type="button"
                 role="menuitem"

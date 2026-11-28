@@ -53,8 +53,6 @@ export const eryaPolicyConfigSchema = z
     mode: eryaModeSchema,
     resources: z.array(resourceRefSchema).max(600),
     allowOutbound: z.boolean(),
-    scope: z.enum(['task', 'session']),
-    durationMinutes: z.number().int().min(1).max(60),
     preauthorizeBatch: z.boolean(),
   })
   .strict();
@@ -63,8 +61,6 @@ export const eryaPolicySnapshotSchema = z
     version: z.literal(1),
     revision: z.string().uuid(),
     config: eryaPolicyConfigSchema,
-    expiresAt: z.number(),
-    used: z.boolean(),
     modelCalls: z.number().int().nonnegative(),
     toolCalls: z.number().int().nonnegative(),
     providerEndpoint: z.string().nullable(),
@@ -108,7 +104,7 @@ export function samePolicyRef(
   );
 }
 
-/** Business grants cover the selected object until expiry; webpage navigation still requires its original page version. */
+/** Business grants cover the selected object until revoked; webpage navigation still requires its original page version. */
 export function samePolicyResource(
   a: Parameters<typeof samePolicyRef>[0],
   b: Parameters<typeof samePolicyRef>[0],

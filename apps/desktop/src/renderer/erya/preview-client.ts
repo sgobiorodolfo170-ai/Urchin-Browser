@@ -20,7 +20,6 @@ export function previewError(error: unknown): string {
     REVISION_CONFLICT: '页面、文件夹或任务已变化，请刷新并重新确认。',
     PERMISSION_DENIED:
       '当前模式或项目授权不允许此操作。请在“项目授权”中选择所需对象及所属容器，并确认权限等级。',
-    POLICY_EXPIRED: '当前任务授权已使用，请打开“项目授权”重新确认范围，或明确选择会话授权。',
     OUTBOUND_DENIED: '已禁止模型和搜索外发，请在“项目授权”中确认是否允许。',
     PROVIDER_CONFIRMATION_REQUIRED: '模型服务商已变化，请打开“项目授权”核对处理范围并确认一次。',
     OUTCOME_UNKNOWN:

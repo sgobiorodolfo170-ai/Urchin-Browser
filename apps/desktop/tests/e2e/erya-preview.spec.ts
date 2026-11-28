@@ -392,7 +392,6 @@ async function authorize(main: Page, mode: 'chat' | 'read' | 'autonomous' | 'ful
         config: {
           ...current.data.policy.config,
           mode,
-          scope: 'session',
           preauthorizeBatch: batch,
           resources: current.data.policyCatalog!.map((c) => c.resource),
         },
@@ -515,7 +514,9 @@ test('权限与项目弹窗：无箭头无计数、半选、禁用占位、自�
       true,
     );
     await projects.getByLabel('授权书签', { exact: true }).check();
-    await projects.getByLabel('授权有效范围').selectOption('session');
+    await expect(projects.getByLabel('授权有效范围')).toHaveCount(0);
+    await expect(projects.getByLabel('授权有效期')).toHaveCount(0);
+    await expect(projects.getByText('授权不设有效期', { exact: false })).toBeVisible();
     await projects.getByRole('button', { name: '确认授权范围', exact: true }).click();
     await expect(projects).not.toBeVisible();
     await bar.getByRole('button', { name: '二丫权限等级', exact: true }).click();

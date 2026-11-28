@@ -23,7 +23,7 @@ export const storedApprovalSchema = z
     id,
     revision,
     decision: z.enum(['pending', 'approved', 'rejected']),
-    expiresAt: z.number().int().nonnegative(),
+    expiresAt: z.number().int().nonnegative().nullable(),
     binding: digest,
     grantId: id,
     grantRevision: revision,

@@ -220,7 +220,7 @@ export interface Approval {
   id: string;
   revision: number;
   decision: 'pending' | 'approved' | 'rejected';
-  expiresAt: number;
+  expiresAt: number | null;
   binding: string;
   grantId: string;
   grantRevision: number;
@@ -460,8 +460,9 @@ export class EryaPrototypeRuntime {
     return this.once(actor, 'grant', payload.idempotencyKey, payload, () => {
       if (
         this.grants.size >= 100 ||
-        payload.expiresAt <= this.deps.now() ||
-        payload.expiresAt > this.deps.now() + 86400000
+        (payload.expiresAt === null
+          ? !this.deps.policy
+          : payload.expiresAt <= this.deps.now() || payload.expiresAt > this.deps.now() + 86400000)
       )
         fail('VALIDATION');
       for (const ref of payload.resources) this.resource(actor, ref);
@@ -491,7 +492,7 @@ export class EryaPrototypeRuntime {
         const grant = this.grants.get(id);
         if (!grant) fail('PERMISSION_DENIED');
         this.sameOwner(actor, grant.owner);
-        if (grant.revoked || grant.expiresAt <= this.deps.now()) fail('PERMISSION_DENIED');
+        if (!this.grantActive(grant)) fail('PERMISSION_DENIED');
       }
       const task: Task = {
         id: randomUUID(),
@@ -701,8 +702,7 @@ export class EryaPrototypeRuntime {
       .find(
         (g) =>
           g &&
-          !g.revoked &&
-          g.expiresAt > this.deps.now() &&
+          this.grantActive(g) &&
           g.used < g.maxToolCalls &&
           g.tools.includes(proposal.toolId) &&
           (toolDefinition(proposal.toolId).access === 'read' || g.level === 'L2') &&
@@ -742,7 +742,8 @@ export class EryaPrototypeRuntime {
       if (approval.revision !== payload.expectedRevision) fail('REVISION_CONFLICT');
       if (approval.consumed || approval.decision !== 'pending' || task.cancelled || task.busy)
         fail('STATE');
-      if (approval.expiresAt <= this.deps.now()) fail('APPROVAL_EXPIRED');
+      if (approval.expiresAt !== null && approval.expiresAt <= this.deps.now())
+        fail('APPROVAL_EXPIRED');
       const grant = this.grant(task, step.proposal);
       this.resource(actor, step.proposal.arguments.resource);
       if (payload.decision === 'approve')
@@ -792,7 +793,8 @@ export class EryaPrototypeRuntime {
           binding: this.binding(task, step, grant),
           grantId: grant.id,
           grantRevision: grant.revision,
-          expiresAt: Math.min(this.deps.now() + 600000, grant.expiresAt),
+          expiresAt:
+            grant.expiresAt === null ? null : Math.min(this.deps.now() + 600000, grant.expiresAt),
           consumed: false,
         };
         let automatic = false;
@@ -818,7 +820,8 @@ export class EryaPrototypeRuntime {
         }
       }
       const approval = step.approval;
-      if (approval.expiresAt <= this.deps.now()) fail('APPROVAL_EXPIRED');
+      if (approval.expiresAt !== null && approval.expiresAt <= this.deps.now())
+        fail('APPROVAL_EXPIRED');
       if (approval.decision !== 'approved' || approval.consumed) fail('APPROVAL_REQUIRED');
       if (
         approval.binding !== this.binding(task, step, grant) ||
@@ -989,8 +992,15 @@ export class EryaPrototypeRuntime {
     }
     return this.snapshot(handle, id);
   }
+  /** Timeless grants require the live policy gateway; standalone grants keep their legacy TTL. */
+  private grantActive(grant: Grant) {
+    return (
+      !grant.revoked &&
+      (grant.expiresAt === null ? !!this.deps.policy : grant.expiresAt > this.deps.now())
+    );
+  }
   private grantStillValid(grant: Grant) {
-    if (grant.revoked || grant.expiresAt <= this.deps.now()) fail('PERMISSION_DENIED');
+    if (!this.grantActive(grant)) fail('PERMISSION_DENIED');
   }
   private receipt(raw: unknown, step: Step) {
     const parsed = receiptSchema.safeParse(raw);

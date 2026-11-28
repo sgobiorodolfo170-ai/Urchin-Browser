@@ -178,7 +178,6 @@ export function installEryaPreview(
               ...current.config,
               mode: 'chat',
               resources: [],
-              scope: 'session',
               preauthorizeBatch: false,
             },
             current.revision,
@@ -1033,7 +1032,7 @@ export function installEryaPreview(
                   (g) =>
                     g &&
                     !g.revoked &&
-                    g.expiresAt > Date.now() &&
+                    (g.expiresAt === null || g.expiresAt > Date.now()) &&
                     g.tools.includes(read.proposal.toolId) &&
                     g.resources.some(
                       (ref) =>
@@ -1216,7 +1215,7 @@ export function installEryaPreview(
                       if (
                         !grant ||
                         grant.revoked ||
-                        grant.expiresAt <= Date.now() ||
+                        (grant.expiresAt !== null && grant.expiresAt <= Date.now()) ||
                         grant.revision !== step.approval!.grantRevision ||
                         !grant.tools.includes(p.toolId) ||
                         !grant.resources.some(
@@ -1314,7 +1313,7 @@ export function installEryaPreview(
                         if (
                           !grant ||
                           grant.revoked ||
-                          grant.expiresAt <= Date.now() ||
+                          (grant.expiresAt !== null && grant.expiresAt <= Date.now()) ||
                           grant.revision !== step.approval!.grantRevision ||
                           !grant.tools.includes(p.toolId) ||
                           !grant.resources.some(
@@ -1373,7 +1372,7 @@ export function installEryaPreview(
                         const valid =
                           !!grant &&
                           !grant.revoked &&
-                          grant.expiresAt > Date.now() &&
+                          (grant.expiresAt === null || grant.expiresAt > Date.now()) &&
                           grant.revision === step.approval!.grantRevision &&
                           grant.tools.includes(proposal.toolId) &&
                           grant.resources.some(
@@ -1421,7 +1420,7 @@ export function installEryaPreview(
                                 t.input.canvasMode !== 'layout' ||
                                 !grant ||
                                 grant.revoked ||
-                                grant.expiresAt <= Date.now() ||
+                                (grant.expiresAt !== null && grant.expiresAt <= Date.now()) ||
                                 grant.revision !== step.approval!.grantRevision ||
                                 !grant.tools.includes('sticky.read') ||
                                 !grant.tools.includes('sticky.layout') ||
@@ -1499,7 +1498,7 @@ export function installEryaPreview(
                                   !resolve(b) ||
                                   !grant ||
                                   grant.revoked ||
-                                  grant.expiresAt <= Date.now() ||
+                                  (grant.expiresAt !== null && grant.expiresAt <= Date.now()) ||
                                   grant.revision !== step.approval!.grantRevision ||
                                   !grant.tools.includes(proposal.toolId) ||
                                   !grant.resources.some(
@@ -1633,7 +1632,7 @@ export function installEryaPreview(
                                     !resolve(b) ||
                                     !grant ||
                                     grant.revoked ||
-                                    grant.expiresAt <= Date.now() ||
+                                    (grant.expiresAt !== null && grant.expiresAt <= Date.now()) ||
                                     grant.revision !== step.approval!.grantRevision ||
                                     !grant.tools.includes('task.read') ||
                                     !grant.tools.includes(proposal.toolId) ||
@@ -1731,7 +1730,7 @@ export function installEryaPreview(
                                     if (
                                       !grant ||
                                       grant.revoked ||
-                                      grant.expiresAt <= Date.now() ||
+                                      (grant.expiresAt !== null && grant.expiresAt <= Date.now()) ||
                                       grant.revision !== step.approval!.grantRevision ||
                                       !grant.tools.includes('note.read') ||
                                       !grant.resources.some(
@@ -1995,9 +1994,6 @@ export function installEryaPreview(
       beforeModel: () => {
         if (!live()) throw Error('PERMISSION_DENIED');
         policy.outbound(models.read()!.settings.endpoint, revision);
-      },
-      finish: () => {
-        if (policy.live(revision) && !b.group.inputRequest) policy.finish();
       },
       execute: async (name, raw, signal): Promise<string> => {
         if (!live() || signal.aborted) throw Error('PERMISSION_DENIED');
@@ -2290,7 +2286,6 @@ export function installEryaPreview(
           throw Error('PERMISSION_DENIED');
         b.group.inputRequest = undefined;
         b.group.chat?.abort();
-        b.group.policy.finish();
       }
       if (req.action === 'dialogue.submit') {
         if (!isComposer(b) || b.group.chat?.busy || b.group.inputSubmitting) throw Error('STATE');
@@ -2331,7 +2326,6 @@ export function installEryaPreview(
           );
           if (result.ok) {
             b.group.inputRequest = undefined;
-            b.group.policy.finish();
             return { ok: true, data: await data(b) };
           }
           return result;
@@ -2389,7 +2383,6 @@ export function installEryaPreview(
             undefined,
             continuationKey,
           );
-          if (result.ok) b.group.policy.finish();
           return result;
         }
         if (models.read()?.revision !== req.modelRevision) throw Error('REVISION_CONFLICT');
@@ -3052,7 +3045,7 @@ export function installEryaPreview(
               resources,
               maxToolCalls:
                 req.targetKind === 'canvas-summary' || req.targetKind === 'canvas-layout' ? 6 : 4,
-              expiresAt: Date.now() + 600000,
+              expiresAt: null,
               idempotencyKey: req.idempotencyKey + '-grant',
             }),
           );
@@ -3064,7 +3057,7 @@ export function installEryaPreview(
                   tools: ['mail.read'],
                   resources: [req.mailSource],
                   maxToolCalls: 2,
-                  expiresAt: Date.now() + 600000,
+                  expiresAt: null,
                   idempotencyKey: req.idempotencyKey + '-source-grant',
                 }),
               )
@@ -3111,16 +3104,13 @@ export function installEryaPreview(
               idempotencyKey: req.idempotencyKey,
             }),
           );
-          if (req.policyRevision) b.group.autoTasks.add(task.id);
+          if (req.policyRevision) {
+            b.group.autoTasks.add(task.id);
+            b.group.policy.bindTask(task.id);
+          }
           await windows.show(b.parentId);
           task = await r.plan(ui, task.id, task.revision);
           while (task.state === 'running') task = await r.runNext(ui, task.id, task.revision);
-          if (
-            req.policyRevision &&
-            ['completed', 'failed', 'cancelled'].includes(task.state) &&
-            !internalEvents.has(event)
-          )
-            b.group.policy.finish();
         });
         await windows.show(b.parentId);
       }
@@ -3250,7 +3240,7 @@ export function installEryaPreview(
                                           ],
                   resources: task.input.contextRefs,
                   maxToolCalls: task.input.budget.maxToolCalls,
-                  expiresAt: Date.now() + 600000,
+                  expiresAt: null,
                   idempotencyKey: randomUUID(),
                 },
               });
@@ -3264,7 +3254,7 @@ export function installEryaPreview(
                       tools: ['mail.read'],
                       resources: [task.input.mailSource],
                       maxToolCalls: 2,
-                      expiresAt: Date.now() + 600000,
+                      expiresAt: null,
                       idempotencyKey: randomUUID(),
                     },
                   })

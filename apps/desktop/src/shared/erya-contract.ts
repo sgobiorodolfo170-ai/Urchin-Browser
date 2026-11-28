@@ -657,7 +657,7 @@ export const grantCreateSchema = z
     tools: z.array(toolIdSchema).min(1).max(12),
     resources: z.array(resourceRefSchema).min(1).max(16),
     maxToolCalls: z.number().int().min(1).max(32),
-    expiresAt: z.number().int().nonnegative(),
+    expiresAt: z.number().int().nonnegative().nullable(),
     idempotencyKey: id,
   })
   .strict();

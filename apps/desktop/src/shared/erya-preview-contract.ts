@@ -652,7 +652,6 @@ export const eryaPreviewResultSchema = z.discriminatedUnion('ok', [
         'SOURCE_LIMIT',
         'CREDENTIAL_STORAGE_UNAVAILABLE',
         'MODEL_NOT_CONFIGURED',
-        'POLICY_EXPIRED',
         'OUTBOUND_DENIED',
         'PROVIDER_CONFIRMATION_REQUIRED',
       ]),

@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { createEryaPrototype } from '../helpers/erya-prototype';
 import { EryaPolicy } from '../../src/main/erya/policy';
 import { eryaChatTools } from '../../src/main/erya/chat-tools';
 import { searchEryaWeb } from '../../src/main/erya/web-search';
@@ -24,7 +25,6 @@ function grant(policy: EryaPolicy, overrides: Partial<EryaPolicyConfig> = {}) {
     {
       ...policy.snapshot().config,
       mode: 'autonomous',
-      scope: 'session',
       resources: [ref],
       ...overrides,
     },
@@ -34,6 +34,10 @@ function grant(policy: EryaPolicy, overrides: Partial<EryaPolicyConfig> = {}) {
   );
 }
 describe('二丫权限程序边界', () => {
+  it('rejects timeless grants without the current-policy gateway', () => {
+    const standalone = createEryaPrototype();
+    expect(() => standalone.grant({ expiresAt: null })).toThrow('VALIDATION');
+  });
   it('starts with chat and empty scopes, and never advertises project tools in chat', () => {
     const policy = new EryaPolicy(null);
     expect(policy.snapshot().config).toMatchObject({
@@ -79,20 +83,55 @@ describe('二丫权限程序边界', () => {
     expect(policy.live(old)).toBe(false);
     expect(() => policy.check([ref])).toThrow('PERMISSION_DENIED');
   });
-  it('expires task scope, prevents overlapping tasks and permits explicit session scope', () => {
-    let now = 1000;
-    const policy = new EryaPolicy(null, () => now);
-    grant(policy, { scope: 'task', durationMinutes: 1 });
+  it('retains grants across elapsed time and task changes until explicitly revoked', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    try {
+      const policy = new EryaPolicy(null);
+      const snapshot = grant(policy);
+      policy.begin('first');
+      policy.check([ref], true);
+      clock.mockReturnValue(1000 + 90 * 86400000);
+      policy.begin('second');
+      expect(policy.live(snapshot.revision)).toBe(true);
+      policy.check([ref], true);
+      expect(policy.snapshot().config).not.toHaveProperty('durationMinutes');
+      expect(policy.snapshot().config).not.toHaveProperty('scope');
+      expect(policy.snapshot()).not.toHaveProperty('expiresAt');
+      expect(policy.snapshot()).not.toHaveProperty('used');
+      grant(policy, { mode: 'read' });
+      expect(policy.live(snapshot.revision)).toBe(false);
+      expect(() => policy.check([ref], true)).toThrow('PERMISSION_DENIED');
+      grant(policy, { mode: 'chat', resources: [] });
+      expect(() => policy.check([ref])).toThrow('PERMISSION_DENIED');
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it('keeps continuation budgets and renews them for a new task without reauthorization', () => {
+    const policy = new EryaPolicy(null);
+    const snapshot = grant(policy);
     policy.begin('first');
-    expect(() => policy.begin('second')).toThrow('STATE');
-    policy.finish();
-    expect(() => policy.begin('second')).toThrow('POLICY_EXPIRED');
-    grant(policy);
+    for (let i = 0; i < 8; i++) policy.outbound('https://api.example/v1/', snapshot.revision);
+    for (let i = 0; i < 16; i++) policy.consumeTool();
+    policy.bindTask('runtime-task');
     policy.begin('first');
-    policy.finish();
+    expect(() => policy.outbound('https://api.example/v1/', snapshot.revision)).toThrow(
+      'BUDGET_EXCEEDED',
+    );
+    expect(() => policy.tool(bookmark, [ref])).toThrow('BUDGET_EXCEEDED');
     policy.begin('second');
-    now += 900001;
-    expect(() => policy.check([ref])).toThrow('APPROVAL_EXPIRED');
+    expect(policy.snapshot()).toMatchObject({
+      revision: snapshot.revision,
+      modelCalls: 0,
+      toolCalls: 0,
+    });
+    policy.outbound('https://api.example/v1/', snapshot.revision);
+    policy.tool(bookmark, [ref]);
+    policy.begin('runtime-task');
+    expect(() => policy.outbound('https://api.example/v1/', snapshot.revision)).toThrow(
+      'BUDGET_EXCEEDED',
+    );
+    expect(() => policy.tool(bookmark, [ref])).toThrow('BUDGET_EXCEEDED');
   });
   it('allows default model egress but requires explicit confirmation of a changed provider', () => {
     const policy = new EryaPolicy(null);

@@ -13,7 +13,7 @@ export interface EryaChatOptions {
   tools: object[];
   beforeModel: () => void;
   execute: (name: string, args: unknown, signal: AbortSignal) => Promise<string>;
-  finish: () => void;
+  finish?: () => void;
 }
 const responseSchema = z.object({
   choices: z
@@ -256,7 +256,7 @@ export class EryaChatSession {
                 ? '本轮调用达到额度，已停止后续操作；请查看原任务与回执，勿重复执行未知结果。'
                 : '模型请求未完成，请检查服务地址、密钥和模型后重试。';
     } finally {
-      options?.finish();
+      options?.finish?.();
       clearInterval(watcher);
       if (timeout) clearTimeout(timeout);
       controller.abort();

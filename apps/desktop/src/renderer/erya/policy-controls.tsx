@@ -250,33 +250,6 @@ export function EryaPolicyControls({
                 />
                 允许已授权内容外发给当前模型；公开搜索查询也属于外发
               </label>
-              <label>
-                有效范围
-                <select
-                  aria-label="授权有效范围"
-                  value={draft.scope}
-                  onChange={(e) =>
-                    setDraft({ ...draft, scope: e.target.value as 'task' | 'session' })
-                  }
-                >
-                  <option value="task">当前任务</option>
-                  <option value="session">本次会话</option>
-                </select>
-              </label>
-              <label>
-                有效期
-                <select
-                  aria-label="授权有效期"
-                  value={draft.durationMinutes}
-                  onChange={(e) => setDraft({ ...draft, durationMinutes: Number(e.target.value) })}
-                >
-                  {[5, 15, 30, 60].map((n) => (
-                    <option key={n} value={n}>
-                      {n}分钟
-                    </option>
-                  ))}
-                </select>
-              </label>
               {draft.mode === 'full' && (
                 <label>
                   <input
@@ -288,13 +261,11 @@ export function EryaPolicyControls({
                 </label>
               )}
               <p>
-                最多8次模型调用、16次工具调用。风险审核使用当前模型的独立上下文；审核不可用时交由你判断。超限暂停。
+                每个任务最多8次模型调用、16次工具调用。风险审核使用当前模型的独立上下文；审核不可用时交由你判断。超限暂停。
               </p>
               <p>
-                当前额度：模型 {policy.modelCalls}/8 · 工具 {policy.toolCalls}/16；
-                {policy.used && draft.scope === 'task'
-                  ? '当前任务授权已使用，请重新确认。'
-                  : '授权到期后停止新操作。'}
+                当前任务额度：模型 {policy.modelCalls}/8 · 工具 {policy.toolCalls}/16。
+                授权不设有效期，由当前权限等级和项目勾选控制，可随时调整或撤销。
               </p>
               {policy.review && (
                 <p role="status">

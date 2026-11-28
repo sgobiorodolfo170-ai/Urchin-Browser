@@ -199,7 +199,7 @@ async function fixture(
     event: unknown = { sender: bar, senderFrame: bar.mainFrame },
   ) => {
     // Existing controller cases exercise the conservative legacy approval protocol.
-    // Give the synthetic trusted composer explicit session scopes; new policy cases opt out.
+    // Give the synthetic trusted composer explicit project scopes; new policy cases opt out.
     if (
       legacyAuthorization &&
       [
@@ -233,7 +233,6 @@ async function fixture(
             config: {
               ...policy.config,
               mode: 'autonomous',
-              scope: 'session',
               resources: catalog.map((c) => c.resource),
             },
           });
@@ -282,6 +281,67 @@ async function fixture(
   };
 }
 describe('Erya product controller with real SQL and execution', () => {
+  it('keeps policy-backed execution and pending decisions valid after time passes', async () => {
+    const f = await fixture(undefined, false);
+    const clock = vi.spyOn(Date, 'now');
+    try {
+      const granted = await f.request({
+        action: 'policy.set',
+        workspaceId: 'default',
+        expectedRevision: f.context.data.policy!.revision,
+        config: {
+          ...f.context.data.policy!.config,
+          mode: 'autonomous',
+          resources: f.context.data.policyCatalog!.map((c) => c.resource),
+        },
+      });
+      if (!granted.ok) throw Error(granted.code);
+      const revision = granted.data.policy!.revision;
+      // Exercise a pending human decision using the conservative legacy entry point.
+      const prepared = await f.request(f.input);
+      if (!prepared.ok) throw Error(prepared.code);
+      const task = prepared.data.tasks.at(-1)!;
+      expect(task.state).toBe('awaiting_approval');
+      const count = f.manager.getCount();
+      clock.mockReturnValue(Date.now() + 90 * 86400000);
+      const completed = await f.request({
+        action: 'approve',
+        workspaceId: 'default',
+        taskId: task.id,
+        expectedRevision: task.revision,
+        approvalId: task.approval!.id,
+        approvalRevision: task.approval!.revision,
+        idempotencyKey: randomUUID(),
+      });
+      expect(completed.ok && completed.data.tasks.at(-1)?.state).toBe('completed');
+      expect(completed.ok && completed.data.policy!.revision).toBe(revision);
+      expect(f.manager.getCount()).toBe(count + 1);
+      const next = await f.request({
+        ...f.input,
+        folderRevision: completed.ok
+          ? completed.data.folders.find((c) => c.id === f.input.folderId)!.revision
+          : '',
+        idempotencyKey: randomUUID(),
+        policyRevision: revision,
+      });
+      expect(next.ok && next.data.tasks.at(-1)?.state).toBe('completed');
+      expect(f.manager.getCount()).toBe(count + 2);
+      const revoked = await f.request({
+        action: 'policy.set',
+        workspaceId: 'default',
+        expectedRevision: revision,
+        config: { ...granted.data.policy!.config, mode: 'chat', resources: [] },
+      });
+      expect(revoked.ok).toBe(true);
+      expect(
+        await f.request({ ...f.input, idempotencyKey: randomUUID(), policyRevision: revision }),
+      ).toMatchObject({ ok: false, code: 'REVISION_CONFLICT' });
+      expect(f.manager.getCount()).toBe(count + 2);
+    } finally {
+      clock.mockRestore();
+      await f.cleanup();
+    }
+  });
   it('chooses an authorized bookmark destination through dialogue and never replays a consumed choice', async () => {
     const f = await fixture(undefined, false);
     const network = vi.spyOn(globalThis, 'fetch').mockRejectedValue(Error('unexpected network'));
@@ -310,7 +370,6 @@ describe('Erya product controller with real SQL and execution', () => {
         config: {
           ...current.data.policy!.config,
           mode: 'autonomous',
-          scope: 'session',
           resources: current.data.policyCatalog!.map((c) => c.resource),
         },
       });
@@ -390,7 +449,6 @@ describe('Erya product controller with real SQL and execution', () => {
         config: {
           ...p.config,
           mode: 'full',
-          scope: 'session',
           resources: f.context.data.policyCatalog!.map((c) => c.resource),
         },
       });

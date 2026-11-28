@@ -32,10 +32,9 @@ const ROUTINE = new Set([
 export class EryaPolicy {
   private value: EryaPolicySnapshot;
   private taskKey?: string;
-  constructor(
-    endpoint: string | null,
-    private readonly now = () => Date.now(),
-  ) {
+  private readonly taskAliases = new Map<string, string>();
+  private readonly taskBudgets = new Map<string, { modelCalls: number; toolCalls: number }>();
+  constructor(endpoint: string | null) {
     this.value = {
       version: 1,
       revision: randomUUID(),
@@ -43,12 +42,8 @@ export class EryaPolicy {
         mode: 'chat',
         resources: [],
         allowOutbound: true,
-        scope: 'session',
-        durationMinutes: 15,
         preauthorizeBatch: false,
       },
-      expiresAt: this.now() + 900000,
-      used: false,
       modelCalls: 0,
       toolCalls: 0,
       providerEndpoint: endpoint,
@@ -74,49 +69,41 @@ export class EryaPolicy {
       version: 1,
       revision: randomUUID(),
       config,
-      expiresAt: this.now() + config.durationMinutes * 60000,
-      used: false,
       modelCalls: 0,
       toolCalls: 0,
       providerEndpoint: endpoint,
       review: null,
     };
     this.taskKey = undefined;
+    this.taskBudgets.clear();
+    this.taskAliases.clear();
     return this.snapshot();
   }
   revision() {
     return this.value.revision;
   }
+  /** Reset per-task execution budgets without changing authorization. Continuations keep their key. */
   begin(key: string) {
-    if (this.value.config.mode === 'chat' && key !== this.taskKey) {
-      this.value.expiresAt = this.now() + this.value.config.durationMinutes * 60000;
-      this.value.modelCalls = 0;
-      this.value.toolCalls = 0;
-      this.taskKey = key;
-    }
-    if (this.now() >= this.value.expiresAt) throw Error('APPROVAL_EXPIRED');
-    if (
-      this.value.config.scope === 'task' &&
-      this.taskKey &&
-      this.taskKey !== key &&
-      this.value.used &&
-      this.value.config.mode !== 'chat'
-    )
-      throw Error('POLICY_EXPIRED');
-    if (
-      this.value.config.scope === 'task' &&
-      this.taskKey &&
-      this.taskKey !== key &&
-      this.value.config.mode !== 'chat'
-    )
-      throw Error('STATE');
-    this.taskKey ??= key;
+    key = this.taskAliases.get(key) ?? key;
+    if (key === this.taskKey) return;
+    if (!this.taskBudgets.has(key) && this.taskBudgets.size >= 256) throw Error('BUDGET_EXCEEDED');
+    if (this.taskKey)
+      this.taskBudgets.set(this.taskKey, {
+        modelCalls: this.value.modelCalls,
+        toolCalls: this.value.toolCalls,
+      });
+    const budget = this.taskBudgets.get(key) ?? { modelCalls: 0, toolCalls: 0 };
+    this.taskBudgets.set(key, budget);
+    this.value.modelCalls = budget.modelCalls;
+    this.value.toolCalls = budget.toolCalls;
+    this.value.review = null;
+    this.taskKey = key;
   }
-  finish() {
-    if (this.value.config.scope === 'task') this.value.used = true;
+  /** Runtime IDs resume the originating dialogue's budget instead of receiving a fresh one. */
+  bindTask(id: string) {
+    if (this.taskKey) this.taskAliases.set(id, this.taskKey);
   }
   check(refs: readonly EryaResourceRef[], write = false) {
-    if (this.now() >= this.value.expiresAt) throw Error('APPROVAL_EXPIRED');
     const { mode, resources } = this.value.config;
     if (refs.length && (mode === 'chat' || (write && mode === 'read')))
       throw Error('PERMISSION_DENIED');
@@ -194,6 +181,6 @@ export class EryaPolicy {
     return result.decision === 'approve';
   }
   live(revision: string) {
-    return revision === this.revision() && this.now() < this.value.expiresAt;
+    return revision === this.revision();
   }
 }

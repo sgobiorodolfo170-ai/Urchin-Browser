@@ -181,6 +181,7 @@ async function fixture(
     bookmarkManager: manager,
     windowManager: wm,
     statusBars: {
+      getOverlayBounds: () => null,
       resolveWindowId: (sender: unknown) =>
         sender === bar || sender === parent.webContents ? 1 : undefined,
     },
@@ -256,10 +257,13 @@ async function fixture(
   };
   return {
     assistant: async () => {
-      await request({ action: 'show', workspaceId: 'default' });
-      const sender = NativeWindow.created.find(
+      const shown = await request({ action: 'show', workspaceId: 'default' });
+      if (!shown.ok) throw Error(shown.code);
+      const assistantWindow = NativeWindow.created.find(
         (w) => w.webContents.url.includes('view=erya-assistant') && !w.destroyed,
-      )!.webContents;
+      );
+      if (!assistantWindow) throw Error('Erya assistant window was not created');
+      const sender = assistantWindow.webContents;
       return (req: EryaPreviewRequest) => request(req, { sender, senderFrame: sender.mainFrame });
     },
     ctx,

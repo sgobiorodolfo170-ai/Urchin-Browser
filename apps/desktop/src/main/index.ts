@@ -1632,10 +1632,12 @@ void app.whenReady().then(async () => {
       onOverlayAction: (windowId, action) => {
         const owner = windowManager.getWindow(windowId)?.browserWindow;
         owner?.webContents.send('ui.statusbar.action', action);
-        if (action.type === 'navigate') {
+        if (action.type === 'navigate' || action.type === 'go-home') {
           owner?.focus?.();
-          const active = tabManager.getActiveTabInPane(windowId, getFocusedPane(windowId));
-          active?.webContents.focus?.();
+          if (action.type === 'navigate') {
+            const active = tabManager.getActiveTabInPane(windowId, getFocusedPane(windowId));
+            active?.webContents.focus?.();
+          }
         }
       },
       getBallConfig: readBallConfig,

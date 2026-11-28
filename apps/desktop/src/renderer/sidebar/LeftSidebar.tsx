@@ -2,7 +2,7 @@
  * 左侧边栏
  *
  * 结构：顶部折叠/展开按钮 → 中转区（TransitPanel）→ 底部功能入口
- * （DeepSeek Harness / pi / 笔记 / GenOffice / 邮箱 / 主页 / 主题 / 设置）。
+ * （DeepSeek Harness / pi / 笔记 / GenOffice / 邮箱 / 功能扩展占位 / 主题 / 设置）。
  *
  * 尺寸与悬停展开状态由 App 持有（leftWidth 同时驱动主进程 BrowserView bounds），
  * 本组件只消费状态并通过回调上抛动作，避免布局真源分裂。
@@ -13,7 +13,7 @@ import {
   Settings as SettingsIcon,
   PanelLeftClose,
   PanelLeftOpen,
-  Home,
+  Puzzle,
   FileText,
   Mail as MailIcon,
   PenLine,
@@ -48,7 +48,6 @@ export interface LeftSidebarProps {
   readonly onOpenNotebook: () => void;
   readonly onOpenGenOfficeHome: () => void;
   readonly onOpenMail: () => void;
-  readonly onGoHome: () => void;
   readonly onOpenSettings: () => void;
 }
 
@@ -73,7 +72,6 @@ export function LeftSidebar({
   onOpenNotebook,
   onOpenGenOfficeHome,
   onOpenMail,
-  onGoHome,
   onOpenSettings,
 }: LeftSidebarProps): React.JSX.Element {
   // 注意：toggleTheme 以 context 对象方法形式调用（不解构），避免 @typescript-eslint/unbound-method
@@ -151,7 +149,7 @@ export function LeftSidebar({
       {/* 中转区：折叠按钮下方、功能区上方。展开态列表 / 折叠态迷你图标 */}
       <TransitPanel expanded={expanded || hovered} />
 
-      {/* 底部：DeepSeek Harness / pi / GenOffice 文档 / 邮箱 / 主页 / 主题切换 / 设置入口
+      {/* 底部：DeepSeek Harness / pi / GenOffice 文档 / 邮箱 / 功能扩展占位 / 主题切换 / 设置入口
        *（GenOffice 入口打开模块主页：打开文件 / 格式说明 / 原生 AI 设置） */}
       <div
         aria-label="功能入口"
@@ -271,17 +269,18 @@ export function LeftSidebar({
         >
           <MailIcon className="h-4 w-4" />
         </button>
-        {/* 主页按钮（从地址栏移入，位于邮箱与主题之间，倒数第三） */}
+        {/* 功能扩展占位：保留入口位置，后续开发接入 */}
         <button
+          type="button"
           className={cn(
             effectiveExpanded && 'order-6',
-            'ui-icon-button flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
+            'flex h-9 w-9 cursor-not-allowed items-center justify-center rounded-md text-text-secondary opacity-40',
           )}
-          onClick={onGoHome}
-          aria-label="主页"
-          title="主页"
+          disabled
+          aria-label="功能扩展（开发中）"
+          title="功能扩展（开发中）"
         >
-          <Home className="h-4 w-4" />
+          <Puzzle className="h-4 w-4" />
         </button>
         <button
           className={cn(

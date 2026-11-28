@@ -1715,6 +1715,9 @@ export function App() {
         case 'reload':
           void handleReload();
           break;
+        case 'go-home':
+          void handleGoHome();
+          break;
         case 'bookmark-toggle':
           void handleSaveBookmark();
           break;
@@ -1747,6 +1750,7 @@ export function App() {
     handleGoBack,
     handleGoForward,
     handleReload,
+    handleGoHome,
     handleSaveBookmark,
     handleScreenshot,
     handleClip,
@@ -1844,7 +1848,6 @@ export function App() {
             onOpenNotebook={() => void handleOpenNotebook()}
             onOpenGenOfficeHome={() => void handleOpenGenOfficeHome()}
             onOpenMail={() => void handleOpenMail()}
-            onGoHome={() => void handleGoHome()}
             onOpenSettings={() => void handleOpenSettings()}
           />
 

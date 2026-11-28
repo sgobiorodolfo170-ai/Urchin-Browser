@@ -1052,7 +1052,7 @@ describe('App (Browser Shell)', () => {
     );
 
     // 无激活标签时导航（主页按钮）→ 新建标签，而非对已删除 tab 调 loadUrl
-    fireEvent.click(screen.getByLabelText('主页'));
+    act(() => getStatusBarActionHandler()({ type: 'go-home' }));
     await waitFor(() =>
       expect(mockInvoke).toHaveBeenCalledWith('tab.create', {
         windowId: 1,
@@ -1081,7 +1081,7 @@ describe('App (Browser Shell)', () => {
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
 
     // 当前标签是网站（news.baidu.com）→ 点主页按钮 → 新建主页标签（不原地跳转）
-    fireEvent.click(screen.getByLabelText('主页'));
+    act(() => getStatusBarActionHandler()({ type: 'go-home' }));
     await waitFor(() =>
       expect(mockInvoke).toHaveBeenCalledWith('tab.create', {
         windowId: 1,
@@ -1110,7 +1110,7 @@ describe('App (Browser Shell)', () => {
     renderApp();
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
 
-    fireEvent.click(screen.getByLabelText('主页'));
+    act(() => getStatusBarActionHandler()({ type: 'go-home' }));
     // 已在主页：不重复创建主页标签
     expect(mockInvoke).not.toHaveBeenCalledWith(
       'tab.create',
@@ -1591,6 +1591,16 @@ describe('App left sidebar double-click / hover expand', () => {
       return Promise.resolve({});
     });
   }
+
+  it('should reserve a disabled future entry in the former homepage slot', async () => {
+    setup(false);
+    renderApp();
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
+
+    const sidebar = within(screen.getByLabelText('左侧边栏'));
+    expect(sidebar.queryByRole('button', { name: '主页' })).toBeNull();
+    expect(sidebar.getByRole('button', { name: '功能扩展（开发中）' })).toBeDisabled();
+  });
 
   it('should expand left sidebar on double-click blank area', async () => {
     setup(false);

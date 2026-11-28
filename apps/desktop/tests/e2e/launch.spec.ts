@@ -80,6 +80,35 @@ test.describe('v0.1 关键路径', () => {
       await expect(window.getByRole('button', { name: '新建标签' })).toBeVisible({
         timeout: 15_000,
       });
+
+      // 主页按钮紧邻地址栏刷新按钮，侧栏原位置保留功能扩展占位。
+      const statusBar = await getStatusBarPage(electronApp);
+      const reload = statusBar.getByRole('button', { name: '刷新', exact: true });
+      const home = statusBar.getByRole('button', { name: '主页', exact: true });
+      await expect(home).toBeVisible();
+      expect(
+        await reload.evaluate((button) => button.nextElementSibling?.getAttribute('aria-label')),
+      ).toBe('主页');
+      const sidebar = window.locator('[aria-label="左侧边栏"]');
+      await expect(sidebar.getByRole('button', { name: '主页', exact: true })).toHaveCount(0);
+      await expect(sidebar.getByRole('button', { name: '功能扩展（开发中）' })).toBeDisabled();
+
+      await home.click();
+      await expect
+        .poll(() =>
+          electronApp.evaluate(({ BrowserWindow }) => {
+            const owner = BrowserWindow.getAllWindows().find((candidate) => {
+              try {
+                const url = new URL(candidate.webContents.getURL());
+                return url.pathname.endsWith('/index.html') && !url.searchParams.has('view');
+              } catch {
+                return false;
+              }
+            });
+            return owner?.isFocused() ?? false;
+          }),
+        )
+        .toBe(true);
     } finally {
       await electronApp.close();
     }

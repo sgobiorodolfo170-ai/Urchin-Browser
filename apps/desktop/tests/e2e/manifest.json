@@ -173,6 +173,7 @@
       "durationSec": 26,
       "triggers": [
         "apps/desktop/src/main/bootstrap/**",
+        "apps/desktop/src/main/index.ts",
         "apps/desktop/src/main/lifecycle/**",
         "apps/desktop/src/main/windows/**",
         "apps/desktop/src/main/tabs/**",
@@ -180,9 +181,11 @@
         "apps/desktop/src/renderer/App.tsx",
         "apps/desktop/src/renderer/main.tsx",
         "apps/desktop/src/renderer/status-bar/**",
+        "apps/desktop/src/renderer/sidebar/**",
         "apps/desktop/src/renderer/omnibox/**",
         "apps/desktop/src/renderer/components/**",
-        "apps/desktop/src/preload/**"
+        "apps/desktop/src/preload/**",
+        "packages/ipc-contract/src/schemas/ipc-schema.ts"
       ],
       "deps": "none",
       "ciRuns": true,

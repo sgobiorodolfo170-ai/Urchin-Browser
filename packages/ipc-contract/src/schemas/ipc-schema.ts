@@ -885,6 +885,7 @@ export const uiStatusBarActionReqSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('back') }),
   z.object({ type: z.literal('forward') }),
   z.object({ type: z.literal('reload') }),
+  z.object({ type: z.literal('go-home') }),
   z.object({ type: z.literal('bookmark-toggle') }),
   z.object({ type: z.literal('screenshot') }),
   z.object({ type: z.literal('clip') }),

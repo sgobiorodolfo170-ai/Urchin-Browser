@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
   classifyResource,
+  galleryBatchRename,
   normalizeResources,
   RESOURCE_SCAN_SCRIPT,
   ResourceHistory,
 } from '../../src/main/downloads/resource-discovery';
+import type { PageResource } from '@urchin/ipc-contract';
 
 describe('page resource discovery', () => {
   it.each([
@@ -107,5 +109,57 @@ describe('page resource discovery', () => {
     expect(resources.filter((r) => !r.excludedReason).map((r) => r.url)).toEqual([
       'https://example.com/main.png',
     ]);
+  });
+});
+
+describe('galleryBatchRename', () => {
+  const picture = (over: Partial<PageResource> = {}): PageResource => ({
+    id: 'p',
+    url: 'https://example.com/a/photo.jpg?w=1',
+    name: '',
+    category: 'picture',
+    stream: false,
+    ...over,
+  });
+  it('renames pictures with page title and two-digit sequence, leaving others untouched', () => {
+    const video = {
+      id: 'v',
+      url: 'https://example.com/x.mp4',
+      name: 'x.mp4',
+      category: 'video',
+      stream: false,
+    } as PageResource;
+    const batch = [
+      picture({ id: '1' }),
+      video,
+      picture({ id: '2', url: 'blob:https://example.com/uuid', name: 'inline.png' }),
+    ];
+    const renamed = galleryBatchRename('旅行相册', batch);
+    expect(renamed[0]).toMatchObject({ id: '1', saveAs: '旅行相册01.jpg' });
+    expect(renamed[1]).toBe(video);
+    expect(renamed[2]).toMatchObject({ id: '2', saveAs: '旅行相册02.png' });
+    expect(batch[0]).not.toHaveProperty('saveAs');
+  });
+  it('sanitizes illegal title characters, caps length and falls back to 套图', () => {
+    expect(galleryBatchRename('  旅/行:*?"相<>|册  ', [picture()])[0]?.saveAs).toBe(
+      '旅 行 相 册01.jpg',
+    );
+    expect(galleryBatchRename('标'.repeat(80), [picture(), picture()])[1]?.saveAs).toBe(
+      `${'标'.repeat(60)}02.jpg`,
+    );
+    expect(galleryBatchRename('   ', [picture()])[0]?.saveAs).toBe('套图01.jpg');
+  });
+  it('numbers past 99 without truncation and prefers name extension over URL', () => {
+    const many = galleryBatchRename(
+      '套图',
+      Array.from({ length: 101 }, (_, i) => picture({ id: String(i) })),
+    );
+    expect(many[9]?.saveAs).toBe('套图10.jpg');
+    expect(many[99]?.saveAs).toBe('套图100.jpg');
+    expect(
+      galleryBatchRename('套图', [
+        picture({ url: 'https://example.com/a/uuid', name: 'photo.webp' }),
+      ])[0]?.saveAs,
+    ).toBe('套图01.webp');
   });
 });

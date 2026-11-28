@@ -57,4 +57,21 @@ describe('resource download queue', () => {
     expect(downloadURL).toHaveBeenCalledTimes(4);
     expect(manager.get(queued.id)?.state).toBe('cancelled');
   });
+  it('prefers saveAs as transfer filename for batch gallery renames', () => {
+    vi.useFakeTimers();
+    const manager = new DownloadManager();
+    const contents = {
+      id: 103,
+      downloadURL: vi.fn(),
+      isDestroyed: () => false,
+      getURL: () => 'https://example.com/page',
+    } as unknown as WebContents;
+    const queue = new ResourceDownloadQueue(manager);
+    queue.enqueue(contents, [{ ...resources[0]!, saveAs: '套图01.jpg' }]);
+    expect(manager.list().find((d) => d.url === resources[0]!.url)?.filename).toBe('套图01.jpg');
+    const transfer = takeResourceTransfer(103, resources[0]!.url)!;
+    expect(transfer.filename).toBe('套图01.jpg');
+    transfer.finish();
+    vi.runAllTimers();
+  });
 });

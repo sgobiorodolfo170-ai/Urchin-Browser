@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { PageResource } from '@urchin/ipc-contract';
+import type { NamedResource } from './resource-transfer';
 
 const EXTENSIONS: Record<PageResource['category'], string[]> = {
   video: ['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v', 'm3u8', 'mpd', 'flv', 'ts'],
@@ -34,6 +35,43 @@ export function classifyResource(name: string, mime = ''): PageResource['categor
   if (mime.startsWith('audio/')) return 'music';
   if (/pdf|document|text\/|spreadsheet|presentation/.test(mime)) return 'documents';
   return 'other';
+}
+
+/** Windows 文件名非法字符；批量套图命名前先清洗页面标题。 */
+// eslint-disable-next-line no-control-regex -- Windows filename restrictions
+const TITLE_ILLEGAL = /[\\/:*?"<>|\u0000-\u001f]/g;
+
+/** 套图扩展名推导：优先资源名，其次 URL 路径，blob 与无扩展名地址按主流图片格式兜底。 */
+function resourceExt(resource: PageResource): string {
+  const fromName = /\.([a-z]{1,5})$/i.exec(resource.name.trim())?.[1];
+  if (fromName) return fromName.toLowerCase();
+  if (!resource.url.startsWith('blob:')) {
+    try {
+      const fromUrl = /\.([a-z]{1,5})$/i.exec(new URL(resource.url).pathname)?.[1];
+      if (fromUrl) return fromUrl.toLowerCase();
+    } catch {
+      /* URL 已过 zod 校验，防御解析失败 */
+    }
+  }
+  return 'jpg';
+}
+
+/**
+ * 批量套图命名：页面标题 + 两位序号（01、02…，超过 99 自然进位）。
+ * 仅改写图片类资源的落盘名（saveAs），其余资源保持原命名行为；不改 id，选择与去重不受影响。
+ * 同标题跨批次由 reserveDownloadPath 的既有碰撞后缀兜底。
+ */
+export function galleryBatchRename(title: string, resources: PageResource[]): NamedResource[] {
+  const stem = title.replace(TITLE_ILLEGAL, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '套图';
+  let sequence = 0;
+  return resources.map((resource) => {
+    if (resource.category !== 'picture') return resource;
+    sequence++;
+    return {
+      ...resource,
+      saveAs: `${stem}${String(sequence).padStart(2, '0')}.${resourceExt(resource)}`,
+    };
+  });
 }
 export function resourceIdentity(value: string): string {
   const url = new URL(value);

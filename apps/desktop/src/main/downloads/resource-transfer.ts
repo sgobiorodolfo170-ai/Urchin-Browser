@@ -2,6 +2,9 @@ import type { WebContents } from 'electron';
 import type { DownloadManager } from './download-manager';
 import type { PageResource } from '@urchin/ipc-contract';
 
+/** 批量套图重命名后的资源：saveAs 存在时作为落盘名，覆盖服务器文件名。 */
+export type NamedResource = PageResource & { saveAs?: string };
+
 export interface ResourceTransfer {
   id: string;
   filename?: string;
@@ -38,7 +41,7 @@ export class ResourceDownloadQueue {
     this.jobs = [];
   }
 
-  enqueue(contents: WebContents, resources: PageResource[]): number {
+  enqueue(contents: WebContents, resources: NamedResource[]): number {
     let accepted = 0;
     for (const resource of resources) {
       const key = `${contents.id}:${resource.url}`;
@@ -51,7 +54,7 @@ export class ResourceDownloadQueue {
       this.active.add(key);
       accepted++;
       const item = this.manager.create({
-        filename: resource.name,
+        filename: resource.saveAs ?? resource.name,
         url: resource.url,
         savePath: '',
         totalBytes: 0,
@@ -107,7 +110,8 @@ export class ResourceDownloadQueue {
         pending.set(key, {
           id: item.id,
           category: resource.category,
-          filename: resource.url.startsWith('blob:') ? resource.name : undefined,
+          filename:
+            resource.saveAs ?? (resource.url.startsWith('blob:') ? resource.name : undefined),
           finish,
         });
         timeout.handle = setTimeout(() => {

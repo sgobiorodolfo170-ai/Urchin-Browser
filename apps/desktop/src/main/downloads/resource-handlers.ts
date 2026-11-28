@@ -4,7 +4,12 @@ import type { IpcMain, WebContents } from 'electron';
 import { registerHandler, type PageResource } from '@urchin/ipc-contract';
 import type { TabManager } from '../tabs';
 import type { DownloadManager } from './download-manager';
-import { normalizeResources, RESOURCE_SCAN_SCRIPT, ResourceHistory } from './resource-discovery';
+import {
+  galleryBatchRename,
+  normalizeResources,
+  RESOURCE_SCAN_SCRIPT,
+  ResourceHistory,
+} from './resource-discovery';
 import { MediaComponent } from './media-component';
 import { MediaDownloads } from './media-download';
 import { ResourceDownloadQueue } from './resource-transfer';
@@ -20,7 +25,7 @@ export function registerResourceHandlers(deps: {
   const previewCache = new Map<string, string>();
   let previewRunning = 0;
   const previewWaiters: (() => void)[] = [];
-  const snapshots = new Map<number, { url: string; resources: PageResource[] }>();
+  const snapshots = new Map<number, { url: string; title: string; resources: PageResource[] }>();
   const component = new MediaComponent(deps.getDataDir(), (url, options) =>
     net.fetch(url instanceof URL ? url.toString() : url, options),
   );
@@ -74,7 +79,11 @@ export function registerResourceHandlers(deps: {
     for (const key of previewCache.keys())
       if (key.startsWith(contents.id + ':')) previewCache.delete(key);
     const cleaned = history.clean(pageUrl, resources);
-    snapshots.set(req.tabId, { url: pageUrl, resources: cleaned });
+    // 页面标题在扫描时定格进快照，供批量套图下载命名（套图标题+序号）使用
+    const title = String(
+      await contents.mainFrame.executeJavaScript('document.title').catch(() => ''),
+    ).slice(0, 300);
+    snapshots.set(req.tabId, { url: pageUrl, title, resources: cleaned });
     return { resources: cleaned };
   });
   registerHandler(deps.ipcMain, 'download.preview', async (req) => {
@@ -117,7 +126,7 @@ export function registerResourceHandlers(deps: {
     if (selected.length !== ids.size) throw new Error('资源列表已变化，请重新选择');
     if (selected.some((resource) => resource.stream) && (await component.state()).state !== 'ready')
       throw new Error('请先安装媒体下载组件，再下载 HLS/DASH');
-    const accepted = queue.enqueue(contents, selected);
+    const accepted = queue.enqueue(contents, galleryBatchRename(snapshot.title, selected));
     return { accepted, skipped: ids.size - accepted };
   });
   return async () => {

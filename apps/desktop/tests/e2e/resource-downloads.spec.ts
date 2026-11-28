@@ -140,18 +140,37 @@ test('资源弹窗批量分类下载、身份继承及收藏夹迁移', async ()
       'true',
     );
     for (const [name, category] of Object.entries(files)) {
+      if (category === 'picture') continue; // 图片走批量套图重命名，见下方断言
       const path = join(dataDir, 'data', 'downloads', category, name);
       await expect
         .poll(() => existsSync(path) && readFileSync(path, 'utf8'))
         .toBe(`resource:${name}`);
     }
-    const privatePath = join(dataDir, 'data', 'downloads', 'picture', 'private.png');
+    // 批量套图命名：页面标题 + 两位序号（快照顺序 image.svg → private → inline）
+    const galleryPath = (seq: number, ext: string): string =>
+      join(
+        dataDir,
+        'data',
+        'downloads',
+        'picture',
+        `资源下载验收${String(seq).padStart(2, '0')}.${ext}`,
+      );
     await expect
-      .poll(() => existsSync(privatePath) && readFileSync(privatePath).toString('base64'))
+      .poll(() => existsSync(galleryPath(1, 'svg')) && readFileSync(galleryPath(1, 'svg'), 'utf8'))
+      .toBe('resource:image.svg');
+    await expect
+      .poll(
+        () =>
+          existsSync(galleryPath(2, 'png')) &&
+          readFileSync(galleryPath(2, 'png')).toString('base64'),
+      )
       .toBe(inlineImage);
-    const inlinePath = join(dataDir, 'data', 'downloads', 'picture', 'inline.png');
     await expect
-      .poll(() => existsSync(inlinePath) && readFileSync(inlinePath).toString('base64'))
+      .poll(
+        () =>
+          existsSync(galleryPath(3, 'png')) &&
+          readFileSync(galleryPath(3, 'png')).toString('base64'),
+      )
       .toBe(inlineImage);
     await expect(panel.locator('#dl-list .dl-item')).toHaveCount(8);
     await expect(panel.locator('[data-act=show]')).toHaveCount(8);

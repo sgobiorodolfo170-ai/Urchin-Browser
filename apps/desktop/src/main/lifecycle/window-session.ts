@@ -1,4 +1,9 @@
-import { DEFAULT_WORKSPACE_ID, sessionLayoutSchema } from '@urchin/ipc-contract';
+import {
+  DEFAULT_WORKSPACE_ID,
+  INCOGNITO_WORKSPACE_ID,
+  sessionLayoutSchema,
+  type SessionLayout,
+} from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import { z } from 'zod';
 import type { AppContext } from '../bootstrap/app-context';
@@ -31,11 +36,36 @@ function restorableUrl(url: string): boolean {
   );
 }
 
+function withoutIncognitoTabs(value: unknown): unknown {
+  if (!value || typeof value !== 'object') return value;
+  const record = value as Record<string, unknown>;
+  if (!Array.isArray(record.tabs)) return value;
+  return {
+    ...record,
+    tabs: record.tabs.filter(
+      (entry) =>
+        !entry ||
+        typeof entry !== 'object' ||
+        (entry as Record<string, unknown>).workspaceId !== INCOGNITO_WORKSPACE_ID,
+    ),
+  };
+}
+
+function persistentLayout(layout: SessionLayout | null): SessionLayout | null {
+  if (!layout) return null;
+  const normalizePane = (current: SessionLayout['left']) => ({
+    ...current,
+    workspaceId:
+      current.workspaceId === INCOGNITO_WORKSPACE_ID ? DEFAULT_WORKSPACE_ID : current.workspaceId,
+  });
+  return { ...layout, left: normalizePane(layout.left), right: normalizePane(layout.right) };
+}
+
 export function restoreWindowSession(ctx: AppContext, windowId: number): void {
   ctx.sessionWindowId = windowId;
   const raw = ctx.settingsManager.get(SESSION_KEY);
   const record = recordSchema.safeParse(raw);
-  if (raw != null && !record.success) ctx.sessionRecoveryBackup = raw;
+  if (raw != null && !record.success) ctx.sessionRecoveryBackup = withoutIncognitoTabs(raw);
   const legacy = ctx.settingsManager.get('session.lastTabs');
   const recoverable = z.object({ tabs: z.array(z.unknown()) }).safeParse(raw);
   const entries = record.success
@@ -51,7 +81,12 @@ export function restoreWindowSession(ctx: AppContext, windowId: number): void {
     const parsed = tabSchema.safeParse(entry);
     if (!parsed.success) continue;
     const { workspaceId, ...tab } = parsed.data;
-    if (!restorableUrl(tab.url) || !ctx.workspaceRegistry.has(workspaceId)) continue;
+    if (
+      workspaceId === INCOGNITO_WORKSPACE_ID ||
+      !restorableUrl(tab.url) ||
+      !ctx.workspaceRegistry.has(workspaceId)
+    )
+      continue;
     if (workspaceId === DEFAULT_WORKSPACE_ID && !restoreDefault) continue;
     const list = pending.get(workspaceId) ?? [];
     list.push(tab);
@@ -61,7 +96,11 @@ export function restoreWindowSession(ctx: AppContext, windowId: number): void {
   const layout = record.success ? record.data.layout : null;
   if (layout) {
     for (const pane of [layout.left, layout.right]) {
-      if (!ctx.workspaceRegistry.has(pane.workspaceId)) pane.workspaceId = DEFAULT_WORKSPACE_ID;
+      if (
+        pane.workspaceId === INCOGNITO_WORKSPACE_ID ||
+        !ctx.workspaceRegistry.has(pane.workspaceId)
+      )
+        pane.workspaceId = DEFAULT_WORKSPACE_ID;
     }
     if (!layout.enabled) layout.focusedPane = 'left';
     ctx.sessionLayout = layout;
@@ -74,6 +113,7 @@ export function restoreWindowSession(ctx: AppContext, windowId: number): void {
   }
 
   const paneId = layout?.focusedPane ?? 'left';
+  ctx.pendingWorkspaceTabs.delete(INCOGNITO_WORKSPACE_ID);
   const workspaceId = layout?.enabled ? layout[paneId].workspaceId : DEFAULT_WORKSPACE_ID;
   const saved = pending.get(workspaceId) ?? [];
   const otherPane = paneId === 'left' ? 'right' : 'left';
@@ -90,7 +130,7 @@ export function restoreWindowSession(ctx: AppContext, windowId: number): void {
     }
   } catch (error) {
     log.warn('Failed to restore startup tabs', { error: String(error) });
-    if (raw != null) ctx.sessionRecoveryBackup = raw;
+    if (raw != null) ctx.sessionRecoveryBackup = withoutIncognitoTabs(raw);
     setSplitLayout({ enabled: false }, windowId);
     ctx.sessionLayout = null;
   }
@@ -105,7 +145,9 @@ export function restoreWindowSession(ctx: AppContext, windowId: number): void {
 }
 
 export function saveWindowSession(ctx: AppContext): void {
-  const live = ctx.tabManager.query({}).filter((tab) => restorableUrl(tab.url));
+  const live = ctx.tabManager
+    .query({})
+    .filter((tab) => tab.workspaceId !== INCOGNITO_WORKSPACE_ID && restorableUrl(tab.url));
   const tabs: (SavedWorkspaceTab & { workspaceId: string })[] = live.map((tab) => {
     const primary = ctx.sessionWindowId == null || tab.windowId === ctx.sessionWindowId;
     return {
@@ -120,10 +162,18 @@ export function saveWindowSession(ctx: AppContext): void {
     };
   });
   for (const [workspaceId, pending] of ctx.pendingWorkspaceTabs ?? []) {
+    if (workspaceId === INCOGNITO_WORKSPACE_ID) continue;
     tabs.push(...pending.map((tab) => ({ ...tab, workspaceId })));
   }
   if (ctx.sessionRecoveryBackup != null) {
-    ctx.settingsManager.set('session.windowRecovery', ctx.sessionRecoveryBackup);
+    ctx.settingsManager.set(
+      'session.windowRecovery',
+      withoutIncognitoTabs(ctx.sessionRecoveryBackup),
+    );
   }
-  ctx.settingsManager.set(SESSION_KEY, { version: 1, layout: ctx.sessionLayout ?? null, tabs });
+  ctx.settingsManager.set('session.window', {
+    version: 1,
+    layout: persistentLayout(ctx.sessionLayout),
+    tabs,
+  });
 }

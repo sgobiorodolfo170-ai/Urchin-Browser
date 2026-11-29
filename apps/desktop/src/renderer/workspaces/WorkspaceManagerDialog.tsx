@@ -7,8 +7,9 @@ import { ArchiveRestore, Check, FolderArchive, Trash2, Eraser } from 'lucide-rea
 import type { WorkspacePartitionsInspectRes } from '@urchin/ipc-contract';
 import { cn } from '../lib/utils';
 import type { Workspace, WorkspaceColor } from './types';
-import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS, workspaceInitial } from './workspace-colors';
-import { extractIpcMessage } from './types';
+import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS } from './workspace-colors';
+import { WorkspaceAvatar } from './WorkspaceAvatar';
+import { extractIpcMessage, INCOGNITO_WORKSPACE_ID } from './types';
 
 export interface WorkspaceManagerDialogProps {
   readonly workspace: Workspace;
@@ -86,6 +87,7 @@ export function WorkspaceManagerDialog({
 
   const dirty = name.trim() !== workspace.name || color !== workspace.color;
   const hasAnyOpenTabs = hasOpenTabs || otherWindowOpenTabs > 0;
+  const isIncognito = workspace.id === INCOGNITO_WORKSPACE_ID;
 
   const handleSave = async (): Promise<void> => {
     if (!name.trim()) {
@@ -146,14 +148,7 @@ export function WorkspaceManagerDialog({
         aria-label={`管理工作区 ${workspace.name}`}
       >
         <div className="mb-3 flex items-center gap-2">
-          <span
-            className={cn(
-              'flex h-7 w-7 items-center justify-center rounded-md text-sm font-semibold text-white',
-              WORKSPACE_COLORS[workspace.color].avatar,
-            )}
-          >
-            {workspaceInitial(workspace.name)}
-          </span>
+          <WorkspaceAvatar workspace={workspace} className="h-7 w-7 text-sm" />
           <span className="text-sm font-medium text-text">管理工作区</span>
         </div>
 
@@ -183,6 +178,12 @@ export function WorkspaceManagerDialog({
             </button>
           ))}
         </div>
+
+        {isIncognito && (
+          <p className="mt-2 text-xs text-text-secondary">
+            无痕会话不记录历史、下载元数据或标签恢复；退出浏览器后清除 Cookie 与本地存储。
+          </p>
+        )}
 
         {hasOpenTabs && (
           <p className="mt-2 text-xs text-text-secondary">请先关闭当前窗口中的相关标签。</p>
@@ -251,7 +252,7 @@ export function WorkspaceManagerDialog({
 
         <div className="mt-4 flex items-center justify-between">
           <div className="flex gap-1">
-            {!workspace.isDefault && (
+            {!workspace.isDefault && !isIncognito && (
               <button
                 type="button"
                 disabled={hasAnyOpenTabs}

@@ -31,7 +31,7 @@ function context(record: unknown, legacy: unknown[] = [], restoreDefault = true)
         })[key],
       set,
     },
-    workspaceRegistry: { has: (id: string) => id === 'default' },
+    workspaceRegistry: { has: (id: string) => id === 'default' || id === 'incognito' },
     tabManager: {
       create,
       query: vi.fn(() => []),
@@ -142,6 +142,100 @@ describe('window session recovery', () => {
       }),
     );
     expect(pending.size).toBe(0);
+  });
+
+  it('never restores incognito tabs and falls back from an incognito layout', () => {
+    const layout = {
+      enabled: true,
+      ratio: 0.5,
+      focusedPane: 'left',
+      left: { workspaceId: 'incognito', sidebar },
+      right: defaultPane,
+    };
+    const record = {
+      version: 1,
+      layout,
+      tabs: [
+        { ...saved('https://private.example/'), workspaceId: 'incognito' },
+        saved('https://normal.example/'),
+      ],
+    };
+    const { ctx, create, pending } = context(record);
+    restoreWindowSession(ctx, 706);
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://normal.example/', workspaceId: 'default' }),
+    );
+    expect(pending.has('incognito')).toBe(false);
+    expect(ctx.sessionLayout?.left.workspaceId).toBe('default');
+  });
+
+  it('omits incognito tabs and pending data when saving the window session', () => {
+    const { ctx, set } = context(null);
+    const normal = {
+      id: 1,
+      windowId: 1,
+      url: 'https://normal.example/',
+      title: '',
+      active: true,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      crashed: false,
+      indexInWindow: 1,
+      workspaceId: 'default',
+      paneId: 'left',
+      viewKind: 'browser',
+      dirty: false,
+      pinned: false,
+      frozen: false,
+    };
+    const privateTab = {
+      ...normal,
+      id: 2,
+      url: 'https://private.example/',
+      workspaceId: 'incognito',
+    };
+    ctx.tabManager.query = vi.fn(() => [normal, privateTab] as never);
+    ctx.pendingWorkspaceTabs.set('incognito', [
+      { url: 'https://pending-private.example/', title: '', active: false },
+    ]);
+    ctx.sessionLayout = {
+      enabled: true,
+      ratio: 0.5,
+      focusedPane: 'left',
+      left: { workspaceId: 'incognito', sidebar },
+      right: defaultPane,
+    };
+
+    saveWindowSession(ctx);
+    const record = (set.mock.calls as unknown as [string, unknown][]).find(
+      ([key]) => key === 'session.window',
+    )?.[1] as { tabs: Record<string, unknown>[]; layout: { left: { workspaceId: string } } };
+    expect(record.tabs).toHaveLength(1);
+    expect(record.tabs[0]?.url).toBe('https://normal.example/');
+    expect(record.layout.left.workspaceId).toBe('default');
+  });
+
+  it('strips incognito tabs from recovery backups', () => {
+    const record = {
+      version: 1,
+      layout: { enabled: true },
+      tabs: [
+        saved('https://normal.example/'),
+        { ...saved('https://private.example/'), workspaceId: 'incognito' },
+      ],
+    };
+    const { ctx, set } = context(record);
+    restoreWindowSession(ctx, 707);
+    saveWindowSession(ctx);
+
+    const backup = (set.mock.calls as unknown as [string, unknown][]).find(
+      ([key]) => key === 'session.windowRecovery',
+    )?.[1] as { tabs: Record<string, unknown>[] };
+    expect(backup.tabs).toHaveLength(1);
+    expect(backup.tabs[0]?.url).toBe('https://normal.example/');
   });
 
   // ── 固定/冷冻持久化（2026-11-29 用户指令：重启不清零）──

@@ -56,6 +56,47 @@ describe('download persistence', () => {
     expect(restore).toHaveBeenCalledWith(item.id);
     restarted.shutdown();
   });
+  it('keeps ephemeral downloads out of history and restart recovery', () => {
+    vi.useFakeTimers();
+    const db = store();
+    const manager = new DownloadManager();
+    manager.configurePersistence(db, vi.fn());
+    const persistent = manager.create({
+      filename: 'visible.pdf',
+      url: 'https://example.com/visible.pdf',
+      savePath: '/data/visible.pdf',
+      totalBytes: 10,
+    });
+    const ephemeral = manager.create(
+      {
+        filename: 'private.zip',
+        url: 'https://private.example/private.zip',
+        savePath: '/data/private.zip',
+        totalBytes: 100,
+      },
+      true,
+    );
+    manager.setRecovery(ephemeral.id, {
+      partition: 'urchin-workspace-incognito',
+      urlChain: [ephemeral.url],
+      offset: 40,
+      length: 100,
+    });
+    manager.update(ephemeral.id, { state: 'completed' });
+    manager.flush();
+
+    expect(manager.get(ephemeral.id)?.state).toBe('completed');
+    expect(manager.list().map((item) => item.id)).toEqual([persistent.id]);
+    expect(manager.getRecovery(ephemeral.id)).toBeUndefined();
+
+    const restarted = new DownloadManager();
+    restarted.configurePersistence(db, vi.fn());
+    expect(restarted.get(ephemeral.id)).toBeUndefined();
+    expect(restarted.get(persistent.id)).toBeDefined();
+    manager.shutdown();
+    restarted.shutdown();
+  });
+
   it('throttles progress writes and persists final state immediately', () => {
     vi.useFakeTimers();
     const db = store();

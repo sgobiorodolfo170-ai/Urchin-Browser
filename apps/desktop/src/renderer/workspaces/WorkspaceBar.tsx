@@ -8,14 +8,16 @@ import { useState, useRef, useEffect, useLayoutEffect } from 'react';
 import { Plus, Check } from 'lucide-react';
 import { cn } from '../lib/utils';
 import type { Workspace, WorkspaceColor } from './types';
-import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS, workspaceInitial } from './workspace-colors';
+import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS } from './workspace-colors';
+import { WorkspaceAvatar } from './WorkspaceAvatar';
+import { WorkspaceIconPicker } from './WorkspaceIconPicker';
 
 export interface WorkspaceBarProps {
   readonly workspaces: readonly Workspace[];
   readonly currentWorkspaceId: string;
   readonly onSelect: (id: string) => void;
   readonly onCycle: (dir: 1 | -1) => void;
-  readonly onCreate: (name: string, color: WorkspaceColor) => Promise<void>;
+  readonly onCreate: (name: string, color: WorkspaceColor, icon?: string) => Promise<void>;
   readonly onContextMenu: (e: React.MouseEvent, workspace: Workspace) => void;
 }
 
@@ -30,6 +32,7 @@ export function WorkspaceBar({
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
   const [color, setColor] = useState<WorkspaceColor>('blue');
+  const [icon, setIcon] = useState<string | null>(null);
 
   /** 滚动容器 ref + 活动按钮 ref + 鼠标位置（用于滚轮切换后将选中图标滚动到鼠标处）。 */
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -84,9 +87,10 @@ export function WorkspaceBar({
   const submitCreate = (): void => {
     const trimmed = name.trim();
     if (!trimmed) return;
-    void onCreate(trimmed, color).then(() => {
+    void onCreate(trimmed, color, icon ?? undefined).then(() => {
       setName('');
       setColor('blue');
+      setIcon(null);
       setCreating(false);
     });
   };
@@ -105,7 +109,6 @@ export function WorkspaceBar({
       >
         {workspaces.map((ws) => {
           const active = ws.id === currentWorkspaceId;
-          const colorInfo = WORKSPACE_COLORS[ws.color];
           return (
             <button
               key={ws.id}
@@ -122,19 +125,12 @@ export function WorkspaceBar({
               className={cn(
                 'ui-workspace-button ui-interactive flex shrink-0 items-center justify-center rounded-none transition-all motion-reduce:transition-none',
                 active ? 'h-9 w-9 z-10 shadow-lg' : 'h-7 w-7 opacity-70 hover:opacity-100',
-                colorInfo.avatar,
               )}
             >
-              {/* 首字/首字母标识（白字压色块，与折叠态 WorkspaceSwitcher 同一惯例）：
-               *  激活 36px 用 text-sm，非激活 28px 用 text-xs */}
-              <span
-                className={cn(
-                  'select-none font-semibold text-white',
-                  active ? 'text-sm' : 'text-xs',
-                )}
-              >
-                {workspaceInitial(ws.name)}
-              </span>
+              <WorkspaceAvatar
+                workspace={ws}
+                className={cn('h-full w-full rounded-none', active ? 'text-sm' : 'text-xs')}
+              />
             </button>
           );
         })}
@@ -168,7 +164,7 @@ export function WorkspaceBar({
               maxLength={32}
               className="ui-interactive w-full rounded-md border border-border bg-surface-secondary px-2 py-1.5 text-sm text-text outline-none focus:border-primary/50"
             />
-            <div className="mt-2 flex items-center gap-1.5">
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {WORKSPACE_COLOR_KEYS.map((c) => (
                 <button
                   key={c}
@@ -187,6 +183,7 @@ export function WorkspaceBar({
                   {color === c && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
                 </button>
               ))}
+              <WorkspaceIconPicker value={icon} onChange={setIcon} />
             </div>
             <div className="mt-3 flex gap-2">
               <button

@@ -13,7 +13,7 @@
 import { useEffect, useRef } from 'react';
 import { cn } from '../lib/utils';
 import type { Workspace } from './types';
-import { WORKSPACE_COLORS, workspaceInitial } from './workspace-colors';
+import { WorkspaceAvatar } from './WorkspaceAvatar';
 
 /** 折叠态工作区切换模式（与设置 ui.workspaceSwitcherMode 的值对齐）。 */
 export type WorkspaceSwitcherMode = 'wheel' | 'cards';
@@ -76,14 +76,7 @@ export function WorkspaceSwitcher({
       onClick={onClick}
     >
       {workspace ? (
-        <span
-          className={cn(
-            'flex h-8 w-8 items-center justify-center rounded-md text-sm font-semibold text-white',
-            WORKSPACE_COLORS[workspace.color]?.avatar ?? 'bg-gray-500',
-          )}
-        >
-          {workspaceInitial(workspace.name)}
-        </span>
+        <WorkspaceAvatar workspace={workspace} className="h-8 w-8 text-sm" />
       ) : (
         <span className="text-text-secondary">—</span>
       )}

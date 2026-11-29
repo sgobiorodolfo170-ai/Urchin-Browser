@@ -23,7 +23,11 @@ import { stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createLogger } from '@urchin/logger';
 
-import { PROVIDER_EVENT_CHANNEL, type ProviderEvent } from '@urchin/ipc-contract';
+import {
+  INCOGNITO_WORKSPACE_ID,
+  PROVIDER_EVENT_CHANNEL,
+  type ProviderEvent,
+} from '@urchin/ipc-contract';
 import {
   WindowManager,
   createBrowserWindow,
@@ -99,6 +103,7 @@ import {
   WorkspacePartitionRecovery,
   WorkspaceRegistry,
   WorkspaceSessionManager,
+  partitionForWorkspace,
   type WorkspacePersistence,
 } from './workspaces';
 import { createMhtmlView } from './clipper/mhtml-viewer';
@@ -957,7 +962,8 @@ void app.whenReady().then(async () => {
     );
     // 账号分区内的下载同样走统一保存位置策略（TP7）。
     installWillDownloadForSession(ses, {
-      partition: `persist:urchin-workspace-${workspaceId}`,
+      partition: partitionForWorkspace(workspaceId),
+      ephemeral: workspaceId === INCOGNITO_WORKSPACE_ID,
       getSetting: (key) => ctx.settingsManager.get(key),
       getDataDir: () => ctx.currentDataDir,
       downloadManager,
@@ -978,7 +984,7 @@ void app.whenReady().then(async () => {
   // 图标解析：按标签所属工作区选择 session（Cookie/代理与页面一致），
   // 由 FaviconService 下载、校验并落盘，返回 urchin://favicon/<hash>。
   tabManager.setFaviconResolver(async ({ pageUrl, candidates, workspaceId }) => {
-    if (!ctx.faviconService) return undefined;
+    if (!ctx.faviconService || workspaceId === INCOGNITO_WORKSPACE_ID) return undefined;
     try {
       const ses = ctx.workspaceSessions.resolve(workspaceId);
       return await ctx.faviconService.resolve({ pageUrl, candidates, session: ses });
@@ -1168,6 +1174,11 @@ void app.whenReady().then(async () => {
   // 新图标到达时回填历史/书签，不重复计数访问。
   const lastFaviconPerTab = new Map<number, string>();
   tabManager.on('updated', (snapshot) => {
+    if (snapshot.workspaceId === INCOGNITO_WORKSPACE_ID) {
+      lastUrlPerTab.delete(snapshot.id);
+      lastFaviconPerTab.delete(snapshot.id);
+      return;
+    }
     const url = snapshot.url;
     const isHttp = url.startsWith('http://') || url.startsWith('https://');
     const favicon = snapshot.favicon;

@@ -30,7 +30,12 @@ import type {
 } from './types';
 import { buildAdBlockCss } from './ad-block-css';
 import { DEFAULT_PANE_ID, paneKey, type PaneId } from './types';
-import { DEFAULT_WORKSPACE_ID, IpcError, IpcErrorCode } from '@urchin/ipc-contract';
+import {
+  DEFAULT_WORKSPACE_ID,
+  INCOGNITO_WORKSPACE_ID,
+  IpcError,
+  IpcErrorCode,
+} from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 
 const log = createLogger('tab-manager');
@@ -782,13 +787,17 @@ export class TabManager {
       tab.canGoForward = nav.canGoForward;
       this.emitUpdated(tab);
 
-      // 记录加载失败详情（便于调试）
-      console.error(`[tab ${tab.id}] did-fail-load:`, {
-        errorCode,
-        errorDescription:
-          typeof errorDescription === 'string' ? errorDescription : String(errorDescription),
-        url: typeof validatedUrl === 'string' ? validatedUrl : tab.url,
-      });
+      // 记录加载失败详情（便于调试）；无痕标签不记录 URL 与可能含 URL 的错误描述。
+      if (tab.workspaceId === INCOGNITO_WORKSPACE_ID) {
+        console.error(`[tab ${tab.id}] did-fail-load:`, { errorCode });
+      } else {
+        console.error(`[tab ${tab.id}] did-fail-load:`, {
+          errorCode,
+          errorDescription:
+            typeof errorDescription === 'string' ? errorDescription : String(errorDescription),
+          url: typeof validatedUrl === 'string' ? validatedUrl : tab.url,
+        });
+      }
     });
 
     // 加载停止兜底：确保 loading 状态最终被清理
@@ -799,7 +808,7 @@ export class TabManager {
         const domReadyAt = this.navigationDomReadyAt.get(tab.id);
         log.info('page load timing', {
           tabId: tab.id,
-          url: tab.url,
+          ...(tab.workspaceId === INCOGNITO_WORKSPACE_ID ? {} : { url: tab.url }),
           toDomReadyMs: domReadyAt !== undefined ? domReadyAt - startedAt : null,
           toStopLoadingMs: now - startedAt,
         });

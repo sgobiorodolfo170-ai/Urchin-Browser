@@ -17,7 +17,7 @@ vi.mock('electron', () => ({
   dialog: dialogs,
 }));
 
-function triggerDownload(configured: unknown) {
+function triggerDownload(configured: unknown, ephemeral = false) {
   let savePath = '';
   const item = {
     getFilename: vi.fn(() => 'archive.zip'),
@@ -46,6 +46,7 @@ function triggerDownload(configured: unknown) {
     getSetting: vi.fn(() => configured),
     getDataDir: () => dataDir,
     downloadManager: downloadManager as unknown as DownloadManager,
+    ephemeral,
   });
   const handler = ses.listeners('will-download')[0] as (event: unknown, value: unknown) => void;
   handler({}, item);
@@ -68,6 +69,12 @@ describe('will-download save location', () => {
       expect(dialogs.showMessageBox).not.toHaveBeenCalled();
     },
   );
+
+  it('keeps incognito downloads ephemeral and skips recovery metadata', () => {
+    const { downloadManager } = triggerDownload('', true);
+    expect(downloadManager.create).toHaveBeenCalledWith(expect.any(Object), true);
+    expect(downloadManager.setRecovery).not.toHaveBeenCalled();
+  });
 
   it('uses a trimmed custom downloads directory', () => {
     const custom = mkdtempSync(join(tmpdir(), 'urchin-custom-download-'));

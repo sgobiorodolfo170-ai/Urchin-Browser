@@ -45,7 +45,7 @@ import { WorkspaceManagerDialog } from './workspaces/WorkspaceManagerDialog';
 import { CalendarReminderToast } from './calendar/CalendarReminderToast';
 import type { Workspace } from './workspaces/types';
 import type { SessionLayout, SessionSidebar } from '@urchin/ipc-contract';
-import { DEFAULT_WORKSPACE_ID } from './workspaces/types';
+import { DEFAULT_WORKSPACE_ID, INCOGNITO_WORKSPACE_ID } from './workspaces/types';
 import type { TabEventPayload, TabSnapshot } from './tabs/types';
 import { LeftSidebar, type PiServiceState } from './sidebar/LeftSidebar';
 import { RightSidebar } from './sidebar/RightSidebar';
@@ -815,33 +815,44 @@ export function App() {
   // 现并联调用 history.search / bookmark.search，经 buildSuggestions 合并评分。
   // 查询竞态防护：仅采纳最后一次查询的结果，避免慢响应覆盖新输入。
   const suggestionQuerySeq = useRef(0);
-  const handleSuggestionQuery = useCallback(async (query: string) => {
-    const seq = ++suggestionQuerySeq.current;
-    try {
-      const [historyRes, bookmarkRes] = await Promise.all([
-        window.urchin.invoke('history.search', { query, limit: 10 }),
-        window.urchin.invoke('bookmark.search', { query, limit: 10 }),
-      ]);
-      if (seq !== suggestionQuerySeq.current) return; // 已有更新的查询，丢弃本次结果
-      const history = (
-        historyRes as { entries: { url: string; title: string; visitCount: number }[] }
-      ).entries;
-      const bookmarks = (bookmarkRes as { bookmarks: { url?: string; title: string }[] }).bookmarks;
-      setSuggestions(
-        buildSuggestions(
-          query,
-          history.map((h) => ({ url: h.url, title: h.title, visitCount: h.visitCount })),
-          bookmarks
-            .map((b) => ({ url: b.url ?? '', title: b.title }))
-            .filter((b) => b.url.length > 0),
-        ),
-      );
-    } catch (e) {
-      if (seq !== suggestionQuerySeq.current) return;
-      log.error('Failed to load suggestions:', e);
-      setSuggestions([]);
-    }
-  }, []);
+  const handleSuggestionQuery = useCallback(
+    async (query: string) => {
+      const seq = ++suggestionQuerySeq.current;
+      try {
+        const [historyRes, bookmarkRes] = await Promise.all([
+          (activeTab?.workspaceId ?? DEFAULT_WORKSPACE_ID) === INCOGNITO_WORKSPACE_ID
+            ? Promise.resolve({ entries: [] })
+            : window.urchin.invoke('history.search', { query, limit: 10 }),
+          window.urchin.invoke('bookmark.search', { query, limit: 10 }),
+        ]);
+        if (seq !== suggestionQuerySeq.current) return; // 已有更新的查询，丢弃本次结果
+        const history = (
+          historyRes as { entries: { url: string; title: string; visitCount: number }[] }
+        ).entries;
+        const bookmarks = (bookmarkRes as { bookmarks: { url?: string; title: string }[] })
+          .bookmarks;
+        setSuggestions(
+          buildSuggestions(
+            query,
+            history.map((h) => ({ url: h.url, title: h.title, visitCount: h.visitCount })),
+            bookmarks
+              .map((b) => ({ url: b.url ?? '', title: b.title }))
+              .filter((b) => b.url.length > 0),
+          ),
+        );
+      } catch (e) {
+        if (seq !== suggestionQuerySeq.current) return;
+        log.error('Failed to load suggestions:', e);
+        setSuggestions([]);
+      }
+    },
+    [activeTab?.workspaceId],
+  );
+
+  useEffect(() => {
+    suggestionQuerySeq.current += 1;
+    setSuggestions([]);
+  }, [activeTab?.workspaceId]);
 
   // 通知主进程布局变化
   const layoutDeduperRef = useRef({
@@ -2009,8 +2020,8 @@ export function App() {
                   workspaces={workspaces}
                   onSelectWorkspace={(id) => void split.switchRightWorkspace(id)}
                   onCycleWorkspace={handleCycleRightWorkspace}
-                  onCreateWorkspace={async (name, color) => {
-                    const workspace = await handleCreateWorkspace(name, color);
+                  onCreateWorkspace={async (name, color, icon) => {
+                    const workspace = await handleCreateWorkspace(name, color, icon);
                     if (workspace) await split.switchRightWorkspace(workspace.id);
                   }}
                   onWorkspaceContextMenu={(e, workspace) => {

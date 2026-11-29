@@ -36,8 +36,10 @@ import type { WorkspaceResourceMetrics } from '@urchin/ipc-contract';
 import { suppressNextClick } from '../lib/suppress-next-click';
 import { cn } from '../lib/utils';
 import type { Workspace, WorkspaceColor } from './types';
-import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS, workspaceInitial } from './workspace-colors';
-import { extractIpcMessage } from './types';
+import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS } from './workspace-colors';
+import { WorkspaceAvatar } from './WorkspaceAvatar';
+import { WorkspaceIconPicker } from './WorkspaceIconPicker';
+import { extractIpcMessage, INCOGNITO_WORKSPACE_ID } from './types';
 
 /** 总览页网格列数：固定 3 列（单屏 9 卡 = 3×3，用户指令 2026-11-13）。 */
 const GRID_COLUMNS = 3;
@@ -66,8 +68,8 @@ export interface WorkspaceOverviewPageProps {
   readonly currentWorkspaceId: string;
   /** 切换工作区并关闭本页（App 处理）。 */
   readonly onSwitch: (workspaceId: string) => void;
-  /** 新建工作区（命名 + 颜色），成功后切过去并关闭本页。 */
-  readonly onCreate: (name: string, color: WorkspaceColor) => Promise<void>;
+  /** 新建工作区（命名 + 颜色 + 可选自定义图标）。 */
+  readonly onCreate: (name: string, color: WorkspaceColor, icon?: string) => Promise<void>;
   /** 拖拽重排提交：非默认工作区新顺序（App 乐观更新 + workspace.reorder 持久化）。 */
   readonly onReorder: (orderedIds: readonly string[]) => void;
 }
@@ -303,10 +305,12 @@ const WorkspaceCardPreview = memo(function WorkspaceCardPreview({
   snapshot,
   name,
   color,
+  icon,
 }: {
   snapshot?: string;
   name: string;
   color: WorkspaceColor;
+  icon?: string;
 }): React.JSX.Element {
   if (snapshot) {
     return (
@@ -325,7 +329,10 @@ const WorkspaceCardPreview = memo(function WorkspaceCardPreview({
         WORKSPACE_COLORS[color].avatar,
       )}
     >
-      <span className="text-3xl font-semibold text-white/90">{workspaceInitial(name)}</span>
+      <WorkspaceAvatar
+        workspace={{ name, color, icon }}
+        className="h-20 w-20 rounded-xl text-3xl"
+      />
     </span>
   );
 });
@@ -403,6 +410,9 @@ const WorkspaceCard = memo(function WorkspaceCard({
       type="button"
       title={`切换到工作区 ${workspace.name}`}
       data-workspace-card-id={workspace.id}
+      data-workspace-card-fixed={
+        workspace.isDefault || workspace.id === INCOGNITO_WORKSPACE_ID ? true : undefined
+      }
       aria-pressed={active}
       data-workspace-card-dragging={dragging || undefined}
       onClick={() => onSwitch(workspace.id)}
@@ -438,7 +448,12 @@ const WorkspaceCard = memo(function WorkspaceCard({
             'perspective(900px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) translateY(var(--lift, 0px)) scale(var(--scale, 1))',
         }}
       >
-        <WorkspaceCardPreview snapshot={snapshot} name={workspace.name} color={workspace.color} />
+        <WorkspaceCardPreview
+          snapshot={snapshot}
+          name={workspace.name}
+          color={workspace.color}
+          icon={workspace.icon}
+        />
         {/* 指针跟随高光：只做受光提亮，不遮挡截图内容 */}
         <span
           aria-hidden
@@ -481,11 +496,12 @@ const WorkspaceCard = memo(function WorkspaceCard({
 function NewWorkspaceCard({
   onCreate,
 }: {
-  readonly onCreate: (name: string, color: WorkspaceColor) => Promise<void>;
+  readonly onCreate: (name: string, color: WorkspaceColor, icon?: string) => Promise<void>;
 }): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [color, setColor] = useState<WorkspaceColor>('blue');
+  const [icon, setIcon] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -495,17 +511,18 @@ function NewWorkspaceCard({
     setSaving(true);
     setError('');
     try {
-      await onCreate(trimmed, color);
+      await onCreate(trimmed, color, icon ?? undefined);
       // 成功：留在总览页，收起面板并复位表单（连续创建不被上次输入干扰）
       setOpen(false);
       setName('');
       setColor('blue');
+      setIcon(null);
       setSaving(false);
     } catch (err) {
       setError(extractIpcMessage(err));
       setSaving(false);
     }
-  }, [name, color, onCreate]);
+  }, [name, color, icon, onCreate]);
 
   return (
     <div className="relative h-full">
@@ -545,7 +562,7 @@ function NewWorkspaceCard({
               maxLength={32}
               className="w-full rounded-md border border-border bg-surface-secondary px-2 py-1.5 text-sm text-text outline-none focus:border-primary/50"
             />
-            <div className="mt-2 flex items-center gap-1.5">
+            <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {WORKSPACE_COLOR_KEYS.map((key) => (
                 <button
                   key={key}
@@ -563,6 +580,7 @@ function NewWorkspaceCard({
                   {color === key && <Check className="h-3 w-3 text-white" strokeWidth={3} />}
                 </button>
               ))}
+              <WorkspaceIconPicker value={icon} onChange={setIcon} />
             </div>
             {error && <p className="mt-2 text-xs text-error">{error}</p>}
             <button
@@ -596,11 +614,14 @@ export function WorkspaceOverviewPage({
   const switchCard = useCallback((id: string) => actions.current.onSwitch(id), []);
   const reorderCards = useCallback((ids: readonly string[]) => actions.current.onReorder(ids), []);
 
-  // 可拖卡集合 = 非默认工作区（默认工作区卡 + 「新建」卡固定原位不可拖动）。
-  // 注册表保证默认工作区恒在且唯一，items 首项即默认卡；防御性用 isDefault
-  // 识别而非按下标，顺序语义与主进程真源（workspace-registry）对齐。
+  // 固定卡集合 = 默认工作区 + 无痕工作区；其余卡片才参与拖拽重排。
   const defaultItem = items.find((it) => it.workspace.isDefault) ?? null;
-  const others = useMemo(() => items.filter((it) => !it.workspace.isDefault), [items]);
+  const incognitoItem = items.find((it) => it.workspace.id === INCOGNITO_WORKSPACE_ID) ?? null;
+  const others = useMemo(
+    () =>
+      items.filter((it) => !it.workspace.isDefault && it.workspace.id !== INCOGNITO_WORKSPACE_ID),
+    [items],
+  );
   const {
     draggingId,
     previewOthers,
@@ -610,7 +631,7 @@ export function WorkspaceOverviewPage({
   } = useOverviewCardDrag({ pageRef, others, onReorder: reorderCards });
 
   // 「新建」卡恒居全部卡片末位（用户指令 2026-11-15，原为固定第 9 格）：
-  // 渲染序 = 默认卡 + 全部可拖卡 + 新建卡；工作区多时末位随滚动出现。
+  // 渲染序 = 默认卡 + 无痕卡 + 全部可拖卡 + 新建卡；工作区多时末位随滚动出现。
   const displayOthers = useMemo(() => {
     if (previewOthers?.length !== others.length) return others;
     const byId = new Map(others.map((item) => [item.workspace.id, item]));
@@ -646,6 +667,17 @@ export function WorkspaceOverviewPage({
             snapshot={defaultItem.snapshot}
             metrics={defaultItem.metrics}
             active={defaultItem.workspace.id === currentWorkspaceId}
+            onSwitch={switchCard}
+          />
+        )}
+
+        {incognitoItem && (
+          <WorkspaceCard
+            key={incognitoItem.workspace.id}
+            workspace={incognitoItem.workspace}
+            snapshot={incognitoItem.snapshot}
+            metrics={incognitoItem.metrics}
+            active={incognitoItem.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
           />
         )}

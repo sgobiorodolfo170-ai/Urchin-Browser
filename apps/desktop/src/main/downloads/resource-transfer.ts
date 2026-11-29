@@ -41,7 +41,7 @@ export class ResourceDownloadQueue {
     this.jobs = [];
   }
 
-  enqueue(contents: WebContents, resources: NamedResource[]): number {
+  enqueue(contents: WebContents, resources: NamedResource[], ephemeral = false): number {
     let accepted = 0;
     for (const resource of resources) {
       const key = `${contents.id}:${resource.url}`;
@@ -53,12 +53,15 @@ export class ResourceDownloadQueue {
         continue;
       this.active.add(key);
       accepted++;
-      const item = this.manager.create({
-        filename: resource.saveAs ?? resource.name,
-        url: resource.url,
-        savePath: '',
-        totalBytes: 0,
-      });
+      const item = this.manager.create(
+        {
+          filename: resource.saveAs ?? resource.name,
+          url: resource.url,
+          savePath: '',
+          totalBytes: 0,
+        },
+        ephemeral,
+      );
       this.manager.update(item.id, { state: 'queued' });
       let cancelled = false;
       this.manager.bindControl(item.id, {

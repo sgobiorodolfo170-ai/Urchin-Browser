@@ -10,6 +10,7 @@ import {
   tabCreateReqSchema,
   tabSnapshotSchema,
   workspaceMetricsResSchema,
+  workspaceCreateReqSchema,
 } from '../src/index';
 
 describe('tabIdSchema', () => {
@@ -163,6 +164,38 @@ describe('workspaceMetricsResSchema', () => {
   });
 });
 
+describe('workspaceCreateReqSchema', () => {
+  it('accepts an optional normalized image data URL', () => {
+    const icon = 'data:image/png;base64,bm9ybWFsaXplZC1wbmc=';
+    expect(workspaceCreateReqSchema.parse({ name: '图标', color: 'cyan', icon })).toEqual({
+      name: '图标',
+      color: 'cyan',
+      icon,
+    });
+    expect(workspaceCreateReqSchema.parse({ name: '普通', color: 'blue' })).toEqual({
+      name: '普通',
+      color: 'blue',
+    });
+  });
+
+  it('rejects non-image and oversized icon payloads', () => {
+    expect(() =>
+      workspaceCreateReqSchema.parse({
+        name: '图标',
+        color: 'cyan',
+        icon: 'javascript:alert(1)',
+      }),
+    ).toThrow();
+    expect(() =>
+      workspaceCreateReqSchema.parse({
+        name: '图标',
+        color: 'cyan',
+        icon: `data:image/png;base64,${'A'.repeat(200_001)}`,
+      }),
+    ).toThrow();
+  });
+});
+
 describe('ipcSchema', () => {
   it('should contain all expected channels', () => {
     const channels = Object.keys(ipcSchema);
@@ -185,6 +218,7 @@ describe('ipcSchema', () => {
     expect(channels).toContain('window.getCurrent');
     expect(channels).toContain('window.captureUi');
     expect(channels).toContain('workspace.metrics');
+    expect(channels).toContain('workspace.icon.select');
     // CUT-01：旧通用AI表面不再进入RPC契约，Pi使用独立pihost。
     expect(channels.some((channel) => channel.startsWith('ai.'))).toBe(false);
     expect(channels).not.toContain('provider.list');

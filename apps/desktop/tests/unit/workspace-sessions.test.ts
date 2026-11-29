@@ -68,6 +68,14 @@ describe('WorkspaceSessionManager', () => {
     expect(partitionForWorkspace('abc-123')).toBe('persist:urchin-workspace-abc-123');
   });
 
+  it('should resolve incognito workspace to a non-persistent partition', () => {
+    const mgr = new WorkspaceSessionManager();
+    const ses = mgr.resolve('incognito');
+    expect(ses).toBe(electronMock.partitionRegistry.get('urchin-workspace-incognito'));
+    expect(partitionForWorkspace('incognito')).toBe('urchin-workspace-incognito');
+    expect(partitionForWorkspace('incognito')).not.toMatch(/^persist:/);
+  });
+
   it('should configure partition session exactly once', () => {
     const mgr = new WorkspaceSessionManager();
     const configure = vi.fn();

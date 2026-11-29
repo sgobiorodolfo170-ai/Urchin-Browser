@@ -58,7 +58,11 @@ import { registerDownloadHandlers } from '../downloads';
 import { registerResourceHandlers } from '../downloads/resource-handlers';
 import { registerImportHandlers } from '../import';
 import { registerBackupHandlers } from '../backup';
-import { registerWorkspaceHandlers, createWorkspaceMetricsSampler } from '../workspaces';
+import {
+  registerWorkspaceHandlers,
+  createWorkspaceMetricsSampler,
+  selectWorkspaceIcon,
+} from '../workspaces';
 import { createTabTransfer, transferResult } from '../workspaces/tab-transfer';
 import { openTransferCookieStore } from '../workspaces/transfer-cookie-store';
 import { createDshLauncher, registerDshHandlers, bindTabCloseToStop } from '../deepseek-harness';
@@ -524,6 +528,8 @@ export function registerIpcHandlers(ctx: AppContext): void {
       getTargets: () => ctx.tabManager.getResourceTargets(),
       getAppMetrics: () => app.getAppMetrics(),
     }),
+    selectIcon: (sender) =>
+      selectWorkspaceIcon(BrowserWindow.fromWebContents(sender as WebContents)),
     partitionRecovery: ctx.workspacePartitionRecovery,
     broadcastChanged: () => {
       for (const managed of ctx.windowManager.getAllWindows()) {

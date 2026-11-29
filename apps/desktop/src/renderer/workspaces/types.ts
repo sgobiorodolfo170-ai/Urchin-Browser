@@ -9,11 +9,13 @@ export interface Workspace {
   readonly id: string;
   readonly name: string;
   readonly color: WorkspaceColor;
+  readonly icon?: string;
   readonly isDefault: boolean;
   readonly createdAt: number;
 }
 
 export const DEFAULT_WORKSPACE_ID = 'default';
+export const INCOGNITO_WORKSPACE_ID = 'incognito';
 
 /** IPC 调用错误解包：typedInvoke 以 `[CODE] message` 形式抛出。 */
 export function extractIpcMessage(err: unknown): string {

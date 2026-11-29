@@ -1,7 +1,7 @@
 import { previewResource } from './resource-preview';
 import { webContents, net } from 'electron';
 import type { IpcMain, WebContents } from 'electron';
-import { registerHandler, type PageResource } from '@urchin/ipc-contract';
+import { INCOGNITO_WORKSPACE_ID, registerHandler, type PageResource } from '@urchin/ipc-contract';
 import type { TabManager } from '../tabs';
 import type { DownloadManager } from './download-manager';
 import {
@@ -139,7 +139,11 @@ export function registerResourceHandlers(deps: {
     if (selected.length !== ids.size) throw new Error('资源列表已变化，请重新选择');
     if (selected.some((resource) => resource.stream) && (await component.state()).state !== 'ready')
       throw new Error('请先安装媒体下载组件，再下载 HLS/DASH');
-    const accepted = queue.enqueue(contents, galleryBatchRename(snapshot.title, selected));
+    const accepted = queue.enqueue(
+      contents,
+      galleryBatchRename(snapshot.title, selected),
+      deps.tabManager.getTab(req.tabId)?.workspaceId === INCOGNITO_WORKSPACE_ID,
+    );
     return { accepted, skipped: ids.size - accepted };
   });
   return async () => {

@@ -68,6 +68,8 @@ export interface WillDownloadDeps {
   getDataDir: () => string;
   /** 下载管理器（同步进度/状态） */
   downloadManager: DownloadManager;
+  /** 无痕下载只驻留内存，不写历史与断点。 */
+  ephemeral?: boolean;
 }
 
 /**
@@ -146,14 +148,16 @@ function handleDownload(
     ? deps.downloadManager.update(previous.id, { state: 'progressing', error: undefined })
     : transfer
       ? deps.downloadManager.update(transfer.id, { ...details, state: 'progressing' })
-      : deps.downloadManager.create(details);
+      : deps.ephemeral
+        ? deps.downloadManager.create(details, true)
+        : deps.downloadManager.create(details);
 
   const checkpoint = (): void => {
     const offset = item.getReceivedBytes();
     const length = item.getTotalBytes();
     const isBlob = item.getURL().startsWith('blob:');
     const recoverable = !isBlob && offset > 0 && length > offset;
-    if (ses && !isBlob)
+    if (ses && !isBlob && !deps.ephemeral)
       deps.downloadManager.setRecovery(download.id, {
         partition: deps.partition ?? '',
         urlChain: item.getURLChain?.() ?? [item.getURL()],

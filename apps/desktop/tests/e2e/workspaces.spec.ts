@@ -273,12 +273,119 @@ test.describe('工作区（TP7）', () => {
           new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }),
         );
       });
-      // 先等待 switcher 反映当前工作区已切回默认（React 状态同步，比标签 title 快）
+      // 固定席位参与循环：工作A → 无痕工作区 → 默认工作区。
+      await expect(switcher).toHaveAttribute('aria-label', /无痕工作区/, { timeout: 15_000 });
+      await window.waitForTimeout(150);
+      await switcher.evaluate((el) => {
+        el.dispatchEvent(
+          new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true }),
+        );
+      });
+      // 再等待 switcher 反映当前工作区已切回默认（React 状态同步，比标签 title 快）
       await expect(switcher).toHaveAttribute('aria-label', /默认工作区/, { timeout: 15_000 });
       await expectVisibleSession(electronApp, 'bob');
     } finally {
       await electronApp.close();
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
+
+  test('should isolate incognito workspace cookies and skip history recording', async () => {
+    const { server, port } = await startWorkspaceServer();
+    const base = `http://127.0.0.1:${port}`;
+    const { electronApp, window } = await launchApp();
+
+    try {
+      await expandRightSidebar(window);
+      await navigateAndWait(electronApp, window, base, '/login?name=bob');
+      await expectVisibleSession(electronApp, 'bob');
+
+      await window.getByRole('button', { name: '无痕工作区', exact: true }).click();
+      await navigateAndWait(electronApp, window, base, '/whoami');
+      await expectVisibleSession(electronApp, '未登录');
+      await navigateAndWait(electronApp, window, base, '/login?name=incognito');
+      await expectVisibleSession(electronApp, 'incognito');
+
+      const privateHistory = await window.evaluate(async () => {
+        const urchin = (
+          window as unknown as {
+            urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+          }
+        ).urchin;
+        return (await urchin.invoke('history.search', { query: 'incognito', limit: 20 })) as {
+          entries: unknown[];
+        };
+      });
+      expect(privateHistory.entries).toEqual([]);
+
+      await window
+        .getByRole('button', { name: /默认工作区/ })
+        .first()
+        .click();
+      await expectVisibleSession(electronApp, 'bob');
+      await window.getByRole('button', { name: '无痕工作区', exact: true }).click();
+      await expectVisibleSession(electronApp, 'incognito');
+    } finally {
+      await electronApp.close();
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
+
+  test('should create a workspace with a custom icon selected from the file system', async () => {
+    const { electronApp, window } = await launchApp();
+    const iconPath = resolve(__dirname, '../../src/renderer/public/browser-icon.png');
+
+    try {
+      await window.evaluate(async () => {
+        const urchin = (
+          window as unknown as {
+            urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+          }
+        ).urchin;
+        await urchin.invoke('settings.set', { key: 'ui.workspaceSwitcherMode', value: 'cards' });
+        (window as unknown as Window).dispatchEvent(
+          new CustomEvent('urchin:settings-changed', {
+            detail: { keys: ['ui.workspaceSwitcherMode'] },
+          }),
+        );
+      });
+      await window
+        .getByRole('button', { name: /^切换工作区/ })
+        .first()
+        .click();
+      const overview = window.locator('[aria-label="工作区总览"]');
+      await expect(overview).toBeVisible({ timeout: 15_000 });
+      await overview.getByRole('button', { name: '新建工作区' }).click();
+
+      await electronApp.evaluate(({ dialog }, path) => {
+        dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] });
+      }, iconPath);
+      const picker = overview.getByRole('button', { name: '选择工作区图标' });
+      await picker.click();
+      await expect(picker.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+
+      await overview.getByPlaceholder('工作区名称').fill('图标工作区');
+      await overview.getByRole('button', { name: '创建工作区' }).click();
+      const card = overview.locator('[data-workspace-card-id]').filter({ hasText: '图标工作区' });
+      await expect(card.locator('[data-workspace-avatar-image]')).toHaveAttribute(
+        'src',
+        /^data:image\/png;base64,/,
+      );
+      const saved = await window.evaluate(async () => {
+        const urchin = (
+          window as unknown as {
+            urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+          }
+        ).urchin;
+        return (await urchin.invoke('workspace.list', {})) as {
+          workspaces: { name: string; icon?: string }[];
+        };
+      });
+      expect(saved.workspaces.find((workspace) => workspace.name === '图标工作区')?.icon).toMatch(
+        /^data:image\/png;base64,/,
+      );
+    } finally {
+      await electronApp.close();
     }
   });
 
@@ -325,6 +432,7 @@ test.describe('工作区（TP7）', () => {
       const overview = window.locator('button[title^="切换到工作区"]');
       await expect(overview.filter({ hasText: '工作A' })).toBeVisible();
       await expect(overview.filter({ hasText: '默认' })).toBeVisible();
+      await expect(overview.nth(1)).toHaveAttribute('title', '切换到工作区 无痕工作区');
       const workACard = overview.filter({ hasText: '工作A' }).first();
       const cardMetrics = workACard.locator('[data-workspace-card-metrics="true"]');
       await expect(cardMetrics).toBeVisible();
@@ -422,6 +530,7 @@ test.describe('工作区（TP7）', () => {
       );
       expect(orderTitles).toEqual([
         '切换到工作区 默认工作区',
+        '切换到工作区 无痕工作区',
         '切换到工作区 工作A',
         '切换到工作区 工作C',
         '新建工作区',
@@ -496,20 +605,20 @@ test.describe('工作区（TP7）', () => {
         .click();
       await expect(overviewPage).toBeVisible({ timeout: 15_000 });
 
-      // ── 卡片总数 = 10 个工作区 + 「新建」卡 = 11 > 9 → 网格可滚动 ──
+      // ── 卡片总数 = 11 个工作区（含两个固定席位）+「新建」卡 = 12 > 9 → 网格可滚动 ──
       const wsCards = window.locator('button[title^="切换到工作区"]');
-      await expect(wsCards).toHaveCount(10);
+      await expect(wsCards).toHaveCount(11);
       await expect(grid.evaluate((el) => el.scrollHeight > el.clientHeight)).resolves.toBe(true);
 
-      // ── 首屏恰好 9 卡完全可见：默认卡 + 8 个工作区（工作A~H）；第 9 个工作区
-      //    （工作I，第 10 卡位）与恒居末位的「新建」卡（第 11 卡位）都折下 ──
+      // ── 首屏恰好 9 卡完全可见：两个固定卡 + 工作A~G；工作H、工作I与新建卡折下 ──
       let cards = await cardVisibility();
       expect(cards.filter((c) => c.visible)).toHaveLength(9);
-      // 首屏末卡是工作H（第 9 卡位）
-      expect(cards.find((c) => c.title.endsWith('工作H'))?.visible).toBe(true);
+      // 首屏末卡是工作G（第 9 卡位）
+      expect(cards.find((c) => c.title.endsWith('工作G'))?.visible).toBe(true);
       // 「新建」卡无 title（仅 aria-label=新建工作区），恒居末位、首屏不可见
       expect(cards.find((c) => c.title === '')?.visible).toBe(false);
-      // 第 9 个工作区（工作I）不在首屏，需滚动查看
+      // 工作H、工作I不在首屏，需滚动查看
+      expect(cards.find((c) => c.title.endsWith('工作H'))?.visible).toBe(false);
       expect(cards.find((c) => c.title.endsWith('工作I'))?.visible).toBe(false);
 
       // ── 滚到底 → 最后一个工作区卡与「新建」卡都完全可见（滑块滚动查看） ──
@@ -561,7 +670,7 @@ test.describe('工作区（TP7）', () => {
         );
       });
 
-      // ── 创建两个工作区（默认 + 工作A + 工作B）──
+      // ── 创建两个自定义工作区；固定席位为默认 + 无痕 ──
       await expandRightSidebar(window);
       for (const name of ['工作A', '工作B']) {
         await window.getByRole('button', { name: '新建工作区' }).click();
@@ -573,7 +682,7 @@ test.describe('工作区（TP7）', () => {
         });
       }
 
-      // ── 折叠侧栏 → 打开总览页：初始序 [默认, 工作A, 工作B, 新建卡] ──
+      // ── 折叠侧栏 → 打开总览页：初始序 [默认, 无痕, 工作A, 工作B, 新建卡] ──
       await toggleRightSidebar(window);
       const overviewPage = window.locator('[aria-label="工作区总览"]');
       await window
@@ -582,11 +691,12 @@ test.describe('工作区（TP7）', () => {
         .click();
       await expect(overviewPage).toBeVisible({ timeout: 15_000 });
       const wsCards = window.locator('button[title^="切换到工作区"]');
-      await expect(wsCards).toHaveCount(3);
+      await expect(wsCards).toHaveCount(4);
       await expect
         .poll(cellOrder)
         .toEqual([
           '切换到工作区 默认工作区',
+          '切换到工作区 无痕工作区',
           '切换到工作区 工作A',
           '切换到工作区 工作B',
           '新建工作区',
@@ -604,11 +714,12 @@ test.describe('工作区（TP7）', () => {
         await window.mouse.up();
       }
 
-      // ── 展示序变为 [默认, 工作B, 工作A, 新建卡]：默认卡与「新建」卡原位未动 ──
+      // ── 展示序变为 [默认, 无痕, 工作B, 工作A, 新建卡]：两个固定卡与「新建」卡原位未动 ──
       await expect
         .poll(cellOrder, { timeout: 5_000 })
         .toEqual([
           '切换到工作区 默认工作区',
+          '切换到工作区 无痕工作区',
           '切换到工作区 工作B',
           '切换到工作区 工作A',
           '新建工作区',
@@ -626,7 +737,7 @@ test.describe('工作区（TP7）', () => {
         };
         return res.workspaces.map((w) => w.name);
       });
-      expect(persisted).toEqual(['默认工作区', '工作B', '工作A']);
+      expect(persisted).toEqual(['默认工作区', '无痕工作区', '工作B', '工作A']);
     } finally {
       await electronApp.close();
     }

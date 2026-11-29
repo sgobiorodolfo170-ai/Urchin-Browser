@@ -93,6 +93,7 @@ export class DownloadManager {
     return this.recovery.get(id);
   }
   setRecovery(id: string, recovery: DownloadRecovery): void {
+    if (this.ephemeralIds.has(id)) return;
     this.recovery.set(id, recovery);
     this.scheduleSave();
   }
@@ -140,6 +141,8 @@ export class DownloadManager {
 
   /** 下载项集合：id → DownloadItem */
   private readonly entries = new Map<string, DownloadItem>();
+  /** 无痕下载 id：可参与本次运行的控制，但不进入列表与持久化。 */
+  private readonly ephemeralIds = new Set<string>();
 
   /** 事件监听器：event → listeners[] */
   private readonly listeners = new Map<DownloadEvent, DownloadEventListener[]>();
@@ -155,7 +158,7 @@ export class DownloadManager {
    * @param opts 创建选项
    * @returns 新建的 DownloadItem
    */
-  create(opts: DownloadCreateOptions): DownloadItem {
+  create(opts: DownloadCreateOptions, ephemeral = false): DownloadItem {
     const download: DownloadItem = {
       id: randomUUID(),
       filename: opts.filename,
@@ -169,6 +172,7 @@ export class DownloadManager {
     };
 
     this.entries.set(download.id, download);
+    if (ephemeral) this.ephemeralIds.add(download.id);
     this.emit('created', download);
     return download;
   }
@@ -232,7 +236,7 @@ export class DownloadManager {
    * @returns 排序后的 DownloadItem 数组
    */
   list(): DownloadItem[] {
-    const all = Array.from(this.entries.values());
+    const all = Array.from(this.entries.values()).filter((item) => !this.ephemeralIds.has(item.id));
     all.sort((a, b) => b.startTime - a.startTime);
     return all;
   }
@@ -351,6 +355,7 @@ export class DownloadManager {
       this.controls.get(id)?.cancel();
       this.controls.delete(id);
       this.recovery.delete(id);
+      this.ephemeralIds.delete(id);
       this.entries.delete(id);
       this.emit('removed', existing);
       return 1;
@@ -362,6 +367,7 @@ export class DownloadManager {
         this.controls.get(currentId)?.cancel();
         this.controls.delete(currentId);
         this.recovery.delete(currentId);
+        this.ephemeralIds.delete(currentId);
         this.entries.delete(currentId);
         this.emit('removed', download);
         count++;
@@ -372,7 +378,7 @@ export class DownloadManager {
 
   /** 获取下载项总数。 */
   getCount(): number {
-    return this.entries.size;
+    return this.list().length;
   }
 
   /** 注册事件监听。 */
@@ -394,8 +400,10 @@ export class DownloadManager {
 
   /** 分发事件。 */
   private emit(event: DownloadEvent, download: DownloadItem): void {
-    this.scheduleSave();
-    if (event === 'completed' || event === 'cancelled' || event === 'removed') this.flush();
+    const ephemeral = this.ephemeralIds.has(download.id);
+    if (!ephemeral) this.scheduleSave();
+    if (!ephemeral && (event === 'completed' || event === 'cancelled' || event === 'removed'))
+      this.flush();
     const arr = this.listeners.get(event);
     if (!arr) return;
     for (const listener of arr) {

@@ -49,7 +49,7 @@ export interface ContentAreaProps {
   /** 总览页点卡：切换工作区并关闭总览页（顺序约束见 App 实现） */
   readonly onOverviewSwitch: (workspaceId: string) => void;
   /** 总览页新建工作区：创建后切换并关闭总览页 */
-  readonly onOverviewCreate: (name: string, color: WorkspaceColor) => Promise<void>;
+  readonly onOverviewCreate: (name: string, color: WorkspaceColor, icon?: string) => Promise<void>;
   /** 总览页拖拽重排：提交非默认工作区新顺序（乐观更新在 App，持久化走 workspace.reorder） */
   readonly onOverviewReorder: (orderedIds: readonly string[]) => void;
   /** 编辑守卫三键确认请求（状态与触发在 App：关闭/切换入口 + tab:event 弹回） */

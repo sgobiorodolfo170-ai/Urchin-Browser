@@ -5,6 +5,8 @@
  * 职责：
  * 1. 工作区 id → Electron Session 解析
  *    - default 工作区 → session.defaultSession（既有登录态保留）
+ *    - incognito 工作区 → session.fromPartition('urchin-workspace-incognito')，
+ *      Cookie/localStorage/IndexedDB/Service Worker/缓存 仅驻留内存
  *    - 自定义工作区 → session.fromPartition('persist:urchin-workspace-<id>')，
  *      Cookie/localStorage/IndexedDB/Service Worker/缓存 全隔离且自动持久化
  * 2. 对分区 session 幂等安装会话级配置（urchin:// 协议处理器、下载挂钩等）
@@ -17,18 +19,21 @@
  */
 import { session } from 'electron';
 import type { Session } from 'electron';
-import { DEFAULT_WORKSPACE_ID } from '@urchin/ipc-contract';
+import { DEFAULT_WORKSPACE_ID, INCOGNITO_WORKSPACE_ID } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 
 const log = createLogger('workspace-session-manager');
 
 /** 分区前缀：持久化（persist:）+ 命名空间（urchin-workspace-）。 */
 export const WORKSPACE_PARTITION_PREFIX = 'persist:urchin-workspace-';
+/** 无痕工作区使用不带 persist: 的内存分区。 */
+export const INCOGNITO_WORKSPACE_PARTITION = 'urchin-workspace-incognito';
 
 /**
  * 工作区 → 分区名的纯函数（可单测）。
  */
 export function partitionForWorkspace(workspaceId: string): string {
+  if (workspaceId === INCOGNITO_WORKSPACE_ID) return INCOGNITO_WORKSPACE_PARTITION;
   return `${WORKSPACE_PARTITION_PREFIX}${workspaceId}`;
 }
 

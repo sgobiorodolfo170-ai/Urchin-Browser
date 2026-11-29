@@ -43,7 +43,7 @@ export interface RightSidebarProps {
   readonly currentWorkspaceId: string;
   readonly onSelectWorkspace: (workspaceId: string) => void;
   readonly onCycleWorkspace: (direction: 1 | -1) => void;
-  readonly onCreateWorkspace: (name: string, color: WorkspaceColor) => Promise<void>;
+  readonly onCreateWorkspace: (name: string, color: WorkspaceColor, icon?: string) => Promise<void>;
   readonly onWorkspaceContextMenu: (e: React.MouseEvent, workspace: Workspace) => void;
   // TabBar（展开/折叠两态共用）
   readonly tabs: readonly TabSnapshot[];

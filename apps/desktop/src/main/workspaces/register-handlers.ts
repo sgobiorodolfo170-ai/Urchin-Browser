@@ -12,7 +12,13 @@
  * - 变更后广播 'workspace:changed'，多窗口渲染层统一刷新
  */
 import type { IpcMain } from 'electron';
-import { registerHandler, IpcError, IpcErrorCode } from '@urchin/ipc-contract';
+import {
+  registerHandler,
+  IpcError,
+  IpcErrorCode,
+  DEFAULT_WORKSPACE_ID,
+  INCOGNITO_WORKSPACE_ID,
+} from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import type { TabManager } from '../tabs/tab-manager';
 import { restoreSavedTabs, type SavedWorkspaceTab } from './restore-tabs';
@@ -32,6 +38,8 @@ export interface WorkspaceHandlerDeps {
   readonly tabManager: TabManager;
   /** 工作区资源使用采样（仅总览页轮询时启用）。 */
   readonly metrics: WorkspaceMetricsSampler;
+  /** 打开系统图片选择器并返回归一化 data URL；取消返回 null。 */
+  readonly selectIcon: (sender: unknown) => Promise<string | null>;
   /** 孤儿分区只读检查、确认后隔离与恢复。 */
   readonly partitionRecovery?: WorkspacePartitionRecovery;
   /** 工作区变更广播（create/update/remove/clearData 后调用，通知所有窗口刷新）。 */
@@ -55,10 +63,14 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
 
   registerHandler(ipcMain, 'workspace.metrics', () => deps.metrics.sample());
 
+  registerHandler(ipcMain, 'workspace.icon.select', async (_req, ctx) => ({
+    icon: await deps.selectIcon(ctx.event.sender),
+  }));
+
   // workspace.create：创建工作区
   registerHandler(ipcMain, 'workspace.create', (req) => {
     log.info('workspace.create', { name: req.name, color: req.color });
-    const workspace = deps.registry.create({ name: req.name, color: req.color });
+    const workspace = deps.registry.create({ name: req.name, color: req.color, icon: req.icon });
     deps.broadcastChanged();
     return { workspace };
   });
@@ -75,6 +87,10 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
   });
 
   registerHandler(ipcMain, 'workspace.restoreTabs', (req) => {
+    if (req.workspaceId === INCOGNITO_WORKSPACE_ID) {
+      deps.pendingTabs?.delete(req.workspaceId);
+      return { restored: false, activeTabId: null };
+    }
     const saved = deps.pendingTabs?.get(req.workspaceId);
     if (!saved?.length || !deps.registry.has(req.workspaceId)) {
       return { restored: false, activeTabId: null };
@@ -91,13 +107,20 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     return { restored: true, activeTabId };
   });
 
-  // workspace.remove：删除工作区（默认工作区由 registry 拒绝）
+  // workspace.remove：删除自定义工作区；两个内置固定工作区在 handler 层直接拒绝。
   // 先清除分区数据（Cookie/存储/缓存），再删元数据——确保 UI 承诺的"清除"真正落地。
   // clearData 之后需二次守卫：await 清存储期间其它窗口可能又在该工作区新建标签，
   // 若不复查会把工作区连同新标签一起删成幽灵（侧栏不可见但 BrowserView 存活）；
   // 复查与 remove 之间无 await，handler 内原子，竞态窗口闭合。
   registerHandler(ipcMain, 'workspace.remove', async (req) => {
     log.info('workspace.remove', { id: req.id });
+    if (req.id === DEFAULT_WORKSPACE_ID || req.id === INCOGNITO_WORKSPACE_ID) {
+      throw new IpcError(
+        IpcErrorCode.STATE,
+        req.id === DEFAULT_WORKSPACE_ID ? '默认工作区不可删除' : '无痕工作区不可删除',
+        { channel: 'workspace.remove' },
+      );
+    }
     assertNoOpenTabs(deps.tabManager, req.id, '删除');
     await deps.sessions.clearData(req.id);
     assertNoOpenTabs(deps.tabManager, req.id, '删除');

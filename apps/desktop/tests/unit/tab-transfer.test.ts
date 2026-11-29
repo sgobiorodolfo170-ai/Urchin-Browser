@@ -48,7 +48,12 @@ function mockStore(cookies: TransferCookie[]) {
   };
 }
 
-function setup(sourceCookies: TransferCookie[] = [cookie()], targetCookies: TransferCookie[] = []) {
+function setup(
+  sourceCookies: TransferCookie[] = [cookie()],
+  targetCookies: TransferCookie[] = [],
+  sourceWorkspaceId = 'default',
+  targetWorkspaceId = 'work',
+) {
   const from = mockStore(sourceCookies);
   const to = mockStore(targetCookies);
   const beforeNavigation = vi
@@ -78,17 +83,25 @@ function setup(sourceCookies: TransferCookie[] = [cookie()], targetCookies: Tran
       },
     };
   });
-  const source = tabs.create({ windowId: 1, workspaceId: 'default', paneId: 'left', url: URL });
+  const source = tabs.create({
+    windowId: 1,
+    workspaceId: sourceWorkspaceId,
+    paneId: 'left',
+    url: URL,
+  });
   const previousTarget = tabs.create({
     windowId: 1,
-    workspaceId: 'work',
+    workspaceId: targetWorkspaceId,
     paneId: 'right',
     active: true,
   });
   const transfer = createTabTransfer({
     tabs,
-    getWorkspaceName: (id) => ({ default: 'Source', work: 'Target' })[id as 'default' | 'work'],
-    openStore: (id) => (id === 'default' ? from : to),
+    getWorkspaceName: (id) =>
+      ({ default: 'Source', work: 'Target', incognito: 'Incognito' })[
+        id as 'default' | 'work' | 'incognito'
+      ],
+    openStore: (id) => (id === sourceWorkspaceId ? from : to),
   });
   const confirm = vi.fn<Parameters<typeof transfer>[1]['confirm']>().mockResolvedValue(true);
   const scope = { windowId: 1, isCurrent: () => true, confirm };
@@ -96,6 +109,21 @@ function setup(sourceCookies: TransferCookie[] = [cookie()], targetCookies: Tran
 }
 
 describe('cross-workspace tab transfer', () => {
+  it('blocks incognito tab transfer without opening cookie stores', async () => {
+    const { transfer, tabs, scope, from, to, confirm } = setup([cookie()], [], 'incognito', 'work');
+
+    await expect(transfer(REQUEST, scope)).resolves.toEqual({
+      status: 'unavailable',
+      copied: 0,
+      remaining: 0,
+      skipped: 0,
+    });
+    expect(confirm).not.toHaveBeenCalled();
+    expect(from.list).not.toHaveBeenCalled();
+    expect(to.list).not.toHaveBeenCalled();
+    expect(tabs.getTab(REQUEST.tabId)).toBeDefined();
+  });
+
   it('preserves Cookie identity, reports parent-domain scope, and skips unrelated site partitions', async () => {
     const host = cookie();
     const parent = cookie({ domain: '.example.com', path: '/other' });

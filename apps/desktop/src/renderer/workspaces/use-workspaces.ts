@@ -17,6 +17,7 @@ import { captureWindowSnapshot, type WindowSnapshotContentRect } from './window-
 import type { WorkspaceOverviewItem } from './WorkspaceOverviewPage';
 import {
   DEFAULT_WORKSPACE_ID,
+  INCOGNITO_WORKSPACE_ID,
   extractIpcMessage,
   type Workspace,
   type WorkspaceColor,
@@ -427,9 +428,13 @@ export function useWorkspaces({
   );
 
   const handleCreateWorkspace = useCallback(
-    async (name: string, color: WorkspaceColor): Promise<Workspace | undefined> => {
+    async (name: string, color: WorkspaceColor, icon?: string): Promise<Workspace | undefined> => {
       try {
-        const res = (await window.urchin.invoke('workspace.create', { name, color })) as {
+        const res = (await window.urchin.invoke('workspace.create', {
+          name,
+          color,
+          ...(icon ? { icon } : {}),
+        })) as {
           workspace: Workspace;
         };
         await refreshWorkspaces();
@@ -516,8 +521,8 @@ export function useWorkspaces({
   // 出现；新工作区为空且在 registry 中持久化保留，点其卡片时按既有逻辑新建主页
   // 标签并切换（handleOverviewSwitch）。创建失败向上抛错，由新建卡面板显示。
   const handleOverviewCreate = useCallback(
-    async (name: string, color: WorkspaceColor) => {
-      const ws = await handleCreateWorkspace(name, color);
+    async (name: string, color: WorkspaceColor, icon?: string) => {
+      const ws = await handleCreateWorkspace(name, color, icon);
       if (!ws) {
         throw new Error('创建工作区失败，请重试');
       }
@@ -575,8 +580,8 @@ export function useWorkspaces({
    *
    * 先乐观更新本地列表（拖拽落位即时生效，不等 IPC 往返），再持久化；
    * 失败时以主进程权威列表回滚（workspace:changed 广播也会触发权威刷新）。
-   * 默认工作区恒居首——orderedIds 由调用方（总览页）从展示序剔除默认工作区
-   * 与「新建」卡后生成。
+   * 默认与无痕工作区固定前两位——orderedIds 由调用方（总览页）从展示序剔除
+   * 两个固定工作区与「新建」卡后生成。
    */
   const handleReorderWorkspaces = useCallback(
     (orderedIds: readonly string[]) => {
@@ -585,9 +590,12 @@ export function useWorkspaces({
         const reordered = orderedIds
           .map((id) => byId.get(id))
           .filter((ws): ws is Workspace => ws !== undefined);
-        const missing = prev.filter((ws) => !ws.isDefault && !orderedIds.includes(ws.id));
+        const missing = prev.filter(
+          (ws) => !ws.isDefault && ws.id !== INCOGNITO_WORKSPACE_ID && !orderedIds.includes(ws.id),
+        );
         const def = prev.find((ws) => ws.isDefault);
-        return [...(def ? [def] : []), ...reordered, ...missing];
+        const incognito = prev.find((ws) => ws.id === INCOGNITO_WORKSPACE_ID);
+        return [...(def ? [def] : []), ...(incognito ? [incognito] : []), ...reordered, ...missing];
       });
       void window.urchin.invoke('workspace.reorder', { orderedIds }).catch((e) => {
         console.error('Failed to reorder workspaces:', e);

@@ -1,4 +1,4 @@
-import type { IpcReq, IpcRes } from '@urchin/ipc-contract';
+import { INCOGNITO_WORKSPACE_ID, type IpcReq, type IpcRes } from '@urchin/ipc-contract';
 import type { TabManager } from '../tabs/tab-manager';
 import type { Tab } from '../tabs/types';
 import {
@@ -236,6 +236,8 @@ export function createTabTransfer({
     const { source, destination, url } = context;
     const fromId = source.workspaceId;
     const toId = destination.workspaceId;
+    if (fromId === INCOGNITO_WORKSPACE_ID || toId === INCOGNITO_WORKSPACE_ID)
+      return transferResult('unavailable');
     if (locked.has(fromId) || locked.has(toId)) return transferResult('busy');
     locked.add(fromId);
     locked.add(toId);

@@ -12,7 +12,12 @@
  * - reload/goBack/goForward 直接调用 webContents，M3 Navigation Stack 将增加事件与状态同步
  */
 import type { IpcMain } from 'electron';
-import { registerHandler, IpcError, IpcErrorCode } from '@urchin/ipc-contract';
+import {
+  registerHandler,
+  IpcError,
+  IpcErrorCode,
+  INCOGNITO_WORKSPACE_ID,
+} from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import { fallbackGenOfficeUrl } from '../genoffice/url';
 import { redactUrlToken } from '../../shared/redact-url';
@@ -63,8 +68,6 @@ export function registerTabHandlers(
     }
     // §7.3（2026-11-06）：渲染层会把 dsh/pi 认证 URL 原样传入 tab.create——
     // 入参日志必须打码 token（其它参数/路径保留供排障；业务流用 req.url 原值）
-    log.info('tab.create', { windowId: req.windowId, url: redactUrlToken(req.url) });
-
     const resolved = deps.genoffice?.resolveTabCreate(req.url) ?? {
       url: deps.genoffice ? req.url : fallbackGenOfficeUrl(req.url),
       viewKind: 'browser' as const,
@@ -96,6 +99,10 @@ export function registerTabHandlers(
         channel: 'tab.create',
       });
     }
+    log.info('tab.create', {
+      windowId: req.windowId,
+      url: snapshot.workspaceId === INCOGNITO_WORKSPACE_ID ? undefined : redactUrlToken(req.url),
+    });
 
     return { tab: snapshot };
   });
@@ -242,7 +249,11 @@ export function registerTabHandlers(
 
   // tab.loadUrl：导航到指定 URL（M3 Navigation Stack）
   registerHandler(ipcMain, 'tab.loadUrl', (req) => {
-    log.info('tab.loadUrl', { tabId: req.tabId, url: req.url });
+    const tab = tabManager.getTab(req.tabId);
+    log.info('tab.loadUrl', {
+      tabId: req.tabId,
+      url: tab?.workspaceId === INCOGNITO_WORKSPACE_ID ? undefined : req.url,
+    });
 
     tabManager.loadUrl(req.tabId, req.url);
 

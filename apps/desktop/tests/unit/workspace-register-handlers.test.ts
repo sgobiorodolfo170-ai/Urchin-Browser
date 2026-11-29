@@ -48,7 +48,7 @@ function createDeps() {
   const registry = {
     list: vi.fn(() => []),
     get: vi.fn(() => undefined),
-    create: vi.fn((input: { name: string; color: WorkspaceColor }) => ({
+    create: vi.fn((input: { name: string; color: WorkspaceColor; icon?: string }) => ({
       id: 'new-id',
       ...input,
       isDefault: false,
@@ -71,6 +71,8 @@ function createDeps() {
     sample: vi.fn(() => Promise.resolve({ sampledAt: 1, metrics: {} })),
   };
 
+  const selectIcon = vi.fn(() => Promise.resolve<string | null>(null));
+
   const broadcastChanged = vi.fn();
 
   return {
@@ -78,12 +80,14 @@ function createDeps() {
     sessions,
     tabManager,
     metrics,
+    selectIcon,
     broadcastChanged,
     deps: {
       registry,
       sessions,
       tabManager,
       metrics,
+      selectIcon,
       broadcastChanged,
     } as Parameters<typeof registerWorkspaceHandlers>[1],
   };
@@ -165,6 +169,48 @@ describe('registerWorkspaceHandlers', () => {
       openTabCounts: Record<string, number>;
     };
     expect(res.openTabCounts).toEqual({ default: 2, w1: 1 });
+  });
+
+  it('should reject removing the incognito workspace before clearing data', async () => {
+    const { ipcMain, handlers } = createMockIpcMain();
+    const { deps, registry, sessions, broadcastChanged } = createDeps();
+    registerWorkspaceHandlers(ipcMain, deps);
+
+    const result = await handlers.get('workspace.remove')?.({ id: 'incognito' });
+    expect(result).toMatchObject({ code: 'STATE', message: '无痕工作区不可删除' });
+    expect(sessions.clearData).not.toHaveBeenCalled();
+    expect(registry.remove).not.toHaveBeenCalled();
+    expect(broadcastChanged).not.toHaveBeenCalled();
+  });
+
+  it('should never restore pending incognito tabs', async () => {
+    const { ipcMain, handlers } = createMockIpcMain();
+    const { deps, registry, tabManager } = createDeps();
+    registry.has = vi.fn(() => true);
+    tabManager.create = vi.fn();
+    const pendingTabs = new Map([
+      ['incognito', [{ url: 'https://private.example/', title: '', active: false }]],
+    ]);
+    registerWorkspaceHandlers(ipcMain, { ...deps, pendingTabs });
+
+    await expect(
+      handlers.get('workspace.restoreTabs')?.({ windowId: 1, workspaceId: 'incognito' }),
+    ).resolves.toEqual({ restored: false, activeTabId: null });
+    expect(tabManager.create).not.toHaveBeenCalled();
+    expect(pendingTabs.has('incognito')).toBe(false);
+  });
+
+  it('returns the selected workspace icon and passes it through on create', async () => {
+    const { ipcMain, handlers } = createMockIpcMain();
+    const { deps, registry, selectIcon } = createDeps();
+    const icon = 'data:image/png;base64,bm9ybWFsaXplZC1wbmc=';
+    selectIcon.mockResolvedValueOnce(icon);
+    registerWorkspaceHandlers(ipcMain, deps);
+
+    await expect(handlers.get('workspace.icon.select')?.({})).resolves.toEqual({ icon });
+    expect(selectIcon).toHaveBeenCalledWith(null);
+    await handlers.get('workspace.create')?.({ name: '图标', color: 'cyan', icon });
+    expect(registry.create).toHaveBeenCalledWith({ name: '图标', color: 'cyan', icon });
   });
 
   it('should create workspace and broadcast change', async () => {

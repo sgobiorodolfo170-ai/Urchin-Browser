@@ -3,20 +3,24 @@
  *
  * 依据：契约 B §3.1 workspace.* / 契约 D TP7（工作区 = 持久化 session 分区）
  * 职责：
- * 1. 管理工作区元数据集合（默认工作区 'default' 恒在，不可删除，恒居首位）
+ * 1. 管理工作区元数据集合（默认与无痕工作区恒在、不可删除、固定前两位）
  * 2. create / update / remove / list / get / reorder
  * 3. 持久化到 Settings（workspaces.registry 键，非敏感元数据 + 用户自定义顺序）
  *
  * 设计理由（AGENTS.md §七.2 + §六「Single Source of Truth」）：
- * - 元数据与 Cookie/存储解耦：Cookie 由 Chromium 分区自动落盘
- *   （<sessionData>/Partitions），本注册表只保存名字/颜色等非敏感元数据，
- *   不把凭据写进 SQLite
+ * - 元数据与 Cookie/存储解耦：持久工作区的 Cookie 由 Chromium 分区自动落盘，
+ *   无痕工作区仅使用内存分区；本注册表只保存名字/颜色等非敏感元数据
  * - 默认工作区映射 session.defaultSession，保证既有登录态升级无感
  * - 「删除/清空前必须无打开标签」的检查由 IPC handler 结合 TabManager 完成
  *   （本类只管元数据，不关心标签生命周期）
  */
 import { randomUUID } from 'node:crypto';
-import { DEFAULT_WORKSPACE_ID, workspaceColorSchema } from '@urchin/ipc-contract';
+import {
+  DEFAULT_WORKSPACE_ID,
+  INCOGNITO_WORKSPACE_ID,
+  workspaceColorSchema,
+  workspaceIconSchema,
+} from '@urchin/ipc-contract';
 import type { Workspace, WorkspaceColor, WorkspaceId } from '@urchin/ipc-contract';
 import { z } from 'zod';
 import { createLogger } from '@urchin/logger';
@@ -26,8 +30,8 @@ const log = createLogger('workspace-registry');
 /** 持久化存储版本（将来 schema 演进时据此迁移）。 */
 const STORAGE_VERSION = 1;
 
-/** 持久化记录形状：{ version, workspaces, order }。order = 非默认工作区的
- *  用户自定义顺序（id 序列；默认工作区恒居首，不入 order）。 */
+/** 持久化记录形状：{ version, workspaces, order }。order = 自定义工作区的
+ *  用户自定义顺序（id 序列；默认与无痕工作区固定前两位，不入 order）。 */
 export interface WorkspaceStoredRecord {
   version: number;
   workspaces: Workspace[];
@@ -56,6 +60,7 @@ const storedRecordSchema = z.object({
           .regex(/^[a-z0-9-]+$/),
         name: z.string().trim().min(1).max(32),
         color: workspaceColorSchema,
+        icon: workspaceIconSchema.optional(),
         isDefault: z.boolean().default(false),
         createdAt: z.number().int().nonnegative(),
       })
@@ -71,6 +76,17 @@ function defaultWorkspace(): Workspace {
     name: '默认工作区',
     color: 'amber',
     isDefault: true,
+    createdAt: 0,
+  };
+}
+
+/** 无痕工作区初始值：固定第二席，使用独立内存会话。 */
+function incognitoWorkspace(): Workspace {
+  return {
+    id: INCOGNITO_WORKSPACE_ID,
+    name: '无痕工作区',
+    color: 'violet',
+    isDefault: false,
     createdAt: 0,
   };
 }
@@ -109,6 +125,8 @@ function normalizeStored(raw: unknown): NormalizedRecord {
   for (const ws of input) {
     if (ws.id === DEFAULT_WORKSPACE_ID) {
       byId.set(DEFAULT_WORKSPACE_ID, { ...ws, isDefault: true, color: 'amber' });
+    } else if (ws.id === INCOGNITO_WORKSPACE_ID) {
+      byId.set(INCOGNITO_WORKSPACE_ID, { ...ws, isDefault: false, createdAt: 0 });
     } else if (!byId.has(ws.id)) {
       byId.set(ws.id, { ...ws, isDefault: false });
     }
@@ -116,14 +134,18 @@ function normalizeStored(raw: unknown): NormalizedRecord {
   if (!byId.has(DEFAULT_WORKSPACE_ID)) {
     byId.set(DEFAULT_WORKSPACE_ID, defaultWorkspace());
   }
+  if (!byId.has(INCOGNITO_WORKSPACE_ID)) {
+    byId.set(INCOGNITO_WORKSPACE_ID, incognitoWorkspace());
+  }
 
-  // 非默认工作区顺序：优先用户自定义 order，缺失时按 createdAt 升序（迁移兜底）。
-  // pushById 统一去重/过滤：重复 id、已删除 id、默认工作区一律跳过。
-  const nonDefault = input.filter((ws) => ws.id !== DEFAULT_WORKSPACE_ID);
+  // 可重排区间只包含自定义工作区；两个内置固定席位不入 order。
+  const custom = input.filter(
+    (ws) => ws.id !== DEFAULT_WORKSPACE_ID && ws.id !== INCOGNITO_WORKSPACE_ID,
+  );
   const seen = new Set<string>();
   const ordered: Workspace[] = [];
   const pushById = (id: string): void => {
-    if (id === DEFAULT_WORKSPACE_ID || seen.has(id)) return;
+    if (id === DEFAULT_WORKSPACE_ID || id === INCOGNITO_WORKSPACE_ID || seen.has(id)) return;
     const ws = byId.get(id);
     if (!ws) return;
     seen.add(id);
@@ -132,12 +154,16 @@ function normalizeStored(raw: unknown): NormalizedRecord {
   if (storedOrder) {
     for (const id of storedOrder) pushById(id);
   }
-  for (const ws of [...nonDefault].sort((a, b) => a.createdAt - b.createdAt)) {
+  for (const ws of [...custom].sort((a, b) => a.createdAt - b.createdAt)) {
     pushById(ws.id);
   }
 
-  // Map 插入序 = 展示序：默认工作区恒在首位，list() 无需再排序
-  const workspaces = [byId.get(DEFAULT_WORKSPACE_ID)!, ...ordered];
+  // Map 插入序 = 展示序：默认工作区恒居首，无痕工作区恒居第二。
+  const workspaces = [
+    byId.get(DEFAULT_WORKSPACE_ID)!,
+    byId.get(INCOGNITO_WORKSPACE_ID)!,
+    ...ordered,
+  ];
   const trust: WorkspaceRegistryTrust =
     raw == null
       ? 'first-run'
@@ -169,7 +195,7 @@ export class WorkspaceRegistry {
     if (this.trust === 'first-run' || this.trust === 'valid') this.save();
   }
 
-  /** 返回全部工作区（默认工作区恒在首位；其后按用户自定义顺序，未自定义按创建序）。 */
+  /** 返回全部工作区（默认工作区恒居首、无痕工作区恒居第二，其后按用户顺序）。 */
   list(): Workspace[] {
     // 顺序由 normalizeStored / reorder / create 维护在 Map 插入序中，此处不再排序
     return Array.from(this.workspaces.values()).map((ws) => ({ ...ws }));
@@ -191,7 +217,7 @@ export class WorkspaceRegistry {
    *
    * @throws 若名称在 trim 后为空
    */
-  create(input: { name: string; color: WorkspaceColor }): Workspace {
+  create(input: { name: string; color: WorkspaceColor; icon?: string }): Workspace {
     const name = input.name.trim();
     if (!name) {
       throw new Error('工作区名称不能为空');
@@ -200,6 +226,7 @@ export class WorkspaceRegistry {
       id: randomUUID(),
       name,
       color: input.color,
+      ...(input.icon ? { icon: input.icon } : {}),
       isDefault: false,
       createdAt: Date.now(),
     };
@@ -243,6 +270,9 @@ export class WorkspaceRegistry {
     if (id === DEFAULT_WORKSPACE_ID) {
       throw new Error('默认工作区不可删除');
     }
+    if (id === INCOGNITO_WORKSPACE_ID) {
+      throw new Error('无痕工作区不可删除');
+    }
     if (!this.workspaces.has(id)) {
       throw new Error(`工作区不存在：${id}`);
     }
@@ -252,19 +282,24 @@ export class WorkspaceRegistry {
   }
 
   /**
-   * 重排非默认工作区（总览页拖拽，2026-11-15 用户指令）。
+   * 重排自定义工作区（总览页拖拽，2026-11-15 用户指令）。
    *
-   * @param orderedIds 非默认工作区的新顺序（默认工作区不入列、恒居首）
-   * @throws 顺序与现存非默认工作区集合不一致（漏/重/多）或含默认工作区时——
+   * @param orderedIds 自定义工作区的新顺序（默认与无痕工作区不入列、固定前两位）
+   * @throws 顺序与现存自定义工作区集合不一致（漏/重/多）或含固定工作区时——
    *         集合校验保证渲染层乐观更新与持久化真源不漂移
    */
   reorder(orderedIds: readonly string[]): void {
-    const nonDefault = Array.from(this.workspaces.values()).filter((ws) => !ws.isDefault);
-    const expected = new Set(nonDefault.map((ws) => ws.id));
+    const custom = Array.from(this.workspaces.values()).filter(
+      (ws) => !ws.isDefault && ws.id !== INCOGNITO_WORKSPACE_ID,
+    );
+    const expected = new Set(custom.map((ws) => ws.id));
     const received = new Set<string>();
     for (const id of orderedIds) {
       if (id === DEFAULT_WORKSPACE_ID) {
         throw new Error('默认工作区恒居首，不接受重排');
+      }
+      if (id === INCOGNITO_WORKSPACE_ID) {
+        throw new Error('无痕工作区恒居第二，不接受重排');
       }
       if (received.has(id)) {
         throw new Error(`工作区顺序重复：${id}`);
@@ -278,11 +313,11 @@ export class WorkspaceRegistry {
       throw new Error('工作区顺序缺少部分工作区');
     }
 
-    // 重建 Map 插入序：默认工作区在首位，其余按新顺序（条目引用原样保留；
-    // 集合校验后条目必然存在，! 断言安全）
+    // 重建 Map 插入序：默认工作区首位、无痕工作区第二，其余按新顺序。
     const previous = new Map(this.workspaces);
     this.workspaces.clear();
     this.workspaces.set(DEFAULT_WORKSPACE_ID, previous.get(DEFAULT_WORKSPACE_ID)!);
+    this.workspaces.set(INCOGNITO_WORKSPACE_ID, previous.get(INCOGNITO_WORKSPACE_ID)!);
     for (const id of orderedIds) {
       this.workspaces.set(id, previous.get(id)!);
     }
@@ -296,7 +331,9 @@ export class WorkspaceRegistry {
     const record: WorkspaceStoredRecord = {
       version: STORAGE_VERSION,
       workspaces: values,
-      order: values.filter((ws) => !ws.isDefault).map((ws) => ws.id),
+      order: values
+        .filter((ws) => !ws.isDefault && ws.id !== INCOGNITO_WORKSPACE_ID)
+        .map((ws) => ws.id),
     };
     this.persistence.save(record);
   }

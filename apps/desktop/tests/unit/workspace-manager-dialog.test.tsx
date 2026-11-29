@@ -32,10 +32,10 @@ beforeEach(() => {
   });
 });
 
-function renderDialog(otherWindowOpenTabs: number) {
+function renderDialog(otherWindowOpenTabs: number, target: Workspace = workspace) {
   return render(
     <WorkspaceManagerDialog
-      workspace={workspace}
+      workspace={target}
       otherWindowOpenTabs={otherWindowOpenTabs}
       onClose={vi.fn()}
       onSave={vi.fn(() => Promise.resolve())}
@@ -61,6 +61,14 @@ describe('WorkspaceManagerDialog cross-window guard', () => {
     renderDialog(0);
 
     expect(screen.getByRole('button', { name: '删除' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: '清空数据' })).not.toBeDisabled();
+  });
+
+  it('hides deletion for the incognito workspace and explains its privacy boundary', () => {
+    renderDialog(0, { ...workspace, id: 'incognito', name: '无痕工作区' });
+
+    expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+    expect(screen.getByText(/无痕会话不记录历史/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '清空数据' })).not.toBeDisabled();
   });
 });

@@ -47,15 +47,28 @@ export type WorkspaceId = z.infer<typeof workspaceIdSchema>;
 /** 默认工作区 ID：对应 session.defaultSession，不可删除（可改名/换色）。 */
 export const DEFAULT_WORKSPACE_ID = 'default';
 
+/** 无痕工作区 ID：独立内存 session，不可删除、不恢复标签。 */
+export const INCOGNITO_WORKSPACE_ID = 'incognito';
+
 /** 工作区主题色（首字头像/选项卡高亮用，渲染层映射为 Tailwind 色板）。 */
 export const workspaceColorSchema = z.enum(['blue', 'green', 'amber', 'rose', 'violet', 'cyan']);
 export type WorkspaceColor = z.infer<typeof workspaceColorSchema>;
+
+export const WORKSPACE_ICON_MAX_LENGTH = 200_000;
+export const workspaceIconSchema = z
+  .string()
+  .max(WORKSPACE_ICON_MAX_LENGTH)
+  .refine(
+    (value) => /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(value),
+    '工作区图标格式无效',
+  );
 
 /** 工作区元数据（非敏感，存 Settings；Cookie/存储由 Chromium 分区自动落盘）。 */
 export const workspaceSchema = z.object({
   id: workspaceIdSchema,
   name: z.string().trim().min(1).max(32),
   color: workspaceColorSchema,
+  icon: workspaceIconSchema.optional(),
   isDefault: z.boolean().default(false),
   createdAt: z.number().int().nonnegative(),
 });
@@ -333,9 +346,18 @@ export const workspaceMetricsResSchema = z.object({
 });
 export type WorkspaceMetricsRes = z.infer<typeof workspaceMetricsResSchema>;
 
+export const workspaceIconSelectReqSchema = z.object({}).default({});
+export type WorkspaceIconSelectReq = z.infer<typeof workspaceIconSelectReqSchema>;
+
+export const workspaceIconSelectResSchema = z.object({
+  icon: workspaceIconSchema.nullable(),
+});
+export type WorkspaceIconSelectRes = z.infer<typeof workspaceIconSelectResSchema>;
+
 export const workspaceCreateReqSchema = z.object({
   name: workspaceSchema.shape.name,
   color: workspaceColorSchema,
+  icon: workspaceIconSchema.optional(),
 });
 export type WorkspaceCreateReq = z.infer<typeof workspaceCreateReqSchema>;
 
@@ -2832,6 +2854,7 @@ export const ipcSchema = {
   // Workspace 域（TP7 工作区）：CRUD + 清空数据；变更经 'workspace:changed' 事件广播。
   'workspace.list': { req: workspaceListReqSchema, res: workspaceListResSchema },
   'workspace.metrics': { req: workspaceMetricsReqSchema, res: workspaceMetricsResSchema },
+  'workspace.icon.select': { req: workspaceIconSelectReqSchema, res: workspaceIconSelectResSchema },
   'workspace.create': { req: workspaceCreateReqSchema, res: workspaceCreateResSchema },
   'workspace.update': { req: workspaceUpdateReqSchema, res: workspaceUpdateResSchema },
   'workspace.restoreTabs': {

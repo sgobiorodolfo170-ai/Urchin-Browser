@@ -13,15 +13,12 @@ import {
   computeSelectionCardBounds,
   estimateCardSize,
   clampCardSize,
-  maxCardHeightFor,
   resolveTextSize,
   CARD_WIDTH,
   SHADOW_PAD,
   CARD_PAD,
   MIN_CARD_WIDTH,
   MIN_CARD_HEIGHT,
-  MAX_CARD_HEIGHT,
-  MAX_CARD_HEIGHT_LIMIT,
   MAX_TEXT_WIDTH,
   ERROR_ACTION_HEIGHT,
   type SelectionCardHostWindow,
@@ -30,6 +27,7 @@ import {
 const CONTENT = { x: 0, y: 0, width: 1280, height: 800 };
 const W = CARD_WIDTH; // 几何测试用固定宽
 const H = MIN_CARD_HEIGHT; // 高度用固定值
+const TALL_CARD_HEIGHT = 264;
 
 describe('selection-card-overlay geometry', () => {
   it('should size window to card plus shadow padding', () => {
@@ -55,6 +53,20 @@ describe('selection-card-overlay geometry', () => {
     expect(bounds.y).toBe(100 + 12);
   });
 
+  it('should right-align the card to the selection right edge', () => {
+    const bounds = computeSelectionCardBounds({
+      contentBounds: CONTENT,
+      anchorX: 100,
+      anchorY: 100,
+      cardWidth: 200,
+      cardHeight: H,
+      selectionWidth: 380,
+    });
+
+    expect(bounds.x).toBe(100 + 380 - (200 + SHADOW_PAD * 2));
+    expect(bounds.y).toBe(112);
+  });
+
   it('should flip above anchor when below overflows content bottom', () => {
     // 锚点 740：下方 740 + 12 + 58(窗高) > 800 - 8 放不下，翻到锚点上方
     const bounds = computeSelectionCardBounds({
@@ -74,9 +86,9 @@ describe('selection-card-overlay geometry', () => {
       anchorY: 10,
       anchorX: 100,
       cardWidth: W,
-      cardHeight: MAX_CARD_HEIGHT,
+      cardHeight: TALL_CARD_HEIGHT,
     });
-    expect(bounds.y).toBe(300 - (MAX_CARD_HEIGHT + SHADOW_PAD * 2) - 8);
+    expect(bounds.y).toBe(300 - (TALL_CARD_HEIGHT + SHADOW_PAD * 2) - 8);
   });
 
   it('should clamp x into content area with edge padding', () => {
@@ -154,8 +166,8 @@ describe('estimateCardSize', () => {
     expect(twoSegs.width).toBe(MIN_CARD_WIDTH - CARD_PAD);
   });
 
-  it('should not cap height (clamping belongs to clampCardSize)', () => {
-    expect(estimateCardSize('a'.repeat(100000)).height).toBeGreaterThan(MAX_CARD_HEIGHT);
+  it('should estimate the full height for very long text', () => {
+    expect(estimateCardSize('a'.repeat(100000)).height).toBeGreaterThan(10_000);
   });
 });
 
@@ -164,17 +176,10 @@ describe('clampCardSize', () => {
     expect(clampCardSize(0, 0)).toEqual({ cardWidth: MIN_CARD_WIDTH, cardHeight: MIN_CARD_HEIGHT });
   });
 
-  it('should cap at card maximums', () => {
-    expect(clampCardSize(10000, 10000)).toEqual({
+  it('should keep the full height so long translations are not clipped', () => {
+    expect(clampCardSize(10000, 5000)).toEqual({
       cardWidth: CARD_WIDTH,
-      cardHeight: MAX_CARD_HEIGHT,
-    });
-  });
-
-  it('should honor a custom max height (content area larger than default cap)', () => {
-    expect(clampCardSize(10000, 10000, MAX_CARD_HEIGHT_LIMIT)).toEqual({
-      cardWidth: CARD_WIDTH,
-      cardHeight: MAX_CARD_HEIGHT_LIMIT,
+      cardHeight: 5000 + CARD_PAD,
     });
   });
 
@@ -194,21 +199,6 @@ describe('clampCardSize', () => {
 });
 
 // ── 选区几何基准（2026-11-10 用户需求） ─────────────────────────────
-
-describe('maxCardHeightFor', () => {
-  it('should keep the default cap on a normal window', () => {
-    // 内容区 800 高 → 可容纳 784，硬上限 560 > 264 → 560
-    expect(maxCardHeightFor(800)).toBe(MAX_CARD_HEIGHT_LIMIT);
-  });
-
-  it('should never go below the default cap', () => {
-    expect(maxCardHeightFor(120)).toBe(MAX_CARD_HEIGHT);
-  });
-
-  it('should follow the content height on small windows', () => {
-    expect(maxCardHeightFor(300)).toBe(300 - 16);
-  });
-});
 
 describe('resolveTextSize', () => {
   it('should return the translated size when no selection geometry is available', () => {
@@ -320,7 +310,7 @@ describe('SelectionCardOverlay.applyMeasuredSize', () => {
     expect(boundsHistory.length).toBe(before);
   });
 
-  it('should prefer measured size over estimate for long text height', () => {
+  it('should keep full estimated and measured height without clipping', () => {
     const { win, boundsHistory } = makeFakeWin();
     const overlay = new SelectionCardOverlay({
       getParentWindow: makeFakeParent,
@@ -329,21 +319,14 @@ describe('SelectionCardOverlay.applyMeasuredSize', () => {
       onLoad: () => Promise.resolve(),
       createWindow: () => win as unknown as Electron.BrowserWindow,
     });
-    // 长文本估算高度超上限；实测单行窄结果应显著小于估算夹边后的内容区上限
-    overlay.show({
-      tabId: 1,
-      source: 'a',
-      result: 'x'.repeat(2000),
-      x: 100,
-      y: 100,
-    });
-    const estimatedHeight = boundsHistory.at(-1)?.height ?? 0;
-    expect(estimatedHeight).toBe(maxCardHeightFor(800) + SHADOW_PAD * 2);
+    const text = 'x'.repeat(2000);
 
-    overlay.applyMeasuredSize(1, MAX_TEXT_WIDTH, 26);
-    const measuredHeight = boundsHistory.at(-1)?.height ?? 0;
-    // 单行实测 26+16=42，与高度下限 MIN_CARD_HEIGHT 一致
-    expect(measuredHeight).toBe(MIN_CARD_HEIGHT + SHADOW_PAD * 2);
+    overlay.show({ tabId: 1, source: 'a', result: text, x: 100, y: 100 });
+    const estimatedHeight = estimateCardSize(text).height + CARD_PAD + SHADOW_PAD * 2;
+    expect(boundsHistory.at(-1)?.height).toBe(estimatedHeight);
+
+    overlay.applyMeasuredSize(1, MAX_TEXT_WIDTH, 5000);
+    expect(boundsHistory.at(-1)?.height).toBe(5000 + CARD_PAD + SHADOW_PAD * 2);
   });
 
   it('should reserve room for the retry action on an error card', () => {
@@ -382,6 +365,7 @@ describe('SelectionCardOverlay.applyMeasuredSize', () => {
       selection: { x: 100, y: 100, width: 380, height: 70, lines: 3 },
     });
     const bounds = boundsHistory.at(-1);
+    expect(bounds?.x).toBe(100 + 380 - (380 + CARD_PAD + SHADOW_PAD * 2));
     expect(bounds?.width).toBe(380 + CARD_PAD + SHADOW_PAD * 2);
     expect(bounds?.height).toBe(78 + CARD_PAD + SHADOW_PAD * 2);
   });

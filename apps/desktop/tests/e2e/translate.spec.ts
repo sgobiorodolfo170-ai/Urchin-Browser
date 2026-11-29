@@ -255,6 +255,7 @@ test.describe('网页翻译', () => {
       await expect(errorText).toHaveCSS('text-align', 'center');
       await expect(alert.locator(':scope > div')).toHaveCSS('align-items', 'center');
       await expect(alert.locator(':scope > div')).toHaveCSS('justify-content', 'center');
+      await expect(alert).toHaveCSS('overflow-y', 'visible');
 
       await window.getByRole('button', { name: '重试' }).click();
       await expect(window.getByRole('status')).toHaveText('【译】Hello world');

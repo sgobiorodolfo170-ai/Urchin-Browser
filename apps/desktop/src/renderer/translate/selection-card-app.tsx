@@ -129,11 +129,11 @@ export function SelectionCardRoot() {
             'color-mix(in srgb, var(--color-surface-secondary) 90%, var(--color-border))',
         }}
       >
-        {/* 结果区：仅显示译文（翻译失败时显示错误信息与重试）；窗口已按实测尺寸设定，
-            超高度上限时由主进程夹边、此处内部滚动兜底 */}
+        {/* 结果区：仅显示译文（翻译失败时显示错误信息与重试）；窗口按完整文本实测高度设定，
+            不使用内部滚动，避免译文被截断或出现滑块。 */}
         <div
           role={retrying ? 'status' : data.error ? 'alert' : 'status'}
-          className="min-h-0 flex-1 overflow-y-auto"
+          className="flex-1"
           style={{
             color: data.error && !retrying ? 'var(--color-danger-strong)' : 'var(--color-text)',
           }}

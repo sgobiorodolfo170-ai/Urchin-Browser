@@ -16,9 +16,7 @@
  *   （文本区填满卡片内边距以内的全部空间，不再出现空腔或折叠）。主进程只有文本估算
  *   （CJK/拉丁字宽粗估）决定首帧，渲染层加载结果后按真实排版实测文本自然宽度与定宽
  *   折行高度，经 translate.cardResize 回报（seq 关联结果、过期测量丢弃），主进程与
- *   选区几何取并集后重设窗口 bounds。高度上限随内容区高度放大（见 maxCardHeightFor，
- *   硬上限 MAX_CARD_HEIGHT_LIMIT），避免长选区被压成内部滚动区；仍超限时结果区内部
- *   滚动兜底。
+ *   选区几何取并集后重设窗口 bounds。卡片按完整译文高度展开，不设内部滚动或高度截断。
  * - 仅显示译文不显示原文（2026-11-10 用户需求），卡片内容即结果文本。
  * - 关闭方式（2026-11-10 用户需求）：点击卡片外任意位置关闭。卡片 show 时获取
  *   焦点，其后任何把焦点移出卡片的点击（网页 / 浏览器界面 / 其它应用窗口）都会
@@ -48,13 +46,6 @@ export const SHADOW_PAD = 8;
  * 使单行小卡的上下留白与左右内边距一致。
  */
 export const MIN_CARD_HEIGHT = 42;
-/** 卡片高度默认上限（px）：短结果不超过此高，超出部分由结果区内部滚动承接 */
-export const MAX_CARD_HEIGHT = 264;
-/**
- * 卡片高度硬上限（px）：窗口越高卡片可越高（长选区不被压成滚动区），
- * 但再大也不超过此值，避免结果卡铺满整个内容区。
- */
-export const MAX_CARD_HEIGHT_LIMIT = 560;
 /** 文本区最大宽度（px）：卡片最大宽 - 内边距，渲染层测量上限与之同步 */
 export const MAX_TEXT_WIDTH = CARD_WIDTH - CARD_PAD;
 /** 失败操作行高度（mt-2 + h-7），与渲染层 ERROR_ACTION_HEIGHT 成对维护 */
@@ -147,34 +138,17 @@ export function estimateCardSize(text: string): CardSize {
 }
 
 /**
- * 文本区尺寸 → 卡片尺寸夹边：宽度夹 [MIN_CARD_WIDTH, CARD_WIDTH]，高度夹
- * [MIN_CARD_HEIGHT, maxHeight]（默认 MAX_CARD_HEIGHT；超高由结果区内部滚动承接）。
- * 纯函数导出供单测验证边界，applyBounds 与估算兜底共用。
+ * 文本区尺寸 → 卡片尺寸：宽度夹 [MIN_CARD_WIDTH, CARD_WIDTH]，高度仅保留下限，
+ * 不截断长译文，确保窗口按完整内容展开。纯函数导出供单测验证边界。
  */
 export function clampCardSize(
   textWidth: number,
   textHeight: number,
-  maxHeight: number = MAX_CARD_HEIGHT,
 ): { cardWidth: number; cardHeight: number } {
   return {
     cardWidth: Math.min(CARD_WIDTH, Math.max(MIN_CARD_WIDTH, Math.round(textWidth) + CARD_PAD)),
-    cardHeight: Math.min(
-      Math.max(MIN_CARD_HEIGHT, maxHeight),
-      Math.max(MIN_CARD_HEIGHT, Math.round(textHeight) + CARD_PAD),
-    ),
+    cardHeight: Math.max(MIN_CARD_HEIGHT, Math.round(textHeight) + CARD_PAD),
   };
-}
-
-/**
- * 内容区高度 → 卡片高度上限：随窗口放大（长选区不被压成滚动区），
- * 下限保持 MAX_CARD_HEIGHT，上限 MAX_CARD_HEIGHT_LIMIT，且不超出内容区可容纳高度。
- * 导出供单测验证边界。
- */
-export function maxCardHeightFor(contentHeight: number): number {
-  return Math.max(
-    MAX_CARD_HEIGHT,
-    Math.min(MAX_CARD_HEIGHT_LIMIT, contentHeight - CONTENT_EDGE_PAD * 2),
-  );
 }
 
 /**
@@ -203,9 +177,9 @@ export function resolveTextSize(
 /**
  * 计算结果卡窗口 bounds（屏幕坐标）。
  *
- * 水平：以锚点为左缘基准，右溢出夹边（与旧 React 卡 left 夹边一致）；
- * 垂直：优先锚点下方 12px（同旧卡 top = y + 12），下方放不下改到锚点上方，
- * 仍放不下贴内容区底。导出供单测直接验证几何，不依赖 BrowserWindow。
+ * 水平：有选区宽度时以选区右缘对齐卡片右缘，无选区时退回锚点左缘；溢出夹边；
+ * 垂直：优先锚点下方 12px，下方放不下改到锚点上方，仍放不下贴内容区底。
+ * 导出供单测直接验证几何，不依赖 BrowserWindow。
  */
 export function computeSelectionCardBounds(params: {
   contentBounds: { x: number; y: number; width: number; height: number };
@@ -213,13 +187,18 @@ export function computeSelectionCardBounds(params: {
   anchorY: number;
   cardWidth: number;
   cardHeight: number;
+  selectionWidth?: number;
 }): { x: number; y: number; width: number; height: number } {
-  const { contentBounds, anchorX, anchorY, cardWidth, cardHeight } = params;
+  const { contentBounds, anchorX, anchorY, cardWidth, cardHeight, selectionWidth } = params;
   const width = cardWidth + SHADOW_PAD * 2;
   const height = cardHeight + SHADOW_PAD * 2;
+  const preferredX = selectionWidth === undefined ? anchorX : anchorX + selectionWidth - width;
   const x = Math.round(
     contentBounds.x +
-      Math.max(CONTENT_EDGE_PAD, Math.min(anchorX, contentBounds.width - width - CONTENT_EDGE_PAD)),
+      Math.max(
+        CONTENT_EDGE_PAD,
+        Math.min(preferredX, contentBounds.width - width - CONTENT_EDGE_PAD),
+      ),
   );
   let y = contentBounds.y + anchorY + 12;
   if (y + height > contentBounds.y + contentBounds.height - CONTENT_EDGE_PAD) {
@@ -397,11 +376,7 @@ export class SelectionCardOverlay {
     // 长选区不被压扁；两者都在同一文本宽度下成立，并集后无裁切。
     const textSize = resolveTextSize(measured ?? est, last.selection);
     if (last.error) textSize.height += ERROR_ACTION_HEIGHT;
-    const { cardWidth, cardHeight } = clampCardSize(
-      textSize.width,
-      textSize.height,
-      maxCardHeightFor(contentBounds.height),
-    );
+    const { cardWidth, cardHeight } = clampCardSize(textSize.width, textSize.height);
     win.setBounds(
       computeSelectionCardBounds({
         contentBounds,
@@ -409,6 +384,7 @@ export class SelectionCardOverlay {
         anchorY: last.y,
         cardWidth,
         cardHeight,
+        selectionWidth: last.selection?.width,
       }),
     );
   }

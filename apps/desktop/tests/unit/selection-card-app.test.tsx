@@ -55,6 +55,8 @@ describe('SelectionCardRoot', () => {
     emit({ tabId: 1, source: 'Hello', result: '你好', theme: 'light', seq: 1 });
 
     const status = screen.getByRole('status');
+    expect(status).toHaveClass('flex-1');
+    expect(status).not.toHaveClass('overflow-y-auto');
     expect(status.firstElementChild).toHaveClass(
       'min-h-full',
       'items-center',

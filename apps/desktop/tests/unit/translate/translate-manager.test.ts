@@ -359,6 +359,49 @@ describe('TranslateManager.translateSelection（划词翻译）', () => {
     });
   });
 
+  it('should retry the primary engine once before falling back', async () => {
+    const env = createEnv();
+    env.mymemory.translateBatch.mockRejectedValueOnce(
+      new EngineError('mymemory', 'network', 'temporary failure'),
+    );
+
+    const res = await env.manager.translateSelection(1, 'Hello');
+
+    expect(res.result).toBe('【MyMemory】Hello');
+    expect(env.mymemory.translateBatch).toHaveBeenCalledTimes(2);
+    expect(env.google.translateBatch).not.toHaveBeenCalled();
+  });
+
+  it('should cache a successful fallback engine for later selections', async () => {
+    const env = createEnv();
+    env.mymemory.translateBatch.mockRejectedValue(new EngineError('mymemory', 'network', 'down'));
+
+    const first = await env.manager.translateSelection(1, 'Hello');
+    const second = await env.manager.translateSelection(1, 'World');
+
+    expect(first.result).toBe('【谷歌】Hello');
+    expect(second.result).toBe('【谷歌】World');
+    expect(env.mymemory.translateBatch).toHaveBeenCalledTimes(2);
+    expect(env.google.translateBatch).toHaveBeenCalledTimes(2);
+    expect(env.resolveProxy).toHaveBeenCalledTimes(1);
+  });
+
+  it('should clear the auto engine cache after every engine attempt fails', async () => {
+    const env = createEnv();
+    env.mymemory.translateBatch.mockRejectedValue(new EngineError('mymemory', 'network', 'down'));
+    env.google.translateBatch.mockRejectedValue(new EngineError('google', 'network', 'down'));
+    env.microsoft.translateBatch.mockRejectedValue(new EngineError('microsoft', 'network', 'down'));
+
+    await expect(env.manager.translateSelection(1, 'Hello')).rejects.toThrow();
+    expect(env.resolveProxy).toHaveBeenCalledTimes(1);
+
+    env.mymemory.translateBatch.mockResolvedValue({ texts: ['恢复成功'], detectedLang: 'en' });
+    await expect(env.manager.translateSelection(1, 'Hello')).resolves.toMatchObject({
+      result: '恢复成功',
+    });
+    expect(env.resolveProxy).toHaveBeenCalledTimes(2);
+  });
+
   it('should fall back to google when the primary (mymemory) fails', async () => {
     const env = createEnv();
     env.mymemory.translateBatch.mockRejectedValue(new EngineError('mymemory', 'network', 'down'));

@@ -395,8 +395,8 @@
     {
       "spec": "translate.spec.ts",
       "area": "翻译",
-      "tests": 1,
-      "durationSec": 3,
+      "tests": 2,
+      "durationSec": 5,
       "triggers": [
         "apps/desktop/src/main/translate/**",
         "apps/desktop/src/renderer/translate/**",
@@ -406,7 +406,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "地址栏翻译按钮 → 整页替换 → 恢复原文（本地 HTTP 页，不依赖外网）"
+      "note": "地址栏翻译按钮 → 整页替换 → 恢复原文；划词失败面板样式与重试成功（本地 HTTP 页，不依赖外网）"
     },
     {
       "spec": "browser-shortcuts.spec.ts",

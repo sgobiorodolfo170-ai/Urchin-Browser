@@ -57,6 +57,8 @@ export const MAX_CARD_HEIGHT = 264;
 export const MAX_CARD_HEIGHT_LIMIT = 560;
 /** 文本区最大宽度（px）：卡片最大宽 - 内边距，渲染层测量上限与之同步 */
 export const MAX_TEXT_WIDTH = CARD_WIDTH - CARD_PAD;
+/** 失败操作行高度（mt-2 + h-7），与渲染层 ERROR_ACTION_HEIGHT 成对维护 */
+export const ERROR_ACTION_HEIGHT = 36;
 /** 结果区上下安全边距（窗口定位时夹边用） */
 const CONTENT_EDGE_PAD = 8;
 
@@ -394,6 +396,7 @@ export class SelectionCardOverlay {
     // 译文尺寸（实测优先）+ 选区几何（宽高/行数）取并集：短译文不再折叠成小方块，
     // 长选区不被压扁；两者都在同一文本宽度下成立，并集后无裁切。
     const textSize = resolveTextSize(measured ?? est, last.selection);
+    if (last.error) textSize.height += ERROR_ACTION_HEIGHT;
     const { cardWidth, cardHeight } = clampCardSize(
       textSize.width,
       textSize.height,

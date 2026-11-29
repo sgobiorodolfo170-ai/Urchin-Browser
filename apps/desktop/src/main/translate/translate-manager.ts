@@ -359,7 +359,7 @@ export class TranslateManager {
     };
   }
 
-  /** 划词翻译（右键菜单 selectionText）：不走页面注入，单次引擎调用 + 备用引擎兜底 */
+  /** 划词翻译（右键菜单 selectionText）：主引擎重试一次，再走备用引擎兜底 */
   async translateSelection(
     tabId: number,
     text: string,
@@ -370,20 +370,25 @@ export class TranslateManager {
     const engineSetting = sanitizeEngineSetting(this.deps.settings.get('translate.engine'));
     const primary = engineSetting === 'auto' ? await this.resolveAutoEngine() : engineSetting;
     const chain = this.resolveEngineChain(primary);
+    const attempts: EngineId[] = [primary, primary, ...chain.filter((e) => e !== primary)];
 
     let lastError: unknown;
-    for (const engineId of chain) {
+    for (const engineId of attempts) {
       try {
         const result = await this.callEngine(engineId, [text.slice(0, SELECTION_MAX_CHARS)], to);
+        if (engineSetting === 'auto' && engineId !== primary) {
+          this.autoEngineCache = engineId;
+        }
         return { result: result.texts[0] ?? '', detectedLang: result.detectedLang };
       } catch (err) {
         lastError = err;
-        log.warn('selection translate failed, trying fallback', {
+        log.warn('selection translate attempt failed', {
           engineId,
           code: err instanceof EngineError ? err.code : 'unknown',
         });
       }
     }
+    if (engineSetting === 'auto') this.autoEngineCache = undefined;
     throw lastError instanceof Error ? lastError : new Error(String(lastError));
   }
 

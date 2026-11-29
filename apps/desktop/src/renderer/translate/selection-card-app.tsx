@@ -11,6 +11,7 @@
 import { StrictMode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
+  translateSelectionResSchema,
   translateSelectionResultEventSchema,
   type TranslateSelectionResultEvent,
 } from '@urchin/ipc-contract';
@@ -22,9 +23,14 @@ const log = createLogger('selection-card');
 const SHADOW_PAD = 8;
 /** 文本测量上限（px），与主进程 CARD_WIDTH - CARD_PAD（448-16）一致 */
 const MAX_TEXT_WIDTH = 432;
+const SELECTION_ERROR_MESSAGE = '翻译失败，请检查网络后重试';
+/** 失败操作行高度（mt-2 + h-7），与主进程 ERROR_ACTION_HEIGHT 成对维护 */
+const ERROR_ACTION_HEIGHT = 36;
 
 export function SelectionCardRoot() {
   const [data, setData] = useState<TranslateSelectionResultEvent | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const retryTokenRef = useRef(0);
   const measureRef = useRef<HTMLDivElement>(null);
 
   // 订阅主进程结果事件（同一事件通道，消费方由主窗口渲染层迁到本子窗口）
@@ -36,6 +42,8 @@ export function SelectionCardRoot() {
         return;
       }
       setData(parsed.data);
+      retryTokenRef.current += 1;
+      setRetrying(false);
     });
     return () => {
       off();
@@ -48,17 +56,18 @@ export function SelectionCardRoot() {
     if (!data) return;
     const m = measureRef.current;
     if (!m) return;
-    m.textContent = data.error ?? data.result ?? '';
+    m.textContent = retrying ? '正在翻译…' : (data.error ?? data.result ?? '');
     m.style.width = 'max-content';
     const width = Math.ceil(m.getBoundingClientRect().width);
     m.style.width = `${width}px`;
-    const height = Math.ceil(m.getBoundingClientRect().height);
+    const textHeight = Math.ceil(m.getBoundingClientRect().height);
+    const height = textHeight + (data.error ? ERROR_ACTION_HEIGHT : 0);
     void window.urchin
       .invoke('translate.cardResize', { seq: data.seq ?? 0, width, height })
       .catch((e) => {
         log.warn('selection card: report size failed', { error: String(e) });
       });
-  }, [data]);
+  }, [data, retrying]);
 
   // 主题：直接设置 <html data-theme>，使 globals/tokens 变量生效（状态栏同模式）
   useEffect(() => {
@@ -71,34 +80,76 @@ export function SelectionCardRoot() {
     document.documentElement.dataset.window = 'selection-card';
   }, []);
 
+  const retry = async (): Promise<void> => {
+    const current = data;
+    if (!current?.error || retrying) return;
+    const token = ++retryTokenRef.current;
+    setRetrying(true);
+    const isCurrent = (
+      latest: TranslateSelectionResultEvent | null,
+    ): latest is TranslateSelectionResultEvent =>
+      latest?.tabId === current.tabId &&
+      latest.source === current.source &&
+      latest.seq === current.seq;
+    try {
+      const raw = await window.urchin.invoke('translate.translateSelection', {
+        tabId: current.tabId,
+        text: current.source,
+      });
+      const parsed = translateSelectionResSchema.safeParse(raw);
+      if (!parsed.success) throw new Error(parsed.error.message);
+      setData((latest) =>
+        isCurrent(latest) ? { ...latest, result: parsed.data.result, error: undefined } : latest,
+      );
+    } catch {
+      setData((latest) =>
+        isCurrent(latest)
+          ? { ...latest, result: undefined, error: SELECTION_ERROR_MESSAGE }
+          : latest,
+      );
+    } finally {
+      if (retryTokenRef.current === token) {
+        retryTokenRef.current += 1;
+        setRetrying(false);
+      }
+    }
+  };
+
   if (!data) return null;
 
   return (
     /* 外层占满窗口：四周 SHADOW_PAD 透明边距（窗口坐标补偿沿用，当前无阴影可透出） */
     <div className="h-screen w-screen overflow-hidden" style={{ padding: SHADOW_PAD }}>
-      {/* 2026-11-11 用户目测方案 B（轻量样式）：无描边、无投影、无 backdrop-blur，
-          只用「半透明面板 + 圆角」，让网页内容透出来但压低对比，避免硬边矩形与文本区
-          形状不一致的观感。
-          注意：跨窗口的 backdrop-filter 在独立透明 BrowserWindow 上**不生效**（无法
-          采样本窗口之外的内容），因此这里不用 backdrop-blur，只做 alpha 混色。
-          内边距 p-2（= CARD_PAD / 2 = 8px）与主进程 CARD_PAD 成对维护：用户目测反馈
-          「底板边界与文字之间距离过大」，故由 12px 收紧到 8px；圆角同步放大到
-          rounded-2xl（16px），接近聊天气泡的观感（小卡片近乎胶囊，排版区不被切角）。 */}
+      {/* 浅灰面板 + 大气泡圆角；独立透明窗口无法采样窗外内容，故不使用 backdrop-blur。
+          内边距 p-2（= CARD_PAD / 2 = 8px）与主进程 CARD_PAD 成对维护。 */}
       <div
-        className="flex h-full flex-col rounded-2xl p-2"
+        className="flex h-full flex-col rounded-[20px] p-2"
         style={{
-          backgroundColor: 'color-mix(in srgb, var(--color-surface) 80%, transparent)',
+          backgroundColor:
+            'color-mix(in srgb, var(--color-surface-secondary) 90%, var(--color-border))',
         }}
       >
-        {/* 结果区：仅显示译文（翻译失败时显示错误信息）；窗口已按实测尺寸设定，
+        {/* 结果区：仅显示译文（翻译失败时显示错误信息与重试）；窗口已按实测尺寸设定，
             超高度上限时由主进程夹边、此处内部滚动兜底 */}
         <div
-          role={data.error ? 'alert' : 'status'}
+          role={retrying ? 'status' : data.error ? 'alert' : 'status'}
           className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]"
-          style={{ color: data.error ? 'var(--color-danger-strong)' : 'var(--color-text)' }}
+          style={{
+            color: data.error && !retrying ? 'var(--color-danger-strong)' : 'var(--color-text)',
+          }}
         >
-          {data.error ?? data.result}
+          {retrying ? '正在翻译…' : (data.error ?? data.result)}
         </div>
+        {data.error && (
+          <button
+            type="button"
+            onClick={() => void retry()}
+            disabled={retrying}
+            className="mt-2 h-7 self-start rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-xs font-medium text-[var(--color-danger-strong)] transition-colors hover:bg-[var(--color-hover)] disabled:cursor-wait disabled:opacity-60"
+          >
+            {retrying ? '重试中…' : '重试'}
+          </button>
+        )}
       </div>
       {/* 隐藏测量元素：与结果区同排版参数（pre-wrap + 14px/leading-relaxed），
           max-width 即测量上限，不参与视觉与交互 */}

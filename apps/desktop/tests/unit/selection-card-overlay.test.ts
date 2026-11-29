@@ -23,6 +23,7 @@ import {
   MAX_CARD_HEIGHT,
   MAX_CARD_HEIGHT_LIMIT,
   MAX_TEXT_WIDTH,
+  ERROR_ACTION_HEIGHT,
   type SelectionCardHostWindow,
 } from '../../src/main/translate/selection-card-overlay';
 
@@ -343,6 +344,23 @@ describe('SelectionCardOverlay.applyMeasuredSize', () => {
     const measuredHeight = boundsHistory.at(-1)?.height ?? 0;
     // 单行实测 23+16=39 < 高度下限 40 → 抬到 MIN_CARD_HEIGHT
     expect(measuredHeight).toBe(MIN_CARD_HEIGHT + SHADOW_PAD * 2);
+  });
+
+  it('should reserve room for the retry action on an error card', () => {
+    const { win, boundsHistory } = makeFakeWin();
+    const overlay = new SelectionCardOverlay({
+      getParentWindow: makeFakeParent,
+      preloadPath: 'test',
+      getTheme: () => 'light',
+      onLoad: () => Promise.resolve(),
+      createWindow: () => win as unknown as Electron.BrowserWindow,
+    });
+    const error = '翻译失败，请检查网络后重试';
+
+    overlay.show({ tabId: 1, source: 'Hello', error, x: 100, y: 100 });
+
+    const expectedTextHeight = estimateCardSize(error).height + ERROR_ACTION_HEIGHT;
+    expect(boundsHistory.at(-1)?.height).toBe(expectedTextHeight + CARD_PAD + SHADOW_PAD * 2);
   });
 
   it('should size the card to the selection geometry for a short translation', () => {

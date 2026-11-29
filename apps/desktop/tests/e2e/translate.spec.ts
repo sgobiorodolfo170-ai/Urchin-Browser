@@ -140,9 +140,14 @@ async function launchApp(
 /** 读取首个 BrowserView 的页面正文（翻译替换发生在页面世界，UI 只见 toast/按钮态） */
 function getBrowserViewText(electronApp: ElectronApplication): Promise<string> {
   return electronApp.evaluate(({ BrowserWindow }) => {
-    // 状态栏悬浮层是独立 BrowserWindow 但无 BrowserView；取挂载了 BrowserView 的主窗口
-    const win = BrowserWindow.getAllWindows().find((w) => w.getBrowserViews().length > 0);
-    const view = win?.getBrowserViews()[0];
+    const win = BrowserWindow.getAllWindows().find((candidate) => {
+      try {
+        return new URL(candidate.webContents.getURL()).searchParams.get('view') === null;
+      } catch {
+        return false;
+      }
+    });
+    const view = win?.contentView.children[0] as Electron.WebContentsView | undefined;
     if (!view) return Promise.resolve('');
     return view.webContents.executeJavaScript('document.body ? document.body.innerText : ""');
   });
@@ -193,6 +198,62 @@ test.describe('网页翻译', () => {
       await expect(statusBar.getByRole('button', { name: '翻译网页' })).toBeVisible({
         timeout: 10_000,
       });
+    } finally {
+      await electronApp.close();
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
+
+  test('should retry a failed selection translation from the result card', async () => {
+    const { server, port, hits } = await startFakeTranslateServer();
+    const { electronApp, window } = await launchApp({
+      URCHIN_TRANSLATE_TEST_BASE: `http://127.0.0.1:${port}`,
+    });
+
+    try {
+      await electronApp.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows().find((candidate) => {
+          try {
+            return new URL(candidate.webContents.getURL()).searchParams.get('view') === null;
+          } catch {
+            return false;
+          }
+        });
+        if (!win) throw new Error('main window not found');
+        const url = new URL(win.webContents.getURL());
+        url.searchParams.set('view', 'translate-card');
+        return win.webContents.loadURL(url.toString());
+      });
+      await expect(window).toHaveTitle('Urchin Translate Card');
+
+      await electronApp.evaluate(
+        ({ BrowserWindow }, payload) => {
+          const win = BrowserWindow.getAllWindows().find(
+            (candidate) => candidate.webContents.getTitle() === 'Urchin Translate Card',
+          );
+          win?.webContents.send('translate:selection-result', payload);
+        },
+        {
+          tabId: 1,
+          source: 'Hello world',
+          error: '翻译失败，请检查网络后重试',
+          theme: 'light',
+          seq: 1,
+        },
+      );
+
+      const alert = window.getByRole('alert');
+      await expect(alert).toHaveText('翻译失败，请检查网络后重试');
+      const panel = alert.locator('..');
+      await expect(panel).toHaveCSS('border-radius', '20px');
+      expect(await panel.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(
+        'rgb(255, 255, 255)',
+      );
+
+      await window.getByRole('button', { name: '重试' }).click();
+      await expect(window.getByRole('status')).toHaveText('【译】Hello world');
+      await expect(window.getByRole('button', { name: '重试' })).toHaveCount(0);
+      expect(hits.get('POST /google/translate_a/t')).toBeGreaterThanOrEqual(1);
     } finally {
       await electronApp.close();
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));

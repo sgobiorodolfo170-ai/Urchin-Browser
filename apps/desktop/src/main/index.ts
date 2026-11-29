@@ -1273,7 +1273,13 @@ void app.whenReady().then(async () => {
               selection,
             });
           })
-          .catch(() => {
+          .catch((err: unknown) => {
+            const failure = err as { code?: unknown; engine?: unknown } | null;
+            log.warn('context-menu translate selection failed', {
+              tabId,
+              code: typeof failure?.code === 'string' ? failure.code : 'unknown',
+              engine: typeof failure?.engine === 'string' ? failure.engine : undefined,
+            });
             ctx.selectionCardOverlay?.show({
               tabId,
               source: text,

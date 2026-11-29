@@ -608,6 +608,118 @@ test.describe('工作区（TP7）', () => {
     }
   });
 
+  test('should release a frozen tab renderer and reload it on unfreeze', async () => {
+    const { server, port } = await startWorkspaceServer();
+    const base = `http://127.0.0.1:${port}`;
+    const targetUrl = `${base}/login?name=freeze`;
+    const { electronApp, window } = await launchApp();
+
+    try {
+      await navigateAndWait(electronApp, window, base, '/login?name=freeze');
+      const tabId = await window.evaluate(async () => {
+        const urchin = (
+          window as unknown as {
+            urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+          }
+        ).urchin;
+        const result = (await urchin.invoke('tab.list', { focused: true })) as {
+          tabs: { id: number }[];
+        };
+        return result.tabs[0]?.id ?? 0;
+      });
+      expect(tabId).toBeGreaterThan(0);
+      let rendererPid = 0;
+      await expect
+        .poll(
+          async () => {
+            rendererPid = await electronApp.evaluate(({ webContents }, url) => {
+              const contents = webContents
+                .getAllWebContents()
+                .find((candidate) => candidate.getURL() === url);
+              return contents?.getOSProcessId() ?? 0;
+            }, targetUrl);
+            return rendererPid;
+          },
+          { timeout: 15_000 },
+        )
+        .toBeGreaterThan(0);
+
+      await window.evaluate(async (id) => {
+        const urchin = (
+          window as unknown as {
+            urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+          }
+        ).urchin;
+        await urchin.invoke('tab.setFrozen', { tabId: id, frozen: true });
+      }, tabId);
+
+      await expect
+        .poll(
+          () =>
+            electronApp.evaluate(
+              ({ app }, pid) => app.getAppMetrics().every((metric) => metric.pid !== pid),
+              rendererPid,
+            ),
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+      const frozenTab = await window.evaluate(async (id) => {
+        const urchin = (
+          window as unknown as {
+            urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+          }
+        ).urchin;
+        const result = (await urchin.invoke('tab.list', {})) as {
+          tabs: Record<string, unknown>[];
+        };
+        return result.tabs.find((tab) => tab.id === id);
+      }, tabId);
+      expect(frozenTab).toMatchObject({ url: targetUrl, active: false, frozen: true });
+
+      await window.evaluate(async (id) => {
+        const urchin = (
+          window as unknown as {
+            urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+          }
+        ).urchin;
+        await urchin.invoke('tab.setFrozen', { tabId: id, frozen: false });
+      }, tabId);
+
+      await expect
+        .poll(
+          () =>
+            window.evaluate(async (id) => {
+              const urchin = (
+                window as unknown as {
+                  urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+                }
+              ).urchin;
+              const result = (await urchin.invoke('tab.list', {})) as {
+                tabs: { id: number; active: boolean; frozen: boolean }[];
+              };
+              return result.tabs.find((tab) => tab.id === id)?.active === true;
+            }, tabId),
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+      await expect
+        .poll(
+          () =>
+            electronApp.evaluate(({ webContents }, url) => {
+              const contents = webContents
+                .getAllWebContents()
+                .find((candidate) => candidate.getURL() === url);
+              return !!contents && contents.getOSProcessId() > 0;
+            }, targetUrl),
+          { timeout: 15_000 },
+        )
+        .toBe(true);
+    } finally {
+      await electronApp.close();
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
+
   test('should cap the overview at 9 cards per screen with the add card last and scroll the rest', async () => {
     const { electronApp, window } = await launchApp();
 

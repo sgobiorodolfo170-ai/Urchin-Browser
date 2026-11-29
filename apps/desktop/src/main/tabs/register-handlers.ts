@@ -144,8 +144,13 @@ export function registerTabHandlers(
     return { ok: true as const };
   });
 
-  registerHandler(ipcMain, 'tab.setFrozen', (req) => {
+  registerHandler(ipcMain, 'tab.setFrozen', async (req) => {
     log.info('tab.setFrozen', { tabId: req.tabId, frozen: req.frozen });
+    const tab = tabManager.getTab(req.tabId);
+    if (req.frozen && tab?.viewKind === 'genoffice') {
+      const allowed = (await deps.genoffice?.guardTabClose(req.tabId)) ?? true;
+      if (!allowed) return { ok: true as const };
+    }
     tabManager.setFrozen(req.tabId, req.frozen);
     return { ok: true as const };
   });
@@ -201,6 +206,7 @@ export function registerTabHandlers(
         channel: 'tab.reload',
       });
     }
+    if (tab.frozen) return { ok: true as const, tabId: req.tabId };
 
     if (req.ignoreCache) {
       tab.webContents.reloadIgnoringCache();
@@ -221,6 +227,7 @@ export function registerTabHandlers(
         channel: 'tab.goBack',
       });
     }
+    if (tab.frozen) return { ok: true as const, tabId: req.tabId };
 
     if (tab.canGoBack) {
       tab.webContents.goBack();
@@ -239,6 +246,7 @@ export function registerTabHandlers(
         channel: 'tab.goForward',
       });
     }
+    if (tab.frozen) return { ok: true as const, tabId: req.tabId };
 
     if (tab.canGoForward) {
       tab.webContents.goForward();
@@ -276,7 +284,7 @@ export function registerTabHandlers(
     log.info('tab.captureThumbnail', { tabId: req.tabId });
 
     const tab = tabManager.getTab(req.tabId);
-    if (!tab) {
+    if (!tab || tab.frozen) {
       return { tabId: req.tabId, dataUrl: null };
     }
 

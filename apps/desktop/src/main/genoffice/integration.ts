@@ -114,6 +114,7 @@ export function createGenOfficeIntegration(deps: GenOfficeIntegrationDeps): GenO
           stopPolledDirty(snapshot.id);
           return;
         }
+        if (current.frozen) return;
         void embed
           .genOfficeIsDirty(pollKind, current.webContents)
           .then((dirty) => deps.tabManager.setDirty(snapshot.id, dirty))

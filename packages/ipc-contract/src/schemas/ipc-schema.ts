@@ -108,8 +108,8 @@ export const tabSnapshotSchema = z.object({
    */
   pinned: z.boolean().default(false),
   /**
-   * 冷冻（2026-11-29 用户指令）：冷冻标签不可拖拽、不可关闭、不可激活；
-   * 与 pinned 互斥（主进程 setPinned/setFrozen 强制）。
+   * 冷冻：不可拖拽/关闭/激活，渲染进程已休眠以释放内存；
+   * 解冻时重新加载并激活。与 pinned 互斥。
    */
   frozen: z.boolean().default(false),
 });

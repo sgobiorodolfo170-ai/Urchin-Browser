@@ -21,7 +21,7 @@ export interface TabSnapshot {
   readonly paneId?: 'left' | 'right';
   /** 是否固定（不可拖拽/不可关闭；与 frozen 互斥；缺失按 false 处理） */
   readonly pinned?: boolean;
-  /** 是否冷冻（不可拖拽/不可关闭/不可激活；与 pinned 互斥；缺失按 false 处理） */
+  /** 是否冷冻（已休眠释放内存；不可拖拽/关闭/激活，解冻时恢复并激活；与 pinned 互斥） */
   readonly frozen?: boolean;
 }
 

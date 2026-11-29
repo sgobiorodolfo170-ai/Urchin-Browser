@@ -315,6 +315,7 @@ export class TabManager {
   setPinned(tabId: number, pinned: boolean): void {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
+    if (pinned && tab.frozen) this.setFrozen(tabId, false);
     if (tab.pinned === pinned) return;
     tab.pinned = pinned;
     if (pinned) tab.frozen = false;
@@ -322,17 +323,45 @@ export class TabManager {
   }
 
   /**
-   * 设置标签冷冻态（2026-11-29 用户指令）：冷冻 = 不可拖拽、不可关闭、不可激活。
-   * 与固定互斥：冷冻时清除固定。当前正在激活的冷冻标签保持展示
-   * （拦截的是「后续激活动作」，不强行切走用户正在看的页面）。
+   * 设置标签冷冻态：冻结时结束渲染进程释放内存，保留侧栏条目；
+   * 解冻时重新加载并直接激活。与固定互斥。
    */
   setFrozen(tabId: number, frozen: boolean): void {
     const tab = this.tabs.get(tabId);
-    if (!tab) return;
-    if (tab.frozen === frozen) return;
-    tab.frozen = frozen;
-    if (frozen) tab.pinned = false;
+    if (!tab || tab.frozen === frozen) return;
+
+    if (frozen) {
+      tab.frozen = true;
+      tab.pinned = false;
+      tab.loading = false;
+      tab.crashed = false;
+      tab.canGoBack = false;
+      tab.canGoForward = false;
+      tab.htmlFullscreen = false;
+      this.activateFallbackAfterFreeze(tab);
+      try {
+        tab.webContents.forcefullyCrashRenderer?.();
+      } catch (error) {
+        log.warn('failed to suspend tab renderer', { tabId, error: String(error) });
+      }
+      this.emitUpdated(tab);
+      return;
+    }
+
+    tab.frozen = false;
+    tab.crashed = false;
+    tab.loading = true;
+    tab.canGoBack = false;
+    tab.canGoForward = false;
     this.emitUpdated(tab);
+    this.setActive(tabId);
+    try {
+      tab.webContents.reload();
+    } catch (error) {
+      tab.loading = false;
+      this.emitUpdated(tab);
+      log.warn('failed to resume tab renderer', { tabId, error: String(error) });
+    }
   }
 
   /**
@@ -422,6 +451,25 @@ export class TabManager {
     const above = pool.filter((id) => id > closed.id);
     if (above.length > 0) return Math.min(...above);
     return undefined;
+  }
+
+  private activateFallbackAfterFreeze(tab: Tab): void {
+    if (!tab.active) return;
+    const remaining = this.windowTabs.get(tab.windowId);
+    const nextId = remaining ? this.pickAdjacentActiveId(remaining, tab) : undefined;
+    const next = nextId === undefined ? undefined : this.tabs.get(nextId);
+    if (next) {
+      next.paneId = tab.paneId;
+      this.setActive(next.id);
+      return;
+    }
+    this.create({
+      windowId: tab.windowId,
+      workspaceId: tab.workspaceId,
+      paneId: tab.paneId,
+      url: DEFAULT_URL,
+      active: true,
+    });
   }
 
   /**
@@ -552,6 +600,7 @@ export class TabManager {
     if (!tab) {
       throw new IpcError(IpcErrorCode.NOT_FOUND, `Tab not found: ${tabId}`, { channel: 'tab' });
     }
+    if (tab.frozen) return;
 
     // 主进程侧协议白名单兜底（renderer 已校验，此处防御 IPC 被绕过）
     if (!/^(https?|file|urchin|about):/i.test(url)) {
@@ -584,6 +633,7 @@ export class TabManager {
     if (!tab) {
       throw new Error(`Tab not found: ${tabId}`);
     }
+    if (tab.frozen) return;
 
     tab.webContents.stop();
     tab.loading = false;
@@ -611,10 +661,12 @@ export class TabManager {
   }
 
   getResourceTargets(): readonly { workspaceId: string; webContents: WebContentsLike }[] {
-    return Array.from(this.tabs.values(), (tab) => ({
-      workspaceId: tab.workspaceId,
-      webContents: tab.webContents,
-    }));
+    return Array.from(this.tabs.values())
+      .filter((tab) => !tab.frozen)
+      .map((tab) => ({
+        workspaceId: tab.workspaceId,
+        webContents: tab.webContents,
+      }));
   }
 
   /**
@@ -950,6 +1002,7 @@ export class TabManager {
     });
 
     wc.on('render-process-gone', () => {
+      if (tab.frozen) return;
       tab.crashed = true;
       tab.loading = false;
       this.emit('crashed', this.toSnapshot(tab));

@@ -201,6 +201,32 @@ describe('registerTabHandlers', () => {
     expect(result.ok).toBe(true);
   });
 
+  it('does not freeze a GenOffice tab when the unsaved-changes guard cancels', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    Object.assign(mgr._createResult, { viewKind: 'genoffice' });
+    const guardTabClose = vi.fn().mockResolvedValue(false);
+    registerTabHandlers(ipcMain as never, mgr, {
+      genoffice: { resolveTabCreate: vi.fn(), guardTabClose },
+    });
+
+    await ipcMain.invoke('tab.setFrozen', { tabId: 1, frozen: true });
+
+    expect(guardTabClose).toHaveBeenCalledWith(1);
+    expect(mgr.setFrozen).not.toHaveBeenCalled();
+  });
+
+  it('does not reload a frozen tab', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    registerTabHandlers(ipcMain as never, mgr);
+    mgr._createResult.frozen = true;
+
+    await ipcMain.invoke('tab.reload', { tabId: 1, ignoreCache: false });
+
+    expect(mgr._createResult.webContents.reload).not.toHaveBeenCalled();
+  });
+
   it('should register tab.list handler', async () => {
     const ipcMain = createMockIpcMain();
     const mgr = createMockTabManager();

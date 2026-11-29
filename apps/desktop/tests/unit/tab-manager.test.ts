@@ -41,6 +41,7 @@ function createMockWebContents(): WebContentsLike & {
     canGoBack: () => false,
     canGoForward: () => false,
     destroy: vi.fn(),
+    forcefullyCrashRenderer: vi.fn(),
     on: (event: string, handler: (...args: unknown[]) => void) => {
       const arr = listeners.get(event) ?? [];
       arr.push(handler);
@@ -553,10 +554,88 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
     expect(t.frozen).toBe(true);
     expect(t.pinned).toBe(false);
 
-    // 反向：固定清除冷冻
+    // 反向：固定清除冷冻并恢复运行
     mgr.setPinned(t.id, true);
     expect(t.pinned).toBe(true);
     expect(t.frozen).toBe(false);
+  });
+
+  it('冷冻结束渲染进程但保留侧栏快照，且不纳入资源采样', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1, url: 'https://sleep.example/', active: false });
+    const wc = factory._views[0]!._webContents;
+
+    mgr.setFrozen(tab.id, true);
+
+    expect(wc.forcefullyCrashRenderer).toHaveBeenCalledTimes(1);
+    expect(wc.destroy).not.toHaveBeenCalled();
+    expect(mgr.getSnapshot(tab.id)).toMatchObject({
+      url: 'https://sleep.example/',
+      active: false,
+      frozen: true,
+      loading: false,
+      crashed: false,
+    });
+    expect(mgr.getResourceTargets()).toEqual([]);
+  });
+
+  it('解冻重新加载并直接激活原标签', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1, url: 'https://wake.example/', active: false });
+    const wc = factory._views[0]!._webContents;
+    mgr.setFrozen(tab.id, true);
+
+    mgr.setFrozen(tab.id, false);
+
+    expect(wc.reload).toHaveBeenCalledTimes(1);
+    expect(mgr.getSnapshot(tab.id)).toMatchObject({
+      active: true,
+      frozen: false,
+      loading: true,
+      crashed: false,
+    });
+  });
+
+  it('冷冻当前活动标签时激活相邻普通标签', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const active = mgr.create({ windowId: 1, active: true });
+    const next = mgr.create({ windowId: 1, active: false });
+
+    mgr.setFrozen(active.id, true);
+
+    expect(mgr.getSnapshot(active.id)).toMatchObject({ active: false, frozen: true });
+    expect(mgr.getSnapshot(next.id)?.active).toBe(true);
+    expect(mgr.getActiveTabInPane(1, 'left')?.id).toBe(next.id);
+  });
+
+  it('冷冻唯一活动标签时创建主页接任，避免窗口没有活动页', () => {
+    const mgr = new TabManager(createMockFactory());
+    const tab = mgr.create({ windowId: 1, active: true });
+
+    mgr.setFrozen(tab.id, true);
+
+    const tabs = mgr.query({ windowId: 1 });
+    expect(tabs).toHaveLength(2);
+    expect(tabs[0]).toMatchObject({ url: 'urchin://newtab', active: true, frozen: false });
+    expect(mgr.getSnapshot(tab.id)).toMatchObject({ active: false, frozen: true });
+  });
+
+  it('冷冻主动结束的渲染进程不再触发崩溃态', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1, active: false });
+    const wc = factory._views[0]!._webContents;
+    const crashed = vi.fn();
+    mgr.on('crashed', crashed);
+    mgr.setFrozen(tab.id, true);
+
+    wc._emitEvent('render-process-gone');
+
+    expect(crashed).not.toHaveBeenCalled();
+    expect(mgr.getSnapshot(tab.id)?.crashed).toBe(false);
   });
 
   it('setActive 对冷冻标签静默无效（状态不变、不发 activated 事件）', () => {

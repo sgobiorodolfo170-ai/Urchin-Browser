@@ -1,10 +1,7 @@
 /**
- * restoreSavedTabs 固定/冷冻恢复单测（2026-11-29 持久化：重启不清零）。
+ * restoreSavedTabs 固定/冷冻恢复单测。
  *
- * 关键顺序不变量：先 setActive 落位、后应用固定/冷冻——冷冻拦截激活
- * （TabManager.setActive 对 frozen 静默拒绝），若颠倒顺序，保存时处于
- * 活动态的冷冻标签将永远无法恢复展示。真实 TabManager 参与验证
- * （守卫语义在恢复后仍然生效），不用 mock manager 掩盖拦截逻辑。
+ * 冷冻标签休眠后不保留活动态：恢复时跳过冷冻页选择活动标签，且不加载其 URL。
  */
 import { describe, expect, it, vi } from 'vitest';
 import { TabManager } from '../../src/main/tabs/tab-manager';
@@ -22,6 +19,7 @@ function createMockWebContents(): WebContentsLike {
     canGoBack: () => false,
     canGoForward: () => false,
     destroy: () => undefined,
+    forcefullyCrashRenderer: vi.fn(),
     on: () => undefined,
     once: () => undefined,
     executeJavaScript: vi.fn().mockResolvedValue(null),
@@ -34,7 +32,7 @@ function createMockView(): BrowserViewLike {
 }
 
 describe('restoreSavedTabs 固定/冷冻恢复（2026-11-29）', () => {
-  it('applies flags after activation: saved-active frozen tab stays active and frozen', () => {
+  it('skips saved-active frozen tabs and activates a live tab instead', () => {
     const mgr = new TabManager(() => createMockView());
     const activeId = restoreSavedTabs(
       mgr,
@@ -47,10 +45,23 @@ describe('restoreSavedTabs 固定/冷冻恢复（2026-11-29）', () => {
       'left',
     );
 
-    // 保存时的活动标签（冷冻）成功落位并保持冷冻态——恢复后与保存前展示一致
-    expect(activeId).toBe(2);
-    expect(mgr.getTab(1)).toMatchObject({ active: false, pinned: true, frozen: false });
-    expect(mgr.getTab(2)).toMatchObject({ active: true, pinned: false, frozen: true });
+    expect(activeId).toBe(1);
+    expect(mgr.getTab(1)).toMatchObject({ active: true, pinned: true, frozen: false });
+    expect(mgr.getTab(2)).toMatchObject({ active: false, pinned: false, frozen: true });
+  });
+
+  it('returns null when every saved tab is frozen so the caller can open a newtab', () => {
+    const mgr = new TabManager(() => createMockView());
+    const activeId = restoreSavedTabs(
+      mgr,
+      [{ url: 'https://frozen.example/', title: 'f', active: true, frozen: true }],
+      1,
+      'default',
+      'left',
+    );
+
+    expect(activeId).toBeNull();
+    expect(mgr.getTab(1)).toMatchObject({ active: false, frozen: true });
   });
 
   it('guards still apply after restore: frozen cannot activate, pinned can', () => {

@@ -66,6 +66,8 @@ export interface WebContentsLike {
   /** 销毁（可选：Electron d.ts 未声明、运行时存在；真实 Electron BrowserView
    *  销毁链路调用，测试 mock 恒提供。P2-7 改可选以解除 BrowserView 直接赋值的类型阻塞） */
   destroy?(): void;
+  /** 强制结束渲染进程（休眠标签释放内存；webContents 与事件监听保留，解冻后 reload） */
+  forcefullyCrashRenderer?(): void;
   /** 是否已销毁（可选，Electron webContents 才有） */
   isDestroyed?(): boolean;
   /** 聚焦页面（可选，Electron webContents 才有；focusActivePage 用，P2-7） */
@@ -206,8 +208,8 @@ export interface Tab {
    */
   pinned: boolean;
   /**
-   * 是否冷冻（2026-11-29 用户指令）：冷冻标签不可拖拽、不可关闭、不可激活
-   * （setActive 拦截 + 关闭接任挑选跳过）。与 pinned 互斥。
+   * 是否冷冻（2026-11-29 用户指令）：冷冻标签不可拖拽、不可关闭、不可激活，
+   * 并结束渲染进程释放内存；解冻时重新加载并激活。与 pinned 互斥。
    */
   frozen: boolean;
   /** 底层 webContents（仅主进程持有） */

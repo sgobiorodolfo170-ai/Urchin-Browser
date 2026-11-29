@@ -22,10 +22,11 @@ export function restoreSavedTabs(
   workspaceId: string,
   paneId: PaneId = 'left',
 ): number | null {
+  const liveTabs = saved.filter((tab) => !tab.frozen);
   const preferred =
-    saved.find((tab) => tab.active && tab.paneId === paneId) ??
-    saved.find((tab) => tab.active) ??
-    saved[0];
+    liveTabs.find((tab) => tab.active && tab.paneId === paneId) ??
+    liveTabs.find((tab) => tab.active) ??
+    liveTabs[0];
   const createdIds: number[] = [];
   /** 已建标签与其应恢复的固定/冷冻态（顺序与 saved 对齐）。 */
   const restored: { id: number; pinned: boolean; frozen: boolean }[] = [];
@@ -38,16 +39,15 @@ export function restoreSavedTabs(
         paneId,
         url: tab.url,
         active: false,
+        deferInitialLoad: tab.frozen === true,
       });
       createdIds.push(created.id);
       restored.push({ id: created.id, pinned: tab.pinned === true, frozen: tab.frozen === true });
       if (tab === preferred) activeTabId = created.id;
     }
     if (activeTabId !== null) tabs.setActive(activeTabId);
-    // 固定/冷冻在激活落位之后应用（2026-11-29 持久化：重启不清零）。
-    // 顺序不可颠倒：冷冻会拦截 setActive（不可激活约束），先设冷冻的
-    // 活动标签将永远无法落位。先激活、后冷冻 = 冷冻的活动标签恢复后
-    // 保持活动态，与保存前的展示状态完全一致（切走后仍不可再激活）。
+    // 固定/冷冻在激活落位之后应用；冷冻标签不参与活动页选择，
+    // 恢复时也不加载网页，随后直接结束渲染进程。
     for (const item of restored) {
       if (item.pinned) tabs.setPinned(item.id, true);
       if (item.frozen) tabs.setFrozen(item.id, true);

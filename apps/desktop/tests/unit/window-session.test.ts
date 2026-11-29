@@ -240,7 +240,7 @@ describe('window session recovery', () => {
 
   // ── 固定/冷冻持久化（2026-11-29 用户指令：重启不清零）──
 
-  it('restores pinned/frozen flags after the saved-active tab has landed', () => {
+  it('skips saved-active frozen tabs when choosing the restored active tab', () => {
     const record = {
       version: 1,
       layout: null,
@@ -265,11 +265,13 @@ describe('window session recovery', () => {
     restoreWindowSession(ctx, 705);
 
     expect(create).toHaveBeenCalledTimes(2);
-    expect(setActive).toHaveBeenCalledWith(2);
+    expect(create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ url: 'https://frozen.example/', deferInitialLoad: true }),
+    );
+    expect(setActive).toHaveBeenCalledWith(1);
     expect(setPinned).toHaveBeenCalledWith(1, true);
     expect(setFrozen).toHaveBeenCalledWith(2, true);
-    // 顺序不变量：激活落位必须先于冷冻应用（冷冻拦截 setActive，
-    // 颠倒会让保存时的活动冷冻标签永远无法恢复展示）
     expect(setActive.mock.invocationCallOrder[0]).toBeLessThan(
       setFrozen.mock.invocationCallOrder[0]!,
     );

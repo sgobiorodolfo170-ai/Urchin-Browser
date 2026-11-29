@@ -162,7 +162,9 @@ describe('SettingsPage', () => {
 
     // 帮助手册选项卡（全部操作说明）
     clickTab('帮助手册');
-    expect(screen.getByText('常用快捷键')).toBeTruthy();
+    expect(screen.getByText('快捷键清单')).toBeTruthy();
+    expect(screen.getByText('标签与工作区')).toBeTruthy();
+    expect(screen.getByText(/数字键跳过无痕工作区/)).toBeTruthy();
     expect(screen.getByText('界面总览')).toBeTruthy();
     expect(screen.getByText('标签页与工作区')).toBeTruthy();
     expect(screen.getByText('帮助手册', { selector: 'h1' })).toBeTruthy();
@@ -354,11 +356,12 @@ describe('SettingsPage', () => {
     clickTab('数据');
     expect(screen.getByText('剪藏保存路径')).toBeTruthy();
     expect(screen.getByText('下载位置')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '备份与恢复' })).toBeTruthy();
     expect(screen.getByText('数据存储位置')).toBeTruthy();
-    // 2026-11-24 资源下载功能：下载位置说明改为区分普通下载与资源探索下载
+    // 普通下载直接保存到下载目录；资源探索下载按类型分目录。
     expect(
       screen.getByText(
-        '普通下载使用此目录，留空使用数据目录下的 downloads，并按类型分目录。资源探索下载固定保存到数据目录下的 downloads。',
+        '普通链接下载直接使用此目录，留空使用数据目录下的 downloads；Blob 与资源探索下载按类型分目录。',
       ),
     ).toBeTruthy();
     expect(screen.getByLabelText('下载位置')).toHaveAttribute(

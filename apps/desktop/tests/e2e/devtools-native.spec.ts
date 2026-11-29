@@ -104,6 +104,15 @@ async function toolId(app: ElectronApplication, targetId: number): Promise<numbe
   return id!;
 }
 
+async function expectToolGone(app: ElectronApplication, id: number): Promise<void> {
+  await expect
+    .poll(
+      () => app.evaluate(({ webContents }, toolId) => webContents.fromId(toolId) === undefined, id),
+      { timeout: 12_000 },
+    )
+    .toBe(true);
+}
+
 async function diagnostics(app: ElectronApplication) {
   return app.evaluate(({ app }) => {
     const load = process
@@ -114,6 +123,8 @@ async function diagnostics(app: ElectronApplication) {
       main as {
         getNativeDevtoolsDiagnostics(): {
           sessions: number;
+          tools: number;
+          closeWaits: number;
           tabInputs: number;
           windowInputs: number;
           extraInputs: number;
@@ -261,9 +272,12 @@ test('native F12: shell/page/tool, fixed targets, manual close and 20 cycles', a
     await expect.poll(() => state(app!, b).then((s) => s.open)).toBe(true);
     await input(app, toolA, true);
     await expect.poll(() => state(app!, a)).toEqual({ open: false, toolId: null, attached: false });
+    await expectToolGone(app, toolA);
     expect((await state(app, b)).open).toBe(true);
+    const toolB = await toolId(app, b);
     await app.evaluate(({ webContents }, id) => webContents.fromId(id)!.closeDevTools(), b);
     await expect.poll(() => state(app!, b).then((s) => s.open)).toBe(false);
+    await expectToolGone(app, toolB);
     await shell.evaluate(
       (tabId) => window.urchin.invoke('tab.setActive', { tabId }),
       created.tab.id,
@@ -285,9 +299,11 @@ test('native F12: shell/page/tool, fixed targets, manual close and 20 cycles', a
     );
     await input(app, barId);
     await expect.poll(() => state(app!, a).then((s) => s.open)).toBe(true);
-    await input(app, await toolId(app, a), true);
+    const reopenedToolA = await toolId(app, a);
+    await input(app, reopenedToolA, true);
     await expect.poll(() => state(app!, a).then((s) => s.open)).toBe(false);
     await expect.poll(() => state(app!, a)).toEqual({ open: false, toolId: null, attached: false });
+    await expectToolGone(app, reopenedToolA);
     // Ownership A/B is already verified. The resource budget now measures one target,
     // rather than retaining an unrelated second tab and its renderer throughout.
     const remaining = (await shell.evaluate(
@@ -310,6 +326,7 @@ test('native F12: shell/page/tool, fixed targets, manual close and 20 cycles', a
       await expect
         .poll(() => state(app!, a))
         .toEqual({ open: false, toolId: null, attached: false });
+      await expectToolGone(app, tool);
       await expect.poll(() => diagnostics(app!)).toEqual(baseline.counts);
       const current = await resources(app, a);
       expect(current.listeners).toEqual(baseline.listeners);

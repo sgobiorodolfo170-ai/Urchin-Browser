@@ -1,4 +1,4 @@
-/** CUT-A 观察已装配旧入口与现役 Pi 用户路径；不发送模型请求。 */
+/** CUT-A 观察二丫入口与现役 Pi 用户路径；不发送模型请求。 */
 import { test, electron } from './helpers/electron-test';
 import { expect } from '@playwright/test';
 import { mkdtempSync, realpathSync, rmSync, existsSync } from 'node:fs';
@@ -16,7 +16,7 @@ function cleanupRoot(root: string): void {
   rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
 }
 
-test('CUT-C: 旧AI表面拒绝访问且Pi用户入口仍可连接', async () => {
+test('CUT-C: 二丫入口可切换，旧 AI 通道拒绝且 Pi 用户入口仍可连接', async () => {
   test.setTimeout(150_000);
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'urchin-cut-a-runtime-')));
   const app = await electron
@@ -87,7 +87,11 @@ test('CUT-C: 旧AI表面拒绝访问且Pi用户入口仍可连接', async () => 
     expect(existsSync(join(root, 'userData', 'pi', 'pi.db'))).toBe(true);
     expect(existsSync(join(root, 'userData', 'pi', 'ai.db'))).toBe(false);
     const omnibox = await getOmniboxPage(app, page);
-    await omnibox.getByRole('button', { name: 'AI 助手（开发中）' }).click();
+    await omnibox.getByRole('button', { name: '切换二丫模式' }).click();
+    await expect(omnibox.getByRole('button', { name: '切换二丫模式' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
     const rejected = await omnibox.evaluate(async (channels) => {
       const api = (
         window as unknown as {

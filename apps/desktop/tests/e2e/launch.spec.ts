@@ -24,13 +24,12 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 /** 启动 Electron 应用并返回 Playwright 页面 */
-async function launchApp(): Promise<{
+async function launchApp(userDataDir = mkdtempSync(join(tmpdir(), 'urchin-e2e-'))): Promise<{
   electronApp: ElectronApplication;
   window: Page;
   userDataDir: string;
 }> {
   const appPath = resolve(__dirname, '..', '..');
-  const userDataDir = mkdtempSync(join(tmpdir(), 'urchin-e2e-'));
 
   const electronApp = await electron.launch({
     cwd: appPath,
@@ -257,44 +256,57 @@ test.describe('v0.1 关键路径', () => {
     }
   });
 
-  test('工作区标签视频不自动播放', async () => {
-    test.setTimeout(60_000);
-    const fixture = createServer((_req, res) => {
+  test('工作区真实恢复后视频不自动播放且用户点击可播放', async () => {
+    test.setTimeout(90_000);
+    const videoBody = readFileSync(
+      resolve(
+        __dirname,
+        '..',
+        '..',
+        '..',
+        '..',
+        'vendor',
+        'genoffice',
+        'e2e',
+        'assets',
+        'click-sequence-video.mp4',
+      ),
+    );
+    const fixture = createServer((req, res) => {
+      if (req.url?.startsWith('/video.mp4')) {
+        res.setHeader('Content-Type', 'video/mp4');
+        res.end(videoBody);
+        return;
+      }
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.end(`<!doctype html>
         <title>autoplay-fixture</title>
-        <video id="video" muted autoplay loop controls width="320" height="180"></video>
+        <style>body { margin: 0; } #manual-play { position: absolute; left: 8px; top: 8px; }</style>
+        <button id="manual-play">播放</button>
+        <video id="video" src="/video.mp4" muted autoplay loop controls preload="auto" width="320" height="180" style="margin-top: 48px"></video>
         <script>
-          const canvas = document.createElement('canvas');
-          canvas.width = 320;
-          canvas.height = 180;
-          const ctx = canvas.getContext('2d');
-          const stream = canvas.captureStream(12);
-          const recorder = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
-          const chunks = [];
-          recorder.ondataavailable = (event) => chunks.push(event.data);
-          recorder.onstop = () => {
-            clearInterval(timer);
-            stream.getTracks().forEach((track) => track.stop());
-            const video = document.getElementById('video');
-            video.src = URL.createObjectURL(new Blob(chunks, { type: 'video/webm' }));
+          const video = document.getElementById('video');
+          const attemptAutoplay = () => {
             video.play().then(() => {
               window.__autoplayResult = { played: true, paused: video.paused };
             }).catch((error) => {
               window.__autoplayResult = { played: false, paused: video.paused, error: error.name };
             });
           };
-          const draw = () => {
-            ctx.fillStyle = '#2563eb';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-          };
-          draw();
-          const timer = setInterval(draw, 50);
-          recorder.start();
-          setTimeout(() => recorder.stop(), 600);
+          video.addEventListener('loadeddata', attemptAutoplay, { once: true });
+          if (video.readyState >= 2) attemptAutoplay();
+          document.getElementById('manual-play').addEventListener('click', () => {
+            video.play().then(() => {
+              window.__userPlayResult = { played: true, paused: video.paused };
+            }).catch((error) => {
+              window.__userPlayResult = { played: false, paused: video.paused, error: error.name };
+            });
+          });
         </script>`);
     });
-    const { electronApp, window } = await launchApp();
+    const first = await launchApp();
+    const userDataDir = first.userDataDir;
+    let electronApp: ElectronApplication | undefined = first.electronApp;
     try {
       await new Promise<void>((resolve, reject) => {
         fixture.once('error', reject);
@@ -303,22 +315,63 @@ test.describe('v0.1 关键路径', () => {
       const addressInfo = fixture.address();
       if (!addressInfo || typeof addressInfo === 'string') throw new Error('视频测试服务未就绪');
       const url = `http://127.0.0.1:${addressInfo.port}/autoplay`;
-      const { windowId } = (await window.evaluate(async () => {
-        return globalThis.window.urchin.invoke('window.getCurrent', {});
-      })) as { windowId: number };
-      await window.evaluate(
+      const { windowId } = await first.window.evaluate(async () => {
+        return (await globalThis.window.urchin.invoke('window.getCurrent', {})) as {
+          windowId: number;
+        };
+      });
+      const { workspaceId } = await first.window.evaluate(
         async ({ windowId: id, url: target }) => {
+          const created = (await globalThis.window.urchin.invoke('workspace.create', {
+            name: '视频恢复工作区',
+            color: 'violet',
+          })) as { workspace: { id: string } };
           await globalThis.window.urchin.invoke('tab.create', {
             windowId: id,
             url: target,
             active: true,
+            workspaceId: created.workspace.id,
           });
+          return { workspaceId: created.workspace.id };
         },
         { windowId, url },
       );
+      // 等首次页面真正加载媒体并完成播放尝试，确保退出快照保存的是已加载标签。
+      await expect
+        .poll(() =>
+          electronApp!.evaluate(({ webContents }, target) => {
+            const wc = webContents.getAllWebContents().find((item) => item.getURL() === target);
+            return wc?.executeJavaScript('window.__autoplayResult ?? null', true) ?? null;
+          }, url),
+        )
+        .not.toBeNull();
+
+      const closed = electronApp.waitForEvent('close');
+      await electronApp.evaluate(({ app }) => app.quit());
+      await closed;
+      electronApp = undefined;
+
+      // 同一 profile 重启后自定义工作区仍在 pendingTabs；必须走真实 restoreTabs，
+      // 不能用 tab.create 代替（那条路径不会安装恢复态媒体守卫）。
+      const second = await launchApp(userDataDir);
+      electronApp = second.electronApp;
+      const restored = await second.window.evaluate(
+        async ({ workspaceId: targetWorkspace }) => {
+          const current = (await globalThis.window.urchin.invoke('window.getCurrent', {})) as {
+            windowId: number;
+          };
+          return (await globalThis.window.urchin.invoke('workspace.restoreTabs', {
+            windowId: current.windowId,
+            workspaceId: targetWorkspace,
+          })) as { restored: boolean; activeTabId: number | null };
+        },
+        { workspaceId },
+      );
+      expect(restored).toMatchObject({ restored: true });
+      expect(restored.activeTabId).not.toBeNull();
 
       const readResult = () =>
-        electronApp.evaluate(({ webContents }, target) => {
+        electronApp!.evaluate(({ webContents }, target) => {
           const wc = webContents.getAllWebContents().find((item) => item.getURL() === target);
           return wc?.executeJavaScript('window.__autoplayResult ?? null', true) as Promise<{
             played: boolean;
@@ -329,9 +382,26 @@ test.describe('v0.1 关键路径', () => {
       await expect
         .poll(readResult, { timeout: 15_000 })
         .toEqual(expect.objectContaining({ played: false, paused: true }));
+
+      // 真实鼠标输入点击页面按钮：守卫应解除，用户主动播放仍可用。
+      await electronApp.evaluate(({ webContents }, target) => {
+        const wc = webContents.getAllWebContents().find((item) => item.getURL() === target);
+        if (!wc) throw new Error('restored video webContents missing');
+        wc.sendInputEvent({ type: 'mouseMove', x: 20, y: 20 });
+        wc.sendInputEvent({ type: 'mouseDown', x: 20, y: 20, button: 'left', clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x: 20, y: 20, button: 'left', clickCount: 1 });
+      }, url);
+      await expect
+        .poll(() =>
+          electronApp!.evaluate(({ webContents }, target) => {
+            const wc = webContents.getAllWebContents().find((item) => item.getURL() === target);
+            return wc?.executeJavaScript('window.__userPlayResult ?? null', true) ?? null;
+          }, url),
+        )
+        .toEqual(expect.objectContaining({ played: true, paused: false }));
     } finally {
       try {
-        await electronApp.close();
+        await electronApp?.close();
       } finally {
         fixture.closeAllConnections();
         if (fixture.listening) await new Promise<void>((resolve) => fixture.close(() => resolve()));

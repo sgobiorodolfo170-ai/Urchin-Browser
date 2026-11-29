@@ -1,5 +1,5 @@
 /**
- * 「数据备份与恢复」区块（设置-数据页，H-存储层 ST7）
+ * 「备份与恢复」区块（设置-数据页，H-存储层 ST7）
  *
  * 组成：
  * 1. 备份数据：另存对话框 → 在线快照（书签/历史/设置 + AI 对话）+ 文档树打包 zip；
@@ -106,7 +106,7 @@ export function BackupSection({ onToast }: BackupSectionProps) {
 
   return (
     <section className="mt-8">
-      <h2 className="mb-2 text-lg font-semibold">数据备份与恢复</h2>
+      <h2 className="mb-2 text-lg font-semibold">备份与恢复</h2>
       <p className="mb-4 text-sm text-text-secondary">
         把书签、历史、设置、笔记与速记、剪藏文档、保存的页面以及 AI 对话打包为 zip
         备份文件；从备份恢复时以备份内容覆盖当前数据，重启后生效。 登录凭据与 API

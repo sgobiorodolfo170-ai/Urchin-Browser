@@ -17,17 +17,21 @@ vi.mock('electron', () => ({
   dialog: dialogs,
 }));
 
-function triggerDownload(configured: unknown, ephemeral = false) {
+function triggerDownload(
+  configured: unknown,
+  ephemeral = false,
+  options: { url?: string; filename?: string; mimeType?: string } = {},
+) {
   let savePath = '';
   const item = {
-    getFilename: vi.fn(() => 'archive.zip'),
-    getURL: vi.fn(() => 'https://example.com/archive.zip'),
+    getFilename: vi.fn(() => options.filename ?? 'archive.zip'),
+    getURL: vi.fn(() => options.url ?? 'https://example.com/archive.zip'),
     getSavePath: vi.fn(() => savePath),
     setSavePath: vi.fn((path: string) => {
       savePath = path;
     }),
     getTotalBytes: vi.fn(() => 100),
-    getMimeType: vi.fn(() => 'application/zip'),
+    getMimeType: vi.fn(() => options.mimeType ?? 'application/zip'),
     getReceivedBytes: vi.fn(() => 0),
     isPaused: vi.fn(() => false),
     on: vi.fn(),
@@ -60,7 +64,7 @@ describe('will-download save location', () => {
     'uses the data downloads directory when downloadsPath is %j',
     (configured) => {
       const { item, downloadManager, dataDir } = triggerDownload(configured);
-      const expected = join(dataDir, 'downloads', 'other', 'archive.zip');
+      const expected = join(dataDir, 'downloads', 'archive.zip');
       expect(item.setSavePath).toHaveBeenCalledWith(expected);
       expect(downloadManager.create).toHaveBeenCalledWith(
         expect.objectContaining({ savePath: expected }),
@@ -76,10 +80,21 @@ describe('will-download save location', () => {
     expect(downloadManager.setRecovery).not.toHaveBeenCalled();
   });
 
-  it('uses a trimmed custom downloads directory', () => {
+  it('keeps ordinary link downloads directly in the selected directory', () => {
     const custom = mkdtempSync(join(tmpdir(), 'urchin-custom-download-'));
-    const { item } = triggerDownload(`  ${custom}  `);
-    expect(item.setSavePath).toHaveBeenCalledWith(join(custom, 'other', 'archive.zip'));
+    const { item } = triggerDownload(custom);
+    expect(item.setSavePath).toHaveBeenCalledWith(join(custom, 'archive.zip'));
+  });
+
+  it('keeps Blob downloads categorized by file type', () => {
+    const { item, dataDir } = triggerDownload('', false, {
+      url: 'blob:https://example.com/asset',
+      filename: 'notes.txt',
+      mimeType: 'text/plain',
+    });
+    expect(item.setSavePath).toHaveBeenCalledWith(
+      join(dataDir, 'downloads', 'documents', 'notes.txt'),
+    );
   });
 });
 
@@ -93,6 +108,6 @@ describe('download filenames', () => {
     const custom = mkdtempSync(join(tmpdir(), 'urchin-collision-'));
     triggerDownload(custom);
     const second = triggerDownload(custom);
-    expect(second.item.setSavePath).toHaveBeenCalledWith(join(custom, 'other', 'archive (1).zip'));
+    expect(second.item.setSavePath).toHaveBeenCalledWith(join(custom, 'archive (1).zip'));
   });
 });

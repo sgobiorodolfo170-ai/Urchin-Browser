@@ -55,6 +55,9 @@ jobs:
       - name: E2E manifest check
         run: pnpm check:e2e-manifest
 
+      - name: Shortcut help drift check
+        run: pnpm check:shortcuts
+
       - name: Unit tests with coverage
         run: pnpm test:coverage
 

@@ -7,7 +7,7 @@ import { test, electron } from './helpers/electron-test';
  * - 只覆盖网页右下角弹窗面积，网页不被隐藏、不被让出
  *
  * 验证信号（可机器判定）：
- * 1. 点击收藏夹按钮 → 出现第二个 BrowserWindow（悬浮面板），尺寸 280×430
+ * 1. 点击收藏夹按钮 → 出现第二个 BrowserWindow（悬浮面板），标称 373×700，窄/矮窗口按共享几何收缩
  * 2. 主窗口 BrowserView 尺寸不变（网页未被隐藏/让出）
  * 3. 面板定位在主窗口内容区右下角
  * 4. 面板内容可见（收藏夹/历史/下载选项卡，走真实加载链路；断言容忍空态，
@@ -19,7 +19,7 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { getStatusBarPage, waitForShellReady } from './helpers/status-bar';
+import { getStatusBarPage, setMainWindowSize, waitForShellReady } from './helpers/status-bar';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -46,6 +46,7 @@ async function launchApp(): Promise<{ electronApp: ElectronApplication; window: 
   });
   const window = await electronApp.firstWindow();
   await window.waitForLoadState('domcontentloaded');
+  await setMainWindowSize(electronApp);
   // 壳就绪后再找悬浮层：悬浮层由渲染层首帧后的 ui.statusbar.sync 懒创建（见 helper 注释）
   await waitForShellReady(window);
   return { electronApp, window };
@@ -126,47 +127,40 @@ test('收藏夹按钮弹出悬浮面板（子窗口置顶于网页之上）', as
     const statusBar = await getStatusBarPage(electronApp);
     await statusBar.getByLabel('收藏夹').click();
     let during = await listWindows(electronApp);
-    try {
-      await expect
-        .poll(
-          async () => {
-            during = await listWindows(electronApp);
-            return during.bounds.some((b) => b.width === 280 && b.height === 430);
-          },
-          {
-            timeout: 15_000,
-            message: '点击收藏夹按钮后应出现 280×430 的悬浮面板子窗口',
-          },
-        )
-        .toBe(true);
-    } catch (e) {
-      // 失败时输出实际窗口快照（数量/尺寸），便于定位创建时序竞态
-      console.log('[bookmark-panel-debug] windows =', JSON.stringify(during));
-      throw e;
-    }
+    await expect
+      .poll(
+        async () => {
+          during = await listWindows(electronApp);
+          return during.bounds.some((b) => b.width === 373 && b.height >= 360 && b.height <= 700);
+        },
+        {
+          timeout: 15_000,
+          message: '点击收藏夹按钮后应出现标称 373×700 的悬浮面板子窗口',
+        },
+      )
+      .toBe(true);
     expect(during.count).toBe(baseCount + 1); // 基线窗口 + 悬浮面板
 
-    // 面板为右下角小窗：280×430
-    const panelBounds = during.bounds.find((b) => b.width === 280 && b.height === 430);
+    // 当前几何与下载弹窗共用：标准窗口下 373×648（720-48-24），最大 373×700。
+    const panelBounds = during.bounds.find(
+      (b) => b.width === 373 && b.height >= 360 && b.height <= 700,
+    );
     expect(panelBounds).toBeTruthy();
 
-    // 面板定位：地址栏上方、右侧栏左侧，且不遮挡网页滚动条（让出 17px + 2px 间隙）。
-    // 主窗口 = 挂载了 BrowserView 的那个；面板 = 280×430 的 frameless 小窗。
+    // 面板定位：网页右缘避让 17px 滚动条 + 8px 间隙，底部贴状态栏上方 8px。
     const mainBounds = await electronApp.evaluate(({ BrowserWindow, WebContentsView }) => {
       for (const win of BrowserWindow.getAllWindows()) {
         if (win.contentView.children.some((child) => child instanceof WebContentsView)) {
-          return win.getBounds();
+          return win.getContentBounds();
         }
       }
       return null;
     });
     expect(mainBounds).not.toBeNull();
-    // 布局：右侧栏 44（折叠）+ 底部地址栏 48；滚动条 17 + 间隙 2
-    const expectedX = mainBounds!.x + mainBounds!.width - 44 - 17 - 280 - 2;
-    const expectedY = mainBounds!.y + mainBounds!.height - 48 - 17 - 430 - 2;
-    // 允许少量偏差（窗口边框/缩放）
-    expect(Math.abs(panelBounds!.x - expectedX)).toBeLessThan(16);
-    expect(Math.abs(panelBounds!.y - expectedY)).toBeLessThan(16);
+    const expectedX = mainBounds!.x + mainBounds!.width - 44 - 17 - panelBounds!.width - 8;
+    const expectedY = mainBounds!.y + mainBounds!.height - 48 - panelBounds!.height - 8;
+    expect(Math.abs(panelBounds!.x - expectedX)).toBeLessThan(2);
+    expect(Math.abs(panelBounds!.y - expectedY)).toBeLessThan(2);
 
     // 3. 网页未被隐藏/让出：BrowserView 尺寸不变（全宽）
     const viewDuring = await readActiveViewBounds(electronApp);

@@ -3,7 +3,7 @@
  *
  * 2026-08-14 设计（用户原始设计意图）：
  * - 点击地址栏收藏夹按钮 → 由下往上弹出小窗口，悬浮置顶在网页之上
- * - 只覆盖网页右下角弹窗面积（280×430），不隐藏、不让出网页
+ * - 只覆盖网页右下角弹窗面积（标称 373×700，窄/矮窗口按共享几何收缩），不隐藏、不让出网页
  *
  * 实现原理（Electron 层级约束）：
  * - BrowserView（网页）永远渲染在主窗口 webContents（React）之上，React 浮层
@@ -231,11 +231,9 @@ export class BookmarkPanel {
   /**
    * 计算面板位置：地址栏上方、右侧边栏左侧，且不遮挡网页的右/下滚动条。
    *
-   * 网页（BrowserView）区域为 [leftWidth, 右缘-rightWidth] × [0, 下缘-bottomHeight]，
-   * 其右/下滚动条紧贴两栏边界。面板需让出滚动条宽度（Windows 经典滚动条约 17px），
-   * 再留 2px 间隙，避免盖住滑块：
-   * - x = 内容区右缘 - 右侧栏宽 - 滚动条宽 - 面板宽 - 2
-   * - y = 内容区下缘 - 地址栏高 - 滚动条宽 - 面板高 - 2
+   * 网页（BrowserView）区域为 [leftWidth, 右缘-rightWidth] × [0, 下缘-bottomHeight]。
+   * 面板与下载弹窗共用 computeClipperPanelBounds：右缘避让 17px 滚动条并留 8px 间隙，
+   * 底部位于地址栏上方并留 8px 间隙；窄/矮窗口按共享几何收缩。
    * 布局尺寸来自 getLayout()（默认视为两栏折叠 44/48，与 view-integration 初始一致）。
    */
   private reposition(panel: BrowserWindow, parent: PanelHostWindow): void {

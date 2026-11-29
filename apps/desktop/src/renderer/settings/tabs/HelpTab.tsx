@@ -2,20 +2,10 @@
  * 「帮助手册」选项卡（refactor-plan-p2 §3.3 步骤 7：自 SettingsPage.tsx 原样
  * 提升为独立文件，逻辑不变）
  *
- * 组成：快捷键速查（HELP_SHORTCUTS）+ 分主题帮助文档（HELP_SECTIONS）。
+ * 组成：快捷键清单（shortcut-help.json 单一真源）+ 分主题帮助文档（HELP_SECTIONS）。
  */
 
-/** 常用快捷键（帮助手册顶部速查）。 */
-const HELP_SHORTCUTS: readonly { readonly keys: string; readonly desc: string }[] = [
-  { keys: 'Ctrl + O', desc: '打开本地文件（文档 / 音视频 / 图片 / 文本）' },
-  { keys: 'F12', desc: '打开或关闭当前网页的原生开发者工具' },
-  { keys: 'Ctrl + 滚轮', desc: '缩放当前网页或内部页内容' },
-  { keys: 'Esc', desc: '取消截图，或关闭当前面板 / 对话框' },
-  { keys: '双击标签卡片', desc: '关闭该标签' },
-  { keys: '双击右侧栏空白', desc: '展开或折叠右侧栏' },
-  { keys: '← / →', desc: '文件查看器中切换同目录上一个 / 下一个文件' },
-  { keys: 'Ctrl + V', desc: '在笔记画布中粘贴文本并新建便利贴' },
-];
+import shortcutHelp from '../../../shared/shortcut-help.json';
 
 interface HelpTopic {
   readonly title: string;
@@ -299,19 +289,35 @@ export function HelpTab() {
       </p>
 
       <div className="mb-4 rounded-md border border-border bg-surface-secondary px-4 py-4">
-        <h2 className="text-base font-semibold">常用快捷键</h2>
-        <dl className="mt-3 grid gap-2 sm:grid-cols-2">
-          {HELP_SHORTCUTS.map((item) => (
-            <div key={item.keys} className="flex items-start gap-2">
-              <dt className="shrink-0">
-                <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text">
-                  {item.keys}
-                </kbd>
-              </dt>
-              <dd className="text-xs leading-5 text-text-secondary">{item.desc}</dd>
-            </div>
+        <h2 className="text-base font-semibold">快捷键清单</h2>
+        <p className="mt-1 text-xs leading-5 text-text-secondary">
+          清单由项目统一维护，并与实际键位自动核对。GenOffice 各编辑器的完整快捷键见其内置 F1
+          手册；插件自定义快捷键以插件说明为准。
+        </p>
+        <div className="mt-4 space-y-4">
+          {Object.entries(
+            shortcutHelp.reduce<Record<string, typeof shortcutHelp>>((groups, item) => {
+              (groups[item.scope] ??= []).push(item);
+              return groups;
+            }, {}),
+          ).map(([scope, items]) => (
+            <section key={scope}>
+              <h3 className="text-sm font-semibold text-text">{scope}</h3>
+              <dl className="mt-2 grid gap-2 sm:grid-cols-2">
+                {items.map((item) => (
+                  <div key={item.id} className="flex items-start gap-2">
+                    <dt className="shrink-0">
+                      <kbd className="rounded border border-border bg-surface px-1.5 py-0.5 text-xs text-text">
+                        {item.keys}
+                      </kbd>
+                    </dt>
+                    <dd className="text-xs leading-5 text-text-secondary">{item.desc}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
           ))}
-        </dl>
+        </div>
       </div>
 
       <div className="space-y-4">

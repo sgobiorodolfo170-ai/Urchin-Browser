@@ -37,8 +37,18 @@ import {
   IpcErrorCode,
 } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
+import {
+  buildRestoreAutoplayGuardReleaseScript,
+  buildRestoreAutoplayGuardScript,
+} from './restore-autoplay-guard';
 
 const log = createLogger('tab-manager');
+
+/** Electron WebFrameMain 的最小运行态投影；保留 tabs 层对 Electron 运行时的解耦。 */
+interface AutoplayGuardFrame {
+  readonly detached?: boolean;
+  executeJavaScript(code: string, userGesture?: boolean): Promise<unknown>;
+}
 
 /** 默认 URL */
 // 默认占位页：主页（urchin://newtab）。
@@ -251,6 +261,7 @@ export class TabManager {
       dirty: false,
       pinned: false,
       frozen: false,
+      autoplayGuardPending: opts.blockAutoplayUntilUserGesture === true,
       webContents,
       view,
     };
@@ -453,6 +464,30 @@ export class TabManager {
     return undefined;
   }
 
+  /** 销毁指定窗口的全部标签，不触发关闭窗口时的相邻标签激活。 */
+  removeWindowTabs(windowId: number): void {
+    const tabIds = [...(this.windowTabs.get(windowId) ?? [])];
+    for (const tabId of tabIds) {
+      const tab = this.tabs.get(tabId);
+      if (!tab) continue;
+      const snapshot = this.toSnapshot(tab);
+      try {
+        tab.webContents.destroy?.();
+      } catch {
+        // 窗口关闭时 webContents 可能已随宿主销毁。
+      }
+      this.tabs.delete(tabId);
+      this.faviconSequences.delete(tabId);
+      this.lastUpdatedKeys.delete(tabId);
+      this.navigationStartedAt.delete(tabId);
+      this.navigationDomReadyAt.delete(tabId);
+      this.emit('removed', snapshot);
+    }
+    this.windowTabs.delete(windowId);
+    this.activeTabPerPane.delete(paneKey(windowId, 'left'));
+    this.activeTabPerPane.delete(paneKey(windowId, 'right'));
+  }
+
   private activateFallbackAfterFreeze(tab: Tab): void {
     if (!tab.active) return;
     const remaining = this.windowTabs.get(tab.windowId);
@@ -491,6 +526,7 @@ export class TabManager {
     if (tab.active) {
       // 共享列表中跨栏选择已经显示的标签时，原生焦点也应切换到宿主视图。
       if (paneId !== undefined && paneId !== tab.paneId) tab.webContents.focus?.();
+      this.applyRestoreAutoplayGuard(tab);
       return;
     }
 
@@ -504,6 +540,7 @@ export class TabManager {
     this.activeTabPerPane.set(paneKey(tab.windowId, tab.paneId ?? DEFAULT_PANE_ID), tabId);
 
     this.emit('activated', this.toSnapshot(tab));
+    this.applyRestoreAutoplayGuard(tab);
   }
 
   /** 同工作区内移动视图。拖动活动标签时交换两栏的活动视图。 */
@@ -811,7 +848,14 @@ export class TabManager {
       if (startedAt !== undefined) {
         this.navigationDomReadyAt.set(tab.id, Date.now());
       }
+      // 恢复标签在 DOM 就绪时先于异步 autoplay 脚本安装守卫；普通标签不注册。
+      this.applyRestoreAutoplayGuard(tab);
     });
+
+    if (tab.autoplayGuardPending) {
+      // did-finish-load 再覆盖一次主框架和已加载 iframe，兜住 DOM 前已启动的媒体。
+      wc.on('did-finish-load', () => this.applyRestoreAutoplayGuard(tab));
+    }
 
     wc.on('did-finish-load', () => {
       tab.loading = false;
@@ -885,6 +929,11 @@ export class TabManager {
         input?.type === 'rawKeyDown'
       ) {
         tab.navigationSourceUrl = undefined;
+        if (tab.autoplayGuardPending) {
+          // 输入事件由 Electron 主进程确认真实性；解除后不再拦截用户主动播放。
+          tab.autoplayGuardPending = false;
+          this.applyRestoreAutoplayGuard(tab, true);
+        }
       }
     };
     wc.on('before-mouse-event', endSourceAssociation);
@@ -1042,6 +1091,45 @@ export class TabManager {
     this.faviconSequences.clear();
     this.navigationStartedAt.clear();
     this.navigationDomReadyAt.clear();
+  }
+
+  /** 安装/解除恢复标签媒体守卫；不向 executeJavaScript 传 userGesture，避免自我授信。 */
+  private applyRestoreAutoplayGuard(tab: Tab, release = false): void {
+    if (!release && !tab.autoplayGuardPending) return;
+    if (tab.webContents.isDestroyed?.()) return;
+
+    const script = release
+      ? buildRestoreAutoplayGuardReleaseScript()
+      : buildRestoreAutoplayGuardScript();
+    // mainFrame 仅由真实 Electron webContents 提供；用局部结构投影避免污染
+    // WebContentsLike（剪藏层对同一字段有更宽的泛型契约）。
+    const mainFrame = (
+      tab.webContents as WebContentsLike & {
+        readonly mainFrame?: { readonly framesInSubtree?: readonly AutoplayGuardFrame[] };
+      }
+    ).mainFrame;
+    const frames = mainFrame?.framesInSubtree;
+    if (frames && frames.length > 0) {
+      for (const frame of frames) {
+        if (!frame.detached) this.executeAutoplayGuardScript(frame, script);
+      }
+      return;
+    }
+    // 单测 mock 未提供 mainFrame 时退回主框架执行，保持核心逻辑可独立测试。
+    this.executeAutoplayGuardScript(tab.webContents, script);
+  }
+
+  private executeAutoplayGuardScript(
+    target: { executeJavaScript(code: string, userGesture?: boolean): Promise<unknown> },
+    script: string,
+  ): void {
+    try {
+      void target.executeJavaScript(script).catch(() => {
+        /* 页面正在卸载/导航时注入失败不影响下次 dom-ready/did-finish-load 重试 */
+      });
+    } catch {
+      /* webContents 可能已销毁 */
+    }
   }
 
   /** 取消同栏其他 tab 的激活态（双栏时另一栏活动标签不受影响）。 */

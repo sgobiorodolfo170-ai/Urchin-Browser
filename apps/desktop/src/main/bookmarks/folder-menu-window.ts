@@ -16,8 +16,8 @@ import type { PanelHostWindow } from '../panel/bookmark-panel';
 const log = createLogger('folder-menu-window');
 
 /**
- * 菜单窗口宽度。比收藏夹面板（280）宽：列表行是「图标 + 标题/URL 双行 +
- * 取消收藏」的卡片排版（与主页弹窗同款组件），280px 下 URL 几乎全截断。
+ * 菜单窗口宽度。比收藏夹面板（标称 373，窄窗口可收缩）宽：列表行是「图标 + 标题/URL 双行 +
+ * 取消收藏」的卡片排版（与主页弹窗同款组件），窄面板下 URL 容易截断。
  */
 export const FOLDER_MENU_WIDTH = 380;
 /** 菜单最大高度：超出后列表内部滚动 */

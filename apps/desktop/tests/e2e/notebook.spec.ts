@@ -152,7 +152,8 @@ test.describe('M27 笔记 / 便利贴', () => {
       await calendar.getByLabel('已删除', { exact: true }).check();
       await calendar.getByRole('button', { name: '恢复日程', exact: true }).click();
       await calendar.getByLabel('已删除', { exact: true }).uncheck();
-      await calendar.getByRole('button', { name: dateLabels[0]!, exact: true }).click();
+      await calendar.getByRole('button', { name: '今天', exact: true }).click();
+      await calendar.locator('button[aria-current="date"]').click();
       await expect(
         calendar.locator('article').getByText('P1 单次修改', { exact: true }),
       ).toBeVisible();

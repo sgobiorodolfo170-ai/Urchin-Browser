@@ -40,6 +40,8 @@ export function restoreSavedTabs(
         url: tab.url,
         active: false,
         deferInitialLoad: tab.frozen === true,
+        // Chromium 对 muted autoplay 有豁免，恢复标签需在首个真实页面输入前显式禁播。
+        blockAutoplayUntilUserGesture: true,
       });
       createdIds.push(created.id);
       restored.push({ id: created.id, pinned: tab.pinned === true, frozen: tab.frozen === true });

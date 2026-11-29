@@ -5,10 +5,13 @@ import { installDevtoolsShortcuts } from '../../src/main/devtools/install-shortc
 import type { TabManager } from '../../src/main/tabs/tab-manager';
 import type { WindowManager } from '../../src/main/windows/window-manager';
 
+let nextContentsId = 1;
 class Contents extends EventEmitter {
+  readonly id = nextContentsId++;
   destroyed = false;
   opened = false;
   deferred = false;
+  destroyToolOnClose = true;
   devToolsWebContents: Contents | null = null;
   constructor(public url = 'https://fixture.test/') {
     super();
@@ -16,6 +19,7 @@ class Contents extends EventEmitter {
   isDestroyed = () => this.destroyed;
   getURL = () => this.url;
   focus = vi.fn();
+  close = vi.fn(() => this.destroy());
   executeJavaScript = vi.fn<(code: string) => Promise<unknown>>(() => Promise.resolve(true));
   isDevToolsOpened = () => this.opened;
   finishOpen() {
@@ -28,10 +32,16 @@ class Contents extends EventEmitter {
   });
   closeDevTools = vi.fn(() => {
     this.opened = false;
-    if (this.devToolsWebContents) this.devToolsWebContents.destroyed = true;
+    const tool = this.devToolsWebContents;
     this.devToolsWebContents = null;
     this.emit('devtools-closed');
+    if (tool && this.destroyToolOnClose) tool.destroy();
   });
+  destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.emit('destroyed');
+  }
   key(type = 'keyDown', repeat = false, key = 'F12') {
     const event = { preventDefault: vi.fn() };
     this.emit('before-input-event', event, { type, key, isAutoRepeat: repeat });
@@ -337,16 +347,106 @@ describe('native F12 ownership and lifecycle', () => {
     f.a.deferred = false;
     f.shell.press();
     expect(f.a.opened).toBe(true);
+    const closingTool = f.a.devToolsWebContents!;
+    f.a.destroyToolOnClose = false;
     f.a.closeDevTools.mockImplementation(() => {
-      /* 模拟异步关闭尚未完成。 */
+      /* 模拟已关闭但前端尚未销毁。 */
     });
     f.shell.press();
     f.shell.press();
     expect(f.a.openDevTools).toHaveBeenCalledTimes(2);
-    expect(vi.getTimerCount()).toBe(1);
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, tools: 1, closeWaits: 1 });
+    expect(vi.getTimerCount()).toBe(2);
     f.a.emit('devtools-closed');
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, closeWaits: 1 });
+    closingTool.destroy();
     vi.runAllTimers();
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 0, tools: 0, closeWaits: 0 });
     expect(vi.getTimerCount()).toBe(0);
+  });
+  it('keeps normal close ownership until the tracked tool is destroyed', async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    f.a.destroyToolOnClose = false;
+    f.shell.press();
+    const tool = f.a.devToolsWebContents!;
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, tools: 1, closeWaits: 0 });
+    tool.press();
+    expect(f.a.opened).toBe(false);
+    expect(f.a.devToolsWebContents).toBeNull();
+    expect(tool.isDestroyed()).toBe(false);
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, tools: 1, closeWaits: 1 });
+    expect(tool.listenerCount('before-input-event')).toBe(1);
+    vi.advanceTimersByTime(100);
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, closeWaits: 1 });
+    tool.destroy();
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 0, tools: 0, closeWaits: 0 });
+    expect(tool.listenerCount('before-input-event')).toBe(0);
+    await vi.runAllTimersAsync();
+    expect(f.a.focus).toHaveBeenCalledOnce();
+  });
+  it('retries a timed-out close and waits for the tool instead of releasing early', async () => {
+    vi.useFakeTimers();
+    const f = setup();
+    f.a.destroyToolOnClose = false;
+    f.shell.press();
+    const tool = f.a.devToolsWebContents!;
+    tool.close.mockImplementation(() => {
+      /* 模拟超时重试后前端仍未销毁。 */
+    });
+    tool.press();
+    vi.advanceTimersByTime(10_000);
+    expect(f.a.closeDevTools).toHaveBeenCalledTimes(2);
+    expect(tool.close).toHaveBeenCalledOnce();
+    expect(f.report).toHaveBeenCalledOnce();
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, tools: 1, closeWaits: 1 });
+    tool.destroy();
+    await vi.runAllTimersAsync();
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 0, tools: 0, closeWaits: 0 });
+  });
+  it('requests crash cleanup and waits for the tracked tool to disappear', () => {
+    vi.useFakeTimers();
+    const f = setup();
+    f.a.destroyToolOnClose = false;
+    f.shell.press();
+    const tool = f.a.devToolsWebContents!;
+    f.a.emit('render-process-gone');
+    expect(f.a.closeDevTools).toHaveBeenCalledOnce();
+    expect(tool.isDestroyed()).toBe(false);
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, tools: 1, closeWaits: 1 });
+    tool.destroy();
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 0, tools: 0, closeWaits: 0 });
+    expect(tool.listenerCount('before-input-event')).toBe(0);
+  });
+  it('requests owner-close cleanup and waits without disturbing another owner', () => {
+    vi.useFakeTimers();
+    const f = setup();
+    f.a.destroyToolOnClose = false;
+    f.shell.press();
+    f.owners[1]!.browserWindow.webContents.press();
+    const tool = f.a.devToolsWebContents!;
+    f.windows.emit('window-closed', 1);
+    expect(f.a.closeDevTools).toHaveBeenCalledOnce();
+    expect(tool.isDestroyed()).toBe(false);
+    expect(f.c.opened).toBe(true);
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 2, tools: 2, closeWaits: 1 });
+    tool.destroy();
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, tools: 1, closeWaits: 0 });
+    expect(f.c.opened).toBe(true);
+  });
+  it('requests disposal cleanup and keeps polling until the tool is destroyed', () => {
+    vi.useFakeTimers();
+    const f = setup();
+    f.a.destroyToolOnClose = false;
+    f.shell.press();
+    const tool = f.a.devToolsWebContents!;
+    f.dispose();
+    expect(f.a.closeDevTools).toHaveBeenCalledOnce();
+    expect(tool.isDestroyed()).toBe(false);
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 1, tools: 1, closeWaits: 1 });
+    tool.destroy();
+    expect(f.dispose.getDiagnostics()).toMatchObject({ sessions: 0, tools: 0, closeWaits: 0 });
+    expect(tool.listenerCount('before-input-event')).toBe(0);
   });
   it('recovers from a thrown open without stale listeners or timers', () => {
     vi.useFakeTimers();
@@ -418,6 +518,8 @@ describe('native F12 ownership and lifecycle', () => {
     expect(f.a.opened).toBe(false);
     expect(f.dispose.getDiagnostics()).toEqual({
       sessions: 0,
+      tools: 0,
+      closeWaits: 0,
       tabInputs: 0,
       windowInputs: 0,
       extraInputs: 0,

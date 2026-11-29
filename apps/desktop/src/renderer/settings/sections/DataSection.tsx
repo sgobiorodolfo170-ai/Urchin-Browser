@@ -2,7 +2,7 @@
  * 「数据」选项卡（refactor-plan-p2 §3.3 步骤 5，代码自 SettingsPage.tsx 原样迁出）
  *
  * 组成：数据存储字段（DATA_FIELDS 经共享 SettingsSection 渲染，
- * directory 类型控件弹原生目录选择器）+ 数据备份与恢复区块（H-存储层 ST7）+
+ * directory 类型控件弹原生目录选择器）+ 备份与恢复区块（H-存储层 ST7）+
  * 从其他浏览器导入区块（2026-11-10 自「通用」页迁入）。
  */
 import { SettingsSection, type SettingField } from '../settings-form';
@@ -19,7 +19,7 @@ const DATA_FIELDS: readonly SettingField[] = [
   {
     key: 'downloadsPath',
     label: '下载位置',
-    desc: '普通下载使用此目录，留空使用数据目录下的 downloads，并按类型分目录。资源探索下载固定保存到数据目录下的 downloads。',
+    desc: '普通链接下载直接使用此目录，留空使用数据目录下的 downloads；Blob 与资源探索下载按类型分目录。',
     type: 'directory',
     placeholder: '留空使用数据目录下的 downloads',
   },

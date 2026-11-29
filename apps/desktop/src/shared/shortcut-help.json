@@ -1,0 +1,618 @@
+[
+  {
+    "id": "browser.new-tab",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + T",
+    "desc": "在当前焦点栏的新建标签页；双栏时使用右栏工作区",
+    "browserAction": "new-tab",
+    "input": { "type": "keyDown", "control": true, "key": "t" },
+    "expected": { "type": "new-tab" },
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (key === 't') return { type: 'new-tab' };"
+      }
+    ]
+  },
+  {
+    "id": "browser.close-tab",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + W",
+    "desc": "关闭当前标签；有未保存编辑时先确认",
+    "browserAction": "close-tab",
+    "input": { "type": "keyDown", "control": true, "key": "w" },
+    "expected": { "type": "close-tab" },
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (key === 'w') return { type: 'close-tab' };"
+      }
+    ]
+  },
+  {
+    "id": "browser.next-tab",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + Tab",
+    "desc": "切换到焦点栏下一个标签",
+    "browserAction": "next-tab",
+    "input": { "type": "keyDown", "control": true, "key": "Tab" },
+    "expected": { "type": "next-tab" },
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (key === 'tab') return { type: 'next-tab' };"
+      }
+    ]
+  },
+  {
+    "id": "browser.previous-tab",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + Shift + Tab",
+    "desc": "切换到焦点栏上一个标签",
+    "browserAction": "previous-tab",
+    "input": { "type": "keyDown", "control": true, "shift": true, "key": "Tab" },
+    "expected": { "type": "previous-tab" },
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (key === 'tab') return { type: 'previous-tab' };"
+      }
+    ]
+  },
+  {
+    "id": "browser.select-tab",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + 1–8",
+    "desc": "直接选择焦点栏第 1–8 个标签",
+    "browserAction": "select-tab",
+    "input": { "type": "keyDown", "control": true, "key": "3" },
+    "expected": { "type": "select-tab", "index": 2 },
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (/^[1-8]$/.test(key)) return { type: 'select-tab', index: Number(key) - 1 };"
+      }
+    ]
+  },
+  {
+    "id": "browser.find",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + F",
+    "desc": "打开当前网页的页内查找",
+    "browserAction": "find",
+    "input": { "type": "keyDown", "control": true, "key": "f" },
+    "expected": "find",
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (key === 'f' && !input.shift) return 'find';"
+      }
+    ]
+  },
+  {
+    "id": "browser.next-workspace",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + Alt + →",
+    "desc": "切换到下一个工作区；跳过无痕工作区",
+    "browserAction": "next-workspace",
+    "input": { "type": "keyDown", "control": true, "alt": true, "key": "ArrowRight" },
+    "expected": { "type": "next-workspace" },
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (key === 'arrowright') return { type: 'next-workspace' };"
+      },
+      {
+        "file": "apps/desktop/src/renderer/workspaces/shortcut-workspaces.ts",
+        "anchor": "workspace.id !== INCOGNITO_WORKSPACE_ID"
+      }
+    ]
+  },
+  {
+    "id": "browser.previous-workspace",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + Alt + ←",
+    "desc": "切换到上一个工作区；跳过无痕工作区",
+    "browserAction": "previous-workspace",
+    "input": { "type": "keyDown", "control": true, "alt": true, "key": "ArrowLeft" },
+    "expected": { "type": "previous-workspace" },
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (key === 'arrowleft') return { type: 'previous-workspace' };"
+      },
+      {
+        "file": "apps/desktop/src/renderer/workspaces/shortcut-workspaces.ts",
+        "anchor": "workspace.id !== INCOGNITO_WORKSPACE_ID"
+      }
+    ]
+  },
+  {
+    "id": "browser.select-workspace",
+    "scope": "标签与工作区",
+    "keys": "Ctrl / ⌘ + Alt + 1–8",
+    "desc": "选择第 1–8 个工作区；1 为默认工作区，数字键跳过无痕工作区",
+    "browserAction": "select-workspace",
+    "input": { "type": "keyDown", "control": true, "alt": true, "key": "2" },
+    "expected": { "type": "select-workspace", "index": 1 },
+    "sources": [
+      {
+        "file": "apps/desktop/src/shared/browser-shortcuts.ts",
+        "anchor": "if (/^[1-8]$/.test(key)) return { type: 'select-workspace', index: Number(key) - 1 };"
+      },
+      {
+        "file": "apps/desktop/src/renderer/workspaces/shortcut-workspaces.ts",
+        "anchor": "workspace.id !== INCOGNITO_WORKSPACE_ID"
+      }
+    ]
+  },
+  {
+    "id": "browser.open-file",
+    "scope": "文件与查看器",
+    "keys": "Ctrl / ⌘ + O",
+    "desc": "打开本地文件选择器",
+    "sources": [
+      { "file": "apps/desktop/src/renderer/App.tsx", "anchor": "e.key.toLowerCase() === 'o'" }
+    ]
+  },
+  {
+    "id": "browser.devtools",
+    "scope": "开发者工具",
+    "keys": "F12",
+    "desc": "打开或关闭当前网页的原生开发者工具",
+    "sources": [
+      {
+        "file": "apps/desktop/src/main/devtools/install-shortcuts.ts",
+        "anchor": "if (input?.key !== 'F12') return;"
+      }
+    ]
+  },
+  {
+    "id": "browser.zoom",
+    "scope": "网页浏览",
+    "keys": "Ctrl + 滚轮",
+    "desc": "缩放当前网页或内部页内容",
+    "sources": [
+      { "file": "apps/desktop/src/main/zoom/index.ts", "anchor": "if (!e.ctrlKey) return;" }
+    ]
+  },
+  {
+    "id": "browser.screenshot-cancel",
+    "scope": "截图",
+    "keys": "Esc",
+    "desc": "取消截图框选",
+    "sources": [
+      {
+        "file": "apps/desktop/src/main/screenshots/capture-overlay-html.ts",
+        "anchor": "if (e.key === 'Escape')"
+      }
+    ]
+  },
+  {
+    "id": "browser.dialog-dismiss",
+    "scope": "通用操作",
+    "keys": "Esc",
+    "desc": "关闭当前确认框、菜单或面板",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/components/ui/confirm-dialog.tsx",
+        "anchor": "if (e.key === 'Escape') onDismiss();"
+      },
+      {
+        "file": "apps/desktop/src/renderer/workspaces/TabCardContextMenu.tsx",
+        "anchor": "if (e.key === 'Escape') onClose();"
+      }
+    ]
+  },
+  {
+    "id": "browser.tab-double-click",
+    "scope": "标签与工作区",
+    "keys": "双击标签卡片",
+    "desc": "关闭该标签；固定或冷冻标签不可关闭",
+    "sources": [
+      { "file": "apps/desktop/src/renderer/tabs/TabBar.tsx", "anchor": "onDoubleClick={() => {" }
+    ]
+  },
+  {
+    "id": "browser.sidebar-double-click",
+    "scope": "标签与工作区",
+    "keys": "双击右侧栏空白",
+    "desc": "展开或折叠右侧栏",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/sidebar/RightSidebar.tsx",
+        "anchor": "data-sidebar-blank"
+      }
+    ]
+  },
+  {
+    "id": "file.previous-next",
+    "scope": "文件与查看器",
+    "keys": "← / →",
+    "desc": "查看同目录上一个或下一个文件",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/files/FileViewer.tsx",
+        "anchor": "if (e.key === 'ArrowLeft') navigateSeq(-1);"
+      }
+    ]
+  },
+  {
+    "id": "file.video-controls",
+    "scope": "文件与查看器",
+    "keys": "← / → / ↑ / ↓",
+    "desc": "视频后退或前进、减小或增大音量",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/files/FileViewer.tsx",
+        "anchor": "if (kind === 'video' && v)"
+      }
+    ]
+  },
+  {
+    "id": "file.wheel-navigation",
+    "scope": "文件与查看器",
+    "keys": "滚轮",
+    "desc": "图片、视频、音频和 PDF 切换到上/下一个文件；长文档保持滚动",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/files/FileViewer.tsx",
+        "anchor": "if (e.deltaY > 0) navigateSeq(1);"
+      }
+    ]
+  },
+  {
+    "id": "note.bold",
+    "scope": "速记",
+    "keys": "Ctrl / ⌘ + B",
+    "desc": "笔记正文切换粗体",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/notebook/NoteEditor.tsx",
+        "anchor": "(key === 'b' || key === 'i')"
+      }
+    ]
+  },
+  {
+    "id": "note.italic",
+    "scope": "速记",
+    "keys": "Ctrl / ⌘ + I",
+    "desc": "笔记正文切换斜体",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/notebook/NoteEditor.tsx",
+        "anchor": "(key === 'b' || key === 'i')"
+      }
+    ]
+  },
+  {
+    "id": "note.reading-mode",
+    "scope": "速记",
+    "keys": "Ctrl / ⌘ + Shift + M",
+    "desc": "切换笔记编辑或阅读模式",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/notebook/NoteEditor.tsx",
+        "anchor": "event.shiftKey && key === 'm'"
+      }
+    ]
+  },
+  {
+    "id": "note.paste-sticky",
+    "scope": "速记",
+    "keys": "Ctrl / ⌘ + V",
+    "desc": "在便利贴画布粘贴文本并新建便利贴",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/notebook/StickyCanvas.tsx",
+        "anchor": "onPaste={(e) => {"
+      }
+    ]
+  },
+  {
+    "id": "omnibox.navigate",
+    "scope": "地址栏与二丫",
+    "keys": "Enter",
+    "desc": "地址栏打开网址或执行搜索",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/omnibox/omnibox.tsx",
+        "anchor": "if (e.key === 'Enter')"
+      }
+    ]
+  },
+  {
+    "id": "omnibox.escape",
+    "scope": "地址栏与二丫",
+    "keys": "Esc",
+    "desc": "地址栏恢复当前网址并退出编辑",
+    "sources": [
+      { "file": "apps/desktop/src/renderer/omnibox/omnibox.tsx", "anchor": "e.key === 'Escape'" }
+    ]
+  },
+  {
+    "id": "erya.toggle",
+    "scope": "地址栏与二丫",
+    "keys": "Ctrl / ⌘ + L",
+    "desc": "切换二丫输入模式并聚焦地址栏",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/omnibox/omnibox.tsx",
+        "anchor": "e.key.toLowerCase() === 'l'"
+      }
+    ]
+  },
+  {
+    "id": "erya.send",
+    "scope": "地址栏与二丫",
+    "keys": "Enter / Shift + Enter",
+    "desc": "二丫输入框发送消息；Shift+Enter 换行",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/omnibox/omnibox.tsx",
+        "anchor": "if (e.key === 'Enter' && !e.shiftKey)"
+      }
+    ]
+  },
+  {
+    "id": "find.next-previous",
+    "scope": "网页浏览",
+    "keys": "Enter / Shift + Enter",
+    "desc": "页内查找下一个或上一个匹配",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/status-bar/status-bar-app.tsx",
+        "anchor": "if (event.key === 'Enter')"
+      }
+    ]
+  },
+  {
+    "id": "find.close",
+    "scope": "网页浏览",
+    "keys": "Esc",
+    "desc": "关闭页内查找",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/status-bar/status-bar-app.tsx",
+        "anchor": "event.key === 'Escape'"
+      }
+    ]
+  },
+  {
+    "id": "pi.search",
+    "scope": "pi 与 Canvas",
+    "keys": "Ctrl / ⌘ + K",
+    "desc": "pi 打开或关闭全局搜索",
+    "sources": [{ "file": "apps/pi-web/src/App.tsx", "anchor": "e.key.toLowerCase() !== \"k\"" }]
+  },
+  {
+    "id": "pi.zen-mode",
+    "scope": "pi 与 Canvas",
+    "keys": "Alt + Z / Ctrl / ⌘ + Shift + F",
+    "desc": "pi 切换极简模式",
+    "sources": [
+      { "file": "apps/pi-web/src/App.tsx", "anchor": "const isAltZ" },
+      { "file": "apps/pi-web/src/App.tsx", "anchor": "const isCtrlShiftF" }
+    ]
+  },
+  {
+    "id": "pi.send",
+    "scope": "pi 与 Canvas",
+    "keys": "Enter / Ctrl / ⌘ + Enter",
+    "desc": "pi 发送消息；Shift+Enter 换行，触屏默认 Ctrl/⌘+Enter 发送",
+    "sources": [
+      { "file": "apps/pi-web/src/composer-keys.ts", "anchor": "export function resolveEnterAction" }
+    ]
+  },
+  {
+    "id": "pi.prompt-history",
+    "scope": "pi 与 Canvas",
+    "keys": "↑ / ↓",
+    "desc": "pi 输入框浏览历史提示词",
+    "sources": [
+      {
+        "file": "apps/pi-web/src/components/ChatInput.tsx",
+        "anchor": "Global prompt history cycling"
+      }
+    ]
+  },
+  {
+    "id": "pi.escape-stack",
+    "scope": "pi 与 Canvas",
+    "keys": "Esc",
+    "desc": "pi 关闭最上层菜单、弹窗或极简模式",
+    "sources": [
+      { "file": "apps/pi-web/src/shortcut-stack.ts", "anchor": "if (e.key !== \"Escape\") return;" }
+    ]
+  },
+  {
+    "id": "canvas.undo-redo",
+    "scope": "pi 与 Canvas",
+    "keys": "Ctrl / ⌘ + Z / Shift + Z / Y",
+    "desc": "Canvas 撤销或重做",
+    "sources": [
+      {
+        "file": "apps/pi-web/src/components/canvas/CanvasStudio.tsx",
+        "anchor": "e.key.toLowerCase() === \"z\""
+      },
+      {
+        "file": "apps/pi-web/src/components/canvas/CanvasStudio.tsx",
+        "anchor": "e.key.toLowerCase() === \"y\""
+      }
+    ]
+  },
+  {
+    "id": "canvas.duplicate",
+    "scope": "pi 与 Canvas",
+    "keys": "Ctrl / ⌘ + D",
+    "desc": "Canvas 复制选中节点",
+    "sources": [
+      {
+        "file": "apps/pi-web/src/components/canvas/CanvasStudio.tsx",
+        "anchor": "e.key.toLowerCase() === \"d\""
+      }
+    ]
+  },
+  {
+    "id": "canvas.save",
+    "scope": "pi 与 Canvas",
+    "keys": "Ctrl / ⌘ + S",
+    "desc": "Canvas 保存画布",
+    "sources": [
+      { "file": "apps/pi-web/src/components/canvas/CanvasStudio.tsx", "anchor": "e.key === \"s\"" }
+    ]
+  },
+  {
+    "id": "canvas.fit",
+    "scope": "pi 与 Canvas",
+    "keys": "Ctrl / ⌘ + 0",
+    "desc": "Canvas 适应视图",
+    "sources": [
+      { "file": "apps/pi-web/src/components/canvas/CanvasStudio.tsx", "anchor": "e.key === \"0\"" }
+    ]
+  },
+  {
+    "id": "canvas.delete",
+    "scope": "pi 与 Canvas",
+    "keys": "Delete / Backspace",
+    "desc": "Canvas 删除选中节点",
+    "sources": [
+      {
+        "file": "apps/pi-web/src/components/canvas/CanvasStudio.tsx",
+        "anchor": "e.key === \"Delete\" || e.key === \"Backspace\""
+      }
+    ]
+  },
+  {
+    "id": "note.rename",
+    "scope": "速记",
+    "keys": "双击笔记本 / 笔记名称",
+    "desc": "重命名笔记本或笔记；编辑时 Enter 确认、Esc 取消",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/notebook/NotebookNav.tsx",
+        "anchor": "onDoubleClick={() => startEdit('notebook', notebook.id, notebook.name)}"
+      },
+      {
+        "file": "apps/desktop/src/renderer/notebook/NotebookNav.tsx",
+        "anchor": "if (e.key === 'Enter') commitEdit();"
+      }
+    ]
+  },
+  {
+    "id": "note.task-add-edit",
+    "scope": "速记",
+    "keys": "Enter / Shift + Enter / Esc",
+    "desc": "任务输入框按 Enter 添加；任务编辑时 Enter 确认、Shift+Enter 换行、Esc 取消",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/notebook/NotesTasksPane.tsx",
+        "anchor": "if (e.key === 'Enter')"
+      },
+      {
+        "file": "apps/desktop/src/renderer/notebook/NotesTasksPane.tsx",
+        "anchor": "if (e.key === 'Enter' && !e.shiftKey)"
+      }
+    ]
+  },
+  {
+    "id": "note.canvas-double-click",
+    "scope": "速记",
+    "keys": "双击画布空白",
+    "desc": "在便利贴画布空白处新建便利贴",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/notebook/StickyCanvas.tsx",
+        "anchor": "onDoubleClick={(e) => {"
+      }
+    ]
+  },
+  {
+    "id": "pi.tree-navigation",
+    "scope": "pi 与 Canvas",
+    "keys": "↑ / ↓ / Home / End / ← / →",
+    "desc": "pi 项目树移动焦点、跳转首尾、展开或折叠项目",
+    "sources": [
+      { "file": "apps/pi-web/src/components/LeftPanel.tsx", "anchor": "const handleTreeKeyDown" },
+      { "file": "apps/pi-web/src/components/LeftPanel.tsx", "anchor": "case \"Home\":" }
+    ]
+  },
+  {
+    "id": "pi.tree-reorder",
+    "scope": "pi 与 Canvas",
+    "keys": "Alt + ↑ / ↓",
+    "desc": "pi 项目树调整项目顺序",
+    "sources": [
+      {
+        "file": "apps/pi-web/src/components/LeftPanel.tsx",
+        "anchor": "if (e.altKey && projectPath)"
+      }
+    ]
+  },
+  {
+    "id": "pi.completion-menu",
+    "scope": "pi 与 Canvas",
+    "keys": "↑ / ↓ / Tab / Enter / Esc",
+    "desc": "pi 输入框补全菜单导航、接受或关闭",
+    "sources": [
+      {
+        "file": "apps/pi-web/src/components/ChatInput.tsx",
+        "anchor": "if (menu && menu.items.length > 0)"
+      }
+    ]
+  },
+  {
+    "id": "pi.mention-remove",
+    "scope": "pi 与 Canvas",
+    "keys": "Backspace / Delete",
+    "desc": "pi 输入框删除光标前的提及 token",
+    "sources": [
+      { "file": "apps/pi-web/src/components/ChatInput.tsx", "anchor": "resolveBackspaceMention" }
+    ]
+  },
+  {
+    "id": "browser.left-sidebar-double-click",
+    "scope": "标签与工作区",
+    "keys": "双击左侧栏空白",
+    "desc": "展开或折叠左侧栏",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/App.tsx",
+        "anchor": "const leftDoubleTap = useDoubleTap("
+      }
+    ]
+  },
+  {
+    "id": "note.task-double-click",
+    "scope": "速记",
+    "keys": "双击任务",
+    "desc": "编辑任务内容",
+    "sources": [
+      {
+        "file": "apps/desktop/src/renderer/notebook/NotesTasksPane.tsx",
+        "anchor": "startTaskEdit(task);"
+      }
+    ]
+  },
+  {
+    "id": "canvas.escape",
+    "scope": "pi 与 Canvas",
+    "keys": "Esc",
+    "desc": "Canvas 取消连线、关闭节点抽屉或取消节点选择",
+    "sources": [
+      {
+        "file": "apps/pi-web/src/components/canvas/CanvasStudio.tsx",
+        "anchor": "if (e.key === \"Escape\")"
+      }
+    ]
+  },
+  {
+    "id": "genoffice.manual",
+    "scope": "GenOffice",
+    "keys": "F1",
+    "desc": "打开 GenOffice 内置帮助；各编辑器完整快捷键清单在该手册中维护",
+    "sources": [
+      { "file": "vendor/genoffice/apps/shell/src/main/index.ts", "anchor": "accelerator: 'F1'" }
+    ]
+  }
+]

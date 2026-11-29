@@ -40,6 +40,7 @@ import { cn } from './lib/utils';
 import { getCurrentWindowId } from './lib/current-window';
 import type { WorkspaceSwitcherMode } from './workspaces/WorkspaceSwitcher';
 import { useWorkspaces } from './workspaces/use-workspaces';
+import { cycleShortcutWorkspace, shortcutWorkspaceTargets } from './workspaces/shortcut-workspaces';
 import { TabCardContextMenu } from './workspaces/TabCardContextMenu';
 import { WorkspaceManagerDialog } from './workspaces/WorkspaceManagerDialog';
 import { CalendarReminderToast } from './calendar/CalendarReminderToast';
@@ -1376,19 +1377,21 @@ export function App() {
   // 故声明于 hook 调用之后（仅被 JSX onNewTab 消费，移位不影响行为）。
   const handleNewTab = useCallback(async () => {
     try {
-      // 新标签页总是作为内部页（urchin://newtab）无法被归类到某个网站，
-      // 显式归属当前工作区（TP7：空工作区的新建也落在该工作区）。
+      const windowId = await getCurrentWindowId();
+      const paneId = split.enabled ? split.focusedPane : 'left';
+      const workspaceId =
+        split.enabled && paneId === 'right' ? split.rightWorkspaceId : currentWorkspaceId;
       await window.urchin.invoke('tab.create', {
-        windowId: await getCurrentWindowId(),
+        windowId,
         url: 'urchin://newtab',
         active: true,
-        workspaceId: currentWorkspaceId,
-        paneId: split.focusedPane,
+        workspaceId,
+        paneId,
       });
     } catch (e) {
       log.error('Failed to create tab:', e);
     }
-  }, [currentWorkspaceId, split.focusedPane]);
+  }, [currentWorkspaceId, split.enabled, split.focusedPane, split.rightWorkspaceId]);
 
   // 主进程在原生网页/Shell 输入层拦截浏览器快捷键，再按当前窗口分发。
   // 关闭/切换仍走 renderer handler，保留脏编辑守卫；工作区操作按焦点栏执行。
@@ -1410,7 +1413,7 @@ export function App() {
         if (target) handleSelectTab(target.id, pane);
       };
       const switchWorkspace = (index: number): void => {
-        const target = workspaces[index];
+        const target = shortcutWorkspaceTargets(workspaces)[index];
         if (!target) return;
         if (split.enabled && pane === 'right') void split.switchRightWorkspace(target.id);
         else void handleSwitchWorkspace(target.id);
@@ -1445,12 +1448,14 @@ export function App() {
         case 'previous-workspace': {
           const currentId =
             split.enabled && pane === 'right' ? split.rightWorkspaceId : currentWorkspaceId;
-          const current = workspaces.findIndex((workspace) => workspace.id === currentId);
-          if (split.enabled && pane === 'right') {
-            switchWorkspace(current + (action.type === 'next-workspace' ? 1 : -1));
-          } else {
-            handleCycleWorkspace(action.type === 'next-workspace' ? 1 : -1);
-          }
+          const target = cycleShortcutWorkspace(
+            workspaces,
+            currentId,
+            action.type === 'next-workspace' ? 1 : -1,
+          );
+          if (!target) break;
+          if (split.enabled && pane === 'right') void split.switchRightWorkspace(target.id);
+          else void handleSwitchWorkspace(target.id);
           break;
         }
         case 'select-workspace':
@@ -1463,7 +1468,6 @@ export function App() {
     activeTabId,
     currentWorkspaceId,
     handleCloseTab,
-    handleCycleWorkspace,
     handleNewTab,
     handleSelectTab,
     handleSwitchWorkspace,

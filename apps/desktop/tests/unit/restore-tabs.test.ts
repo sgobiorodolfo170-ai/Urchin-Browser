@@ -99,6 +99,11 @@ describe('restoreSavedTabs 固定/冷冻恢复（2026-11-29）', () => {
     );
 
     expect(activeId).toBe(1);
-    expect(mgr.getTab(1)).toMatchObject({ active: true, pinned: false, frozen: false });
+    expect(mgr.getTab(1)).toMatchObject({
+      active: true,
+      pinned: false,
+      frozen: false,
+      autoplayGuardPending: true,
+    });
   });
 });

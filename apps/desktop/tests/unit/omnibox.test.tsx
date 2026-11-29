@@ -9,7 +9,7 @@
  * 5. 补全建议渲染 + 点击导航
  * 6. 收藏按钮（bookmarkable 禁用 / 点击回调）
  * 7. 收藏夹按钮：点击发送 ui.panel.toggle（悬浮面板由主进程 BookmarkPanel 子窗口管理）
- * 8. AI 摘要按钮回调
+ * 8. 二丫模式按钮回调
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';

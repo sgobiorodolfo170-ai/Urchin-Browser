@@ -120,7 +120,8 @@ function handleDownload(
       ? configured.trim()
       : join(deps.getDataDir(), DOWNLOADS_DIR);
   const category = transfer?.category ?? classifyResource(filename, item.getMimeType());
-  const directory = join(targetDir, category);
+  const directory =
+    transfer || item.getURL().startsWith('blob:') ? join(targetDir, category) : targetDir;
   let savePath = previous?.savePath ?? '';
   try {
     if (!previous) savePath = reserveDownloadPath(directory, filename);

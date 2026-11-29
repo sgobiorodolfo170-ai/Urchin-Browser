@@ -133,7 +133,7 @@ export class PiDriver {
    */
   static async openAndReady(): Promise<PiDriver> {
     const { electronApp, window, mainErrors } = await launchApp();
-    await window.getByRole('button', { name: 'AI 助手' }).click();
+    await window.getByRole('button', { name: 'pi', exact: true }).click();
     const ackBtn = window.getByRole('button', { name: /我已知晓/ });
     try {
       await ackBtn.waitFor({ state: 'visible', timeout: 5_000 });

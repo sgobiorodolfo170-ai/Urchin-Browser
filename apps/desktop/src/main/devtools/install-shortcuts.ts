@@ -11,9 +11,11 @@ interface EventSource {
   removeListener(event: string, listener: Listener): unknown;
 }
 interface NativeContents extends EventSource {
+  readonly id: number;
   isDestroyed(): boolean;
   getURL(): string;
   focus(): void;
+  close(): void;
   openDevTools(options: { mode: 'detach' }): void;
   closeDevTools(): void;
   isDevToolsOpened(): boolean;
@@ -27,6 +29,8 @@ export interface NativeDevtoolsOptions {
 }
 export interface NativeDevtoolsDiagnostics {
   sessions: number;
+  tools: number;
+  closeWaits: number;
   tabInputs: number;
   windowInputs: number;
   extraInputs: number;
@@ -42,9 +46,13 @@ interface Session {
   tabId: number;
   windowId: number;
   target: NativeContents;
+  tool?: NativeContents;
+  toolId?: number;
   phase: 'opening' | 'open' | 'closing';
   dispose: (() => void)[];
   timer?: ReturnType<typeof setTimeout>;
+  closePoll?: ReturnType<typeof setTimeout>;
+  closeRequested?: boolean;
   focusOnClose: boolean;
 }
 // Electron 的内置 DevTools delegate 不转发 before-input-event（43.8.x 实测）。
@@ -75,9 +83,16 @@ function nativeContents(value: unknown): value is NativeContents {
   const wc = value as Partial<NativeContents> | null;
   return (
     eventSource(wc) &&
-    ['isDestroyed', 'getURL', 'focus', 'openDevTools', 'closeDevTools', 'isDevToolsOpened'].every(
-      (key) => typeof (wc as unknown as Record<string, unknown>)[key] === 'function',
-    )
+    typeof (wc as Partial<NativeContents>).id === 'number' &&
+    [
+      'isDestroyed',
+      'getURL',
+      'focus',
+      'close',
+      'openDevTools',
+      'closeDevTools',
+      'isDevToolsOpened',
+    ].every((key) => typeof (wc as unknown as Record<string, unknown>)[key] === 'function')
   );
 }
 function listen(source: EventSource, event: string, listener: Listener): () => void {
@@ -136,20 +151,15 @@ export function installDevtoolsShortcuts(
       session.target.focus();
     }
   };
-  const release = (session: Session, closeTool: boolean, focus = false): void => {
+  const finishRelease = (session: Session): void => {
     if (sessions.get(session.tabId) !== session) return;
     sessions.delete(session.tabId);
     clearTimeout(session.timer);
+    clearTimeout(session.closePoll);
     for (const off of session.dispose.splice(0)) off();
-    if (closeTool && !session.target.isDestroyed()) {
-      try {
-        session.target.closeDevTools();
-      } catch {
-        /* 目标关闭中，仍释放所有权。 */
-      }
-    }
-    if (focus && !disposed) {
-      // Let Chromium finish closing its native frontend before changing views.
+    if (session.focusOnClose && !disposed) {
+      // 不仅要等 isDevToolsOpened=false，还要等原生前端 webContents 真正销毁，
+      // 否则旧工具仍可能短暂存活并干扰焦点或后续开关。
       const task = setImmediate(() => {
         focusTasks.delete(task);
         if (!disposed) restoreFocus(session);
@@ -158,30 +168,80 @@ export function installDevtoolsShortcuts(
       task.unref?.();
     }
   };
+  const requestToolClose = (session: Session, retry = false): void => {
+    if (session.closeRequested && !retry) return;
+    session.closeRequested = true;
+    let targetCloseRequested = false;
+    if (!session.target.isDestroyed()) {
+      try {
+        session.target.closeDevTools();
+        targetCloseRequested = true;
+      } catch {
+        /* 目标关闭中时改用工具自身的关闭入口。 */
+      }
+    }
+    const tool = session.tool;
+    if (tool && !tool.isDestroyed() && (retry || !targetCloseRequested)) {
+      try {
+        tool.close();
+      } catch {
+        /* 继续轮询，工具可能在本次调用期间由 Chromium 销毁。 */
+      }
+    }
+  };
+  const waitForToolDestruction = (session: Session): void => {
+    const tool = session.tool;
+    if (!tool || tool.isDestroyed()) {
+      finishRelease(session);
+      return;
+    }
+    if (session.closePoll) return;
+    const poll = (): void => {
+      session.closePoll = undefined;
+      if (sessions.get(session.tabId) !== session) return;
+      if (tool.isDestroyed()) finishRelease(session);
+      else {
+        session.closePoll = setTimeout(poll, 25);
+        session.closePoll.unref?.();
+      }
+    };
+    // devtools-closed 与 toolId=null 均可能早于 destroyed；轮询兜底，不执行关闭期 JS。
+    session.closePoll = setTimeout(poll, 25);
+    session.closePoll.unref?.();
+  };
+  const release = (session: Session, closeTool: boolean, focus = false): void => {
+    if (sessions.get(session.tabId) !== session) return;
+    const wasClosing = session.phase === 'closing';
+    session.phase = 'closing';
+    session.focusOnClose = wasClosing ? session.focusOnClose || focus : focus;
+    if (!wasClosing) {
+      clearTimeout(session.timer);
+      session.timer = undefined;
+    }
+    if (closeTool) requestToolClose(session);
+    if (sessions.get(session.tabId) !== session) return;
+    waitForToolDestruction(session);
+  };
   const deadline = (session: Session): void => {
     clearTimeout(session.timer);
     session.timer = setTimeout(() => {
+      if (sessions.get(session.tabId) !== session) return;
+      session.timer = undefined;
+      const stage = session.phase;
       release(session, true);
-      report(
-        session.windowId,
-        session.tabId,
-        session.phase,
-        '开发者工具未能完成打开或关闭，请重试。',
-      );
+      if (sessions.get(session.tabId) === session) {
+        // 超时后再次请求关闭；目标入口无效时直接关闭已跟踪的工具前端。
+        requestToolClose(session, true);
+      }
+      report(session.windowId, session.tabId, stage, '开发者工具未能完成打开或关闭，请重试。');
     }, 10_000);
     session.timer.unref?.();
   };
   const close = (session: Session): void => {
     if (sessions.get(session.tabId) !== session || session.phase !== 'open') return;
     session.phase = 'closing';
-    session.focusOnClose = true;
     deadline(session);
-    try {
-      session.target.closeDevTools();
-    } catch {
-      release(session, true, true);
-      report(session.windowId, session.tabId, 'close', '开发者工具关闭失败，请重试。');
-    }
+    release(session, true, true);
   };
   const toggle = (windowId: number): void => {
     if (disposed) return;
@@ -220,6 +280,9 @@ export function installDevtoolsShortcuts(
       listen(wc, 'devtools-opened', () => {
         if (sessions.get(tab.id) !== session || session.phase !== 'opening') return;
         const tool = wc.devToolsWebContents;
+        // 即使 opened 状态已异常，也先保留前端引用，后续 release 才能等待它销毁。
+        session.tool = tool ?? undefined;
+        session.toolId = tool?.id;
         if (!tool || tool.isDestroyed() || !wc.isDevToolsOpened()) {
           release(session, true);
           report(windowId, tab.id, 'opened', '开发者工具状态异常，请重试。');
@@ -228,27 +291,28 @@ export function installDevtoolsShortcuts(
         session.phase = 'open';
         // 闭包绑定打开时的目标，不查询另一个窗口/当前标签。
         session.dispose.push(keyboard(tool, () => close(session)));
+        session.dispose.push(
+          listen(tool, 'destroyed', () => release(session, false, session.focusOnClose)),
+        );
         // The native frontend owns its DOM listeners until destruction. Never
         // evaluate cleanup JS while Chromium is tearing this webContents down.
         // Reinstalling the adapter replaces its old listener if a frontend is reused.
         void tool
           .executeJavaScript(TOOL_F12_INSTALL)
           .then((ready) => {
-            if (sessions.get(tab.id) !== session) return;
+            if (sessions.get(tab.id) !== session || session.phase !== 'open') return;
             if (ready !== true) throw new Error('native-keyboard-bridge-unavailable');
-            if (session.phase === 'open') {
-              clearTimeout(session.timer);
-              session.timer = undefined;
-            }
+            clearTimeout(session.timer);
+            session.timer = undefined;
           })
           .catch(() => {
-            if (sessions.get(tab.id) !== session) return;
+            if (sessions.get(tab.id) !== session || session.phase !== 'open') return;
             release(session, true);
             report(windowId, tab.id, 'keyboard', '开发者工具快捷键初始化失败，请重试。');
           });
       }),
       listen(wc, 'devtools-closed', () => release(session, false, session.focusOnClose)),
-      listen(wc, 'destroyed', () => release(session, false)),
+      listen(wc, 'destroyed', () => release(session, true)),
       listen(wc, 'render-process-gone', () => release(session, true)),
     );
     deadline(session);
@@ -353,14 +417,22 @@ export function installDevtoolsShortcuts(
   };
   return Object.assign(dispose, {
     registerOwnerInput,
-    getDiagnostics: (): NativeDevtoolsDiagnostics => ({
-      sessions: sessions.size,
-      tabInputs: tabInputs.size,
-      windowInputs: windowInputs.size,
-      extraInputs: extraInputs.size,
-      timers:
-        [...sessions.values()].filter((session) => session.timer !== undefined).length +
-        focusTasks.size,
-    }),
+    getDiagnostics: (): NativeDevtoolsDiagnostics => {
+      const active = [...sessions.values()];
+      return {
+        sessions: sessions.size,
+        tools: active.filter((session) => session.tool && !session.tool.isDestroyed()).length,
+        closeWaits: active.filter(
+          (session) => session.phase === 'closing' && session.tool && !session.tool.isDestroyed(),
+        ).length,
+        tabInputs: tabInputs.size,
+        windowInputs: windowInputs.size,
+        extraInputs: extraInputs.size,
+        timers:
+          active.filter((session) => session.timer !== undefined).length +
+          active.filter((session) => session.closePoll !== undefined).length +
+          focusTasks.size,
+      };
+    },
   });
 }

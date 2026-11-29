@@ -214,6 +214,12 @@ export interface Tab {
   frozen: boolean;
   /** 底层 webContents（仅主进程持有） */
   readonly webContents: WebContentsLike;
+  /**
+   * 恢复标签是否仍在等待首个真实页面输入（仅主进程持有，不进快照）。
+   * Chromium 的 muted autoplay 豁免使原生 autoplayPolicy 不足以禁播，恢复路径
+   * 为此类标签安装页面媒体守卫；用户输入后永久解除。
+   */
+  autoplayGuardPending?: boolean;
   /** 底层 BrowserView / GenOffice WebContentsView（仅主进程持有） */
   readonly view: BrowserViewLike;
 }
@@ -278,6 +284,11 @@ export interface CreateTabOptions {
   deferInitialLoad?: boolean;
   /** 是否激活（默认 true） */
   active?: boolean;
+  /**
+   * 恢复标签专用：在页面首次真实用户输入前阻止媒体自动播放。
+   * 普通 tab.create 不传此选项，保留 Chromium/Electron 原有播放策略。
+   */
+  blockAutoplayUntilUserGesture?: boolean;
   /** 在窗口中的位置索引（可选，追加到末尾） */
   index?: number;
   /**

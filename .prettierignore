@@ -29,3 +29,5 @@ tmp/
 # CodeArts agent 工具目录与临时产物，非项目源码
 .codeartsdoer/
 .arts/
+.box-agent/
+.qoder/

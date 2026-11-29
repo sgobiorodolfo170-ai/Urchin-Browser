@@ -169,6 +169,7 @@ pnpm package:win
 | `pnpm e2e`                | Playwright E2E 全量（CI 入口；本地由模型判断是否需要全量）                                |
 | `pnpm e2e:select`         | **本地按需选择 E2E**（可选推荐表 + 模型自主选例；允许跳过）                               |
 | `pnpm check:e2e-manifest` | E2E manifest 与 spec 文件双向一致（G20）                                                  |
+| `pnpm check:shortcuts`    | 快捷键帮助清单与源码锚点一致（G21）                                                       |
 | `pnpm genoffice:build`    | 重建 GenOffice 编辑器嵌入产物                                                             |
 | `pnpm package:win`        | 打包 Windows 安装包                                                                       |
 | `pnpm format`             | Prettier 格式化                                                                           |

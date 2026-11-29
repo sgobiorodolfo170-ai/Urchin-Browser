@@ -80,7 +80,7 @@ pnpm check:e2e-manifest                                   # 检查 manifest 与 
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `bookmark-folder-delete.spec.ts` | 收藏夹面板 | 2 | 6s | 无 | 是 | 命中时建议 | `main/bookmarks/**` · `main/panel/**` · `renderer/panel/**` |
 | `bookmark-panel-visibility.spec.ts` | 收藏夹面板 | 1 | 6s | 无 | 是 | 命中时建议 | 收藏夹 + `main/status-bar/**` · `renderer/status-bar/**` |
-| `clipper-mhtml-viewer.spec.ts` | 剪藏 | 1 | 5s | 无 | 是 | 命中时建议 | `main/clipper/**` · `main/files/**` · `main/protocol/**` · `renderer/files/**` |
+| `clipper-mhtml-viewer.spec.ts` | 剪藏 | 1 | 15s | 无 | 是 | 命中时建议 | `main/clipper/**` · `main/files/**` · `main/protocol/**` · `renderer/files/**` |
 | `clipper.spec.ts` | 剪藏 | 1 | 6s | 无 | 是 | 命中时建议 | 剪藏 + `main/status-bar/**` · `renderer/status-bar/**` · `renderer/omnibox/**` |
 | `devtools-panel.spec.ts` | DevTools | 3 | 10s | 无 | 是 | 命中时建议 | `main/devtools/**` · `renderer/devtools/**` |
 | `devtools-native.spec.ts` | DevTools | 1 | 45s（预算；本轮实测约 25s） | 无 | 是 | 命中时建议 | 原生 F12 输入/固定目标/20 轮开关；触发路径以 manifest 为准 |

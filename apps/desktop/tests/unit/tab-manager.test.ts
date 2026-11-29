@@ -922,6 +922,33 @@ describe('TabManager webContents events', () => {
     expect(mgr.getTab(tab.id)?.url).not.toBe('https://target.example');
   });
 
+  it('should destroy all tabs for a closed window without touching other windows', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const first = mgr.create({ windowId: 1, active: true });
+    const second = mgr.create({ windowId: 1 });
+    const other = mgr.create({ windowId: 2, active: true });
+    const firstContents = factory._views[0]!._webContents;
+    const secondContents = factory._views[1]!._webContents;
+    const otherContents = factory._views[2]!._webContents;
+    const removed = vi.fn();
+    const activated = vi.fn();
+    mgr.on('removed', removed);
+    mgr.on('activated', activated);
+
+    mgr.removeWindowTabs(1);
+
+    expect(firstContents.destroy).toHaveBeenCalledOnce();
+    expect(secondContents.destroy).toHaveBeenCalledOnce();
+    expect(otherContents.destroy).not.toHaveBeenCalled();
+    expect(mgr.getTab(first.id)).toBeUndefined();
+    expect(mgr.getTab(second.id)).toBeUndefined();
+    expect(mgr.getTab(other.id)).toBeDefined();
+    expect(mgr.query({ windowId: 1 })).toEqual([]);
+    expect(removed).toHaveBeenCalledTimes(2);
+    expect(activated).not.toHaveBeenCalled();
+  });
+
   it('should dispose all tabs and clear collections', () => {
     const factory = createMockFactory();
     const mgr = new TabManager(factory);
@@ -935,6 +962,105 @@ describe('TabManager webContents events', () => {
     expect(wc0.destroy).toHaveBeenCalled();
     expect(wc1.destroy).toHaveBeenCalled();
     expect(mgr.getCount()).toBe(0);
+  });
+});
+
+describe('TabManager 恢复标签自动播放守卫', () => {
+  it('只对显式恢复标签安装守卫，普通标签保持原播放策略', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const normal = mgr.create({ windowId: 1, url: 'https://normal.example/', active: true });
+    const wc = factory._views[0]!._webContents;
+
+    mgr.setActive(normal.id);
+    wc._emitEvent('dom-ready');
+    wc._emitEvent('did-finish-load');
+
+    expect(normal.autoplayGuardPending).toBe(false);
+    expect(wc.executeJavaScript).not.toHaveBeenCalled();
+  });
+
+  it('恢复标签在激活、DOM 就绪和加载完成时幂等安装守卫，且不授予用户手势', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const restored = mgr.create({
+      windowId: 1,
+      url: 'https://restored.example/',
+      active: false,
+      blockAutoplayUntilUserGesture: true,
+    });
+    const wc = factory._views[0]!._webContents;
+
+    mgr.setActive(restored.id);
+    wc._emitEvent('dom-ready');
+    wc._emitEvent('did-finish-load');
+
+    expect(restored.autoplayGuardPending).toBe(true);
+    expect(vi.mocked(wc.executeJavaScript).mock.calls).toEqual([
+      [expect.stringContaining('__urchinRestoreAutoplayGuard')],
+      [expect.stringContaining('__urchinRestoreAutoplayGuard')],
+      [expect.stringContaining('__urchinRestoreAutoplayGuard')],
+    ]);
+  });
+
+  it('真实鼠标输入解除守卫，之后切回标签不再重新安装', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const restored = mgr.create({
+      windowId: 1,
+      active: false,
+      blockAutoplayUntilUserGesture: true,
+    });
+    const other = mgr.create({ windowId: 1, active: true });
+    const wc = factory._views[0]!._webContents;
+    mgr.setActive(restored.id);
+    vi.mocked(wc.executeJavaScript).mockClear();
+
+    wc._emitEvent('before-mouse-event', {}, { type: 'mouseMove' });
+    expect(wc.executeJavaScript).not.toHaveBeenCalled();
+    wc._emitEvent('before-mouse-event', {}, { type: 'mouseDown' });
+
+    expect(restored.autoplayGuardPending).toBe(false);
+    expect(wc.executeJavaScript).toHaveBeenCalledWith(expect.stringContaining('guard.release()'));
+    vi.mocked(wc.executeJavaScript).mockClear();
+    mgr.setActive(other.id);
+    mgr.setActive(restored.id);
+    wc._emitEvent('dom-ready');
+    wc._emitEvent('did-finish-load');
+    expect(wc.executeJavaScript).not.toHaveBeenCalled();
+  });
+
+  it('Electron 主框架可用时同时覆盖未脱离的子框架', () => {
+    const view = createMockBrowserView();
+    const mainFrameExecute = vi.fn().mockResolvedValue(undefined);
+    const childFrameExecute = vi.fn().mockResolvedValue(undefined);
+    const detachedFrameExecute = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(view.webContents, 'mainFrame', {
+      value: {
+        framesInSubtree: [
+          { executeJavaScript: mainFrameExecute },
+          { executeJavaScript: childFrameExecute },
+          { detached: true, executeJavaScript: detachedFrameExecute },
+        ],
+      },
+    });
+    const mgr = new TabManager(() => view);
+    const restored = mgr.create({
+      windowId: 1,
+      active: false,
+      blockAutoplayUntilUserGesture: true,
+    });
+
+    mgr.setActive(restored.id);
+
+    expect(mainFrameExecute).toHaveBeenCalledWith(
+      expect.stringContaining('__urchinRestoreAutoplayGuard'),
+    );
+    expect(childFrameExecute).toHaveBeenCalledWith(
+      expect.stringContaining('__urchinRestoreAutoplayGuard'),
+    );
+    expect(detachedFrameExecute).not.toHaveBeenCalled();
+    expect(view.webContents.executeJavaScript).not.toHaveBeenCalled();
   });
 });
 

@@ -763,6 +763,25 @@ test('左右栏的下载使用各自会话，Ctrl+O 在右栏打开本地文件'
         );
       }
 
+      await app.evaluate(({ webContents }, url) => {
+        const target = webContents.getAllWebContents().find((wc) => wc.getURL() === url);
+        if (!target) throw new Error('right pane webContents not found');
+        target.sendInputEvent({ type: 'keyDown', keyCode: 'T', modifiers: ['control'] });
+        target.sendInputEvent({ type: 'keyUp', keyCode: 'T', modifiers: ['control'] });
+      }, `${origin}/right`);
+      await expect
+        .poll(async () => {
+          const result = (await invokeInPage(window, 'tab.list', { windowId })) as {
+            tabs: { active: boolean; url: string; workspaceId: string; paneId: string }[];
+          };
+          return result.tabs.find((tab) => tab.active);
+        })
+        .toMatchObject({
+          url: 'urchin://newtab',
+          workspaceId: workspace.id,
+          paneId: 'right',
+        });
+
       const tabs = () =>
         invokeInPage(window, 'tab.list', { windowId }) as Promise<{
           tabs: { id: number; paneId: string; workspaceId: string; url: string; active: boolean }[];

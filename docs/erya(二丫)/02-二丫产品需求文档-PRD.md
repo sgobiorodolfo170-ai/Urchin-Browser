@@ -122,7 +122,7 @@ DT-00只解释用户主动提供的错误文本：列已知事实、可能原因
 
 DT-05先在禁脚本/禁外联、不带登录态的隔离副本预览有限CSS，不改原网页或本地工程。验证只覆盖声明的视觉判据，不代表线上业务已修复；真页面执行脚本、提交表单、清存储、重放网络、断点控制、工程文件修改另立合同，不在本批承诺。
 
-固定版本依据：[设置页AI占位源码](https://github.com/sgobiorodolfo170-ai/Urchin-Browser/blob/7f9f59af29c641ae5900849ee685dc3570a443b6/apps/desktop/src/renderer/settings/sections/AiSection.tsx#L8)；[旧ai设置扫描源码](https://github.com/sgobiorodolfo170-ai/Urchin-Browser/blob/7f9f59af29c641ae5900849ee685dc3570a443b6/apps/desktop/src/main/index.ts#L847)；[设置迁移源码](https://github.com/sgobiorodolfo170-ai/Urchin-Browser/blob/7f9f59af29c641ae5900849ee685dc3570a443b6/apps/desktop/src/main/settings/settings-manager.ts#L237)。
+历史固定版本依据：[设置页AI占位源码](https://github.com/sgobiorodolfo170-ai/Urchin-Browser/blob/7f9f59af29c641ae5900849ee685dc3570a443b6/apps/desktop/src/renderer/settings/sections/AiSection.tsx#L8)；[旧ai设置扫描源码](https://github.com/sgobiorodolfo170-ai/Urchin-Browser/blob/7f9f59af29c641ae5900849ee685dc3570a443b6/apps/desktop/src/main/index.ts#L847)；[设置迁移源码](https://github.com/sgobiorodolfo170-ai/Urchin-Browser/blob/7f9f59af29c641ae5900849ee685dc3570a443b6/apps/desktop/src/main/settings/settings-manager.ts#L237)。当前设置页已更名为“二丫”，旧链接仅作历史证据。
 
 ## 全能力接入需求（v0.6）
 

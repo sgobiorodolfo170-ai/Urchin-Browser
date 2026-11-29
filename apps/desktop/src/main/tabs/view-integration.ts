@@ -692,6 +692,7 @@ export function installTabViewIntegration(
     });
   };
   const onWindowClosed = (windowId: number): void => {
+    tabManager.removeWindowTabs(windowId);
     windowLayouts.delete(windowId);
     resizeListeners.delete(windowId);
     mountedPaneViews.delete(paneKey(windowId, 'left'));

@@ -1,6 +1,6 @@
 # 版本迭代记录
 
-> 状态：活跃（追加式）· 建立：2026-07-27 · 最近更新：2026-11-29
+> 状态：活跃（追加式）· 建立：2026-07-27 · 最近更新：2026-11-30
 > 关联：AGENTS.md §四（版本迭代记录）· scripts/build-version.mjs（表尾版本号真源）· docs/文档索引.md
 > 行格式：`| vX.Y.Z[-dev.NNN] | YYYY-MM-DD | 摘要 |`，受 `pnpm check:docs` R4 保护；打包版本号取表尾最后一行
 > 摘要只写「做了什么 + 效果」，验收数字由 `pnpm verify` / CI 提供；精简前的详细版见 `git log --follow -p CHANGELOG.md`
@@ -410,3 +410,4 @@
 | v0.4.0-dev.346 | 2026-11-29 | 右侧栏标签右键菜单新增固定/冷冻（2026-11-29 用户指令）：固定 = 不可拖拽（排序/跨栏/拖出全拦）+ 不可关闭（X 按钮隐藏、双击拦截、tab.close 兜底 closed=false）；冷冻 = 额外不可激活（setActive 静默拦截 + 关闭接任挑选跳过 + detachDrag 拒看护）；两者互斥由 TabManager.setPinned/setFrozen 强制（后设者生效）；快照增 pinned/frozen 字段并纳入 updated 指纹，新增 IPC 通道 tab.setPinned/tab.setFrozen；UI 展开态行内 Pin/Snowflake 徽标 + 折叠态角标 + 冷冻降透明度；不进会话恢复（重启清零）；新增单测 11 例 |
 | v0.4.0-dev.347 | 2026-11-29 | 固定/冷冻持久化（2026-11-29 用户指令：重启不清零）：saveWindowSession 写入 pinned/frozen（仅真值落盘，普通标签记录形状与旧版一致）；tabSchema 增 optional+catch(undefined) 解析（旧记录无字段回退 false，非法值不致整条记录进 recovery backup）；restoreSavedTabs 在激活落位之后应用固定/冷冻——顺序不变量规避冷冻拦截 setActive（保存时的活动冷冻标签重启后保持活动展示，与保存前一致），启动恢复与 workspace.restoreTabs 两路径同汇该函数行为一致；新增单测 5 例（window-session 2 + restore-tabs 3，真实 TabManager 验证恢复后守卫仍生效） |
 | v0.4.0-dev.348 | 2026-11-29 | 修复 Erya 预览控制器测试夹具缺失悬浮层 bounds mock 导致的 CI 单测失败；补齐状态栏接口并在会话窗口创建失败时即时报错，恢复桌面覆盖率门禁 |
+| v0.4.0-dev.349 | 2026-11-30 | 修复 CI E2E 与快捷键/下载路径：收藏夹面板按动态 373×700 更新测试与文档，二丫开关替代旧占位入口；数字/方向工作区快捷键跳过无痕，右栏 Ctrl+T 继承右栏工作区；设置帮助登记 50 项快捷键并新增 G21 漂移门禁；MHTML 查看器 E2E 改为单实例真实文件路由并保留启动诊断；普通链接下载直接落下载目录、Blob 保持分类；日历跨月恢复测试先返回今天；工作区恢复标签增加媒体禁播守卫并允许真实点击播放；DevTools 关闭显式等待工具 webContents 销毁，owner 窗口关闭时清理全部标签；设置页备份二级标题改为“备份与恢复”消除选择器歧义；新增 DevTools 内存去向报告且不调整阈值 |

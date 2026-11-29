@@ -39,7 +39,7 @@
       "spec": "clipper-mhtml-viewer.spec.ts",
       "area": "剪藏",
       "tests": 1,
-      "durationSec": 5,
+      "durationSec": 15,
       "triggers": [
         "apps/desktop/src/main/clipper/**",
         "apps/desktop/src/main/files/**",
@@ -49,7 +49,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "MHTML 经 routeLocalFile 交给宿主只读查看器并解析标题"
+      "note": "单实例启动后生成 MHTML，经 file.openPath 交给宿主只读查看器并解析标题；命令行解析由 file-association 单测覆盖"
     },
     {
       "spec": "clipper.spec.ts",
@@ -307,7 +307,7 @@
       "deps": "none",
       "ciRuns": true,
       "alwaysRecommend": false,
-      "note": "CUT-C：旧AI/provider RPC和MessagePort表面已退役，invoke拒绝；新档案创建pi.db且Pi入口/连接正常。文件名保留以追溯CUT-A基线"
+      "note": "CUT-C：二丫模式开关可切换；旧AI/provider RPC和MessagePort表面已退役，invoke拒绝；新档案创建pi.db且Pi入口/连接正常。文件名保留以追溯CUT-A基线"
     },
     {
       "spec": "pi-web-host.spec.ts",

@@ -112,7 +112,9 @@ test('原生网页快捷键打开页内查找并操作焦点栏标签和工作�
     await nativePage.bringToFront();
     await sendNativeKey(app, url, 'T', ['control']);
     await expect.poll(async () => (await tabList(shell)).tabs.length).toBe(2);
-    const newTabActive = (await tabList(shell)).tabs.find((tab) => tab.active)!.id;
+    const newTab = (await tabList(shell)).tabs.find((tab) => tab.active)!;
+    expect(newTab.workspaceId).toBe('default');
+    const newTabActive = newTab.id;
     await shell.bringToFront();
     await app.evaluate(({ webContents }, targetUrl) => {
       const target = webContents.getAllWebContents().find((item) => item.getURL() === targetUrl);
@@ -124,12 +126,36 @@ test('原生网页快捷键打开页内查找并操作焦点栏标签和工作�
     await sendNativeKey(app, shell.url(), 'W', ['control']);
     await expect.poll(async () => (await tabList(shell)).tabs.length).toBe(1);
 
+    await shell.evaluate(() => {
+      const w = window as unknown as {
+        urchin: { on: (channel: string, callback: () => void) => () => void };
+        __shortcutWorkspaceChanged?: Promise<void>;
+      };
+      w.__shortcutWorkspaceChanged = new Promise<void>((resolve) => {
+        const off = w.urchin.on('workspace:changed', () => {
+          off();
+          resolve();
+        });
+      });
+    });
     const created = (await invokeInPage(shell, 'workspace.create', {
       name: '快捷键工作区',
       color: 'green',
     })) as { workspace: { id: string } };
+    await shell.evaluate(async () => {
+      const w = window as unknown as { __shortcutWorkspaceChanged?: Promise<void> };
+      await w.__shortcutWorkspaceChanged;
+    });
     await shell.bringToFront();
     await sendNativeKey(app, shell.url(), '2', ['control', 'alt']);
+    await expect
+      .poll(async () => (await tabList(shell)).tabs.find((tab) => tab.active)?.workspaceId)
+      .toBe(created.workspace.id);
+    await sendNativeKey(app, shell.url(), '1', ['control', 'alt']);
+    await expect
+      .poll(async () => (await tabList(shell)).tabs.find((tab) => tab.active)?.workspaceId)
+      .toBe('default');
+    await sendNativeKey(app, shell.url(), 'Right', ['control', 'alt']);
     await expect
       .poll(async () => (await tabList(shell)).tabs.find((tab) => tab.active)?.workspaceId)
       .toBe(created.workspace.id);

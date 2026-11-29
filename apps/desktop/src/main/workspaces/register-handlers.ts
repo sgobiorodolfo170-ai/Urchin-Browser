@@ -81,6 +81,7 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     const workspace = deps.registry.update(req.id, {
       name: req.name,
       color: req.color,
+      icon: req.icon,
     });
     deps.broadcastChanged();
     return { workspace };

@@ -9,6 +9,7 @@ import { cn } from '../lib/utils';
 import type { Workspace, WorkspaceColor } from './types';
 import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS } from './workspace-colors';
 import { WorkspaceAvatar } from './WorkspaceAvatar';
+import { WorkspaceIconPicker } from './WorkspaceIconPicker';
 import { extractIpcMessage, INCOGNITO_WORKSPACE_ID } from './types';
 
 export interface WorkspaceManagerDialogProps {
@@ -16,7 +17,10 @@ export interface WorkspaceManagerDialogProps {
   readonly hasOpenTabs?: boolean;
   readonly otherWindowOpenTabs?: number;
   readonly onClose: () => void;
-  readonly onSave: (id: string, patch: { name?: string; color?: WorkspaceColor }) => Promise<void>;
+  readonly onSave: (
+    id: string,
+    patch: { name?: string; color?: WorkspaceColor; icon?: string },
+  ) => Promise<void>;
   readonly onClearData: (id: string) => Promise<void>;
   readonly onRemove: (id: string) => Promise<void>;
 }
@@ -32,6 +36,7 @@ export function WorkspaceManagerDialog({
 }: WorkspaceManagerDialogProps): React.JSX.Element {
   const [name, setName] = useState(workspace.name);
   const [color, setColor] = useState<WorkspaceColor>(workspace.color);
+  const [icon, setIcon] = useState<string | null>(workspace.icon ?? null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [partitionInspection, setPartitionInspection] =
@@ -85,7 +90,10 @@ export function WorkspaceManagerDialog({
     }
   };
 
-  const dirty = name.trim() !== workspace.name || color !== workspace.color;
+  const dirty =
+    name.trim() !== workspace.name ||
+    color !== workspace.color ||
+    icon !== (workspace.icon ?? null);
   const hasAnyOpenTabs = hasOpenTabs || otherWindowOpenTabs > 0;
   const isIncognito = workspace.id === INCOGNITO_WORKSPACE_ID;
 
@@ -96,7 +104,7 @@ export function WorkspaceManagerDialog({
     }
     setSaving(true);
     try {
-      await onSave(workspace.id, { name, color });
+      await onSave(workspace.id, { name, color, ...(icon ? { icon } : {}) });
       onClose();
     } catch (err) {
       setError(extractIpcMessage(err));
@@ -148,7 +156,10 @@ export function WorkspaceManagerDialog({
         aria-label={`管理工作区 ${workspace.name}`}
       >
         <div className="mb-3 flex items-center gap-2">
-          <WorkspaceAvatar workspace={workspace} className="h-7 w-7 text-sm" />
+          <WorkspaceAvatar
+            workspace={{ ...workspace, icon: icon ?? undefined }}
+            className="h-7 w-7 text-sm"
+          />
           <span className="text-sm font-medium text-text">管理工作区</span>
         </div>
 
@@ -161,7 +172,7 @@ export function WorkspaceManagerDialog({
         />
 
         <label className="mb-1 mt-3 block text-xs text-text-secondary">颜色</label>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {WORKSPACE_COLOR_KEYS.map((c) => (
             <button
               key={c}
@@ -177,6 +188,7 @@ export function WorkspaceManagerDialog({
               {color === c && <Check className="h-3.5 w-3.5 text-white" strokeWidth={3} />}
             </button>
           ))}
+          <WorkspaceIconPicker value={icon} onChange={setIcon} />
         </div>
 
         {isIncognito && (

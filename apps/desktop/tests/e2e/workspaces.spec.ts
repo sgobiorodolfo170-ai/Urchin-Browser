@@ -389,6 +389,69 @@ test.describe('工作区（TP7）', () => {
     }
   });
 
+  test('should replace default and incognito workspace icons from the manager dialog', async () => {
+    const { electronApp, window } = await launchApp();
+    const iconPath = resolve(__dirname, '../../src/renderer/public/browser-icon.png');
+
+    try {
+      await expandRightSidebar(window);
+      await electronApp.evaluate(({ dialog }, path) => {
+        dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [path] });
+      }, iconPath);
+
+      for (const { id, name } of [
+        { id: 'default', name: '默认工作区' },
+        { id: 'incognito', name: '无痕工作区' },
+      ]) {
+        const workspaceButton = window.getByRole('button', { name, exact: true });
+        await workspaceButton.click({ button: 'right' });
+        const manager = window.getByRole('dialog', { name: `管理工作区 ${name}` });
+        await expect(manager).toBeVisible();
+        const picker = manager.getByRole('button', { name: '选择工作区图标' });
+        await picker.click();
+        await expect(picker.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);
+        await manager.getByRole('button', { name: '保存' }).click();
+        await expect(manager).toBeHidden();
+        const saved = await window.evaluate(async () => {
+          const urchin = (
+            window as unknown as {
+              urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+            }
+          ).urchin;
+          return (await urchin.invoke('workspace.list', {})) as {
+            workspaces: { id: string; icon?: string }[];
+          };
+        });
+        expect(saved.workspaces.find((workspace) => workspace.id === id)?.icon).toMatch(
+          /^data:image\/png;base64,/,
+        );
+        await expect(workspaceButton.locator('[data-workspace-avatar-image]')).toHaveAttribute(
+          'src',
+          /^data:image\/png;base64,/,
+        );
+      }
+
+      const saved = await window.evaluate(async () => {
+        const urchin = (
+          window as unknown as {
+            urchin: { invoke: (channel: string, request: unknown) => Promise<unknown> };
+          }
+        ).urchin;
+        return (await urchin.invoke('workspace.list', {})) as {
+          workspaces: { id: string; icon?: string }[];
+        };
+      });
+      expect(saved.workspaces.find((workspace) => workspace.id === 'default')?.icon).toMatch(
+        /^data:image\/png;base64,/,
+      );
+      expect(saved.workspaces.find((workspace) => workspace.id === 'incognito')?.icon).toMatch(
+        /^data:image\/png;base64,/,
+      );
+    } finally {
+      await electronApp.close();
+    }
+  });
+
   test('should open workspaces overview page and switch via cards in cards mode', async () => {
     const { server } = await startWorkspaceServer();
     const { electronApp, window } = await launchApp();

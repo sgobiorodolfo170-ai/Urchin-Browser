@@ -11,6 +11,7 @@ import {
   tabSnapshotSchema,
   workspaceMetricsResSchema,
   workspaceCreateReqSchema,
+  workspaceUpdateReqSchema,
 } from '../src/index';
 
 describe('tabIdSchema', () => {
@@ -192,6 +193,26 @@ describe('workspaceCreateReqSchema', () => {
         color: 'cyan',
         icon: `data:image/png;base64,${'A'.repeat(200_001)}`,
       }),
+    ).toThrow();
+  });
+});
+
+describe('workspaceUpdateReqSchema', () => {
+  it('accepts an icon-only update for fixed workspaces', () => {
+    const icon = 'data:image/png;base64,bm9ybWFsaXplZC1wbmc=';
+    expect(workspaceUpdateReqSchema.parse({ id: 'default', icon })).toEqual({
+      id: 'default',
+      icon,
+    });
+    expect(workspaceUpdateReqSchema.parse({ id: 'incognito', icon })).toEqual({
+      id: 'incognito',
+      icon,
+    });
+  });
+
+  it('rejects invalid icon payloads', () => {
+    expect(() =>
+      workspaceUpdateReqSchema.parse({ id: 'default', icon: 'javascript:alert(1)' }),
     ).toThrow();
   });
 });

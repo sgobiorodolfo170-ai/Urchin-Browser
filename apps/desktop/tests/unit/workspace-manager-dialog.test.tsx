@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WorkspaceManagerDialog } from '../../src/renderer/workspaces/WorkspaceManagerDialog';
 import type { Workspace } from '../../src/renderer/workspaces/types';
 
@@ -32,17 +32,22 @@ beforeEach(() => {
   });
 });
 
-function renderDialog(otherWindowOpenTabs: number, target: Workspace = workspace) {
-  return render(
+function renderDialog(
+  otherWindowOpenTabs: number,
+  target: Workspace = workspace,
+  onSave = vi.fn(() => Promise.resolve()),
+) {
+  const rendered = render(
     <WorkspaceManagerDialog
       workspace={target}
       otherWindowOpenTabs={otherWindowOpenTabs}
       onClose={vi.fn()}
-      onSave={vi.fn(() => Promise.resolve())}
+      onSave={onSave}
       onClearData={vi.fn(() => Promise.resolve())}
       onRemove={vi.fn(() => Promise.resolve())}
     />,
   );
+  return { ...rendered, onSave };
 }
 
 describe('WorkspaceManagerDialog cross-window guard', () => {
@@ -62,6 +67,51 @@ describe('WorkspaceManagerDialog cross-window guard', () => {
 
     expect(screen.getByRole('button', { name: '删除' })).not.toBeDisabled();
     expect(screen.getByRole('button', { name: '清空数据' })).not.toBeDisabled();
+  });
+
+  it.each([
+    { id: 'default', name: '默认工作区', color: 'amber' as const, isDefault: true, createdAt: 0 },
+    {
+      id: 'incognito',
+      name: '无痕工作区',
+      color: 'violet' as const,
+      isDefault: false,
+      createdAt: 0,
+    },
+  ])('allows replacing the icon for $name', async (target) => {
+    const icon = 'data:image/png;base64,bm9ybWFsaXplZC1wbmc=';
+    Object.defineProperty(window, 'urchin', {
+      configurable: true,
+      value: {
+        invoke: vi.fn((channel: string) =>
+          Promise.resolve(
+            channel === 'workspace.icon.select'
+              ? { icon }
+              : {
+                  trust: 'valid',
+                  canQuarantine: true,
+                  candidates: [],
+                  skipped: [],
+                  quarantined: [],
+                },
+          ),
+        ),
+      },
+    });
+    const { container, onSave } = renderDialog(0, target);
+    const picker = screen.getByRole('button', { name: '选择工作区图标' });
+    fireEvent.click(picker);
+    await waitFor(() => expect(picker.querySelector('img')).toHaveAttribute('src', icon));
+    expect(container.querySelector('[data-workspace-avatar-image]')).toHaveAttribute('src', icon);
+
+    fireEvent.click(screen.getByRole('button', { name: '保存' }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith(target.id, {
+        name: target.name,
+        color: target.color,
+        icon,
+      }),
+    );
   });
 
   it('hides deletion for the incognito workspace and explains its privacy boundary', () => {

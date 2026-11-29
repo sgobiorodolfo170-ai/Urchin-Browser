@@ -222,12 +222,18 @@ describe('registerWorkspaceHandlers', () => {
     expect(broadcastChanged).toHaveBeenCalledTimes(1);
   });
 
-  it('should update workspace and broadcast change', async () => {
+  it('should update workspace metadata including its icon and broadcast change', async () => {
     const { ipcMain, handlers } = createMockIpcMain();
-    const { deps, broadcastChanged } = createDeps();
+    const { deps, registry, broadcastChanged } = createDeps();
+    const icon = 'data:image/png;base64,bm9ybWFsaXplZC1wbmc=';
     registerWorkspaceHandlers(ipcMain, deps);
 
-    await handlers.get('workspace.update')?.({ id: 'w1', name: '新名' });
+    await handlers.get('workspace.update')?.({ id: 'default', name: '默认', color: 'amber', icon });
+    expect(registry.update).toHaveBeenCalledWith('default', {
+      name: '默认',
+      color: 'amber',
+      icon,
+    });
     expect(broadcastChanged).toHaveBeenCalledTimes(1);
   });
 

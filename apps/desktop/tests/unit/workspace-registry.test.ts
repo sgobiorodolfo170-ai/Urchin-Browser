@@ -121,6 +121,18 @@ describe('WorkspaceRegistry', () => {
     expect(reloaded.get(workspace.id)?.icon).toBe(icon);
   });
 
+  it('updates and persists icons for both fixed workspaces', () => {
+    const persistence = createPersistence();
+    const registry = new WorkspaceRegistry(persistence);
+    const icon = 'data:image/png;base64,bm9ybWFsaXplZC1wbmc=';
+
+    registry.update(DEFAULT_WORKSPACE_ID, { icon });
+    registry.update(INCOGNITO_WORKSPACE_ID, { icon });
+    const reloaded = new WorkspaceRegistry(createPersistence(persistence.saved.at(-1)));
+    expect(reloaded.get(DEFAULT_WORKSPACE_ID)?.icon).toBe(icon);
+    expect(reloaded.get(INCOGNITO_WORKSPACE_ID)?.icon).toBe(icon);
+  });
+
   it('should update name and color', () => {
     const persistence = createPersistence();
     const registry = new WorkspaceRegistry(persistence);

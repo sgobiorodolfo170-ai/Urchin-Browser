@@ -370,6 +370,7 @@ export const workspaceUpdateReqSchema = z.object({
   id: workspaceIdSchema,
   name: workspaceSchema.shape.name.optional(),
   color: workspaceColorSchema.optional(),
+  icon: workspaceIconSchema.optional(),
 });
 export type WorkspaceUpdateReq = z.infer<typeof workspaceUpdateReqSchema>;
 

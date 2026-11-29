@@ -241,7 +241,7 @@ export class WorkspaceRegistry {
    *
    * @throws 若 id 不存在
    */
-  update(id: string, patch: { name?: string; color?: WorkspaceColor }): Workspace {
+  update(id: string, patch: { name?: string; color?: WorkspaceColor; icon?: string }): Workspace {
     const existing = this.workspaces.get(id);
     if (!existing) {
       throw new Error(`工作区不存在：${id}`);
@@ -250,6 +250,7 @@ export class WorkspaceRegistry {
       ...existing,
       ...(patch.color !== undefined ? { color: patch.color } : {}),
       ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+      ...(patch.icon !== undefined ? { icon: patch.icon } : {}),
     };
     if (!next.name) {
       throw new Error('工作区名称不能为空');

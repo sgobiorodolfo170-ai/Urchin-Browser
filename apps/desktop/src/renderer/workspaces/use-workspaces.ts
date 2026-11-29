@@ -531,7 +531,7 @@ export function useWorkspaces({
   );
 
   const handleUpdateWorkspace = useCallback(
-    async (id: string, patch: { name?: string; color?: WorkspaceColor }) => {
+    async (id: string, patch: { name?: string; color?: WorkspaceColor; icon?: string }) => {
       await window.urchin.invoke('workspace.update', { id, ...patch });
       await refreshWorkspaces();
     },

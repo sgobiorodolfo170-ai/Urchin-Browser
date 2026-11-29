@@ -44,10 +44,10 @@ export const CARD_PAD = 16;
 /** 卡片四周透明阴影边距（px），用于 3D 阴影与圆角透出网页（与状态栏同值） */
 export const SHADOW_PAD = 8;
 /**
- * 卡片高度下限：单行结果 + 内边距（23 行高 + 16 内边距 ≈ 39，取 40 留 1px 余量），
- * 使单行小卡的上下留白与左右内边距一致，不再被固定的 48 撑出额外空白。
+ * 卡片高度下限：单行结果 + 内边距（26 行高 + 16 内边距 = 42），
+ * 使单行小卡的上下留白与左右内边距一致。
  */
-export const MIN_CARD_HEIGHT = 40;
+export const MIN_CARD_HEIGHT = 42;
 /** 卡片高度默认上限（px）：短结果不超过此高，超出部分由结果区内部滚动承接 */
 export const MAX_CARD_HEIGHT = 264;
 /**
@@ -68,12 +68,12 @@ export interface CardSize {
   height: number;
 }
 
-/** 估算行高（px）：14px 字号 leading-relaxed 约 23px/行 */
-const LINE_HEIGHT = 23;
+/** 估算行高（px）：16px 字号 leading-relaxed 约 26px/行 */
+const LINE_HEIGHT = 26;
 /** 宽字符（CJK 表意/假名/谚文/全角标点等）估算字宽（px） */
-const WIDE_CHAR_WIDTH = 15;
+const WIDE_CHAR_WIDTH = 16;
 /** 窄字符（拉丁/数字/半角标点等）估算字宽（px） */
-const NARROW_CHAR_WIDTH = 8;
+const NARROW_CHAR_WIDTH = 9;
 
 /** CJK 宽字符粗判（覆盖表意文字、假名、谚文、全角形式；估算用途，不求精确） */
 function isWideChar(code: number): boolean {
@@ -126,7 +126,7 @@ export interface SelectionCardShowPayload {
 /**
  * 按结果文本估算文本区尺寸（px），作为首帧尺寸（渲染层实测回报前的兜底）。
  *
- * 宽字符按 15px、窄字符按 8px 粗估自然宽度；超过最大文本宽按上限折行。
+ * 宽字符按 16px、窄字符按 9px 粗估自然宽度；超过最大文本宽按上限折行。
  * 混排/换行场景偏差不大，且渲染层实测回报后会整体纠正。导出供单测验证边界。
  */
 export function estimateCardSize(text: string): CardSize {

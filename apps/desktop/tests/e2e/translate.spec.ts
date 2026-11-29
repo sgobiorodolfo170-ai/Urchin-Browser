@@ -249,6 +249,12 @@ test.describe('网页翻译', () => {
       expect(await panel.evaluate((element) => getComputedStyle(element).backgroundColor)).not.toBe(
         'rgb(255, 255, 255)',
       );
+      const errorText = alert.getByText('翻译失败，请检查网络后重试');
+      await expect(errorText).toHaveCSS('font-size', '16px');
+      await expect(errorText).toHaveCSS('font-weight', '700');
+      await expect(errorText).toHaveCSS('text-align', 'center');
+      await expect(alert.locator(':scope > div')).toHaveCSS('align-items', 'center');
+      await expect(alert.locator(':scope > div')).toHaveCSS('justify-content', 'center');
 
       await window.getByRole('button', { name: '重试' }).click();
       await expect(window.getByRole('status')).toHaveText('【译】Hello world');

@@ -56,7 +56,7 @@ describe('selection-card-overlay geometry', () => {
   });
 
   it('should flip above anchor when below overflows content bottom', () => {
-    // 锚点 740：下方 740 + 12 + 64(窗高) > 800 - 8 放不下，翻到锚点上方
+    // 锚点 740：下方 740 + 12 + 58(窗高) > 800 - 8 放不下，翻到锚点上方
     const bounds = computeSelectionCardBounds({
       contentBounds: CONTENT,
       anchorX: 100,
@@ -127,30 +127,30 @@ describe('selection-card-overlay geometry', () => {
 
 describe('estimateCardSize', () => {
   it('should return text-area minimum for short text', () => {
-    // 'hi' 窄字符 2×8=16，抬高到文本区最小宽（MIN_CARD_WIDTH - CARD_PAD）
+    // 'hi' 窄字符 2×9=18，抬高到文本区最小宽（MIN_CARD_WIDTH - CARD_PAD）
     const size = estimateCardSize('hi');
     expect(size.width).toBe(MIN_CARD_WIDTH - CARD_PAD);
-    expect(size.height).toBe(23); // 单行
+    expect(size.height).toBe(26); // 单行
   });
 
   it('should measure CJK text wider than latin', () => {
-    // 4 个宽字符 4×15=60 → 仍被最小宽抬高；换更长的 CJK 验证宽度按字宽增长
-    expect(estimateCardSize('你好世界你好世界').width).toBe(8 * 15);
+    // 8 个宽字符 8×16=128；换更长的 CJK 验证宽度按字宽增长
+    expect(estimateCardSize('你好世界你好世界').width).toBe(8 * 16);
     expect(estimateCardSize('你好世界你好世界').width).toBeGreaterThan(
       estimateCardSize('abcdefgh').width,
     );
   });
 
   it('should wrap at max text width for long text', () => {
-    // 100 个窄字符 = 800px > MAX_TEXT_WIDTH(432) → 定宽 432、折 2 行
+    // 100 个窄字符 = 900px > MAX_TEXT_WIDTH(432) → 定宽 432、折 3 行
     const size = estimateCardSize('a'.repeat(100));
     expect(size.width).toBe(MAX_TEXT_WIDTH);
-    expect(size.height).toBe(2 * 23);
+    expect(size.height).toBe(3 * 26);
   });
 
   it('should count explicit newlines as breaks', () => {
     const twoSegs = estimateCardSize('a\nb');
-    expect(twoSegs.height).toBe(2 * 23);
+    expect(twoSegs.height).toBe(2 * 26);
     expect(twoSegs.width).toBe(MIN_CARD_WIDTH - CARD_PAD);
   });
 
@@ -212,30 +212,30 @@ describe('maxCardHeightFor', () => {
 
 describe('resolveTextSize', () => {
   it('should return the translated size when no selection geometry is available', () => {
-    expect(resolveTextSize({ width: 120, height: 23 })).toEqual({ width: 120, height: 23 });
+    expect(resolveTextSize({ width: 120, height: 26 })).toEqual({ width: 120, height: 26 });
   });
 
   it('should grow a short translation card to the selection width and height', () => {
-    // 选中 380×70（3 行）的段落，译文只有「短」两字（估算 72×23）
+    // 选中 380×70（3 行）的段落，译文只有「短」两字（估算 32×26）
     expect(
-      resolveTextSize({ width: 72, height: 23 }, { width: 380, height: 70, lines: 3 }),
+      resolveTextSize({ width: 32, height: 26 }, { width: 380, height: 70, lines: 3 }),
     ).toEqual({
       width: 380,
-      height: 70,
+      height: 78,
     });
   });
 
   it('should keep a wider translation width instead of truncating it', () => {
     expect(
-      resolveTextSize({ width: 400, height: 46 }, { width: 200, height: 24, lines: 1 }),
-    ).toEqual({ width: 400, height: 46 });
+      resolveTextSize({ width: 400, height: 52 }, { width: 200, height: 24, lines: 2 }),
+    ).toEqual({ width: 400, height: 52 });
   });
 
   it('should floor the height by selection line count when rect height is small', () => {
-    // 页面行高比结果卡行高小：2 行 × 23 = 46 > 选区矩形高 20
+    // 页面行高比结果卡行高小：2 行 × 26 = 52 > 选区矩形高 20
     expect(
       resolveTextSize({ width: 10, height: 10 }, { width: 10, height: 20, lines: 2 }).height,
-    ).toBe(46);
+    ).toBe(52);
   });
 
   it('should ceil fractional selection geometry', () => {
@@ -340,9 +340,9 @@ describe('SelectionCardOverlay.applyMeasuredSize', () => {
     const estimatedHeight = boundsHistory.at(-1)?.height ?? 0;
     expect(estimatedHeight).toBe(maxCardHeightFor(800) + SHADOW_PAD * 2);
 
-    overlay.applyMeasuredSize(1, MAX_TEXT_WIDTH, 23);
+    overlay.applyMeasuredSize(1, MAX_TEXT_WIDTH, 26);
     const measuredHeight = boundsHistory.at(-1)?.height ?? 0;
-    // 单行实测 23+16=39 < 高度下限 40 → 抬到 MIN_CARD_HEIGHT
+    // 单行实测 26+16=42，与高度下限 MIN_CARD_HEIGHT 一致
     expect(measuredHeight).toBe(MIN_CARD_HEIGHT + SHADOW_PAD * 2);
   });
 
@@ -383,6 +383,6 @@ describe('SelectionCardOverlay.applyMeasuredSize', () => {
     });
     const bounds = boundsHistory.at(-1);
     expect(bounds?.width).toBe(380 + CARD_PAD + SHADOW_PAD * 2);
-    expect(bounds?.height).toBe(70 + CARD_PAD + SHADOW_PAD * 2);
+    expect(bounds?.height).toBe(78 + CARD_PAD + SHADOW_PAD * 2);
   });
 });

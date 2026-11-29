@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SelectionCardRoot } from '../../src/renderer/translate/selection-card-app';
 
@@ -48,6 +48,20 @@ describe('SelectionCardRoot', () => {
     const panel = screen.getByRole('alert').parentElement;
     expect(panel).toHaveClass('rounded-[20px]');
     expect(panel?.style.backgroundColor).toContain('var(--color-surface-secondary)');
+  });
+
+  it('should center translated text and render it larger and bold', () => {
+    render(<SelectionCardRoot />);
+    emit({ tabId: 1, source: 'Hello', result: '你好', theme: 'light', seq: 1 });
+
+    const status = screen.getByRole('status');
+    expect(status.firstElementChild).toHaveClass(
+      'min-h-full',
+      'items-center',
+      'justify-center',
+      'text-center',
+    );
+    expect(within(status).getByText('你好')).toHaveClass('text-[16px]', 'font-bold');
   });
 
   it('should retry the original selection and replace the error with the result', async () => {

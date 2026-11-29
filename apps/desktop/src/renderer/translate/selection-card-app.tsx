@@ -133,12 +133,16 @@ export function SelectionCardRoot() {
             超高度上限时由主进程夹边、此处内部滚动兜底 */}
         <div
           role={retrying ? 'status' : data.error ? 'alert' : 'status'}
-          className="min-h-0 flex-1 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]"
+          className="min-h-0 flex-1 overflow-y-auto"
           style={{
             color: data.error && !retrying ? 'var(--color-danger-strong)' : 'var(--color-text)',
           }}
         >
-          {retrying ? '正在翻译…' : (data.error ?? data.result)}
+          <div className="flex min-h-full items-center justify-center text-center">
+            <div className="whitespace-pre-wrap text-[16px] font-bold leading-relaxed [overflow-wrap:anywhere]">
+              {retrying ? '正在翻译…' : (data.error ?? data.result)}
+            </div>
+          </div>
         </div>
         {data.error && (
           <button
@@ -151,12 +155,12 @@ export function SelectionCardRoot() {
           </button>
         )}
       </div>
-      {/* 隐藏测量元素：与结果区同排版参数（pre-wrap + 14px/leading-relaxed），
+      {/* 隐藏测量元素：与结果区同排版参数（pre-wrap + 16px/leading-relaxed + bold），
           max-width 即测量上限，不参与视觉与交互 */}
       <div
         ref={measureRef}
         aria-hidden
-        className="absolute left-0 top-0 whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]"
+        className="absolute left-0 top-0 whitespace-pre-wrap text-[16px] font-bold leading-relaxed [overflow-wrap:anywhere]"
         style={{ visibility: 'hidden', pointerEvents: 'none', maxWidth: MAX_TEXT_WIDTH }}
       />
     </div>

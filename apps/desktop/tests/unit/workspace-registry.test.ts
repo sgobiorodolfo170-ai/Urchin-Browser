@@ -142,18 +142,40 @@ describe('WorkspaceRegistry', () => {
     expect(updated.name).toBe('改名');
     expect(updated.color).toBe('cyan');
     expect(registry.get(workspace.id)?.color).toBe('cyan');
+    expect(() => registry.update(workspace.id, { name: '   ' })).toThrow('工作区名称不能为空');
   });
 
-  it('should allow renaming default workspace but reject blank name', () => {
+  it('should reject renaming both fixed workspaces', () => {
     const persistence = createPersistence();
     const registry = new WorkspaceRegistry(persistence);
 
-    registry.update(DEFAULT_WORKSPACE_ID, { name: '主要账号' });
-    expect(registry.get(DEFAULT_WORKSPACE_ID)?.name).toBe('主要账号');
-
-    expect(() => registry.update(DEFAULT_WORKSPACE_ID, { name: '   ' })).toThrow(
-      '工作区名称不能为空',
+    expect(() => registry.update(DEFAULT_WORKSPACE_ID, { name: '主要账号' })).toThrow(
+      '默认工作区名称不可修改',
     );
+    expect(() => registry.update(INCOGNITO_WORKSPACE_ID, { name: '隐私浏览' })).toThrow(
+      '无痕工作区名称不可修改',
+    );
+    expect(registry.get(DEFAULT_WORKSPACE_ID)?.name).toBe('默认工作区');
+    expect(registry.get(INCOGNITO_WORKSPACE_ID)?.name).toBe('无痕工作区');
+  });
+
+  it('should normalize previously renamed fixed workspace names on load', () => {
+    const persistence = createPersistence({
+      version: 1,
+      workspaces: [
+        { id: 'default', name: '主要账号', color: 'amber', isDefault: true, createdAt: 0 },
+        { id: 'incognito', name: '隐私浏览', color: 'violet', isDefault: false, createdAt: 0 },
+      ],
+    });
+    const registry = new WorkspaceRegistry(persistence);
+
+    expect(registry.get(DEFAULT_WORKSPACE_ID)?.name).toBe('默认工作区');
+    expect(registry.get(INCOGNITO_WORKSPACE_ID)?.name).toBe('无痕工作区');
+    const last = persistence.saved.at(-1) as { workspaces: { id: string; name: string }[] };
+    expect(last.workspaces.map(({ id, name }) => ({ id, name }))).toEqual([
+      { id: DEFAULT_WORKSPACE_ID, name: '默认工作区' },
+      { id: INCOGNITO_WORKSPACE_ID, name: '无痕工作区' },
+    ]);
   });
 
   it('should reject blank names on create', () => {

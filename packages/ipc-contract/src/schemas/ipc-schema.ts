@@ -44,11 +44,13 @@ export const workspaceIdSchema = z
   .regex(/^[a-z0-9-]+$/);
 export type WorkspaceId = z.infer<typeof workspaceIdSchema>;
 
-/** 默认工作区 ID：对应 session.defaultSession，不可删除（可改名/换色）。 */
+/** 默认工作区 ID：对应 session.defaultSession，名称固定且不可删除。 */
 export const DEFAULT_WORKSPACE_ID = 'default';
+export const DEFAULT_WORKSPACE_NAME = '默认工作区';
 
-/** 无痕工作区 ID：独立内存 session，不可删除、不恢复标签。 */
+/** 无痕工作区 ID：独立内存 session，名称固定、不可删除、不恢复标签。 */
 export const INCOGNITO_WORKSPACE_ID = 'incognito';
+export const INCOGNITO_WORKSPACE_NAME = '无痕工作区';
 
 /** 工作区主题色（首字头像/选项卡高亮用，渲染层映射为 Tailwind 色板）。 */
 export const workspaceColorSchema = z.enum(['blue', 'green', 'amber', 'rose', 'violet', 'cyan']);

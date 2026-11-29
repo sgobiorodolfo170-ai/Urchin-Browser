@@ -69,6 +69,11 @@ describe('WorkspaceManagerDialog cross-window guard', () => {
     expect(screen.getByRole('button', { name: '清空数据' })).not.toBeDisabled();
   });
 
+  it('keeps the name editable for custom workspaces', () => {
+    const { container } = renderDialog(0);
+    expect(container.querySelector('input')).not.toBeDisabled();
+  });
+
   it.each([
     { id: 'default', name: '默认工作区', color: 'amber' as const, isDefault: true, createdAt: 0 },
     {
@@ -99,6 +104,9 @@ describe('WorkspaceManagerDialog cross-window guard', () => {
       },
     });
     const { container, onSave } = renderDialog(0, target);
+    const nameInput = container.querySelector('input')!;
+    expect(nameInput).toBeDisabled();
+    expect(nameInput).toHaveValue(target.name);
     const picker = screen.getByRole('button', { name: '选择工作区图标' });
     fireEvent.click(picker);
     await waitFor(() => expect(picker.querySelector('img')).toHaveAttribute('src', icon));
@@ -107,7 +115,6 @@ describe('WorkspaceManagerDialog cross-window guard', () => {
     fireEvent.click(screen.getByRole('button', { name: '保存' }));
     await waitFor(() =>
       expect(onSave).toHaveBeenCalledWith(target.id, {
-        name: target.name,
         color: target.color,
         icon,
       }),

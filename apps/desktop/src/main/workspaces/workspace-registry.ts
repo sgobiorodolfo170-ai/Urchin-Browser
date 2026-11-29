@@ -17,7 +17,9 @@
 import { randomUUID } from 'node:crypto';
 import {
   DEFAULT_WORKSPACE_ID,
+  DEFAULT_WORKSPACE_NAME,
   INCOGNITO_WORKSPACE_ID,
+  INCOGNITO_WORKSPACE_NAME,
   workspaceColorSchema,
   workspaceIconSchema,
 } from '@urchin/ipc-contract';
@@ -73,7 +75,7 @@ const storedRecordSchema = z.object({
 function defaultWorkspace(): Workspace {
   return {
     id: DEFAULT_WORKSPACE_ID,
-    name: '默认工作区',
+    name: DEFAULT_WORKSPACE_NAME,
     color: 'amber',
     isDefault: true,
     createdAt: 0,
@@ -84,7 +86,7 @@ function defaultWorkspace(): Workspace {
 function incognitoWorkspace(): Workspace {
   return {
     id: INCOGNITO_WORKSPACE_ID,
-    name: '无痕工作区',
+    name: INCOGNITO_WORKSPACE_NAME,
     color: 'violet',
     isDefault: false,
     createdAt: 0,
@@ -124,9 +126,19 @@ function normalizeStored(raw: unknown): NormalizedRecord {
   const byId = new Map<string, Workspace>();
   for (const ws of input) {
     if (ws.id === DEFAULT_WORKSPACE_ID) {
-      byId.set(DEFAULT_WORKSPACE_ID, { ...ws, isDefault: true, color: 'amber' });
+      byId.set(DEFAULT_WORKSPACE_ID, {
+        ...ws,
+        name: DEFAULT_WORKSPACE_NAME,
+        isDefault: true,
+        color: 'amber',
+      });
     } else if (ws.id === INCOGNITO_WORKSPACE_ID) {
-      byId.set(INCOGNITO_WORKSPACE_ID, { ...ws, isDefault: false, createdAt: 0 });
+      byId.set(INCOGNITO_WORKSPACE_ID, {
+        ...ws,
+        name: INCOGNITO_WORKSPACE_NAME,
+        isDefault: false,
+        createdAt: 0,
+      });
     } else if (!byId.has(ws.id)) {
       byId.set(ws.id, { ...ws, isDefault: false });
     }
@@ -245,6 +257,20 @@ export class WorkspaceRegistry {
     const existing = this.workspaces.get(id);
     if (!existing) {
       throw new Error(`工作区不存在：${id}`);
+    }
+    if (
+      id === DEFAULT_WORKSPACE_ID &&
+      patch.name !== undefined &&
+      patch.name.trim() !== DEFAULT_WORKSPACE_NAME
+    ) {
+      throw new Error('默认工作区名称不可修改');
+    }
+    if (
+      id === INCOGNITO_WORKSPACE_ID &&
+      patch.name !== undefined &&
+      patch.name.trim() !== INCOGNITO_WORKSPACE_NAME
+    ) {
+      throw new Error('无痕工作区名称不可修改');
     }
     const next: Workspace = {
       ...existing,

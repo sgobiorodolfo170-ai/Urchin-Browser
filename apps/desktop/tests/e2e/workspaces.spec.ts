@@ -407,6 +407,7 @@ test.describe('工作区（TP7）', () => {
         await workspaceButton.click({ button: 'right' });
         const manager = window.getByRole('dialog', { name: `管理工作区 ${name}` });
         await expect(manager).toBeVisible();
+        await expect(manager.locator('input').first()).toBeDisabled();
         const picker = manager.getByRole('button', { name: '选择工作区图标' });
         await picker.click();
         await expect(picker.locator('img')).toHaveAttribute('src', /^data:image\/png;base64,/);

@@ -90,21 +90,26 @@ export function WorkspaceManagerDialog({
     }
   };
 
+  const isIncognito = workspace.id === INCOGNITO_WORKSPACE_ID;
+  const isFixed = workspace.isDefault || isIncognito;
   const dirty =
-    name.trim() !== workspace.name ||
+    (!isFixed && name.trim() !== workspace.name) ||
     color !== workspace.color ||
     icon !== (workspace.icon ?? null);
   const hasAnyOpenTabs = hasOpenTabs || otherWindowOpenTabs > 0;
-  const isIncognito = workspace.id === INCOGNITO_WORKSPACE_ID;
 
   const handleSave = async (): Promise<void> => {
-    if (!name.trim()) {
+    if (!isFixed && !name.trim()) {
       setError('工作区名称不能为空');
       return;
     }
     setSaving(true);
     try {
-      await onSave(workspace.id, { name, color, ...(icon ? { icon } : {}) });
+      await onSave(workspace.id, {
+        ...(isFixed ? {} : { name }),
+        color,
+        ...(icon ? { icon } : {}),
+      });
       onClose();
     } catch (err) {
       setError(extractIpcMessage(err));
@@ -163,12 +168,16 @@ export function WorkspaceManagerDialog({
           <span className="text-sm font-medium text-text">管理工作区</span>
         </div>
 
-        <label className="mb-1 block text-xs text-text-secondary">名称</label>
+        <label className="mb-1 block text-xs text-text-secondary">
+          {isFixed ? '名称（固定，不可修改）' : '名称'}
+        </label>
         <input
           value={name}
           onChange={(e) => setName(e.target.value)}
           maxLength={32}
-          className="w-full rounded-md border border-border bg-surface-secondary px-2 py-1.5 text-sm text-text outline-none focus:border-primary/50"
+          disabled={isFixed}
+          title={isFixed ? '内置工作区名称不可修改' : undefined}
+          className="w-full rounded-md border border-border bg-surface-secondary px-2 py-1.5 text-sm text-text outline-none focus:border-primary/50 disabled:cursor-not-allowed disabled:opacity-60"
         />
 
         <label className="mb-1 mt-3 block text-xs text-text-secondary">颜色</label>

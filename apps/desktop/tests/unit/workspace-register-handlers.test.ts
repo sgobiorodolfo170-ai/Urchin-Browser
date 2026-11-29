@@ -228,9 +228,14 @@ describe('registerWorkspaceHandlers', () => {
     const icon = 'data:image/png;base64,bm9ybWFsaXplZC1wbmc=';
     registerWorkspaceHandlers(ipcMain, deps);
 
-    await handlers.get('workspace.update')?.({ id: 'default', name: '默认', color: 'amber', icon });
+    await handlers.get('workspace.update')?.({
+      id: 'default',
+      name: '默认工作区',
+      color: 'amber',
+      icon,
+    });
     expect(registry.update).toHaveBeenCalledWith('default', {
-      name: '默认',
+      name: '默认工作区',
       color: 'amber',
       icon,
     });

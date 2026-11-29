@@ -365,21 +365,22 @@ describe('Erya separate address-bar drafts', () => {
   });
   it('shows the session list left of the body and creates or switches conversations', async () => {
     const data = chatSnapshot(),
-      onSessionChange = vi.fn().mockResolvedValue(undefined);
-    render(
-      <Omnibox
-        {...props}
-        erya={{
-          active: true,
-          scope: 'one',
-          canSend: true,
-          onToggle: vi.fn(),
-          onSend: vi.fn(),
-          data,
-          onSessionChange,
-        }}
-      />,
-    );
+      secondId = data.chatSessions![1]!.id;
+    let resolveSwitch!: () => void;
+    const onSessionChange = vi
+      .fn()
+      .mockResolvedValueOnce(undefined)
+      .mockImplementationOnce(() => new Promise<void>((resolve) => (resolveSwitch = resolve)));
+    const erya = {
+      active: true,
+      scope: 'one',
+      canSend: true,
+      onToggle: vi.fn(),
+      onSend: vi.fn(),
+      data,
+      onSessionChange,
+    };
+    const { rerender } = render(<Omnibox {...props} erya={erya} />);
     fireEvent.click(screen.getByLabelText('查看完整会话'));
     const list = screen.getByRole('complementary', { name: '会话列表' });
     const body = document.querySelector('.erya-history-content')!;
@@ -390,8 +391,22 @@ describe('Erya separate address-bar drafts', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
     await waitFor(() => expect(onSessionChange).toHaveBeenCalledWith(undefined));
-    fireEvent.click(screen.getByRole('button', { name: '切换到会话：另一个会话' }));
-    await waitFor(() => expect(onSessionChange).toHaveBeenCalledWith(data.chatSessions![1]!.id));
+    const second = screen.getByRole('button', { name: '切换到会话：另一个会话' });
+    fireEvent.click(second);
+    // 切换请求未返回时即乐观高亮，列表项不再变灰禁用，避免闪灰与抖动。
+    expect(second).toHaveAttribute('aria-current', 'true');
+    expect(second).not.toBeDisabled();
+    expect(list).toHaveAttribute('aria-busy', 'true');
+    expect(onSessionChange).toHaveBeenCalledWith(secondId);
+    await act(async () => {
+      resolveSwitch();
+      await Promise.resolve();
+    });
+    expect(list).toHaveAttribute('aria-busy', 'false');
+    rerender(
+      <Omnibox {...props} erya={{ ...erya, data: { ...data, activeChatSessionId: secondId } }} />,
+    );
+    expect(second).toHaveAttribute('aria-current', 'true');
   });
   it('drags and keyboard-adjusts the session divider and persists its width', () => {
     Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', {

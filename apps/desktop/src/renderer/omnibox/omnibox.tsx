@@ -686,7 +686,6 @@ export function Omnibox({
                 Agent 集群
               </button>
               <EryaConversationTools
-                key={erya.scope}
                 data={erya.data}
                 draft={aiDraft}
                 label={erya.modelLabel}

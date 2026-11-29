@@ -1,6 +1,13 @@
 import { EryaMarkdown } from './markdown';
 import { EryaTaskHistoryControls } from './task-history-controls';
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import {
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Plus } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
@@ -39,7 +46,9 @@ export function EryaConversationHistory({
   onSessionChange?: (sessionId?: string) => Promise<void>;
   sessionChanging?: boolean;
 }) {
-  const turns: Turn[] = (data?.chats ?? []).map((m) => ({
+  // 会话列表保持即时更新；正文 Markdown 较重时由 React 延迟渲染，避免切换时整块卡住。
+  const deferredData = useDeferredValue(data);
+  const turns: Turn[] = (deferredData?.chats ?? []).map((m) => ({
     id: 'chat:' + m.id,
     prompt: m.prompt,
     reply:
@@ -63,6 +72,7 @@ export function EryaConversationHistory({
   const [containerWidth, setContainerWidth] = useState(800);
   const [dragging, setDragging] = useState(false);
   const [sessionBusy, setSessionBusy] = useState(false);
+  const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState('');
   const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const listWidthRef = useRef(listWidth);
@@ -71,6 +81,10 @@ export function EryaConversationHistory({
   const activeSessionId = data?.activeChatSessionId;
   const activeSessionTitle =
     sessions.find((session) => session.id === activeSessionId)?.title ?? '会话';
+  const highlightedSessionId = pendingSessionId ?? activeSessionId;
+  useEffect(() => {
+    if (pendingSessionId && activeSessionId === pendingSessionId) setPendingSessionId(null);
+  }, [activeSessionId, pendingSessionId]);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const keepPreview = () => clearTimeout(closeTimer.current);
   const closePreview = () => {
@@ -119,9 +133,11 @@ export function EryaConversationHistory({
     if (!onSessionChange || sessionBusy || sessionChanging || data?.chatBusy) return;
     setSessionBusy(true);
     setSessionError('');
+    setPendingSessionId(sessionId ?? null);
     try {
       await onSessionChange(sessionId);
     } catch {
+      setPendingSessionId(null);
       setSessionError('操作未完成，请重试。');
     } finally {
       setSessionBusy(false);
@@ -174,7 +190,11 @@ export function EryaConversationHistory({
         gridTemplateColumns: `${listWidth}px ${SESSION_SPLITTER_WIDTH}px minmax(${bounds.historyMinimum}px, 1fr)`,
       }}
     >
-      <aside className="erya-session-list" aria-label="会话列表">
+      <aside
+        className="erya-session-list"
+        aria-label="会话列表"
+        aria-busy={sessionBusy || sessionChanging}
+      >
         <header className="erya-session-list-header">
           <span>会话</span>
           <button
@@ -199,8 +219,10 @@ export function EryaConversationHistory({
                     type="button"
                     className="erya-session-item"
                     aria-label={`切换到会话：${session.title}`}
-                    aria-current={session.id === activeSessionId ? 'true' : undefined}
-                    disabled={sessionBusy || sessionChanging || !!data?.chatBusy}
+                    aria-current={session.id === highlightedSessionId ? 'true' : undefined}
+                    aria-disabled={
+                      sessionBusy || sessionChanging || !!data?.chatBusy ? 'true' : undefined
+                    }
                     onClick={() => void changeSession(session.id)}
                   >
                     <span>{session.title}</span>
@@ -292,7 +314,7 @@ export function EryaConversationHistory({
             if (index >= 0) setActive(index);
           }}
         >
-          {data && <EryaTaskHistoryControls data={data} onChange={onChange} />}
+          {deferredData && <EryaTaskHistoryControls data={deferredData} onChange={onChange} />}
           {!turns.length && <p>暂无会话</p>}
           {turns.map((turn, index) => (
             <article

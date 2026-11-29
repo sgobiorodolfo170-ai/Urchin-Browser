@@ -55,6 +55,7 @@
   min-height: 0;
   overflow: auto;
   padding: 4px 6px 10px;
+  scrollbar-gutter: stable;
   scrollbar-width: thin;
 }
 .erya-session-list-scroll > p {
@@ -99,9 +100,9 @@
   background: color-mix(in srgb, var(--color-primary) 13%, var(--color-surface));
   color: var(--color-primary);
 }
-.erya-session-item:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
+/* 切换请求进行中只阻止重复触发，不把整列变灰；否则每次切换都会闪一下。 */
+.erya-session-item[aria-disabled='true'] {
+  cursor: progress;
 }
 .erya-session-error {
   margin: 8px;

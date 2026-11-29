@@ -87,6 +87,14 @@ export function EryaConversationTools({
       window.removeEventListener('blur', close);
     };
   }, [open, contextOpen]);
+  const activeSessionId = data?.activeChatSessionId;
+  useEffect(() => {
+    // 切换会话只收起浮层；不再靠 key 重挂载整个工具条，避免工具栏闪动。
+    setOpen(null);
+    setProviderMenu(false);
+    setContextOpen(false);
+    setError('');
+  }, [activeSessionId]);
   const [floatingStyle, setFloatingStyle] = useState<CSSProperties>({});
   useLayoutEffect(() => {
     if (!contextOpen && open !== 'model' && open !== 'actions') return;

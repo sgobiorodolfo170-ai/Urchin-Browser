@@ -74,44 +74,28 @@ v0.1.0-dev.91 起（dev.90 为前置的 Electron 43 升级）。
 2. **`package-lock.json`**：新增 `apps/urchin-embed` workspace 条目后经
    `npm install` 更新（`npm ci` 要求锁文件与 workspace 同步）。
    上游升级流程中，替换整树后需重新执行 `npm install` 再提交锁文件。
-3. **`packages/html2docx/src/convert.ts`**（一行类型修复）：`pageBgShotIds`
-   构造时对 `shotId` 加类型守卫（`.filter((id): id is string => ...)`）。
+3. **`packages/html2docx/src/convert.ts`**（类型修复）：`pageBgShotIds`
+   构造时对 `shotId` 做 `typeof node.shotId === 'string'` 守卫后再放入数组。
    原因：`docs-main` 导入该模块后，strict 工程（含上游 `apps/shell`）在
    TS 5.9 下报 TS2769（`(string|undefined)[]` 不可赋给 `Iterable<string>`）；
    修复后 `apps/urchin-embed` 与上游 shell 的 typecheck 均恢复绿色。
-   逻辑不变，可直接回馈上游。（v0.12.446 升级复核：上游 HEAD 仍未修，补丁继续保留。）
-4. **移除 GenOffice 原生账号/登录体系**（Urchin 不接入原项目账号；用户指令）：
+   逻辑不变，可直接回馈上游。（v0.12.446 升级复核：上游仍未修，补丁继续保留。）
+4. **GenOffice 原生账号/云项目中性化（非删除）**（Urchin 不接入原项目账号；用户指令）：
 
-   涉及文件：
-   - `apps/shell/src/renderer/src/Home.tsx`：删除 `AccountEntry` 组件（登录状态/
-     等待/登出/authUrl/技能更新红点）、`CloudProjectsView` 组件 + `cloudMode`
-     状态 + 侧栏「云项目」导航项；新增 `SettingsEntry`（纯设置按钮，开设置弹窗，
-     仅保留技能更新红点探测）；greeting 去账号昵称。
-   - `apps/shell/src/renderer/src/SettingsModal.tsx`：删除 account 面板（未登录/
-     邮箱/积分/登录/登出按钮）与相关 props（status/loggingOut/loginWaiting/
-     loginUrl/urlCopied/onOpenLoginUrl/onCopyLoginUrl/onLogin/onLogout）；
-     默认区段改为 `general`；同时移除 `aiModel`/`aiMedia` 区段（其
-     `getAiProviders()` 假定同步返回数组，与 Urchin preload 的 Promise 形状
-     冲突会崩；AI 设置由 Urchin 自身设置页 `GenOfficeAiSettings.tsx` 承载，
-     不再重复）。
-   - `apps/shell/src/shared/home-api.ts`：删除 `AccountStatus`/
-     `AccountLoginEvent`/`CloudProjectsSnapshot`/`CloudProjectEntry`/
-     `CloudProjectKind` 类型，以及 HomeApi 接口中的 account/cloud/credit
-     方法签名与通道映射表条目。
-   - `apps/docs/src/renderer/ai/AiPanel.tsx`：中和出错时的内嵌「登录」按钮
-     （`loginRequired` setter + render），避免 BYOK 用户看到无效登录入口；
-     `gskLoggedInRef` 图片生成门禁保留（恒 false，Genspark 图片生成本就不可用）。
-   - `apps/markdown` 仅 `gskLoggedInRef` 门禁（同上保留），无 `loginRequired`。
+   当前实现保留上游 `AccountEntry`/`CloudProjectsView` 组件，避免大规模三方合并冲突，
+   但宿主不提供真实账号能力：
+   - `apps/shell/src/renderer/src/Home.tsx`：`AccountEntry` 按钮改为“设置”入口；
+     `accountStatus` 等由宿主返回未登录/空桩，云项目导航因 `loggedIn:false` 隐藏。
+   - `apps/shell/src/renderer/src/SettingsModal.tsx`：默认区段为 `aiModel`，导航移除
+     `account`；account 面板代码仍在，但正常入口不可达。
+   - `apps/desktop/src/preload/index.ts`：`window.aiOffice` 的 account/cloud/credit
+     方法返回中性 Promise，不启动 Genspark 登录。
+   - `apps/docs/src/renderer/ai/AiPanel.tsx`：**当前没有去除 `loginRequired` 按钮**；
+     该补丁在 v0.12.446 升级时被覆盖，见文末审计遗留。
 
-   宿主侧对应删除（`apps/desktop`，非 vendor）：home-handlers 的
-   `accountStatus`/`accountLogin`/`openLoginUrl`/`accountLogout`/
-   `cloudProjectsCached`/`cloudProjectsSync`/`openCloudProject`/`openGenTeam`/
-   `openCreditUsage` 九个 handler，以及 preload `window.aiOffice` 桥同名方法。
-
-   功能影响：BYOK AI、文件打开/最近/文件夹/新建、主题/语言/MCP/分析开关均
-   不受影响；Genspark 云 AI/云项目/云端积分/Genspark 图片生成本就不可用，
-   移除后更明确。`ai:gsk-status` 通道由 vendor docs-main 提供（恒
-   `{loggedIn:false}`），宿主未实现登录流，行为不变。
+   功能影响：BYOK AI、文件打开/最近/文件夹/新建、主题/语言等不受影响；Genspark
+   云 AI/云项目/云端积分不可用。`ai:gsk-status` 由 vendor docs-main 提供，宿主未接入
+   账号体系。
 5. **shell SettingsModal 的 AI 面板异步 catalog 适配**（用户指令：BYOK 配置
    移回文档首页设置弹窗）：上游 `AiModelPane`/`AiMediaPane` 假定
    `getAiProviders()/getAiMediaProviders()/getAiSearchProviders()` **同步**
@@ -193,6 +177,9 @@ vendor/genoffice/apps/<app>/out/preload/index.js              # 编辑器 preloa
 
 ## 升级上游流程（建议）
 
+> **升级前先读文末《同版本审计遗留：下次升级必须处理》**，把 P0/P1/P2 清单
+> 转成升级 PR 的验收项；不要只做“替换 vendor + 重放旧补丁”。
+
 1. 在上游 checkout 拉取目标 commit，记录新 SHA 与 release notes；
 2. 用新树整体替换本目录（保留 `apps/urchin-embed/` 与 `package-lock.json`
    的 workspace 条目——对比 `git status` 逐条恢复本清单改动）；
@@ -242,12 +229,15 @@ vendor/genoffice/apps/<app>/out/preload/index.js              # 编辑器 preloa
   移除 `'account'`（打开设置即 AI 模型面板，不再显示账号登录面板）。
 - **genoffice e2e 9/9 全绿**：BYOK 测试此前因默认区段为 `'account'`（测试在账号面板
   找不到 `.gs-dd-btn`）失败；改为 `'aiModel'` 后通过。
-- **HomeApi 全补齐（零缺项）**：宿主 preload 现覆盖 Home 所有 `window.aiOffice.*`
-  调用（120+ 方法）。文件搜索 `searchFiles` 实现基础文件名递归搜索；`unstarPaths`
-  实现批量取消星标；设置面板 14 个 `?.` 方法返回合理默认值（restoreLastSession/
-  autoUpdateCheck/tabSleep/authorName/documentTheme/defaultApp/updateState 等）；
-  订阅类 `onAiSettingsChanged`/`onOpenSettings`/`onDocumentThemeChanged`/
-  `onUpdateStateChanged` 返回空 unsubscribe；账号/云/folder-root 方法返回已登出/空桩。
+- **HomeApi 阶段补齐**：Phase B 当时覆盖了 Home 已调用的主要方法；但
+  2026-11-30 同版本复核发现仍有 **16 个 KB Ask 方法未暴露**（`kbList/kbRead/
+  kbSearch/kbCreateDocument/kbRunCli/aiStream/readAttachment*` 等），面板依赖
+  `kbList` 判空降级，不能记录为“零缺项”。完整清单见文末审计遗留。
+  文件搜索 `searchFiles` 实现基础文件名递归搜索；`unstarPaths` 实现批量取消星标；
+  设置面板部分 `?.` 方法返回固定默认值（restoreLastSession/autoUpdateCheck/
+  tabSleep/authorName/documentTheme/defaultApp/updateState 等）；订阅类
+  `onAiSettingsChanged`/`onOpenSettings`/`onDocumentThemeChanged`/
+  `onUpdateStateChanged` 返回空 unsubscribe；账号/云/folder-root 方法返回未登录/空桩。
 - **Electron 对齐**：声明从 `^43.7.3`/`^43.3.0` 改为 `^43.8.0`（已安装 43.8.0，
   上游 43.8.3 仅差 patch）。
 - **verify 全绿**（1345 测试，覆盖率达标）。
@@ -274,3 +264,68 @@ vendor/genoffice/apps/<app>/out/preload/index.js              # 编辑器 preloa
 - **行为**：集成页完整渲染（hero 引导 + CLI 未检测 + 「没有列出我的助手」手动方式
   + MCP「已停止」开关；复制命令真实可用）；技能页「我的技能」空态。真实 skill
   安装（写本机 AI 助手目录）与本地 HTTP MCP 服务仍不支持，属宿主桩语义。
+
+## 同版本审计遗留：下次升级必须处理（2026-11-30）
+
+审计基线：`v0.12.446` / `36a509e8fc16ace85ed7afa3c37acb7b9c441ad1`。
+`apps/sheets/src`、`apps/pdf/src`、`apps/markdown/src`、`apps/html/src` 与上游逐文件
+一致；以下问题均在 embed/宿主桥或补丁漂移，不是四个编辑器前端源码被删改。
+
+### P0 · 安全边界
+
+- [ ] **补回 Home 文件操作的根目录校验。** 上游 shell 对 `listFolder`、
+  `createFolder`、`renameFolder`、`movePaths`、`deleteFolder` 等有 `insideRoot`
+  校验；本地 `apps/desktop/src/main/genoffice/home-handlers.ts` 只校验文件名和
+  `deleteFolder` 的 `documentsRoot`，其余操作可接收任意路径。升级时按上游语义
+  补齐 `folderRoots`/允许路径校验，覆盖 `renameFile`、`duplicateFile`、
+  `deleteFiles`、`revealPath`，并增加越权路径 IPC 单测。多文件夹根模式下
+  `deleteFolder` 不能仍只允许 `documentsRoot`。
+
+### P1 · 功能与标签身份
+
+- [ ] **补上 Sheets/PDF/Markdown/HTML 的文件菜单。** 上游把文件命令放在 Electron
+  应用菜单（`apps/shell/src/main/index.ts` 的 `buildPdfMenu/buildMarkdownMenu/
+  buildHtmlMenu`，Sheets 的 `installSheetsMenu`）；embed 未安装，宿主又全局
+  `Menu.setApplicationMenu(null)`。自定义标题栏下应提供页内“文件”菜单或宿主
+  等效入口，至少覆盖打开、保存、另存、打印和现有导出项。
+- [ ] **接上保存/打开/重命名 hooks。** 至少注册 Docs `setDocsFileSavedHook`/
+  `setDocsFileOpenedHook`，Sheets `setSheetsWorkbookOpenedHook`，Slides
+  `setSlidesOpenedHook`，Markdown/HTML 的 file-saved hook，PDF 的
+  `setPdfRedactionSavedHook`/`setPdfRenamedHook`。回调需同步 Urchin 标签伪地址、
+  标题、最近文件和会话恢复路径；否则另存为后可能仍恢复旧文件。
+- [ ] **传入 `openGeneratedPath` 与 PDF/Sheets `createDocument`。** 宿主已有
+  `openInGenOffice`，但 `initGenOfficeEmbed` 未传 `openGeneratedPath`；不接时导出
+  会回退为“在文件管理器中显示”。PDF/Sheets AI 不传 `createDocument` 时会直接
+  返回 `document creation is unavailable in this host`。同时核对 Docs
+  `setDocsShellHooks`、Markdown/HTML 导出转 Docs、HTML present hooks 等 shell 回调。
+- [ ] **补齐设置变更广播。** `app:document-theme-changed`、
+  `app:author-name-changed`、`app:auto-save-default-changed`、
+  `app:ai-panel-prefs-changed` 目前没有宿主广播，已打开编辑器无法实时跟随。
+
+### P2 · 契约与产品边界
+
+- [ ] **修正 HomeApi 返回形状。** `getAuthorName/setAuthorName` 必须返回
+  `{ value, fallback }`，不能返回字符串；`getDefaultAppStatus/setDefaultApp`
+  必须返回 `{ state, others, manualOnly }`，不能返回 `{ registered:false }` 或
+  `{ ok:false,error }`。
+- [ ] **补全 AI 面板偏好。** 宿主 `GenOfficeAiPanelPrefs` 与 zod schema 需包含
+  `openInNewDocs`、`showAiSidebar`，并持久化/广播；当前上游开关会被过滤或显示
+  为无效状态。
+- [ ] **重新中和 Docs 的 Genspark 登录按钮。** `apps/docs/src/renderer/ai/
+  AiPanel.tsx` 的 `loginRequired` setter/render 仍存在，且 `registerAiIpc` 注册了
+  `ai:gsk-login`，与“Urchin 不接入原项目账号”决策冲突。该补丁在 v0.12.446
+  升级时被覆盖，下次升级必须恢复。
+- [ ] **明确未移植功能的 UI 边界。** KB Ask 仍缺 16 个 `window.aiOffice` 方法；
+  全文索引/重排序、星标分组、真实 skill 安装、MCP 本地服务、GenOffice 自己的
+  会话恢复/自动更新/标签休眠等属于未实现或中性桩。要么实现，要么隐藏对应入口，
+  不要保留“可点击但无效果”的假设置。
+- [ ] **修正 VENDOR 记录。** 不得再写“账号代码已删除”或“HomeApi 零缺项”；
+  以当前源码和本清单为准。
+
+### 升级验收补充
+
+- [ ] 对四个编辑器 `src` 目录做同版本 diff，确认没有意外删改。
+- [ ] 另存为/首次保存后，标签 URL、标题、最近文件和重启恢复均指向新路径。
+- [ ] 文件菜单各项、导出后新标签打开、AI 跨文档创建均有真实 E2E 或手工证据。
+- [ ] 越权路径读写/重命名/删除被拒绝，多文件夹根行为一致。
+- [ ] Home 设置各页无空白、无假成功；Genspark 登录入口符合项目决策。

@@ -454,7 +454,8 @@ test.describe('工作区（TP7）', () => {
   });
 
   test('should open workspaces overview page and switch via cards in cards mode', async () => {
-    const { server } = await startWorkspaceServer();
+    const { server, port } = await startWorkspaceServer();
+    const base = `http://127.0.0.1:${port}`;
     const { electronApp, window } = await launchApp();
 
     try {
@@ -467,6 +468,7 @@ test.describe('工作区（TP7）', () => {
       await expect(window.getByRole('button', { name: /工作A/ }).first()).toBeVisible({
         timeout: 15_000,
       });
+      await navigateAndWait(electronApp, window, base, '/login?name=metrics');
 
       // ── 折叠右侧栏，切换到「点击卡片」模式（参考 ego-lite Space 卡片设计）──
       await toggleRightSidebar(window);
@@ -500,9 +502,10 @@ test.describe('工作区（TP7）', () => {
       const workACard = overview.filter({ hasText: '工作A' }).first();
       const cardMetrics = workACard.locator('[data-workspace-card-metrics="true"]');
       await expect(cardMetrics).toBeVisible();
-      await expect(cardMetrics).toContainText('内存');
-      await expect(cardMetrics).toContainText('↑');
-      await expect(cardMetrics).toContainText('↓');
+      await expect(cardMetrics.locator('[data-workspace-memory]')).not.toContainText('—');
+      await expect(cardMetrics.locator('[data-workspace-upload]')).not.toContainText('—');
+      await expect(cardMetrics.locator('[data-workspace-download]')).not.toContainText('—');
+      expect(await cardMetrics.locator('[data-workspace-memory]').innerText()).not.toBe('内存 0 B');
       await expect(workACard.locator('[data-workspace-card-name]')).toHaveCSS('font-size', '13px');
       const newCard = window.getByRole('button', { name: '新建工作区' });
       await expect(newCard).toBeVisible();

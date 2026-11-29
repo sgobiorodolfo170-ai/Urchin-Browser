@@ -57,7 +57,41 @@ interface TargetState {
 }
 
 const DEFAULT_IDLE_TIMEOUT_MS = 10_000;
+const CDP_COMMAND_TIMEOUT_MS = 2_000;
 const MAX_POST_DATA_SIZE = 64 * 1024;
+
+function hasRendererProcess(target: WorkspaceMetricsTarget): boolean {
+  // React 内部页的占位 WebContents 没有渲染进程，Network.enable 会一直等不到响应。
+  if (target.webContents.isDestroyed?.()) return false;
+  try {
+    const pid = target.webContents.getOSProcessId?.();
+    return pid != null && Number.isInteger(pid) && pid > 0;
+  } catch {
+    return false;
+  }
+}
+
+async function enableNetwork(debuggerApi: WorkspaceDebuggerLike): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      debuggerApi.sendCommand('Network.enable', {
+        maxTotalBufferSize: 1024,
+        maxResourceBufferSize: 1024,
+        maxPostDataSize: MAX_POST_DATA_SIZE,
+      }),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Network.enable timed out')),
+          CDP_COMMAND_TIMEOUT_MS,
+        );
+        timer.unref?.();
+      }),
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
 
 function byteCount(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
@@ -157,11 +191,7 @@ export function createWorkspaceMetricsSampler({
       debuggerApi.attach();
       if (!state.active) return;
       state.attachedByUs = true;
-      await debuggerApi.sendCommand('Network.enable', {
-        maxTotalBufferSize: 1024,
-        maxResourceBufferSize: 1024,
-        maxPostDataSize: MAX_POST_DATA_SIZE,
-      });
+      await enableNetwork(debuggerApi);
       if (!state.active) return;
       state.baselineDownloadedBytes = state.downloadedBytes;
       state.baselineUploadedBytes = state.uploadedBytes;
@@ -178,7 +208,7 @@ export function createWorkspaceMetricsSampler({
     for (const workspaceId of workspaceIds) targetsByWorkspace.set(workspaceId, []);
 
     for (const target of getTargets()) {
-      if (!workspaceIds.has(target.workspaceId) || target.webContents.isDestroyed?.()) continue;
+      if (!workspaceIds.has(target.workspaceId) || !hasRendererProcess(target)) continue;
       if (uniqueTargets.has(target.webContents)) continue;
       uniqueTargets.set(target.webContents, target);
       targetsByWorkspace.get(target.workspaceId)?.push(target);

@@ -132,6 +132,45 @@ describe('createWorkspaceMetricsSampler', () => {
     expect(result.metrics.empty?.memoryBytes).toBe(0);
   });
 
+  it('skips placeholder web contents without a renderer process', async () => {
+    const debuggerApi = new FakeDebugger();
+    const sampler = createWorkspaceMetricsSampler({
+      getWorkspaceIds: () => ['default', 'work'],
+      getTargets: () => [target('default', 0, debuggerApi), target('work', 10)],
+      getAppMetrics: () => [{ pid: 10, memory: { workingSetSize: 1024 } }],
+    });
+
+    const result = await sampler.sample();
+    expect(result.metrics.default).toEqual({
+      memoryBytes: 0,
+      downloadBytesPerSecond: 0,
+      uploadBytesPerSecond: 0,
+    });
+    expect(result.metrics.work?.memoryBytes).toBe(1024 * 1024);
+    expect(debuggerApi.attachCalls).toBe(0);
+  });
+
+  it('bounds CDP setup so an unresponsive target cannot block memory samples', async () => {
+    vi.useFakeTimers();
+    const debuggerApi = new FakeDebugger();
+    debuggerApi.sendCommand.mockImplementation(() => new Promise<never>(() => undefined));
+    const sampler = createWorkspaceMetricsSampler({
+      getWorkspaceIds: () => ['default'],
+      getTargets: () => [target('default', 10, debuggerApi)],
+      getAppMetrics: () => [{ pid: 10, memory: { workingSetSize: 1024 } }],
+    });
+
+    const pending = sampler.sample();
+    await vi.advanceTimersByTimeAsync(2000);
+    const result = await pending;
+    expect(result.metrics.default).toEqual({
+      memoryBytes: 1024 * 1024,
+      downloadBytesPerSecond: null,
+      uploadBytesPerSecond: null,
+    });
+    expect(debuggerApi.isAttached()).toBe(false);
+  });
+
   it('calculates network rates from byte deltas after the first baseline', async () => {
     let time = 1000;
     const debuggerApi = new FakeDebugger();

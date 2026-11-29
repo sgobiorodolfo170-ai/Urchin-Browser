@@ -491,222 +491,224 @@ export function Omnibox({
               />
             </section>
           )}
-          {erya.permissions && (
-            <div className="erya-permissions" role="region" aria-label="二丫权限请求">
-              {erya.permissions}
-            </div>
-          )}
-          {attachments.length > 0 && (
-            <div className="erya-attachments" aria-label="待发送附件">
-              {attachments.map((file, index) => (
-                <span key={index}>
-                  {file.kind === 'image' && <img src={file.content} alt="" />}
-                  {file.name}
-                  <button
-                    type="button"
-                    disabled={sending}
-                    aria-label={`移除附件 ${file.name}`}
-                    onClick={() => {
-                      messageKeys.current.delete(erya.scope);
-                      setAttachmentDrafts((previous) => ({
-                        ...previous,
-                        [erya.scope]: attachments.filter((_, i) => i !== index),
-                      }));
-                    }}
-                  >
-                    ×
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-          <EryaMarkdownEditor
-            ref={composerRef}
-            aria-label="给二丫下达指令"
-            disabled={erya.scope === 'pending'}
-            value={aiDraft}
-            onChange={(value) => {
-              importEpoch.current++;
-              const currentKey = messageKeys.current.get(erya.scope);
-              if (currentKey && currentKey.text !== value) messageKeys.current.delete(erya.scope);
-              setDrafts((previous) => ({ ...previous, [erya.scope]: value }));
-            }}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                sendErya();
-              }
-            }}
-          />
-          <input
-            ref={textFileRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.ts,.tsx,.js,.jsx,.py,.html,.css,.sql,.sh,.rs,.go,.java,.c,.cpp,.h"
-            multiple
-            className="hidden"
-            aria-label="二丫附件"
-            onChange={(e) => {
-              fileDialogOpen.current = false;
-              void (async () => {
-                const files = Array.from(e.target.files ?? []);
-                e.target.value = '';
-                if (!files.length || importInFlight.current || sendingRef.current) return;
-                importInFlight.current = true;
-                const scope = erya.scope,
-                  original = aiDraft;
-                const epoch = importEpoch.current;
-                setImporting(true);
-                setImportError('');
-                try {
-                  const next = await Promise.all(
-                    files.map(async (file): Promise<EryaAttachment> => {
-                      if (file.size > 20 * 1024 * 1024) throw Error('单个附件不能超过20MB。');
-                      if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
-                        const content = await new Promise<string>((resolve, reject) => {
-                          const reader = new FileReader();
-                          reader.onload = () =>
-                            typeof reader.result === 'string'
-                              ? resolve(reader.result)
-                              : reject(Error('图片读取失败'));
-                          reader.onerror = () => reject(Error('图片读取失败'));
-                          reader.readAsDataURL(file);
-                        });
-                        return { name: file.name, kind: 'image', content };
-                      }
-                      if (
-                        !/\.(txt|md|csv|json|xml|ya?ml|log|tsx?|jsx?|py|html|css|sql|sh|rs|go|java|c|cpp|h)$/i.test(
-                          file.name,
-                        )
-                      )
-                        throw Error('请选择图片、文本或代码文件。');
-                      const content = new TextDecoder('utf-8', { fatal: true }).decode(
-                        await file.arrayBuffer(),
-                      );
-                      if (content.includes('\0')) throw Error('不支持二进制文件。');
-                      return { name: file.name, kind: 'text', content };
-                    }),
-                  );
-                  eryaAttachmentsSchema.parse([...attachments, ...next]);
-                  if (
-                    !latestErya.current?.active ||
-                    epoch !== importEpoch.current ||
-                    latestErya.current.scope !== scope ||
-                    (latestDrafts.current[scope] ?? '') !== original ||
-                    sendingRef.current
-                  )
-                    throw Error('草稿或工作区已变化，请重新选择文件。');
-                  messageKeys.current.delete(scope);
-                  addAttachments(next, scope);
-                } catch (error) {
-                  setImportError(error instanceof Error ? error.message : '无法读取UTF-8文本。');
-                } finally {
-                  importInFlight.current = false;
-                  setImporting(false);
+          <div className="erya-composer-input">
+            {erya.permissions && (
+              <div className="erya-permissions" role="region" aria-label="二丫权限请求">
+                {erya.permissions}
+              </div>
+            )}
+            {attachments.length > 0 && (
+              <div className="erya-attachments" aria-label="待发送附件">
+                {attachments.map((file, index) => (
+                  <span key={index}>
+                    {file.kind === 'image' && <img src={file.content} alt="" />}
+                    {file.name}
+                    <button
+                      type="button"
+                      disabled={sending}
+                      aria-label={`移除附件 ${file.name}`}
+                      onClick={() => {
+                        messageKeys.current.delete(erya.scope);
+                        setAttachmentDrafts((previous) => ({
+                          ...previous,
+                          [erya.scope]: attachments.filter((_, i) => i !== index),
+                        }));
+                      }}
+                    >
+                      ×
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <EryaMarkdownEditor
+              ref={composerRef}
+              aria-label="给二丫下达指令"
+              disabled={erya.scope === 'pending'}
+              value={aiDraft}
+              onChange={(value) => {
+                importEpoch.current++;
+                const currentKey = messageKeys.current.get(erya.scope);
+                if (currentKey && currentKey.text !== value) messageKeys.current.delete(erya.scope);
+                setDrafts((previous) => ({ ...previous, [erya.scope]: value }));
+              }}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  sendErya();
                 }
-              })();
-            }}
-          />
+              }}
+            />
+            <input
+              ref={textFileRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,.txt,.md,.csv,.json,.xml,.yaml,.yml,.log,.ts,.tsx,.js,.jsx,.py,.html,.css,.sql,.sh,.rs,.go,.java,.c,.cpp,.h"
+              multiple
+              className="hidden"
+              aria-label="二丫附件"
+              onChange={(e) => {
+                fileDialogOpen.current = false;
+                void (async () => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  if (!files.length || importInFlight.current || sendingRef.current) return;
+                  importInFlight.current = true;
+                  const scope = erya.scope,
+                    original = aiDraft;
+                  const epoch = importEpoch.current;
+                  setImporting(true);
+                  setImportError('');
+                  try {
+                    const next = await Promise.all(
+                      files.map(async (file): Promise<EryaAttachment> => {
+                        if (file.size > 20 * 1024 * 1024) throw Error('单个附件不能超过20MB。');
+                        if (/^image\/(png|jpeg|webp|gif)$/.test(file.type)) {
+                          const content = await new Promise<string>((resolve, reject) => {
+                            const reader = new FileReader();
+                            reader.onload = () =>
+                              typeof reader.result === 'string'
+                                ? resolve(reader.result)
+                                : reject(Error('图片读取失败'));
+                            reader.onerror = () => reject(Error('图片读取失败'));
+                            reader.readAsDataURL(file);
+                          });
+                          return { name: file.name, kind: 'image', content };
+                        }
+                        if (
+                          !/\.(txt|md|csv|json|xml|ya?ml|log|tsx?|jsx?|py|html|css|sql|sh|rs|go|java|c|cpp|h)$/i.test(
+                            file.name,
+                          )
+                        )
+                          throw Error('请选择图片、文本或代码文件。');
+                        const content = new TextDecoder('utf-8', { fatal: true }).decode(
+                          await file.arrayBuffer(),
+                        );
+                        if (content.includes('\0')) throw Error('不支持二进制文件。');
+                        return { name: file.name, kind: 'text', content };
+                      }),
+                    );
+                    eryaAttachmentsSchema.parse([...attachments, ...next]);
+                    if (
+                      !latestErya.current?.active ||
+                      epoch !== importEpoch.current ||
+                      latestErya.current.scope !== scope ||
+                      (latestDrafts.current[scope] ?? '') !== original ||
+                      sendingRef.current
+                    )
+                      throw Error('草稿或工作区已变化，请重新选择文件。');
+                    messageKeys.current.delete(scope);
+                    addAttachments(next, scope);
+                  } catch (error) {
+                    setImportError(error instanceof Error ? error.message : '无法读取UTF-8文本。');
+                  } finally {
+                    importInFlight.current = false;
+                    setImporting(false);
+                  }
+                })();
+              }}
+            />
 
-          {(importError || erya.error) && (
-            <p role="alert" className="erya-composer-error">
-              {importError || erya.error}
-            </p>
-          )}
-          <div className="erya-composer-toolbar">
-            <div ref={addRef}>
+            {(importError || erya.error) && (
+              <p role="alert" className="erya-composer-error">
+                {importError || erya.error}
+              </p>
+            )}
+            <div className="erya-composer-toolbar">
+              <div ref={addRef}>
+                <button
+                  type="button"
+                  className="erya-composer-add"
+                  aria-label="截图和添加附件"
+                  aria-expanded={addOpen}
+                  onClick={() => setAddOpen((open) => !open)}
+                >
+                  <Plus size={18} />
+                </button>
+                {addOpen && (
+                  <div className="erya-composer-add-menu" aria-label="添加内容">
+                    <button
+                      type="button"
+                      disabled={importing || sending}
+                      onClick={() => {
+                        setAddOpen(false);
+                        const scope = erya.scope;
+                        setImportError('');
+                        captureInFlight.current = true;
+                        void window.urchin
+                          .invoke('screenshot.capture', { attachment: true })
+                          .then((result) => {
+                            const capture = result as { dataUri?: string };
+                            if (capture.dataUri && latestErya.current?.scope === scope) {
+                              const file: EryaAttachment = {
+                                name: `截图-${Date.now()}.png`,
+                                kind: 'image',
+                                content: capture.dataUri,
+                              };
+                              eryaAttachmentsSchema.parse([...attachments, file]);
+                              addAttachments([file], scope);
+                            }
+                          })
+                          .catch((error) =>
+                            setImportError(error instanceof Error ? error.message : '截图失败'),
+                          )
+                          .finally(() => {
+                            captureInFlight.current = false;
+                          });
+                      }}
+                    >
+                      <Scissors size={14} />
+                      截图
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="添加附件到草稿"
+                      disabled={importing || sending}
+                      onClick={() => {
+                        setAddOpen(false);
+                        fileDialogOpen.current = true;
+                        textFileRef.current?.click();
+                      }}
+                    >
+                      <Plus size={14} />
+                      添加附件 <small>图片 / 文本 / 代码 · 单文件20MB</small>
+                    </button>
+                  </div>
+                )}
+              </div>
+              {erya.policyControls}
+              <button type="button" disabled title="知识库（开发中）">
+                <BookOpen size={14} />
+                知识库
+              </button>
+              <button type="button" disabled title="Agent 集群（开发中）">
+                <Network size={14} />
+                Agent 集群
+              </button>
+              <EryaConversationTools
+                key={erya.scope}
+                data={erya.data}
+                draft={aiDraft}
+                label={erya.modelLabel}
+                onChange={erya.onDataChange}
+                localMode={erya.localMode}
+                onLocalModeChange={erya.onLocalModeChange}
+                sessionExpanded={sessionExpanded}
+                onSessionToggle={() => setSessionExpanded((value) => !value)}
+              />
               <button
                 type="button"
-                className="erya-composer-add"
-                aria-label="截图和添加附件"
-                aria-expanded={addOpen}
-                onClick={() => setAddOpen((open) => !open)}
+                className="erya-composer-send"
+                aria-label="发送给二丫"
+                title="发送（Enter）；Shift+Enter 换行"
+                disabled={
+                  sending || importing || !erya.canSend || (!aiDraft.trim() && !attachments.length)
+                }
+                onClick={sendErya}
               >
-                <Plus size={18} />
+                <ArrowUp size={18} />
               </button>
-              {addOpen && (
-                <div className="erya-composer-add-menu" aria-label="添加内容">
-                  <button
-                    type="button"
-                    disabled={importing || sending}
-                    onClick={() => {
-                      setAddOpen(false);
-                      const scope = erya.scope;
-                      setImportError('');
-                      captureInFlight.current = true;
-                      void window.urchin
-                        .invoke('screenshot.capture', { attachment: true })
-                        .then((result) => {
-                          const capture = result as { dataUri?: string };
-                          if (capture.dataUri && latestErya.current?.scope === scope) {
-                            const file: EryaAttachment = {
-                              name: `截图-${Date.now()}.png`,
-                              kind: 'image',
-                              content: capture.dataUri,
-                            };
-                            eryaAttachmentsSchema.parse([...attachments, file]);
-                            addAttachments([file], scope);
-                          }
-                        })
-                        .catch((error) =>
-                          setImportError(error instanceof Error ? error.message : '截图失败'),
-                        )
-                        .finally(() => {
-                          captureInFlight.current = false;
-                        });
-                    }}
-                  >
-                    <Scissors size={14} />
-                    截图
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="添加附件到草稿"
-                    disabled={importing || sending}
-                    onClick={() => {
-                      setAddOpen(false);
-                      fileDialogOpen.current = true;
-                      textFileRef.current?.click();
-                    }}
-                  >
-                    <Plus size={14} />
-                    添加附件 <small>图片 / 文本 / 代码 · 单文件20MB</small>
-                  </button>
-                </div>
-              )}
             </div>
-            {erya.policyControls}
-            <button type="button" disabled title="知识库（开发中）">
-              <BookOpen size={14} />
-              知识库
-            </button>
-            <button type="button" disabled title="Agent 集群（开发中）">
-              <Network size={14} />
-              Agent 集群
-            </button>
-            <EryaConversationTools
-              key={erya.scope}
-              data={erya.data}
-              draft={aiDraft}
-              label={erya.modelLabel}
-              onChange={erya.onDataChange}
-              localMode={erya.localMode}
-              onLocalModeChange={erya.onLocalModeChange}
-              sessionExpanded={sessionExpanded}
-              onSessionToggle={() => setSessionExpanded((value) => !value)}
-            />
-            <button
-              type="button"
-              className="erya-composer-send"
-              aria-label="发送给二丫"
-              title="发送（Enter）；Shift+Enter 换行"
-              disabled={
-                sending || importing || !erya.canSend || (!aiDraft.trim() && !attachments.length)
-              }
-              onClick={sendErya}
-            >
-              <ArrowUp size={18} />
-            </button>
           </div>
         </section>
       )}

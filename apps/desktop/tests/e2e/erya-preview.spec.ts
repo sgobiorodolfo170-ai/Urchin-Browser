@@ -228,7 +228,16 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     await expect(composerDialog).toHaveCSS('border-left-width', '1px');
     await expect(composerDialog).toHaveCSS('border-right-width', '1px');
     await expect(composerDialog).toHaveCSS('border-bottom-width', '1px');
+    const composerInput = composerDialog.locator('.erya-composer-input');
+    await expect(composerInput).toHaveCSS('border-top-width', '1px');
+    await expect(composerInput).toHaveCSS('border-left-width', '1px');
+    await expect(composerInput).toHaveCSS('border-right-width', '1px');
+    await expect(composerInput).toHaveCSS('border-bottom-width', '1px');
     await expect(session).toHaveCSS('border-top-width', '0px');
+    await expect(bar.getByRole('heading', { name: '**你好二丫**', level: 1 })).toBeVisible();
+    await expect(bar.locator('.erya-history-content')).toHaveCSS('border-top-width', '0px');
+    await expect(bar.locator('.erya-history-title')).toHaveCSS('border-bottom-width', '0px');
+    await expect(bar.locator('.erya-history-tasks')).toHaveCount(0);
     const sessionList = bar.getByRole('complementary', { name: '会话列表' });
     const historyContent = bar.locator('.erya-history-content');
     const listBounds = await sessionList.boundingBox();
@@ -250,9 +259,11 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     await expect(createSession).toBeEnabled();
     await createSession.click();
     await expect(bar.locator('.erya-session-item[aria-current="true"]')).toContainText('新会话');
+    await expect(bar.getByRole('heading', { name: '新会话', level: 1 })).toBeVisible();
     await expect(session.locator('.erya-history-scroll')).not.toContainText('你好二丫');
     await expect(sessionList.locator('.erya-session-item')).toHaveCount(2);
     await sessionList.locator('.erya-session-item').filter({ hasText: '你好二丫' }).click();
+    await expect(bar.getByRole('heading', { name: '**你好二丫**', level: 1 })).toBeVisible();
     await expect(session.locator('.erya-history-scroll')).toContainText('你好二丫');
     await expect(session.locator('.erya-history-scroll')).toContainText('普通对话已经可以发送');
     expect(

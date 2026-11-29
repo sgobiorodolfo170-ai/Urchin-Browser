@@ -22,9 +22,15 @@ export function EryaTaskHistoryControls({
       setBusy(false);
     }
   };
+  const recoverable = data.recoverable;
+  const tasks = data.tasks.filter(
+    (task) => !['completed', 'failed', 'cancelled'].includes(task.state),
+  );
+  const workflows = data.workflows ?? [];
+  if (!recoverable.length && !tasks.length && !workflows.length) return null;
   return (
     <section className="erya-history-tasks" aria-label="任务与恢复">
-      {data.recoverable.map((item) => (
+      {recoverable.map((item) => (
         <div key={item.sessionId}>
           <p>上次会话有{item.pendingCount}项未完成任务；认领后先查看状态与原回执。</p>
           <button
@@ -43,76 +49,74 @@ export function EryaTaskHistoryControls({
           </button>
         </div>
       ))}
-      {data.tasks
-        .filter((t) => !['completed', 'failed', 'cancelled'].includes(t.state))
-        .map((t) => (
-          <div key={t.id}>
-            <p>
-              {t.goal} ·{' '}
-              {t.unknown
-                ? '结果未知，请先核查原回执'
-                : ((
-                    {
-                      draft: '已接收',
-                      planning: '正在准备',
-                      running: '正在执行',
-                      paused: '已暂停',
-                      awaiting_approval: '等待确认',
-                      verifying: '正在核验',
-                    } as Record<string, string>
-                  )[t.state] ?? t.state)}
-            </p>
-            {t.unknown && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void act({
-                    action: 'reconcile',
-                    workspaceId: data.workspaceId,
-                    taskId: t.id,
-                    expectedRevision: t.revision,
-                  })
-                }
-              >
-                核查原回执
-              </button>
-            )}
-            {t.state === 'paused' && !t.unknown && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void act({
-                    action: 'resume',
-                    policyRevision: data.policy?.revision,
-                    workspaceId: data.workspaceId,
-                    taskId: t.id,
-                    expectedRevision: t.revision,
-                    consent: true,
-                  })
-                }
-              >
-                继续未执行步骤
-              </button>
-            )}
+      {tasks.map((task) => (
+        <div key={task.id}>
+          <p>
+            {task.goal} ·{' '}
+            {task.unknown
+              ? '结果未知，请先核查原回执'
+              : ((
+                  {
+                    draft: '已接收',
+                    planning: '正在准备',
+                    running: '正在执行',
+                    paused: '已暂停',
+                    awaiting_approval: '等待确认',
+                    verifying: '正在核验',
+                  } as Record<string, string>
+                )[task.state] ?? task.state)}
+          </p>
+          {task.unknown && (
             <button
               type="button"
               disabled={busy}
               onClick={() =>
                 void act({
-                  action: 'cancel',
+                  action: 'reconcile',
                   workspaceId: data.workspaceId,
-                  taskId: t.id,
-                  expectedRevision: t.revision,
+                  taskId: task.id,
+                  expectedRevision: task.revision,
                 })
               }
             >
-              停止此任务
+              核查原回执
             </button>
-          </div>
-        ))}
-      {data.workflows?.map((flow) => (
+          )}
+          {task.state === 'paused' && !task.unknown && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                void act({
+                  action: 'resume',
+                  policyRevision: data.policy?.revision,
+                  workspaceId: data.workspaceId,
+                  taskId: task.id,
+                  expectedRevision: task.revision,
+                  consent: true,
+                })
+              }
+            >
+              继续未执行步骤
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void act({
+                action: 'cancel',
+                workspaceId: data.workspaceId,
+                taskId: task.id,
+                expectedRevision: task.revision,
+              })
+            }
+          >
+            停止此任务
+          </button>
+        </div>
+      ))}
+      {workflows.map((flow) => (
         <div key={flow.id} role="region" aria-label="邮件跨模块流程">
           <p>{flow.input.goal}</p>
           {flow.stages.map((stage) => (

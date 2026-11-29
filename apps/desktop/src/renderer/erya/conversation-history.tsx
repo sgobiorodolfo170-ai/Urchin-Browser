@@ -69,6 +69,8 @@ export function EryaConversationHistory({
   listWidthRef.current = listWidth;
   const sessions = data?.chatSessions ?? [];
   const activeSessionId = data?.activeChatSessionId;
+  const activeSessionTitle =
+    sessions.find((session) => session.id === activeSessionId)?.title ?? '会话';
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const keepPreview = () => clearTimeout(closeTimer.current);
   const closePreview = () => {
@@ -274,6 +276,9 @@ export function EryaConversationHistory({
         <span />
       </div>
       <div className="erya-history-content">
+        <header className="erya-history-title">
+          <h1>{activeSessionTitle}</h1>
+        </header>
         <div
           className="erya-history-scroll"
           ref={scrollRef}

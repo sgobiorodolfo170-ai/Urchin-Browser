@@ -334,6 +334,14 @@ describe('Erya separate address-bar drafts', () => {
     const composer = screen.getByRole('dialog', { name: '二丫对话输入框' });
     const session = screen.getByRole('region', { name: '完整会话' });
     expect(composer).toContainElement(session);
+    const inputArea = composer.querySelector('.erya-composer-input');
+    expect(inputArea).toContainElement(screen.getByLabelText('给二丫下达指令'));
+    expect(inputArea).toContainElement(screen.getByLabelText('发送给二丫'));
+    expect(screen.getByRole('heading', { name: '测试会话', level: 1 })).toBeVisible();
+    expect(document.querySelector('.erya-history-content')).toContainElement(
+      screen.getByRole('heading', { name: '测试会话', level: 1 }),
+    );
+    expect(document.querySelector('.erya-history-tasks')).toBeNull();
     expect(screen.getByText('问题0')).toBeVisible();
     expect(screen.getByText('回复39')).toBeVisible();
     expect(document.querySelectorAll('.erya-history-message small')).toHaveLength(0);

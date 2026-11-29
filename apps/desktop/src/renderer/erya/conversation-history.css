@@ -143,9 +143,24 @@
   min-width: 0;
   min-height: 0;
 }
+.erya-history-title {
+  flex-shrink: 0;
+  min-width: 0;
+  padding: 14px 48px 10px 16px;
+}
+.erya-history-title h1 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--color-text);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .erya-history-body .erya-history-scroll {
   position: relative;
-  padding: 12px 48px 16px 16px;
+  padding: 4px 48px 16px 16px;
   margin-right: 0;
   flex: 1;
   scrollbar-width: thin;
@@ -154,6 +169,10 @@
   scroll-padding-top: 8px;
 }
 @container (max-width: 419px) {
+  .erya-history-title {
+    padding-right: 40px;
+    padding-left: 12px;
+  }
   .erya-history-body .erya-history-scroll {
     padding-right: 40px;
     padding-left: 12px;
@@ -320,7 +339,6 @@
 .erya-history-tasks {
   margin-bottom: 12px;
   padding: 8px;
-  border-bottom: 1px solid var(--color-border);
   font-size: 13px;
 }
 .erya-history-tasks > div {

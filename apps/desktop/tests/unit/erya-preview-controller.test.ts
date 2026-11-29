@@ -121,6 +121,19 @@ vi.mock('../../src/main/erya/journal-client', () => ({
         Promise.resolve().then(() => h.journal!.session(a)),
       recovery: (a: Parameters<EryaJournalStore['recovery']>[0]) =>
         Promise.resolve().then(() => h.journal!.recovery(a)),
+      conversations: (a: Parameters<EryaJournalStore['conversation']>[0]) =>
+        Promise.resolve().then(
+          () =>
+            h.journal!.conversation(
+              a,
+            ) as import('../../src/main/erya/conversation-contract').ConversationSummary[],
+        ),
+      conversation: (a: Parameters<EryaJournalStore['conversation']>[0]) =>
+        Promise.resolve().then(
+          () =>
+            h.journal!.conversation(a) as
+              import('../../src/main/erya/conversation-contract').ConversationRecord | null,
+        ),
       close: () => Promise.resolve(),
     }),
   },
@@ -698,6 +711,68 @@ describe('Erya product controller with real SQL and execution', () => {
         ok: true,
         data: { chatBusy: true, chats: [{ prompt: '你好', state: 'awaiting_approval' }] },
       });
+    } finally {
+      await f.cleanup();
+    }
+  });
+  it('creates and selects workspace-scoped chat sessions only from the composer', async () => {
+    const f = await fixture();
+    try {
+      const initial = await f.request({ action: 'context' });
+      if (!initial.ok || !initial.data.activeChatSessionId) throw Error('initial conversation');
+      const firstId = initial.data.activeChatSessionId;
+      expect(initial.data.chatSessions).toHaveLength(1);
+      const created = await f.request({ action: 'chat.session.create', workspaceId: 'default' });
+      if (!created.ok) throw Error(created.code);
+      if (!created.data.activeChatSessionId) throw Error('missing active conversation');
+      expect(created.data.activeChatSessionId).not.toBe(firstId);
+      expect(created.data.chatSessions).toHaveLength(2);
+      expect(created.data.chats).toEqual([]);
+      const secondId = created.data.activeChatSessionId;
+      const profileId = f.ctx.storageLayer!.mainStore.get<string>('erya.profileId')!;
+      h.journal!.conversation({
+        action: 'conversation.save',
+        owner: { profileId, workspaceId: 'default', actorId: 'seed', windowId: 'seed' },
+        conversationId: secondId,
+        expectedRevision: 1,
+        state: {
+          id: secondId,
+          title: '中断会话',
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          messages: [
+            {
+              id: randomUUID(),
+              prompt: '未完成的发送',
+              state: 'running',
+              historyKey: 'legacy',
+              clientMessageId: randomUUID(),
+              requestHash: 'd'.repeat(64),
+            },
+          ],
+        },
+      });
+      const selected = await f.request({
+        action: 'chat.session.select',
+        workspaceId: 'default',
+        chatSessionId: firstId,
+      });
+      expect(selected.ok && selected.data.activeChatSessionId).toBe(firstId);
+      expect(selected.ok && selected.data.chatSessions).toHaveLength(2);
+      const recovered = await f.request({
+        action: 'chat.session.select',
+        workspaceId: 'default',
+        chatSessionId: secondId,
+      });
+      expect(recovered.ok && recovered.data.chats?.[0]?.state).toBe('failed');
+      expect(recovered.ok && recovered.data.chats?.[0]?.error).toBe('上次会话未完成，请重新发送。');
+      expect(
+        await f.request({ action: 'chat.session.create', workspaceId: 'other' }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      const assistant = await f.assistant();
+      expect(
+        await assistant({ action: 'chat.session.create', workspaceId: 'default' }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
     } finally {
       await f.cleanup();
     }

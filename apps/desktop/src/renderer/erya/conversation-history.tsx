@@ -2,9 +2,26 @@ import { EryaMarkdown } from './markdown';
 import { EryaTaskHistoryControls } from './task-history-controls';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import { Plus } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
+import {
+  normalizeSessionListWidth,
+  resizeSessionListWidth,
+  sessionListBounds,
+  SESSION_SPLITTER_WIDTH,
+} from './conversation-layout';
 import './conversation-history.css';
 import './raised-surface.css';
+
+const SESSION_LIST_WIDTH_KEY = 'erya.sessionListWidth';
+function readSessionListWidth(): number {
+  try {
+    const raw = localStorage.getItem(SESSION_LIST_WIDTH_KEY);
+    return normalizeSessionListWidth(raw === null ? undefined : Number(raw), 800);
+  } catch {
+    return normalizeSessionListWidth(undefined, 800);
+  }
+}
 
 interface Turn {
   id: string;
@@ -14,38 +31,44 @@ interface Turn {
 export function EryaConversationHistory({
   data,
   onChange,
+  onSessionChange,
+  sessionChanging = false,
 }: {
   data?: EryaPreviewData | null;
   onChange?: (data: EryaPreviewData) => void;
+  onSessionChange?: (sessionId?: string) => Promise<void>;
+  sessionChanging?: boolean;
 }) {
-  const turns: Turn[] = [
-    ...(data?.chats ?? []).map((m) => ({
-      id: 'chat:' + m.id,
-      prompt: m.prompt,
-      reply:
-        m.response ??
-        m.error ??
-        (m.state === 'awaiting_approval'
-          ? '等待外发确认'
-          : m.state === 'running'
-            ? '正在回复…'
-            : '已取消'),
-    })),
-    ...(data?.tasks ?? []).map((t) => ({
-      id: 'task:' + t.id,
-      prompt: t.goal,
-      reply: [t.state, t.noteResult?.title, t.approval?.title, t.approval?.content]
-        .filter(Boolean)
-        .join('\n'),
-    })),
-  ];
+  const turns: Turn[] = (data?.chats ?? []).map((m) => ({
+    id: 'chat:' + m.id,
+    prompt: m.prompt,
+    reply:
+      m.response ??
+      m.error ??
+      (m.state === 'awaiting_approval'
+        ? '等待外发确认'
+        : m.state === 'running'
+          ? '正在回复…'
+          : '已取消'),
+  }));
   const scrollRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLElement>(null);
   const turnRefs = useRef(new Map<string, HTMLElement>());
   const [active, setActive] = useState(0);
   const [lens, setLens] = useState<number | null>(null);
   const [previewIndex, setPreviewIndex] = useState<number | null>(null);
   const [previewStyle, setPreviewStyle] = useState<CSSProperties>({});
+  const [listWidth, setListWidth] = useState(readSessionListWidth);
+  const [containerWidth, setContainerWidth] = useState(800);
+  const [dragging, setDragging] = useState(false);
+  const [sessionBusy, setSessionBusy] = useState(false);
+  const [sessionError, setSessionError] = useState('');
+  const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
+  const listWidthRef = useRef(listWidth);
+  listWidthRef.current = listWidth;
+  const sessions = data?.chatSessions ?? [];
+  const activeSessionId = data?.activeChatSessionId;
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const keepPreview = () => clearTimeout(closeTimer.current);
   const closePreview = () => {
@@ -56,6 +79,52 @@ export function EryaConversationHistory({
     }, 180);
   };
   useEffect(() => () => clearTimeout(closeTimer.current), []);
+  useLayoutEffect(() => {
+    const element = bodyRef.current;
+    if (!element) return;
+    const measure = () => {
+      const width = element.getBoundingClientRect().width;
+      if (width <= 0) return;
+      setContainerWidth(width);
+      setListWidth((current) => normalizeSessionListWidth(current, width));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    setActive(0);
+    setLens(null);
+    setPreviewIndex(null);
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [activeSessionId]);
+  const saveListWidth = (width: number) => {
+    try {
+      localStorage.setItem(SESSION_LIST_WIDTH_KEY, String(width));
+    } catch {
+      /* 存储不可用时仅在本次展开期间生效。 */
+    }
+  };
+  const finishResize = () => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDragging(false);
+    saveListWidth(listWidthRef.current);
+  };
+  const changeSession = async (sessionId?: string) => {
+    if (!onSessionChange || sessionBusy || sessionChanging || data?.chatBusy) return;
+    setSessionBusy(true);
+    setSessionError('');
+    try {
+      await onSessionChange(sessionId);
+    } catch {
+      setSessionError('操作未完成，请重试。');
+    } finally {
+      setSessionBusy(false);
+    }
+  };
   const current = previewIndex === null ? undefined : turns[previewIndex];
   useLayoutEffect(() => {
     if (previewIndex === null) return;
@@ -94,111 +163,223 @@ export function EryaConversationHistory({
             Math.max(0, Math.min(lens - 2, turns.length - 5)),
             Math.max(0, Math.min(lens - 2, turns.length - 5)) + 5,
           );
+  const bounds = sessionListBounds(containerWidth);
   return (
-    <div className="erya-history-body">
+    <div
+      ref={bodyRef}
+      className={`erya-history-body${dragging ? ' erya-history-resizing' : ''}`}
+      style={{
+        gridTemplateColumns: `${listWidth}px ${SESSION_SPLITTER_WIDTH}px minmax(${bounds.historyMinimum}px, 1fr)`,
+      }}
+    >
+      <aside className="erya-session-list" aria-label="会话列表">
+        <header className="erya-session-list-header">
+          <span>会话</span>
+          <button
+            type="button"
+            aria-label="新建会话"
+            title="新建会话"
+            disabled={
+              !data || !onSessionChange || sessionBusy || sessionChanging || !!data.chatBusy
+            }
+            onClick={() => void changeSession()}
+          >
+            <Plus size={16} />
+          </button>
+        </header>
+        <div className="erya-session-list-scroll">
+          {!sessions.length && <p>暂无会话</p>}
+          {!!sessions.length && (
+            <ul>
+              {sessions.map((session) => (
+                <li key={session.id}>
+                  <button
+                    type="button"
+                    className="erya-session-item"
+                    aria-label={`切换到会话：${session.title}`}
+                    aria-current={session.id === activeSessionId ? 'true' : undefined}
+                    disabled={sessionBusy || sessionChanging || !!data?.chatBusy}
+                    onClick={() => void changeSession(session.id)}
+                  >
+                    <span>{session.title}</span>
+                    <small>
+                      {session.messageCount ? `${session.messageCount} 条消息` : '暂无消息'}
+                    </small>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {sessionError && (
+            <p role="alert" className="erya-session-error">
+              {sessionError}
+            </p>
+          )}
+        </div>
+      </aside>
       <div
-        className="erya-history-scroll"
-        ref={scrollRef}
-        onScroll={() => {
-          const scroller = scrollRef.current;
-          if (!scroller) return;
-          const index = turns.findIndex((turn) => {
-            const node = turnRefs.current.get(turn.id);
-            return node && node.offsetTop + node.offsetHeight > scroller.scrollTop + 8;
-          });
-          if (index >= 0) setActive(index);
+        role="separator"
+        aria-label="调整会话列表宽度"
+        aria-orientation="vertical"
+        aria-valuemin={bounds.minimum}
+        aria-valuemax={bounds.maximum}
+        aria-valuenow={listWidth}
+        tabIndex={0}
+        className="erya-session-splitter"
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          dragRef.current = {
+            pointerId: event.pointerId,
+            startX: event.clientX,
+            startWidth: listWidthRef.current,
+          };
+          event.currentTarget.setPointerCapture(event.pointerId);
+          setDragging(true);
+        }}
+        onPointerMove={(event) => {
+          const drag = dragRef.current;
+          if (drag?.pointerId !== event.pointerId) return;
+          const next = resizeSessionListWidth(
+            drag.startWidth,
+            event.clientX - drag.startX,
+            containerWidth,
+          );
+          listWidthRef.current = next;
+          setListWidth(next);
+        }}
+        onPointerUp={finishResize}
+        onPointerCancel={finishResize}
+        onLostPointerCapture={finishResize}
+        onKeyDown={(event) => {
+          const step = event.shiftKey ? 48 : 16;
+          const delta =
+            event.key === 'ArrowLeft'
+              ? -step
+              : event.key === 'ArrowRight'
+                ? step
+                : event.key === 'Home'
+                  ? -containerWidth
+                  : event.key === 'End'
+                    ? containerWidth
+                    : 0;
+          if (!delta) return;
+          event.preventDefault();
+          const next = resizeSessionListWidth(listWidthRef.current, delta, containerWidth);
+          listWidthRef.current = next;
+          setListWidth(next);
+          saveListWidth(next);
         }}
       >
-        {data && <EryaTaskHistoryControls data={data} onChange={onChange} />}
-        {!turns.length && <p>暂无会话</p>}
-        {turns.map((turn, index) => (
-          <article
-            className="erya-history-turn"
-            key={turn.id}
-            aria-label={`第 ${index + 1} 轮会话`}
-            ref={(node) => {
-              if (node) turnRefs.current.set(turn.id, node);
-              else turnRefs.current.delete(turn.id);
-            }}
-          >
-            <div className="erya-history-message erya-history-user" aria-label="用户消息">
-              <EryaMarkdown source={turn.prompt} />
-            </div>
-            <div className="erya-history-message erya-history-assistant" aria-label="二丫回复">
-              <EryaMarkdown source={turn.reply} />
-            </div>
-          </article>
-        ))}
+        <span />
       </div>
-      {turns.length > 0 && (
-        <nav
-          className="erya-prompt-rail"
-          aria-label="提示词定位"
-          ref={railRef}
-          style={{ height: `${Math.min(160, turns.length * 5)}px` }}
-          onMouseLeave={closePreview}
-          onBlur={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget)) {
-              closePreview();
-            }
-          }}
-          onMouseMove={(e) => {
-            if ((e.target as HTMLElement).closest('.erya-prompt-lens')) return;
-            const bounds = e.currentTarget.getBoundingClientRect();
-            const index = Math.max(
-              0,
-              Math.min(
-                turns.length - 1,
-                Math.floor(((e.clientY - bounds.top) / Math.max(1, bounds.height)) * turns.length),
-              ),
-            );
-            reveal(index);
+      <div className="erya-history-content">
+        <div
+          className="erya-history-scroll"
+          ref={scrollRef}
+          onScroll={() => {
+            const scroller = scrollRef.current;
+            if (!scroller) return;
+            const index = turns.findIndex((turn) => {
+              const node = turnRefs.current.get(turn.id);
+              return node && node.offsetTop + node.offsetHeight > scroller.scrollTop + 8;
+            });
+            if (index >= 0) setActive(index);
           }}
         >
-          <div className="erya-prompt-bars">
-            {turns.map((turn, index) => (
-              <button
-                type="button"
-                className="erya-prompt-bar"
-                key={turn.id}
-                aria-label={`定位第 ${index + 1} 条提示词`}
-                aria-current={active === index ? 'location' : undefined}
-                onFocus={() => reveal(index)}
-                onClick={() => jump(index)}
-              >
-                <span style={{ width: `${Math.min(100, 35 + turn.prompt.length)}%` }} />
-              </button>
-            ))}
-          </div>
-          {lens !== null && (
-            <div
-              className="erya-prompt-lens"
-              aria-label="放大提示词定位"
-              style={{
-                top:
-                  turns.length * 5 < 116
-                    ? '50%'
-                    : `clamp(58px, ${((lens + 0.5) / turns.length) * 100}%, calc(100% - 58px))`,
+          {data && <EryaTaskHistoryControls data={data} onChange={onChange} />}
+          {!turns.length && <p>暂无会话</p>}
+          {turns.map((turn, index) => (
+            <article
+              className="erya-history-turn"
+              key={turn.id}
+              aria-label={`第 ${index + 1} 轮会话`}
+              ref={(node) => {
+                if (node) turnRefs.current.set(turn.id, node);
+                else turnRefs.current.delete(turn.id);
               }}
             >
-              {neighbors.map(({ turn, index }) => (
+              <div className="erya-history-message erya-history-user" aria-label="用户消息">
+                <EryaMarkdown source={turn.prompt} />
+              </div>
+              <div className="erya-history-message erya-history-assistant" aria-label="二丫回复">
+                <EryaMarkdown source={turn.reply} />
+              </div>
+            </article>
+          ))}
+        </div>
+        {turns.length > 0 && (
+          <nav
+            className="erya-prompt-rail"
+            aria-label="提示词定位"
+            ref={railRef}
+            style={{ height: `${Math.min(160, turns.length * 5)}px` }}
+            onMouseLeave={closePreview}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) {
+                closePreview();
+              }
+            }}
+            onMouseMove={(e) => {
+              if ((e.target as HTMLElement).closest('.erya-prompt-lens')) return;
+              const bounds = e.currentTarget.getBoundingClientRect();
+              const index = Math.max(
+                0,
+                Math.min(
+                  turns.length - 1,
+                  Math.floor(
+                    ((e.clientY - bounds.top) / Math.max(1, bounds.height)) * turns.length,
+                  ),
+                ),
+              );
+              reveal(index);
+            }}
+          >
+            <div className="erya-prompt-bars">
+              {turns.map((turn, index) => (
                 <button
                   type="button"
+                  className="erya-prompt-bar"
                   key={turn.id}
-                  aria-label={`跳转第 ${index + 1} 条提示词`}
+                  aria-label={`定位第 ${index + 1} 条提示词`}
                   aria-current={active === index ? 'location' : undefined}
-                  onMouseEnter={() => setPreviewIndex(index)}
-                  onFocus={() => setPreviewIndex(index)}
+                  onFocus={() => reveal(index)}
                   onClick={() => jump(index)}
                 >
-                  <small>{index + 1}</small>
                   <span style={{ width: `${Math.min(100, 35 + turn.prompt.length)}%` }} />
                 </button>
               ))}
             </div>
-          )}
-        </nav>
-      )}
+            {lens !== null && (
+              <div
+                className="erya-prompt-lens"
+                aria-label="放大提示词定位"
+                style={{
+                  top:
+                    turns.length * 5 < 116
+                      ? '50%'
+                      : `clamp(58px, ${((lens + 0.5) / turns.length) * 100}%, calc(100% - 58px))`,
+                }}
+              >
+                {neighbors.map(({ turn, index }) => (
+                  <button
+                    type="button"
+                    key={turn.id}
+                    aria-label={`跳转第 ${index + 1} 条提示词`}
+                    aria-current={active === index ? 'location' : undefined}
+                    onMouseEnter={() => setPreviewIndex(index)}
+                    onFocus={() => setPreviewIndex(index)}
+                    onClick={() => jump(index)}
+                  >
+                    <small>{index + 1}</small>
+                    <span style={{ width: `${Math.min(100, 35 + turn.prompt.length)}%` }} />
+                  </button>
+                ))}
+              </div>
+            )}
+          </nav>
+        )}
+      </div>
       {current &&
         createPortal(
           <aside

@@ -10,6 +10,12 @@ import {
 } from './journal-contract';
 import type { SessionAction, SessionPersistence } from './state-contract';
 import type { RecoveryAction } from './recovery-contract';
+import {
+  conversationRecordSchema,
+  type ConversationAction,
+  type ConversationRecord,
+  type ConversationSummary,
+} from './conversation-contract';
 type Success = Extract<JournalResponse, { ok: true }>;
 /** 有界请求/超时/退出即失败关闭；写入超时不自动重发。宿主必须在退出时close。 */
 export class EryaJournalClient implements OperationJournal, SessionPersistence {
@@ -79,7 +85,37 @@ export class EryaJournalClient implements OperationJournal, SessionPersistence {
     }
     return result.recovery;
   }
-  private exchange(action: JournalAction | SessionAction | RecoveryAction): Promise<Success> {
+  async conversations(
+    action: Extract<ConversationAction, { action: 'conversation.list' }>,
+  ): Promise<ConversationSummary[]> {
+    const result = await this.exchange(action);
+    if (!result.conversations) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return result.conversations.map((item) => ({ ...item }));
+  }
+  async conversation(
+    action: Exclude<ConversationAction, { action: 'conversation.list' }>,
+  ): Promise<ConversationRecord | null> {
+    const result = await this.exchange(action);
+    if (result.conversation === undefined) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    if (
+      result.conversation &&
+      action.action !== 'conversation.ensure' &&
+      result.conversation.id !== action.conversationId
+    ) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return result.conversation ? conversationRecordSchema.parse(result.conversation) : null;
+  }
+  private exchange(
+    action: JournalAction | SessionAction | RecoveryAction | ConversationAction,
+  ): Promise<Success> {
     if (this.failed || this.pending.size >= 16) return Promise.reject(Error('TOOL_FAILED'));
     const request = journalRequestSchema.parse({ version: 1, id: randomUUID(), payload: action });
     return new Promise((resolve, reject) => {

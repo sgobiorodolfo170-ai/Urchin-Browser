@@ -8,7 +8,7 @@ import { EryaDialogueCard } from '../erya/dialogue-card';
  * 不挂载完整 App——状态由主渲染进程经主进程中转同步；用户动作回传主渲染进程。
  * 页面背景透明，仅渲染 3D 卡片，透出底层网页。
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { StatusBar } from './status-bar';
 import type { StatusBarState, StatusBarAction } from '@urchin/ipc-contract';
@@ -58,6 +58,9 @@ export function StatusBarRoot() {
     revision: null,
     enabled: false,
   });
+  const [sessionChanging, setSessionChanging] = useState(false);
+  const eryaMutation = useRef(0);
+  const sessionActionPending = useRef(false);
   const modelRevision = erya?.model?.revision ?? null;
   const useModel = modelChoice.revision === modelRevision ? modelChoice.enabled : !!modelRevision;
   const setUseModel = (enabled: boolean) => setModelChoice({ revision: modelRevision, enabled });
@@ -66,11 +69,12 @@ export function StatusBarRoot() {
     let alive = true,
       pending = false;
     const refresh = async () => {
-      if (pending) return;
+      if (pending || sessionActionPending.current) return;
       pending = true;
+      const mutation = eryaMutation.current;
       try {
         const next = await preview({ action: 'context' });
-        if (alive)
+        if (alive && mutation === eryaMutation.current)
           setErya((previous) =>
             JSON.stringify(previous) === JSON.stringify(next) ? previous : next,
           );
@@ -97,23 +101,53 @@ export function StatusBarRoot() {
     attachments?: import('../../shared/erya-attachments').EryaAttachment[],
   ) => {
     if (!erya) throw Error('STATE');
+    if (sessionActionPending.current) throw Error('STATE');
+    sessionActionPending.current = true;
     setEryaError('');
+    const mutation = ++eryaMutation.current;
     try {
-      setErya(
-        await preview({
-          action: 'chat.send',
-          attachments,
-          workspaceId: erya.workspaceId,
-          policyRevision: erya.policy?.revision,
-          modelRevision: useModel ? erya.model?.revision : undefined,
-          localOnly: !useModel,
-          prompt,
-          idempotencyKey: key,
-        }),
-      );
+      const next = await preview({
+        action: 'chat.send',
+        attachments,
+        chatSessionId: erya.activeChatSessionId,
+        workspaceId: erya.workspaceId,
+        policyRevision: erya.policy?.revision,
+        modelRevision: useModel ? erya.model?.revision : undefined,
+        localOnly: !useModel,
+        prompt,
+        idempotencyKey: key,
+      });
+      if (mutation === eryaMutation.current) setErya(next);
     } catch (error) {
       setEryaError(previewError(error));
       throw error;
+    } finally {
+      sessionActionPending.current = false;
+    }
+  };
+  const changeEryaSession = async (sessionId?: string) => {
+    if (!erya || sessionActionPending.current) throw Error('STATE');
+    sessionActionPending.current = true;
+    setSessionChanging(true);
+    setEryaError('');
+    const mutation = ++eryaMutation.current;
+    try {
+      const next = await preview(
+        sessionId
+          ? {
+              action: 'chat.session.select',
+              workspaceId: erya.workspaceId,
+              chatSessionId: sessionId,
+            }
+          : { action: 'chat.session.create', workspaceId: erya.workspaceId },
+      );
+      if (mutation === eryaMutation.current) setErya(next);
+    } catch (error) {
+      setEryaError(previewError(error));
+      throw error;
+    } finally {
+      sessionActionPending.current = false;
+      setSessionChanging(false);
     }
   };
 
@@ -303,10 +337,12 @@ export function StatusBarRoot() {
           modelLabel: useModel ? erya?.model?.settings.model : '本地模式',
           error: eryaError,
           active: eryaMode,
-          scope: erya?.workspaceId ?? 'pending',
-          canSend: !!erya && !erya.chatBusy,
+          scope: erya?.activeChatSessionId ?? erya?.workspaceId ?? 'pending',
+          canSend: !!erya && !erya.chatBusy && !sessionChanging,
           onToggle: toggleErya,
           onSend: sendErya,
+          onSessionChange: changeEryaSession,
+          sessionChanging,
         }}
         state={displayState}
         focused={focused}

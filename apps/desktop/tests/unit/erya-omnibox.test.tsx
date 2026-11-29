@@ -12,6 +12,7 @@ const props = {
 };
 // 40 轮已完成对话快照：覆盖会话区双方消息、提示词定位条与跳转。
 function chatSnapshot(): EryaPreviewData {
+  const sessionId = crypto.randomUUID();
   return {
     workspaceId: 'default',
     mode: 'local-bookmark-preview',
@@ -20,6 +21,25 @@ function chatSnapshot(): EryaPreviewData {
     folders: [],
     tasks: [],
     recoverable: [],
+    activeChatSessionId: sessionId,
+    chatSessions: [
+      {
+        id: sessionId,
+        title: '测试会话',
+        createdAt: 1,
+        updatedAt: 2,
+        messageCount: 40,
+        revision: 2,
+      },
+      {
+        id: crypto.randomUUID(),
+        title: '另一个会话',
+        createdAt: 1,
+        updatedAt: 1,
+        messageCount: 0,
+        revision: 1,
+      },
+    ],
     chats: Array.from({ length: 40 }, (_, i) => ({
       id: crypto.randomUUID(),
       prompt: '问题' + i,
@@ -31,6 +51,7 @@ function chatSnapshot(): EryaPreviewData {
 afterEach(() => {
   // 展开状态写 localStorage，清掉避免影响同文件后续用例的默认折叠前提。
   localStorage.removeItem('erya.sessionExpanded');
+  localStorage.removeItem('erya.sessionListWidth');
 });
 describe('Erya separate address-bar drafts', () => {
   it('closes the add menu on outside focus and window blur, and removes the close button', () => {
@@ -213,6 +234,35 @@ describe('Erya separate address-bar drafts', () => {
     await waitFor(() => expect(send).toHaveBeenCalledTimes(3));
     expect(send.mock.calls[2]![1]).not.toBe(send.mock.calls[1]![1]);
   });
+  it('keeps retry keys isolated when switching between conversations', async () => {
+    const send = vi
+      .fn<(prompt: string, key: string) => Promise<void>>()
+      .mockRejectedValueOnce(Error('failed'))
+      .mockResolvedValue(undefined);
+    const erya = { active: true, scope: 'one', canSend: true, onToggle: vi.fn(), onSend: send };
+    const { rerender } = render(<Omnibox {...props} erya={erya} />);
+    const input = screen.getByLabelText('给二丫下达指令');
+    input.textContent = '第一会话草稿';
+    fireEvent.input(input);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByLabelText('发送给二丫')).not.toBeDisabled());
+    const firstKey = send.mock.calls[0]![1];
+
+    rerender(<Omnibox {...props} erya={{ ...erya, scope: 'two' }} />);
+    expect(input).toBeEmptyDOMElement();
+    input.textContent = '第二会话草稿';
+    fireEvent.input(input);
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(input).toBeEmptyDOMElement());
+    const secondKey = send.mock.calls[1]![1];
+    expect(secondKey).not.toBe(firstKey);
+
+    rerender(<Omnibox {...props} erya={erya} />);
+    expect(input).toHaveTextContent('第一会话草稿');
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(input).toBeEmptyDOMElement());
+    expect(send.mock.calls[2]![1]).toBe(firstKey);
+  });
   it('collapses on outside pointerdown and window blur, but not inside the composer, popups or the toggle button', () => {
     const toggle = vi.fn();
     render(
@@ -304,6 +354,65 @@ describe('Erya separate address-bar drafts', () => {
     localStorage.setItem('erya.sessionExpanded', '1');
     render(<Omnibox {...props} erya={{ ...erya, active: true }} />);
     expect(screen.getByRole('region', { name: '完整会话' })).toBeInTheDocument();
+  });
+  it('shows the session list left of the body and creates or switches conversations', async () => {
+    const data = chatSnapshot(),
+      onSessionChange = vi.fn().mockResolvedValue(undefined);
+    render(
+      <Omnibox
+        {...props}
+        erya={{
+          active: true,
+          scope: 'one',
+          canSend: true,
+          onToggle: vi.fn(),
+          onSend: vi.fn(),
+          data,
+          onSessionChange,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('查看完整会话'));
+    const list = screen.getByRole('complementary', { name: '会话列表' });
+    const body = document.querySelector('.erya-history-content')!;
+    expect(list.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('button', { name: '切换到会话：测试会话' })).toHaveAttribute(
+      'aria-current',
+      'true',
+    );
+    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+    await waitFor(() => expect(onSessionChange).toHaveBeenCalledWith(undefined));
+    fireEvent.click(screen.getByRole('button', { name: '切换到会话：另一个会话' }));
+    await waitFor(() => expect(onSessionChange).toHaveBeenCalledWith(data.chatSessions![1]!.id));
+  });
+  it('drags and keyboard-adjusts the session divider and persists its width', () => {
+    Object.defineProperty(HTMLElement.prototype, 'setPointerCapture', {
+      configurable: true,
+      value: vi.fn(),
+    });
+    render(
+      <Omnibox
+        {...props}
+        erya={{
+          active: true,
+          scope: 'one',
+          canSend: true,
+          onToggle: vi.fn(),
+          onSend: vi.fn(),
+          data: chatSnapshot(),
+          onSessionChange: vi.fn(),
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('查看完整会话'));
+    const splitter = screen.getByRole('separator', { name: '调整会话列表宽度' });
+    fireEvent.pointerDown(splitter, { pointerId: 1, clientX: 200 });
+    fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 260 });
+    fireEvent.pointerUp(splitter, { pointerId: 1, clientX: 260 });
+    expect(localStorage.getItem('erya.sessionListWidth')).toBe('248');
+    fireEvent.keyDown(splitter, { key: 'ArrowRight' });
+    expect(localStorage.getItem('erya.sessionListWidth')).toBe('264');
+    expect(splitter).toHaveAttribute('aria-valuenow', '264');
   });
   it('previews nearby prompt bars and jumps to the exact turn inside the merged session area', () => {
     render(

@@ -84,6 +84,8 @@ interface Group {
 
   latestInteraction?: 'chat' | 'task';
   chat?: EryaChatSession;
+  chatSending?: boolean;
+  chatSessionMutating?: boolean;
   sourceView?: EryaPreviewData['sourceView'];
   memoryEpoch?: number;
   memorySelection?: z.infer<typeof memorySelectionSchema>;
@@ -973,6 +975,88 @@ export function installEryaPreview(
     !windows.owner(b.sender) &&
     b.sender !== ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents &&
     ctx.statusBars?.resolveWindowId(b.sender) === b.parentId;
+  const chatBusy = (b: ReturnType<typeof bind>, ignoreCurrentSessionMutation = false) => {
+    for (const group of groups.values()) {
+      if (group.workspaceId !== b.owner.workspaceId) continue;
+      if (
+        group.chat?.busy ||
+        group.chatSending ||
+        group.gate.pending ||
+        group.inputSubmitting ||
+        (group.chatSessionMutating && !(ignoreCurrentSessionMutation && group === b.group))
+      )
+        return true;
+      const tasks = group.session?.read((runtime) => runtime.exportState().tasks) ?? [];
+      if (tasks.some((task) => ['planning', 'running', 'verifying'].includes(task.state)))
+        return true;
+    }
+    return false;
+  };
+  const ensureChat = async (b: ReturnType<typeof bind>) => {
+    if (!b.group.chat) {
+      const log = () => worker();
+      const conversationOwner = {
+        profileId: b.owner.profileId,
+        workspaceId: b.owner.workspaceId,
+        actorId: b.owner.actorId,
+        windowId: b.owner.windowId,
+      };
+      b.group.chat = new EryaChatSession(
+        models,
+        b.group.gate,
+        (tokens) => {
+          const prior = storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0;
+          storage!.mainStore.set(
+            'erya.reportedModelTokens',
+            Math.min(
+              Number.MAX_SAFE_INTEGER,
+              (Number.isSafeInteger(prior) && prior >= 0 ? prior : 0) + tokens,
+            ),
+          );
+        },
+        () => b.group.policy.outbound(models.read()!.settings.endpoint, b.group.policy.revision()),
+        {
+          list: async () =>
+            (await log()).conversations({ action: 'conversation.list', owner: conversationOwner }),
+          ensure: async (id) =>
+            (await (
+              await log()
+            ).conversation({
+              action: 'conversation.ensure',
+              owner: conversationOwner,
+              conversationId: id,
+            }))!,
+          create: async (id) =>
+            (await (
+              await log()
+            ).conversation({
+              action: 'conversation.create',
+              owner: conversationOwner,
+              conversationId: id,
+            }))!,
+          load: async (id, recover) =>
+            (await log()).conversation({
+              action: 'conversation.load',
+              owner: conversationOwner,
+              conversationId: id,
+              recover: recover === true && !chatBusy(b, true),
+            }),
+          save: async (id, expectedRevision, state) =>
+            (await (
+              await log()
+            ).conversation({
+              action: 'conversation.save',
+              owner: conversationOwner,
+              conversationId: id,
+              expectedRevision,
+              state,
+            }))!,
+        },
+      );
+    }
+    await b.group.chat.ready();
+    return b.group.chat;
+  };
   const canManageSettings = (b: ReturnType<typeof bind>) =>
     windows.owner(b.sender)?.role === 'assistant' ||
     ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents === b.sender;
@@ -994,6 +1078,8 @@ export function installEryaPreview(
         ? (await (await worker()).recovery({ action: 'recovery.list', owner: b.owner })).candidates
         : [];
     if (!resolve(b)) throw Error('PERMISSION_DENIED');
+    const chat = await ensureChat(b),
+      chatSessions = await chat.listSummaries();
     const state = b.group.session?.read((r) => r.exportState());
     const notebooks = availableNotebooks();
     const notes = availableNotes();
@@ -1008,9 +1094,11 @@ export function installEryaPreview(
       mode: 'local-bookmark-preview',
       reportedTokens: storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0,
       model: models.read(),
-      chats: b.group.chat?.messages,
+      chats: chat.messages,
+      chatSessions,
+      activeChatSessionId: chat.activeSessionId,
       bubbleSizeLimit: windows.limits(b.sender),
-      chatBusy: b.group.chat?.busy ?? false,
+      chatBusy: chatBusy(b),
       latestInteraction: b.group.latestInteraction,
       providers:
         ctx.windowManager.getWindow(b.parentId)?.browserWindow.webContents === b.sender ||
@@ -2368,9 +2456,23 @@ export function installEryaPreview(
           b.group.inputSubmitting = false;
         }
       }
+      if (req.action === 'chat.session.create' || req.action === 'chat.session.select') {
+        if (!isComposer(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
+        if (chatBusy(b)) throw Error('STATE');
+        b.group.chatSessionMutating = true;
+        try {
+          const chat = await ensureChat(b);
+          if (req.action === 'chat.session.create') await chat.createSession();
+          else await chat.selectSession(req.chatSessionId);
+          return { ok: true, data: await data(b) };
+        } finally {
+          b.group.chatSessionMutating = false;
+        }
+      }
       if (req.action === 'chat.send') {
         if (b.group.inputSubmitting && !internalEvents.has(event)) throw Error('STATE');
         if (windows.owner(b.sender)) throw Error('PERMISSION_DENIED');
+        if (!internalEvents.has(event) && chatBusy(b)) throw Error('STATE');
         if (b.group.chat?.busy || b.group.gate.pending) throw Error('STATE');
         const continuationKey =
           b.group.inputRequest?.taskKey ?? internalEvents.get(event) ?? req.idempotencyKey;
@@ -2426,42 +2528,34 @@ export function installEryaPreview(
         b.group.inputRequest = undefined;
         if (internalEvents.get(event) !== continuationKey)
           internalEvents.set(event, continuationKey);
-        b.group.chat ??= new EryaChatSession(
-          models,
-          b.group.gate,
-          (tokens) => {
-            const prior = storage!.mainStore.get<number>('erya.reportedModelTokens') ?? 0;
-            storage!.mainStore.set(
-              'erya.reportedModelTokens',
-              Math.min(
-                Number.MAX_SAFE_INTEGER,
-                (Number.isSafeInteger(prior) && prior >= 0 ? prior : 0) + tokens,
-              ),
-            );
-          },
-          () =>
-            b.group.policy.outbound(models.read()!.settings.endpoint, b.group.policy.revision()),
-        );
-        await windows.show(b.parentId);
-        if (b.group.chat.busy || b.group.gate.pending) throw Error('STATE');
-        if (models.read()?.revision !== req.modelRevision) throw Error('REVISION_CONFLICT');
-        if (req.policyRevision && req.policyRevision !== b.group.policy.revision())
-          throw Error('REVISION_CONFLICT');
-        b.group.policy.begin(continuationKey);
-        b.group.policy.outbound(
-          models.read()!.settings.endpoint,
-          req.policyRevision ?? b.group.policy.revision(),
-          false,
-        );
-        const options = req.policyRevision ? await buildChatOptions(b, event, req) : undefined;
-        b.group.chat.start(
-          req.prompt,
-          req.idempotencyKey,
-          () => !!resolve(b) && (!req.policyRevision || b.group.policy.live(req.policyRevision)),
-          options,
-          req.attachments,
-        );
-        b.group.latestInteraction = 'chat';
+        b.group.chatSending = true;
+        try {
+          const chat = await ensureChat(b);
+          if (req.chatSessionId && req.chatSessionId !== chat.activeSessionId)
+            await chat.selectSession(req.chatSessionId);
+          await windows.show(b.parentId);
+          if (chat.busy || b.group.gate.pending) throw Error('STATE');
+          if (models.read()?.revision !== req.modelRevision) throw Error('REVISION_CONFLICT');
+          if (req.policyRevision && req.policyRevision !== b.group.policy.revision())
+            throw Error('REVISION_CONFLICT');
+          b.group.policy.begin(continuationKey);
+          b.group.policy.outbound(
+            models.read()!.settings.endpoint,
+            req.policyRevision ?? b.group.policy.revision(),
+            false,
+          );
+          const options = req.policyRevision ? await buildChatOptions(b, event, req) : undefined;
+          await chat.start(
+            req.prompt,
+            req.idempotencyKey,
+            () => !!resolve(b) && (!req.policyRevision || b.group.policy.live(req.policyRevision)),
+            options,
+            req.attachments,
+          );
+          b.group.latestInteraction = 'chat';
+        } finally {
+          b.group.chatSending = false;
+        }
       }
       if (req.action === 'bubble.resize') {
         if (!windows.owner(b.sender) || !resolve(b)) throw Error('PERMISSION_DENIED');

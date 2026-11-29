@@ -535,6 +535,56 @@ describe('Erya journal worker', () => {
       await next.close();
     }
   });
+  it('persists conversations through worker termination and restores the latest session', async () => {
+    const path = join(root, 'conversations.db');
+    const first = new EryaJournalClient(
+      new Worker(entry, { workerData: { path, profileId: owner.profileId } }),
+    );
+    const id = randomUUID();
+    await first.conversation({ action: 'conversation.create', owner, conversationId: id });
+    const now = Date.now();
+    await first.conversation({
+      action: 'conversation.save',
+      owner,
+      conversationId: id,
+      expectedRevision: 1,
+      state: {
+        id,
+        title: '持久化会话',
+        createdAt: now,
+        updatedAt: now,
+        messages: [
+          {
+            id: randomUUID(),
+            prompt: '重启后保留',
+            state: 'completed',
+            response: '已保存',
+            historyKey: 'legacy',
+            clientMessageId: randomUUID(),
+            requestHash: 'c'.repeat(64),
+          },
+        ],
+      },
+    });
+    await first.close();
+    const next = new EryaJournalClient(
+      new Worker(entry, { workerData: { path, profileId: owner.profileId } }),
+    );
+    try {
+      const restored = await next.conversation({
+        action: 'conversation.ensure',
+        owner,
+        conversationId: randomUUID(),
+      });
+      expect(restored?.id).toBe(id);
+      expect(restored?.state.messages[0]?.prompt).toBe('重启后保留');
+      expect(await next.conversations({ action: 'conversation.list', owner })).toEqual([
+        expect.objectContaining({ id, title: '持久化会话', messageCount: 1 }),
+      ]);
+    } finally {
+      await next.close();
+    }
+  });
   it('fails closed on worker timeout and does not retry a mutation', async () => {
     const worker = new Worker('setInterval(()=>{},1000)', { eval: true });
     const c = new EryaJournalClient(worker, 30);

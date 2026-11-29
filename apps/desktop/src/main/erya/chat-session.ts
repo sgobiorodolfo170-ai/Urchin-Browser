@@ -7,6 +7,31 @@ import { ERYA_CHAT_SYSTEM } from '../../shared/erya-chat';
 import type { EryaChatMessage } from '../../shared/erya-chat';
 import type { EryaModelSettingsStore } from './model-settings';
 import type { EryaOutboundGate } from './outbound-gate';
+import type {
+  ConversationRecord,
+  ConversationState,
+  ConversationSummary,
+} from './conversation-contract';
+import type { EryaConversationSummary } from '../../shared/erya-chat';
+
+export interface EryaConversationPersistence {
+  list(): Promise<ConversationSummary[]>;
+  ensure(id: string): Promise<ConversationRecord>;
+  create(id: string): Promise<ConversationRecord>;
+  load(id: string, recover?: boolean): Promise<ConversationRecord | null>;
+  save(id: string, expectedRevision: number, state: ConversationState): Promise<ConversationRecord>;
+}
+interface ConversationRuntime {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  revision: number;
+  messages: EryaChatMessage[];
+  historyKeys: Map<string, string>;
+  receipts: Map<string, string>;
+  messageMeta: Map<string, { historyKey: string; clientMessageId: string; requestHash: string }>;
+}
 
 export interface EryaChatOptions {
   historyKey: string;
@@ -16,6 +41,7 @@ export interface EryaChatOptions {
   execute: (name: string, args: unknown, signal: AbortSignal) => Promise<string>;
   finish?: () => void;
 }
+const CONVERSATION_SAVE_ERROR = '会话保存失败，请勿重复发送。';
 const responseSchema = z.object({
   choices: z
     .array(
@@ -45,19 +71,159 @@ const responseSchema = z.object({
     .optional(),
 });
 export class EryaChatSession {
-  readonly messages: EryaChatMessage[] = [];
-  private historyKeys = new Map<string, string>();
-  private receipts = new Map<string, string>();
+  private readonly conversations = new Map<string, ConversationRuntime>();
+  private activeId?: string;
+  private summaries: ConversationSummary[] = [];
+  private readyPromise?: Promise<void>;
+  private starting = false;
   private controller?: AbortController;
   get busy() {
-    return !!this.controller;
+    return this.starting || !!this.controller;
+  }
+  get activeSessionId() {
+    return this.activeId;
+  }
+  get messages(): EryaChatMessage[] {
+    return this.active?.messages ?? [];
+  }
+  get conversationSummaries(): EryaConversationSummary[] {
+    return this.summaries.map((item) => ({ ...item }));
+  }
+  private get active() {
+    return this.activeId ? this.conversations.get(this.activeId) : undefined;
   }
   constructor(
     private readonly models: EryaModelSettingsStore,
     private readonly gate: EryaOutboundGate,
     private readonly recordUsage: (tokens: number) => void,
     private readonly beforeLegacyOutbound?: () => void,
-  ) {}
+    private readonly persistence?: EryaConversationPersistence,
+  ) {
+    if (!persistence) this.activate(this.localRecord());
+  }
+  private localRecord(): ConversationRecord {
+    const id = randomUUID(),
+      now = Date.now();
+    return {
+      id,
+      revision: 1,
+      state: { id, title: '新会话', createdAt: now, updatedAt: now, messages: [] },
+    };
+  }
+  private activate(record: ConversationRecord) {
+    const messages: EryaChatMessage[] = [];
+    const historyKeys = new Map<string, string>();
+    const receipts = new Map<string, string>();
+    const messageMeta = new Map<
+      string,
+      { historyKey: string; clientMessageId: string; requestHash: string }
+    >();
+    for (const stored of record.state.messages) {
+      const { historyKey, clientMessageId, requestHash, ...message } = stored;
+      messages.push(message);
+      historyKeys.set(message.id, historyKey);
+      receipts.set(clientMessageId, requestHash);
+      messageMeta.set(message.id, { historyKey, clientMessageId, requestHash });
+    }
+    this.conversations.set(record.id, {
+      id: record.id,
+      title: record.state.title,
+      createdAt: record.state.createdAt,
+      updatedAt: record.state.updatedAt,
+      revision: record.revision,
+      messages,
+      historyKeys,
+      receipts,
+      messageMeta,
+    });
+    this.activeId = record.id;
+    this.updateSummary(record.id);
+  }
+  private updateSummary(id: string) {
+    const current = this.conversations.get(id);
+    if (!current) return;
+    const summary: ConversationSummary = {
+      id,
+      title: current.title,
+      createdAt: current.createdAt,
+      updatedAt: current.updatedAt,
+      messageCount: current.messages.length,
+      revision: current.revision,
+    };
+    this.summaries = [...this.summaries.filter((item) => item.id !== id), summary].sort(
+      (a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt,
+    );
+  }
+  async ready() {
+    if (!this.persistence) return;
+    this.readyPromise ??= (async () => {
+      const ensured = await this.persistence!.ensure(randomUUID());
+      const record = (await this.persistence!.load(ensured.id, true)) ?? ensured;
+      this.activate(record);
+      this.summaries = await this.persistence!.list();
+      this.updateSummary(record.id);
+    })().catch((error: unknown) => {
+      this.readyPromise = undefined;
+      throw error;
+    });
+    await this.readyPromise;
+  }
+  async listSummaries() {
+    await this.ready();
+    if (!this.persistence) return this.conversationSummaries;
+    this.summaries = await this.persistence.list();
+    const current = this.active;
+    const summary = this.summaries.find((item) => item.id === this.activeId);
+    if (current && summary && !this.busy && summary.revision !== current.revision) {
+      const record = await this.persistence.load(current.id, true);
+      if (record) this.activate(record);
+    }
+    return this.conversationSummaries;
+  }
+  async createSession() {
+    if (this.busy || this.gate.pending) throw Error('STATE');
+    await this.ready();
+    const record = await this.persistence!.create(randomUUID());
+    this.activate(record);
+    this.summaries = await this.persistence!.list();
+    this.updateSummary(record.id);
+    return this.conversationSummaries.find((item) => item.id === record.id)!;
+  }
+  async selectSession(id: string) {
+    if (this.busy || this.gate.pending) throw Error('STATE');
+    await this.ready();
+    const record = await this.persistence!.load(id, true);
+    if (!record) throw Error('VALIDATION');
+    this.activate(record);
+    this.updateSummary(record.id);
+    return this.conversationSummaries.find((item) => item.id === id)!;
+  }
+  private async reloadActive() {
+    if (!this.persistence || !this.activeId) return;
+    const record = await this.persistence.load(this.activeId);
+    if (!record) throw Error('VALIDATION');
+    this.activate(record);
+  }
+  private async persistActive() {
+    const current = this.active;
+    if (!this.persistence || !current) return;
+    const state: ConversationState = {
+      id: current.id,
+      title: current.title,
+      createdAt: current.createdAt,
+      updatedAt: Date.now(),
+      messages: current.messages.map((message) => {
+        const meta = current.messageMeta.get(message.id);
+        if (!meta) throw Error('STATE');
+        return { ...message, ...meta };
+      }),
+    };
+    const record = await this.persistence.save(current.id, current.revision, state);
+    current.revision = record.revision;
+    current.updatedAt = record.state.updatedAt;
+    current.title = record.state.title;
+    this.updateSummary(current.id);
+  }
   abort() {
     this.controller?.abort();
   }
@@ -67,28 +233,81 @@ export class EryaChatSession {
     live: () => boolean,
     options?: EryaChatOptions,
     attachments: EryaAttachment[] = [],
+  ): void | Promise<void> {
+    if (this.persistence) return this.startPersisted(prompt, key, live, options, attachments);
+    return this.startLocal(prompt, key, live, options, attachments);
+  }
+  private async startPersisted(
+    prompt: string,
+    key: string,
+    live: () => boolean,
+    options?: EryaChatOptions,
+    attachments: EryaAttachment[] = [],
   ) {
+    if (this.busy || this.gate.pending) throw Error('STATE');
+    const controller = new AbortController();
+    this.controller = controller;
+    this.starting = true;
+    let launched = false;
+    try {
+      await this.ready();
+      if (controller.signal.aborted) throw Error('STATE');
+      await this.reloadActive();
+      if (controller.signal.aborted) throw Error('STATE');
+      await this.startCurrent(prompt, key, live, options, attachments, true, controller, () => {
+        launched = true;
+      });
+    } finally {
+      this.starting = false;
+      if (!launched && this.controller === controller) this.controller = undefined;
+    }
+  }
+  private startLocal(
+    prompt: string,
+    key: string,
+    live: () => boolean,
+    options?: EryaChatOptions,
+    attachments: EryaAttachment[] = [],
+  ) {
+    return this.startCurrent(prompt, key, live, options, attachments, false);
+  }
+  private startCurrent(
+    prompt: string,
+    key: string,
+    live: () => boolean,
+    options?: EryaChatOptions,
+    attachments: EryaAttachment[] = [],
+    persisted = false,
+    controller = new AbortController(),
+    onLaunch?: () => void,
+  ): void | Promise<void> {
+    const current = this.active;
+    if (!current) throw Error('STATE');
+    if (controller.signal.aborted) throw Error('STATE');
     const hash = createHash('sha256')
       .update(JSON.stringify([prompt, attachments]))
       .digest('hex');
-    const prior = this.receipts.get(key);
+    const prior = current.receipts.get(key);
     if (prior) {
       if (prior !== hash) throw Error('IDEMPOTENCY_CONFLICT');
+      const saved = current.messages.find(
+        (message) => current.messageMeta.get(message.id)?.clientMessageId === key,
+      );
+      if (saved?.error === CONVERSATION_SAVE_ERROR) throw Error('OUTCOME_UNKNOWN');
       return;
     }
-    if (this.busy || this.gate.pending) throw Error('STATE');
+    if ((!persisted && this.controller) || this.gate.pending) throw Error('STATE');
     const config = this.models.read();
     if (!config) throw Error('MODEL_NOT_CONFIGURED');
     if (!live()) throw Error('PERMISSION_DENIED');
-    if (this.receipts.size >= 256) throw Error('BUDGET_EXCEEDED');
-    const controller = new AbortController();
+    if (current.receipts.size >= 256) throw Error('BUDGET_EXCEEDED');
     this.controller = controller;
-    const history = this.messages
+    const history = current.messages
       .filter(
         (m) =>
           m.state === 'completed' &&
           m.response &&
-          (this.historyKeys.get(m.id) ?? 'legacy') === (options?.historyKey ?? 'legacy'),
+          (current.historyKeys.get(m.id) ?? 'legacy') === (options?.historyKey ?? 'legacy'),
       )
       .slice(-4)
       .flatMap((m) => [
@@ -96,9 +315,14 @@ export class EryaChatSession {
         { role: 'assistant', content: m.response! },
       ]);
     const message: EryaChatMessage = { id: randomUUID(), prompt, state: 'awaiting_approval' };
-    this.messages.push(message);
-    this.historyKeys.set(message.id, options?.historyKey ?? 'legacy');
-    this.receipts.set(key, hash);
+    const historyKey = options?.historyKey ?? 'legacy';
+    current.messages.push(message);
+    current.historyKeys.set(message.id, historyKey);
+    current.receipts.set(key, hash);
+    current.messageMeta.set(message.id, { historyKey, clientMessageId: key, requestHash: hash });
+    if (current.title === '新会话') current.title = prompt.trim().slice(0, 80) || '新会话';
+    current.updatedAt = Date.now();
+    this.updateSummary(current.id);
     const valid = () => {
       try {
         return live() && this.models.read()?.revision === config.revision;
@@ -106,11 +330,45 @@ export class EryaChatSession {
         return false;
       }
     };
-    void this.respond(message, config, history, controller, valid, options, attachments).finally(
-      () => {
+    const launch = () => {
+      onLaunch?.();
+      if (controller.signal.aborted) {
+        message.state = 'cancelled';
+        message.error = '对话已取消或配置已变化，请重新发送。';
+        if (persisted) {
+          void this.persistActive()
+            .catch(() => undefined)
+            .finally(() => {
+              if (this.controller === controller) this.controller = undefined;
+            });
+        } else if (this.controller === controller) this.controller = undefined;
+        return;
+      }
+      void this.respond(message, config, history, controller, valid, options, attachments).finally(
+        async () => {
+          try {
+            await this.persistActive();
+          } catch {
+            message.state = 'failed';
+            message.error = CONVERSATION_SAVE_ERROR;
+          } finally {
+            if (this.controller === controller) this.controller = undefined;
+          }
+        },
+      );
+    };
+    if (!persisted) {
+      launch();
+      return;
+    }
+    return this.persistActive()
+      .then(launch)
+      .catch((error: unknown) => {
+        message.state = 'failed';
+        message.error = CONVERSATION_SAVE_ERROR;
         if (this.controller === controller) this.controller = undefined;
-      },
-    );
+        throw error;
+      });
   }
   private async respond(
     message: EryaChatMessage,

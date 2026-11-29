@@ -224,7 +224,9 @@
 .erya-composer.erya-composer-expanded {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   height: calc(100vh - 72px);
+  border: 1px solid var(--color-border);
   /* 保留纵向滚动兜底：极矮窗口下输入区自身超过弹窗高时仍可滚动，而非裁掉工具行。 */
   overflow-y: auto;
 }
@@ -238,7 +240,9 @@
 .erya-composer-history {
   display: flex;
   flex-direction: column;
+  min-height: 0;
   margin-bottom: 10px;
+  border-top: 0;
 }
 .erya-composer-history .erya-history-body {
   flex: 1;

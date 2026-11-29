@@ -149,7 +149,7 @@ describe('Erya durable task session', () => {
           "CREATE TABLE erya_meta (singleton INTEGER PRIMARY KEY,version INTEGER NOT NULL,profile_id TEXT NOT NULL);INSERT INTO erya_meta VALUES(1,1,'profile');CREATE TABLE erya_operation_intents(operation_id TEXT PRIMARY KEY,owner_key TEXT NOT NULL,record_json TEXT NOT NULL);",
         );
         const journal = new EryaJournalStore(input, 'profile');
-        expect(input.prepare('SELECT version FROM erya_meta').get()).toEqual({ version: 3 });
+        expect(input.prepare('SELECT version FROM erya_meta').get()).toEqual({ version: 4 });
         expect(
           journal.session({ action: 'session.load', owner: f.s.actor, sessionId: randomUUID() }),
         ).toBeNull();

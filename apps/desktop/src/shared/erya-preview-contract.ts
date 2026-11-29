@@ -15,7 +15,7 @@ import {
 } from './erya-contract';
 import { workflowInputSchema, workflowSchema } from './erya-workflow';
 import { modelSettingsSchema } from './erya-model-settings';
-import { eryaChatMessageSchema } from './erya-chat';
+import { eryaChatMessageSchema, eryaConversationSummarySchema } from './erya-chat';
 import {
   eryaPolicyConfigSchema,
   eryaPolicySnapshotSchema,
@@ -196,12 +196,26 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     .object({
       action: z.literal('chat.send'),
       attachments: eryaAttachmentsSchema.optional(),
+      chatSessionId: z.string().uuid().optional(),
       localOnly: z.boolean().optional(),
       policyRevision: z.string().uuid().optional(),
       ...scope,
       modelRevision: z.string().uuid().optional(),
       prompt: z.string().trim().min(1).max(4096),
       idempotencyKey: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('chat.session.create'),
+      ...scope,
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('chat.session.select'),
+      ...scope,
+      chatSessionId: z.string().uuid(),
     })
     .strict(),
   z
@@ -347,6 +361,8 @@ export const eryaPreviewDataSchema = z
     policy: eryaPolicySnapshotSchema.optional(),
     policyCatalog: eryaPolicyCatalogSchema.optional(),
     chats: z.array(eryaChatMessageSchema).max(256).optional(),
+    chatSessions: z.array(eryaConversationSummarySchema).max(100).optional(),
+    activeChatSessionId: z.string().uuid().optional(),
     bubbleSizeLimit: z.object({ width: z.number(), height: z.number() }).strict().optional(),
     latestInteraction: z.enum(['chat', 'task']).optional(),
     chatBusy: z.boolean().optional(),

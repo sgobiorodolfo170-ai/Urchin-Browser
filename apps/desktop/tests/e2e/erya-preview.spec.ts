@@ -224,6 +224,40 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
       Math.abs(composerGeometry!.y + composerGeometry!.height - addressGeometry!.y),
     ).toBeLessThan(1);
     await expect(bar.locator('.erya-history-message small')).toHaveCount(0);
+    await expect(composerDialog).toHaveCSS('border-top-width', '1px');
+    await expect(composerDialog).toHaveCSS('border-left-width', '1px');
+    await expect(composerDialog).toHaveCSS('border-right-width', '1px');
+    await expect(composerDialog).toHaveCSS('border-bottom-width', '1px');
+    await expect(session).toHaveCSS('border-top-width', '0px');
+    const sessionList = bar.getByRole('complementary', { name: '会话列表' });
+    const historyContent = bar.locator('.erya-history-content');
+    const listBounds = await sessionList.boundingBox();
+    const contentBounds = await historyContent.boundingBox();
+    expect(listBounds!.x + listBounds!.width).toBeLessThan(contentBounds!.x);
+    const splitter = bar.getByRole('separator', { name: '调整会话列表宽度' });
+    const splitterBounds = await splitter.boundingBox();
+    await bar.mouse.move(splitterBounds!.x + splitterBounds!.width / 2, splitterBounds!.y + 80);
+    await bar.mouse.down();
+    await bar.mouse.move(
+      splitterBounds!.x + splitterBounds!.width / 2 + 36,
+      splitterBounds!.y + 80,
+    );
+    await bar.mouse.up();
+    await expect
+      .poll(async () => (await sessionList.boundingBox())!.width)
+      .toBeGreaterThan(listBounds!.width + 20);
+    const createSession = bar.getByRole('button', { name: '新建会话' });
+    await expect(createSession).toBeEnabled();
+    await createSession.click();
+    await expect(bar.locator('.erya-session-item[aria-current="true"]')).toContainText('新会话');
+    await expect(session.locator('.erya-history-scroll')).not.toContainText('你好二丫');
+    await expect(sessionList.locator('.erya-session-item')).toHaveCount(2);
+    await sessionList.locator('.erya-session-item').filter({ hasText: '你好二丫' }).click();
+    await expect(session.locator('.erya-history-scroll')).toContainText('你好二丫');
+    await expect(session.locator('.erya-history-scroll')).toContainText('普通对话已经可以发送');
+    expect(
+      await bar.evaluate(() => Number(localStorage.getItem('erya.sessionListWidth'))),
+    ).toBeGreaterThan(188);
     expect(
       await assistant.locator('main').evaluate((el) => getComputedStyle(el).boxShadow),
     ).toContain('inset');

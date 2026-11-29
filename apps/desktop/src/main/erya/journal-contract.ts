@@ -4,11 +4,10 @@ import { bookmarkReceiptSchema } from '../bookmarks/approved-create';
 import { resourceRefSchema } from '../../shared/erya-contract';
 import { sessionActionSchema, sessionRecordSchema } from './state-contract';
 import { recoveryActionSchema, recoveryResultSchema } from './recovery-contract';
-const id = z.string().min(1).max(80);
-export const journalOwnerSchema = z
-  .object({ profileId: id, workspaceId: id, actorId: id, windowId: id })
-  .strict();
-export type JournalOwner = z.infer<typeof journalOwnerSchema>;
+import { conversationActionSchema, conversationRecordSchema } from './conversation-contract';
+import { eryaConversationSummarySchema } from '../../shared/erya-chat';
+import { journalOwnerSchema, type JournalOwner } from './owner-contract';
+export { journalOwnerSchema, type JournalOwner };
 export const operationIntentSchema = z
   .object({
     operationId: z.string().uuid(),
@@ -74,7 +73,12 @@ export const journalRequestSchema = z
   .object({
     version: z.literal(1),
     id: z.string().uuid(),
-    payload: z.union([journalActionSchema, sessionActionSchema, recoveryActionSchema]),
+    payload: z.union([
+      journalActionSchema,
+      sessionActionSchema,
+      recoveryActionSchema,
+      conversationActionSchema,
+    ]),
   })
   .strict();
 export const journalResponseSchema = z.discriminatedUnion('ok', [
@@ -86,6 +90,8 @@ export const journalResponseSchema = z.discriminatedUnion('ok', [
       records: z.array(journalRecordSchema).max(100),
       session: sessionRecordSchema.nullable().optional(),
       recovery: recoveryResultSchema.optional(),
+      conversations: z.array(eryaConversationSummarySchema).max(100).optional(),
+      conversation: conversationRecordSchema.nullable().optional(),
     })
     .strict(),
   z

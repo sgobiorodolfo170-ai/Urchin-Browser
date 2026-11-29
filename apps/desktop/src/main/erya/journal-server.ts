@@ -34,7 +34,29 @@ export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
                 records: [],
                 session: store.session(request.payload),
               }
-            : { version: 1, id: request.id, ok: true, records: store.handle(request.payload) };
+            : request.payload.action === 'conversation.list'
+              ? {
+                  version: 1,
+                  id: request.id,
+                  ok: true,
+                  records: [],
+                  conversations: store.conversation(
+                    request.payload,
+                  ) as import('./conversation-contract').ConversationSummary[],
+                }
+              : request.payload.action === 'conversation.create' ||
+                  request.payload.action === 'conversation.ensure' ||
+                  request.payload.action === 'conversation.load' ||
+                  request.payload.action === 'conversation.save'
+                ? {
+                    version: 1,
+                    id: request.id,
+                    ok: true,
+                    records: [],
+                    conversation: store.conversation(request.payload) as
+                      import('./conversation-contract').ConversationRecord | null,
+                  }
+                : { version: 1, id: request.id, ok: true, records: store.handle(request.payload) };
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       const allowed = [

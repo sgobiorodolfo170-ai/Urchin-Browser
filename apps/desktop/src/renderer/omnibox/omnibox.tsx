@@ -74,6 +74,8 @@ export interface OmniboxProps {
     canSend: boolean;
     onToggle: () => void;
     onSend: (goal: string, key: string, attachments?: EryaAttachment[]) => Promise<void>;
+    onSessionChange?: (sessionId?: string) => Promise<void>;
+    sessionChanging?: boolean;
   };
   /** 当前 URL */
   readonly currentUrl: string;
@@ -175,7 +177,7 @@ export function Omnibox({
     ]);
     latestAttachments.current = { ...latestAttachments.current, [scope]: next };
     setAttachmentDrafts(latestAttachments.current);
-    messageKey.current = null;
+    messageKeys.current.delete(scope);
   };
   const addRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -215,7 +217,7 @@ export function Omnibox({
   const latestErya = useRef(erya);
   latestErya.current = erya;
   const sendingRef = useRef(false),
-    messageKey = useRef<{ text: string; scope: string; key: string } | null>(null);
+    messageKeys = useRef(new Map<string, { text: string; key: string }>());
   const aiDraft = drafts[erya?.scope ?? ''] ?? '';
   const [input, setInput] = useState(currentUrl);
   const [isFocused, setIsFocused] = useState(false);
@@ -280,14 +282,16 @@ export function Omnibox({
       return;
     const scope = erya.scope,
       text = aiDraft || '请分析所附文件。';
-    if (messageKey.current?.text !== text || messageKey.current.scope !== scope)
-      messageKey.current = { text, scope, key: crypto.randomUUID() };
+    const currentKey = messageKeys.current.get(scope);
+    if (currentKey?.text !== text)
+      messageKeys.current.set(scope, { text, key: crypto.randomUUID() });
+    const key = messageKeys.current.get(scope)!.key;
     sendingRef.current = true;
     setSending(true);
     void erya
-      .onSend(text, messageKey.current.key, attachments)
+      .onSend(text, key, attachments)
       .then(() => {
-        messageKey.current = null;
+        messageKeys.current.delete(scope);
         setAttachmentDrafts((previous) => ({ ...previous, [scope]: [] }));
         setDrafts((previous) =>
           (previous[scope] ?? '') === aiDraft ? { ...previous, [scope]: '' } : previous,
@@ -479,7 +483,12 @@ export function Omnibox({
           {/* 会话区：与输入区同一弹窗，展开时占据输入区上方剩余高度（内部滚动）。 */}
           {sessionExpanded && (
             <section className="erya-composer-history" aria-label="完整会话">
-              <EryaConversationHistory data={erya.data} onChange={erya.onDataChange} />
+              <EryaConversationHistory
+                data={erya.data}
+                onChange={erya.onDataChange}
+                onSessionChange={erya.onSessionChange}
+                sessionChanging={erya.sessionChanging}
+              />
             </section>
           )}
           {erya.permissions && (
@@ -498,7 +507,7 @@ export function Omnibox({
                     disabled={sending}
                     aria-label={`移除附件 ${file.name}`}
                     onClick={() => {
-                      messageKey.current = null;
+                      messageKeys.current.delete(erya.scope);
                       setAttachmentDrafts((previous) => ({
                         ...previous,
                         [erya.scope]: attachments.filter((_, i) => i !== index),
@@ -518,7 +527,8 @@ export function Omnibox({
             value={aiDraft}
             onChange={(value) => {
               importEpoch.current++;
-              if (messageKey.current?.text !== value) messageKey.current = null;
+              const currentKey = messageKeys.current.get(erya.scope);
+              if (currentKey && currentKey.text !== value) messageKeys.current.delete(erya.scope);
               setDrafts((previous) => ({ ...previous, [erya.scope]: value }));
             }}
             onKeyDown={(e) => {
@@ -586,7 +596,7 @@ export function Omnibox({
                     sendingRef.current
                   )
                     throw Error('草稿或工作区已变化，请重新选择文件。');
-                  messageKey.current = null;
+                  messageKeys.current.delete(scope);
                   addAttachments(next, scope);
                 } catch (error) {
                   setImportError(error instanceof Error ? error.message : '无法读取UTF-8文本。');

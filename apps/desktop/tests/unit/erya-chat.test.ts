@@ -2,10 +2,17 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
-import { EryaChatSession } from '../../src/main/erya/chat-session';
+import {
+  EryaChatSession,
+  type EryaConversationPersistence,
+} from '../../src/main/erya/chat-session';
+import type {
+  ConversationRecord,
+  ConversationState,
+} from '../../src/main/erya/conversation-contract';
 import { EryaModelSettingsStore } from '../../src/main/erya/model-settings';
 import { EryaOutboundGate } from '../../src/main/erya/outbound-gate';
-async function fixture() {
+async function fixture(persistence?: EryaConversationPersistence) {
   const records = new Map<string, unknown>(),
     secrets = new Map<string, string>();
   const store = new EryaModelSettingsStore(
@@ -60,7 +67,7 @@ async function fixture() {
   await store.save(settings, 'synthetic-key', null);
   const gate = new EryaOutboundGate(),
     usage = vi.fn(),
-    chat = new EryaChatSession(store, gate, usage);
+    chat = new EryaChatSession(store, gate, usage, undefined, persistence);
   const approve = () => {
     expect(gate.pending?.purpose).toBe('chat');
     gate.decide(gate.pending!.ticketId, gate.pending!.payloadHash, true);
@@ -82,6 +89,155 @@ async function fixture() {
   };
 }
 describe('二丫普通对话', () => {
+  it('persists separate conversations and restores their isolated context', async () => {
+    const records = new Map<string, ConversationRecord>();
+    const persistence: EryaConversationPersistence = {
+      list: () =>
+        Promise.resolve(
+          [...records.values()]
+            .map((record) => ({
+              id: record.state.id,
+              title: record.state.title,
+              createdAt: record.state.createdAt,
+              updatedAt: record.state.updatedAt,
+              messageCount: record.state.messages.length,
+              revision: record.revision,
+            }))
+            .sort((a, b) => b.updatedAt - a.updatedAt),
+        ),
+      ensure: (id) => {
+        const existing = [...records.values()].sort(
+          (a, b) => b.state.updatedAt - a.state.updatedAt,
+        )[0];
+        if (existing) return Promise.resolve(existing);
+        const now = Date.now();
+        const record: ConversationRecord = {
+          id,
+          revision: 1,
+          state: { id, title: '新会话', createdAt: now, updatedAt: now, messages: [] },
+        };
+        records.set(id, record);
+        return Promise.resolve(record);
+      },
+      create: (id) => {
+        const now = Date.now();
+        const record: ConversationRecord = {
+          id,
+          revision: 1,
+          state: { id, title: '新会话', createdAt: now, updatedAt: now, messages: [] },
+        };
+        records.set(id, record);
+        return Promise.resolve(record);
+      },
+      load: (id) => Promise.resolve(records.get(id) ?? null),
+      save: (id, expectedRevision, state: ConversationState) => {
+        const prior = records.get(id);
+        if (prior?.revision !== expectedRevision) throw Error('REVISION_CONFLICT');
+        const record = { id, revision: expectedRevision + 1, state };
+        records.set(id, record);
+        return Promise.resolve(record);
+      },
+    };
+    const f = await fixture(persistence);
+    try {
+      await f.chat.ready();
+      const firstId = f.chat.activeSessionId!;
+      await f.chat.start('第一会话问题', randomUUID(), () => true);
+      f.approve();
+      await vi.waitFor(() => expect(f.chat.messages[0]?.state).toBe('completed'));
+      const second = await f.chat.createSession();
+      expect(second.id).not.toBe(firstId);
+      expect(f.chat.messages).toEqual([]);
+      await f.chat.start('第二会话问题', randomUUID(), () => true);
+      expect(f.gate.pending?.body).toContain('第二会话问题');
+      expect(f.gate.pending?.body).not.toContain('第一会话问题');
+      f.approve();
+      await vi.waitFor(() => expect(f.chat.messages[0]?.state).toBe('completed'));
+      await f.chat.selectSession(firstId);
+      expect(f.chat.messages.map((message) => message.prompt)).toEqual(['第一会话问题']);
+      await expect(f.chat.selectSession(randomUUID())).rejects.toThrow('VALIDATION');
+      expect((await f.chat.listSummaries()).map((item) => item.messageCount).sort()).toEqual([
+        1, 1,
+      ]);
+    } finally {
+      await f.close();
+    }
+  });
+  it('cancels a persisted send during initialization without creating an outbound request', async () => {
+    const id = randomUUID(),
+      now = Date.now();
+    const record: ConversationRecord = {
+      id,
+      revision: 1,
+      state: { id, title: '新会话', createdAt: now, updatedAt: now, messages: [] },
+    };
+    let finishEnsure!: (value: ConversationRecord) => void;
+    const persistence: EryaConversationPersistence = {
+      list: () => Promise.resolve([]),
+      ensure: () =>
+        new Promise<ConversationRecord>((resolve) => {
+          finishEnsure = resolve;
+        }),
+      create: () => Promise.resolve(record),
+      load: () => Promise.resolve(record),
+      save: () => Promise.resolve(record),
+    };
+    const f = await fixture(persistence);
+    try {
+      const pending = f.chat.start('初始化中取消', randomUUID(), () => true);
+      f.chat.abort();
+      finishEnsure(record);
+      await expect(pending).rejects.toThrow('STATE');
+      expect(f.chat.busy).toBe(false);
+      expect(f.chat.messages).toEqual([]);
+      expect(f.gate.pending).toBeNull();
+      expect(f.bodies).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  });
+  it('does not launch the model when a persisted send is cancelled during its initial save', async () => {
+    const id = randomUUID(),
+      now = Date.now();
+    const record: ConversationRecord = {
+      id,
+      revision: 1,
+      state: { id, title: '新会话', createdAt: now, updatedAt: now, messages: [] },
+    };
+    let finishSave!: (value: ConversationRecord) => void;
+    let firstState!: ConversationState;
+    let saves = 0;
+    const persistence: EryaConversationPersistence = {
+      list: () => Promise.resolve([]),
+      ensure: () => Promise.resolve(record),
+      create: () => Promise.resolve(record),
+      load: () => Promise.resolve(record),
+      save: (_id, expectedRevision, state) => {
+        saves++;
+        if (saves === 1) {
+          firstState = state;
+          return new Promise<ConversationRecord>((resolve) => {
+            finishSave = resolve;
+          });
+        }
+        return Promise.resolve({ id, revision: expectedRevision + 1, state });
+      },
+    };
+    const f = await fixture(persistence);
+    try {
+      const pending = f.chat.start('保存中取消', randomUUID(), () => true);
+      await vi.waitFor(() => expect(saves).toBe(1));
+      f.chat.abort();
+      finishSave({ id, revision: 2, state: firstState });
+      await pending;
+      await vi.waitFor(() => expect(f.chat.busy).toBe(false));
+      expect(f.chat.messages[0]?.state).toBe('cancelled');
+      expect(f.gate.pending).toBeNull();
+      expect(f.bodies).toHaveLength(0);
+    } finally {
+      await f.close();
+    }
+  });
   it('includes attachment contents in the approved model payload and idempotency identity', async () => {
     const f = await fixture();
     try {
@@ -90,7 +246,7 @@ describe('二丫普通对话', () => {
         { name: 'screen.png', kind: 'image' as const, content: 'data:image/png;base64,ZmFrZQ==' },
         { name: 'note.txt', kind: 'text' as const, content: '附件资料' },
       ];
-      f.chat.start('分析附件', key, () => true, undefined, attachments);
+      void f.chat.start('分析附件', key, () => true, undefined, attachments);
       expect(f.gate.pending?.body).toContain('image_url');
       expect(f.gate.pending?.body).toContain('附件资料');
       expect(f.bodies).toHaveLength(0);
@@ -108,7 +264,7 @@ describe('二丫普通对话', () => {
     const f = await fixture();
     try {
       const key = randomUUID();
-      f.chat.start('你好', key, () => true);
+      void f.chat.start('你好', key, () => true);
       expect(f.bodies).toHaveLength(0);
       expect(f.gate.pending?.body).toContain('你好');
       expect(f.gate.pending?.body).not.toContain('contextRefs');
@@ -118,10 +274,10 @@ describe('二丫普通对话', () => {
       expect(f.headers).toEqual(['Bearer synthetic-key']);
       expect(f.bodies[0]).not.toContain('synthetic-key');
       expect(f.usage).toHaveBeenCalledWith(10);
-      f.chat.start('你好', key, () => true);
+      void f.chat.start('你好', key, () => true);
       expect(f.bodies).toHaveLength(1);
       expect(() => f.chat.start('改过的输入', key, () => true)).toThrow('IDEMPOTENCY_CONFLICT');
-      f.chat.start('继续解释', randomUUID(), () => true);
+      void f.chat.start('继续解释', randomUUID(), () => true);
       expect(f.gate.pending?.body).toContain('普通对话回复');
       f.approve();
       await vi.waitFor(() => expect(f.chat.messages[1]?.state).toBe('completed'));
@@ -132,7 +288,7 @@ describe('二丫普通对话', () => {
   it('does not send denied content and prevents a second pending request', async () => {
     const f = await fixture();
     try {
-      f.chat.start('不要发送', randomUUID(), () => true);
+      void f.chat.start('不要发送', randomUUID(), () => true);
       expect(() => f.chat.start('并发', randomUUID(), () => true)).toThrow('STATE');
       f.gate.decide(f.gate.pending!.ticketId, f.gate.pending!.payloadHash, false);
       await vi.waitFor(() => expect(f.chat.messages[0]?.state).toBe('cancelled'));
@@ -144,12 +300,12 @@ describe('二丫普通对话', () => {
   it('invalidates consent after changing model settings or losing the owner', async () => {
     const f = await fixture();
     try {
-      f.chat.start('旧配置', randomUUID(), () => true);
+      void f.chat.start('旧配置', randomUUID(), () => true);
       await f.store.save(f.settings, 'replacement', f.store.read()!.revision);
       await vi.waitFor(() => expect(f.chat.messages[0]?.state).toBe('cancelled'));
       expect(f.bodies).toHaveLength(0);
       let live = true;
-      f.chat.start('旧窗口', randomUUID(), () => live);
+      void f.chat.start('旧窗口', randomUUID(), () => live);
       live = false;
       await vi.waitFor(() => expect(f.chat.messages[1]?.state).toBe('cancelled'));
       expect(f.bodies).toHaveLength(0);
@@ -167,7 +323,7 @@ describe('二丫普通对话', () => {
           response: 'answer-' + i,
           state: 'completed',
         });
-      f.chat.start('new question', randomUUID(), () => true);
+      void f.chat.start('new question', randomUUID(), () => true);
       expect(f.chat.messages).toHaveLength(41);
       expect(f.chat.messages[0]?.prompt).toBe('question-0');
       expect(f.gate.pending?.body).toContain('question-36');
@@ -181,7 +337,7 @@ describe('二丫普通对话', () => {
   it('refuses missing model setup and cancels safely on close', async () => {
     const f = await fixture();
     try {
-      f.chat.start('关闭', randomUUID(), () => true);
+      void f.chat.start('关闭', randomUUID(), () => true);
       f.chat.abort();
       await vi.waitFor(() => expect(f.chat.messages[0]?.state).toBe('cancelled'));
       await f.store.saveCatalog({ providers: [], selection: null }, [], f.store.catalog().revision);

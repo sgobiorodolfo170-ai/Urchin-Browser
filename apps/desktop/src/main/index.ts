@@ -50,7 +50,7 @@ import { SqliteBookmarkPersistence } from './bookmarks/sqlite-persistence';
 import { installEryaPreview } from './erya/preview-bootstrap';
 import { initStartupLog, markStartup } from './startup-log';
 import { SettingsManager } from './settings';
-import { restoreWindowSession } from './lifecycle/window-session';
+import { restoreWindowSession, saveWindowSessionOnWindowClose } from './lifecycle/window-session';
 import { SujiPersistence } from './settings/suji-persistence';
 import { DownloadManager } from './downloads';
 import type { ProviderConfigStore } from './orchestrator/pi-config';
@@ -337,6 +337,7 @@ const ctx: AppContext = {
   mailContentStore: null,
   isCleaningUp: false,
   cleanupDone: false,
+  sessionSavedOnWindowClose: false,
 };
 
 /**
@@ -1228,7 +1229,17 @@ void app.whenReady().then(async () => {
   // setImmediate 延迟块（启动优化 B3）
 
   // 安装 TabManager ↔ WindowManager 集成（BrowserView 挂载 + 事件推送）
-  ctx.tabViewIntegration = installTabViewIntegration(tabManager, windowManager);
+  ctx.tabViewIntegration = installTabViewIntegration(
+    tabManager,
+    windowManager,
+    // 点 ✕ 关闭窗口的退出路径：窗口销毁（window-closed）先于 before-quit，
+    // 随后的 removeWindowTabs 会清空 TabManager。必须在清空前保存会话，
+    // 否则 performCleanup 的保存读到空集合，重启后右侧边栏标签全部丢失
+    // （2026-12-01 用户报告；窗口销毁后 Tab 记录仍在内存，url/title 可读）。
+    // 清理流程（托盘退出 / Cmd+Q）中 destroy 不触发 window-closed；
+    // 即使触发也由 isCleaningUp 守卫跳过，最终保存仍由 performCleanup 负责。
+    () => saveWindowSessionOnWindowClose(ctx),
+  );
 
   // 右键菜单（复制 / 粘贴 / 保存网页）：对每个网页 tab 的 webContents 挂接
   // context-menu 监听，菜单动作全部在主进程执行。

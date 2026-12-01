@@ -302,10 +302,17 @@ export interface TabViewIntegrationHandle {
  *
  * 订阅 TabManager 事件，自动管理 BrowserView 的挂载/切换/卸载，
  * 并将事件推送到对应窗口的渲染进程。
+ *
+ * @param onBeforeWindowTabsRelease 窗口销毁、标签集合即将清空前的回调
+ *   （window-closed 事件，早于 removeWindowTabs）。点 ✕ 关闭窗口的退出路径中，
+ *   窗口销毁先于 before-quit 清空 TabManager——会话保存必须在清空前执行，
+ *   否则退出保存读到空集合，重启后标签全部丢失（2026-12-01）。由 index.ts
+ *   注入 saveWindowSession；本模块不感知 AppContext，保持解耦。
  */
 export function installTabViewIntegration(
   tabManager: TabManager,
   windowManager: WindowManager,
+  onBeforeWindowTabsRelease?: () => void,
 ): TabViewIntegrationHandle {
   /** 跟踪每个 tab 上次处理 bounds 时的 URL，避免相同 URL 重复 setBounds。
    *  网页加载过程中会频繁触发 updated 事件（did-start-loading / page-title-updated /
@@ -692,6 +699,10 @@ export function installTabViewIntegration(
     });
   };
   const onWindowClosed = (windowId: number): void => {
+    // 标签清空前先保存会话（若已注入回调）：此刻 Tab 记录仍在内存，
+    // url/title/pinned/frozen/paneId/workspaceId 均可读；removeWindowTabs
+    // 之后 performCleanup 的保存将读到空集合（见 installTabViewIntegration 注释）。
+    onBeforeWindowTabsRelease?.();
     tabManager.removeWindowTabs(windowId);
     windowLayouts.delete(windowId);
     resizeListeners.delete(windowId);

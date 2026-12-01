@@ -227,4 +227,15 @@ export interface AppContext {
    * preventDefault，允许进程真正退出。
    */
   cleanupDone: boolean;
+
+  /**
+   * 会话已随窗口关闭保存标志位（2026-12-01）。
+   *
+   * 点 ✕ 关闭窗口的退出路径中，窗口销毁（closed → window-closed）先于
+   * before-quit 清空 TabManager 全部标签；view-integration 的窗口关闭回调
+   * 在清空前调用 saveWindowSession 后置 true。performCleanup 据此跳过二次
+   * 保存——彼时 tabManager.query({}) 已为空，再保存会把 session.window
+   * 覆盖为空集合（重启后右侧边栏标签丢失的根因）。
+   */
+  sessionSavedOnWindowClose: boolean;
 }

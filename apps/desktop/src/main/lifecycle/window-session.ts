@@ -122,7 +122,13 @@ export function restoreWindowSession(ctx: AppContext, windowId: number): void {
   // 只有同工作区的另一栏需要从当前队列剔除。其余工作区完整保留待恢复。
   try {
     const activeTabId = restoreSavedTabs(ctx.tabManager, current, windowId, workspaceId, paneId);
-    if (activeTabId !== null) {
+    if (activeTabId !== null || current.length > 0) {
+      // activeTabId !== null：正常恢复（有活动页）。
+      // activeTabId === null && current.length > 0：保存的全部标签均为冷冻态
+      //   （2026-11-29 冷冻语义：恢复不加载页面、不参与活动页选择）——
+      //   restoreSavedTabs 已创建全部标签，此处不得再新建 newtab 兜底：
+      //   否则每轮启动都会多出一个新标签页，且 pending 条目残留与下一轮
+      //   保存合并后导致同批标签重复恢复、逐次翻倍（2026-12-01 遗留问题）。
       const deferred = shared ? saved.filter((tab) => tab.paneId === otherPane) : [];
       if (deferred.length) pending.set(workspaceId, deferred);
       else pending.delete(workspaceId);
@@ -176,4 +182,29 @@ export function saveWindowSession(ctx: AppContext): void {
     layout: persistentLayout(ctx.sessionLayout),
     tabs,
   });
+}
+
+/**
+ * 窗口销毁路径的会话保存（2026-12-01）。
+ *
+ * 点 ✕ 关闭窗口的退出路径中，窗口销毁（closed → window-closed）先于
+ * before-quit 清空 TabManager 全部标签——本函数由 view-integration 的
+ * onBeforeWindowTabsRelease 回调在 removeWindowTabs 之前调用，此刻 Tab
+ * 记录仍在内存，可保存完整标签；随后置 ctx.sessionSavedOnWindowClose，
+ * performCleanup 据此跳过二次保存（彼时 query({}) 已为空，再保存会把
+ * session.window 覆盖为空集合，重启后右侧边栏标签丢失）。
+ *
+ * 保存失败不得抛出：window-closed 回调异常会沿 Electron closed 监听传播，
+ * 并阻断紧随其后的 removeWindowTabs——窗口已销毁而标签 Map 残留会形成
+ * 僵尸态（分区保护误判、无窗口可展示）。失败时仅告警、不置标志，
+ * performCleanup 的兜底保存仍会执行。
+ */
+export function saveWindowSessionOnWindowClose(ctx: AppContext): void {
+  if (ctx.isCleaningUp) return;
+  try {
+    saveWindowSession(ctx);
+    ctx.sessionSavedOnWindowClose = true;
+  } catch (error) {
+    log.warn('save session on window close failed', { error: String(error) });
+  }
 }

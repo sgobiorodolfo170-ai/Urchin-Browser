@@ -138,10 +138,18 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
       }
     }
 
-    try {
-      saveWindowSession(ctx);
-    } catch (e) {
-      log.error('Failed to persist tab session', { error: String(e) });
+    if (ctx.sessionSavedOnWindowClose) {
+      // 点 ✕ 关闭窗口的退出路径：窗口销毁回调已在 TabManager 清空前保存过
+      // 会话（含完整标签与布局）。此处 tabManager.query({}) 已为空，若再保存
+      // 会把 session.window 覆盖为空集合——正是「重启后右侧边栏标签丢失」的
+      // 根因（2026-12-01 用户报告），跳过二次保存。
+      log.info('session.window already saved on window close, skip re-save');
+    } else {
+      try {
+        saveWindowSession(ctx);
+      } catch (e) {
+        log.error('Failed to persist tab session', { error: String(e) });
+      }
     }
 
     // 2. 显式销毁所有 tab 的 webContents（BrowserView webContents 不会随 window 自动回收）

@@ -277,6 +277,96 @@ describe('window session recovery', () => {
     );
   });
 
+  it('restores an all-frozen workspace without a fallback newtab and clears pending', () => {
+    // 全部标签为冷冻态：restoreSavedTabs 返回 null（无活动页），但标签已全部
+    // 创建——不得再新建 newtab 兜底，且 pending 条目必须清空，否则退出保存
+    // 时 pending 残留与 live 标签合并，下一轮启动同批标签重复恢复、逐次翻倍。
+    const record = {
+      version: 1,
+      layout: null,
+      tabs: [
+        {
+          url: 'https://frozen-a.example/',
+          title: 'a',
+          active: false,
+          workspaceId: 'default',
+          frozen: true,
+        },
+        {
+          url: 'https://frozen-b.example/',
+          title: 'b',
+          active: false,
+          workspaceId: 'default',
+          frozen: true,
+        },
+      ],
+    };
+    const { ctx, create, pending, setActive, setFrozen } = context(record);
+    const createMock = create as unknown as {
+      mockImplementation: (
+        impl: (input: { url: string; workspaceId?: string; active?: boolean }) => { id: number },
+      ) => void;
+      mock: { calls: { url: string }[] };
+    };
+    const frozenMock = setFrozen as unknown as {
+      mockImplementation: (impl: (id: number, frozen: boolean) => void) => void;
+    };
+
+    // 共享 mock 的 query 恒返回 []（无标签登记集合）；本用例需验证
+    // saveWindowSession 读回刚恢复的标签，故为 create/setFrozen/query 补登记。
+    const store = new Map<
+      number,
+      {
+        id: number;
+        url: string;
+        title: string;
+        workspaceId: string;
+        active: boolean;
+        frozen: boolean;
+      }
+    >();
+    createMock.mockImplementation((input) => {
+      const id = store.size + 1;
+      store.set(id, {
+        id,
+        url: input.url,
+        title: '',
+        workspaceId: input.workspaceId ?? 'default',
+        active: input.active ?? false,
+        frozen: false,
+      });
+      return { id };
+    });
+    frozenMock.mockImplementation((id, frozen) => {
+      const tab = store.get(id);
+      if (tab) tab.frozen = frozen;
+    });
+    (ctx.tabManager as unknown as { query: () => unknown[] }).query = () =>
+      Array.from(store.values());
+
+    restoreWindowSession(ctx, 706);
+
+    // 只创建两条冷冻标签，不追加 urchin://newtab 兜底页
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ deferInitialLoad: true, active: false }),
+    );
+    const createdUrls = createMock.mock.calls.map((call) => call.url);
+    expect(createdUrls).not.toContain('urchin://newtab');
+    expect(setActive).not.toHaveBeenCalled();
+    // pending 已消费，退出保存时不会重复写入同批条目
+    expect(pending.size).toBe(0);
+
+    saveWindowSession(ctx);
+    const set = ctx.settingsManager.set as unknown as { mock: { calls: unknown[][] } };
+    const write = set.mock.calls.find((call) => call[0] === 'session.window');
+    expect(write).toBeDefined();
+    const savedTabs = (write![1] as { tabs: { url: string; frozen?: boolean }[] }).tabs;
+    expect(savedTabs).toHaveLength(2);
+    expect(savedTabs.every((tab) => tab.url.startsWith('https://frozen'))).toBe(true);
+    expect(savedTabs.every((tab) => tab.frozen === true)).toBe(true);
+  });
+
   it('persists pinned/frozen flags and omits them for regular tabs', () => {
     const { ctx, set } = context(null);
     const snapshot = (over: {

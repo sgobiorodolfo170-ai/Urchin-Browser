@@ -246,6 +246,76 @@ test.describe('重启恢复（TP4 / TP7）', () => {
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
     }
   });
+
+  // 2026-12-01 用户报告回归：点 ✕ 关闭窗口的退出路径中，窗口销毁（window-closed →
+  // removeWindowTabs）先于 before-quit 清空 TabManager，退出保存读到空集合，
+  // session.window 被覆盖为空——重启后右侧边栏标签全部丢失。
+  // app.quit() 路径（上一条用例）不会命中该时序，必须真实走窗口 close 销毁链路。
+  test('persists tabs when quitting via window close button destruction path', async () => {
+    test.setTimeout(120_000);
+    const { server, base } = await startPageServer();
+    const userDataDir = mkdtempSync(join(tmpdir(), 'urchin-e2e-window-close-session-'));
+    const urlA = `${base}/close-a`;
+    const urlB = `${base}/close-b`;
+
+    let electronApp: ElectronApplication | undefined;
+    try {
+      // ── 1. 首次启动：默认工作区开两个网页标签 ──
+      const first = await launchApp(userDataDir);
+      electronApp = first.electronApp;
+      const window = first.window;
+      await window.evaluate(
+        async (urls: string[]) => {
+          const urchin = (
+            window as unknown as {
+              urchin: { invoke: (c: string, r: unknown) => Promise<unknown> };
+            }
+          ).urchin;
+          const list = (await urchin.invoke('tab.list', {})) as { tabs: TabView[] };
+          const windowId = list.tabs[0]?.windowId;
+          if (windowId == null) throw new Error('no window');
+          for (const [index, url] of urls.entries()) {
+            await urchin.invoke('tab.create', {
+              windowId,
+              url,
+              active: index === 0,
+              workspaceId: 'default',
+            });
+          }
+        },
+        [urlA, urlB],
+      );
+      await expect
+        .poll(
+          async () => (await listTabs(window)).filter((t) => t.title === 'restore-page').length,
+          { timeout: 20_000 },
+        )
+        .toBe(2);
+
+      // ── 2. 模拟点 ✕：直接 close 主窗口（走 close → 销毁 → window-closed 链路，
+      //     而非 app.quit()），进程应经 window-all-closed → before-quit 自行退出 ──
+      const exited = electronApp.waitForEvent('close');
+      await electronApp.evaluate(({ BrowserWindow }) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        if (!win) throw new Error('no window to close');
+        win.close();
+      });
+      await exited;
+      electronApp = undefined;
+
+      // ── 3. 同一 userData 重启：两个网页标签都应恢复（修复前此处保存为空）──
+      const second = await launchApp(userDataDir);
+      electronApp = second.electronApp;
+      const restoredUrls = (await listTabs(second.window))
+        .filter((t) => t.workspaceId === 'default')
+        .map((t) => t.url);
+      expect(restoredUrls.some((u) => u.startsWith(urlA))).toBe(true);
+      expect(restoredUrls.some((u) => u.startsWith(urlB))).toBe(true);
+    } finally {
+      await electronApp?.close();
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
 });
 
 for (const mode of ['shared', 'separate'] as const) {

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updated": "2026-11-28",
+  "updated": "2026-12-01",
   "note": "E2E 按需选择单一真源：每个 spec 一条。durationSec 为本机 2026-11-10 全量实测（JSON reporter 单 spec 合计，含 Electron 启动开销）；pi-agent 两条因缺 OPENCODE_API_KEY 全量时 skip，durationSec 为真实 agent 场景的保守估计（timeout 900s）。ciRuns = CI 上会真实执行（false 表示当前 CI 环境缺依赖而 skip）。规则见 docs/E2E用例选择表.md。",
   "specs": [
     {
@@ -461,6 +461,24 @@
       "ciRuns": true,
       "alwaysRecommend": false,
       "note": "独立工作区、焦点与单栏接管、拖动与窗口隔离、下载、Ctrl+O、预览与 Cookie 移交"
+    },
+    {
+      "spec": "split-pane-cross-pane-nav.spec.ts",
+      "area": "双栏布局",
+      "tests": 1,
+      "durationSec": 20,
+      "triggers": [
+        "apps/desktop/src/main/tabs/**",
+        "apps/desktop/src/main/workspaces/**",
+        "apps/desktop/src/renderer/App.tsx",
+        "apps/desktop/src/renderer/panes/**",
+        "apps/desktop/src/renderer/workspaces/**",
+        "apps/desktop/tests/e2e/split-pane-cross-pane-nav.spec.ts"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "右栏独立工作区在主页点书签时网页必须落在右栏（跨栏归属迁移）"
     },
     {
       "spec": "workspaces.spec.ts",

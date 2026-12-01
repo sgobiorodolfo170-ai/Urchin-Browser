@@ -1,4 +1,10 @@
 # Pre-commit hook（SC8 决策）
-# 顺序：lint-staged（ESLint + Prettier）
+# 顺序：lint-staged（ESLint + Prettier）→ 换行符一致性（G22）
 # 依据：AGENTS.md §九 提交时卡点
 pnpm lint-staged
+
+# G22：本机 core.autocrlf=true（托管运行时系统级 gitconfig）会让工具写盘产生
+# CRLF，而仓库要求 LF。lint-staged 只碰暂存文件，拦不住「另一些文件已被写歪」，
+# 所以在这里对全仓工作区做一次只读校验（1.8s 量级，可接受）。
+# 失败时用 `pnpm fix:eol` 修复，不要用 prettier --write 整文件重排。
+pnpm check:eol

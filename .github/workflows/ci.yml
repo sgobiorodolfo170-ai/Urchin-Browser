@@ -58,6 +58,12 @@ jobs:
       - name: Shortcut help drift check
         run: pnpm check:shortcuts
 
+      # G22：跟踪文件的工作区换行符必须与 .gitattributes 声明一致（要求 LF）。
+      # Windows 本机 core.autocrlf=true（运行时系统级 gitconfig）会把工具写盘
+      # 误变成 CRLF；CI 亦为 windows-latest，同样能复现，故在此显式拦截。
+      - name: EOL consistency check
+        run: pnpm check:eol
+
       - name: Unit tests with coverage
         run: pnpm test:coverage
 

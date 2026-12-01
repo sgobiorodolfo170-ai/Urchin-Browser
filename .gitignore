@@ -134,6 +134,10 @@ vendor/_dsh-old-*/
 .zwork/
 apps/desktop/installer/bin/
 
+# Box-Agent 运行时目录：会话配置与保留的临时脚本/日志（运行期自动回收）
+.box-agent/
+.box-agent-scratch/
+
 # 外部工具（Hunyuan 等）会话本地记忆目录：不入版本管理（同 .workbuddy-ai/）
 .workbuddy/
 

@@ -30,4 +30,6 @@ tmp/
 .codeartsdoer/
 .arts/
 .box-agent/
+.box-agent-scratch/
+.zwork/
 .qoder/

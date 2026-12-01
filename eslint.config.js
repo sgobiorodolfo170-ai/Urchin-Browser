@@ -50,6 +50,12 @@ export default tseslint.config(
       'tmp/**',
       // CodeArts agent 工具临时产物（accept/fsm 备份等），非项目源码
       '.codeartsdoer/**',
+      // Agent 工作区（评估报告、记忆、一次性诊断脚本），已被 .gitignore 排除；
+      // 上面的 `*.mjs` 只匹配仓库顶层，子目录内的 .mjs 会漏网，被类型感知规则
+      // 判成「not found by the project service」而让 `pnpm lint` 直接失败
+      '.zwork/**',
+      '.box-agent/**',
+      '.box-agent-scratch/**',
       // apps/pi-web：全量继承 pi-web-ui 源码（MIT），自带 oxlint 工具链，
       // 不纳入本项目 eslint（类型感知规则与 pi-web-ui 的 strict 设置不兼容）
       'apps/pi-web/**',

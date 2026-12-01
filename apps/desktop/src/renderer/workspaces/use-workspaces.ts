@@ -47,7 +47,8 @@ export interface UseWorkspacesOptions {
   readonly isInternalPage: boolean;
   /** 每工作区最近一次激活的标签（tab:event 订阅写入，App 持有） */
   readonly lastActiveByWorkspaceRef: React.MutableRefObject<Record<string, number>>;
-  readonly doSelectTab: (tabId: number, paneId?: 'left' | 'right') => Promise<void>;
+  /** 激活标签；返回值（主进程确认的快照）仅双栏逻辑消费，此处忽略。 */
+  readonly doSelectTab: (tabId: number, paneId?: 'left' | 'right') => Promise<unknown>;
   readonly doCloseTab: (tabId: number) => Promise<void>;
   readonly handleCloseTab: (tabId: number) => void;
   /** 右键打开失败等需要用户可见反馈的场景。 */

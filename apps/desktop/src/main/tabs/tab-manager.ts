@@ -524,7 +524,11 @@ export class TabManager {
     if (tab.frozen) return;
 
     if (tab.active) {
-      // 共享列表中跨栏选择已经显示的标签时，原生焦点也应切换到宿主视图。
+      // 共享列表跨栏选择已显示的标签时，只把原生焦点交给宿主视图——不迁移
+      // paneId（约定见 tab-manager-pane.test.ts「activates a shared inactive tab
+      // in the requesting pane without moving a visible tab」）。
+      // 因此调用方不得假设「请求某栏后该标签就归该栏」：渲染层须以标签真实
+      // paneId 为准选择导航目标（App.tsx handlePaneNavigate 已按此校验）。
       if (paneId !== undefined && paneId !== tab.paneId) tab.webContents.focus?.();
       this.applyRestoreAutoplayGuard(tab);
       return;

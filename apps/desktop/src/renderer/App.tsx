@@ -457,21 +457,33 @@ export function App() {
     });
   }, []);
 
-  const doSelectTab = useCallback(async (tabId: number, paneId?: 'left' | 'right') => {
-    try {
-      const { tab } = (await window.urchin.invoke('tab.setActive', {
-        tabId,
-        ...(paneId === undefined ? {} : { paneId }),
-      })) as { tab?: TabSnapshot };
-      const split = splitRef.current;
-      if (paneId !== undefined && split?.enabled && tab && tab.paneId !== paneId) {
-        // 一个网页视图只有一个宿主栏，选到另一栏正在显示的标签时聚焦宿主栏。
-        split.focusPane(tab.paneId ?? 'left', tab.id);
+  /**
+   * 激活标签。返回主进程确认后的标签快照（供调用方核对真实 paneId）。
+   *
+   * 注意：对「已 active 且属于另一栏」的标签，主进程按约定只转移原生焦点、
+   * 不迁移 paneId；此时返回快照的 paneId 仍是原栏，调用方不得把该标签记为
+   * 请求栏的活动标签（2026-12-01 双栏跨栏缺陷）。
+   */
+  const doSelectTab = useCallback(
+    async (tabId: number, paneId?: 'left' | 'right'): Promise<TabSnapshot | null> => {
+      try {
+        const { tab } = (await window.urchin.invoke('tab.setActive', {
+          tabId,
+          ...(paneId === undefined ? {} : { paneId }),
+        })) as { tab?: TabSnapshot };
+        const split = splitRef.current;
+        if (paneId !== undefined && split?.enabled && tab && tab.paneId !== paneId) {
+          // 一个网页视图只有一个宿主栏，选到另一栏正在显示的标签时聚焦宿主栏。
+          split.focusPane(tab.paneId ?? 'left', tab.id);
+        }
+        return tab ?? null;
+      } catch (e) {
+        log.error('Failed to set active tab:', e);
+        return null;
       }
-    } catch (e) {
-      log.error('Failed to set active tab:', e);
-    }
-  }, []);
+    },
+    [],
+  );
 
   /** 关闭标签：目标标签处于脏编辑会话时先弹三键确认（保存并关闭/不保存/取消）。 */
   const handleCloseTab = useCallback(
@@ -1245,12 +1257,25 @@ export function App() {
   const handlePaneNavigate = useCallback(
     async (url: string, paneId: 'left' | 'right') => {
       if (split.enabled) splitRef.current?.focusPane(paneId);
-      const tabId = split.enabled
+      // 目标标签必须属于本栏（2026-12-01 双栏跨栏缺陷修复）：
+      // split.left/rightActiveTabId 是渲染层本地状态，可能落后或漂移于主进程
+      // 真实 paneId（右栏切工作区/开启双栏时曾把另一栏的非活动标签记为本栏活动
+      // 标签）。若直接用它 loadUrl，导航会落到另一栏的标签上，网页画在另一栏
+      // （用户报告：右栏主页点书签，网页出现在左栏）。此处以 tabs 快照的真实
+      // paneId 为准，不一致时回退到本栏真实活动标签。
+      const splitState = splitRef.current;
+      const recordedId = split.enabled
         ? paneId === 'right'
           ? split.rightActiveTabId
           : split.leftActiveTabId
         : activeTabId;
-      if (tabId) {
+      const recordedTab =
+        recordedId == null ? undefined : tabs.find((tab) => tab.id === recordedId);
+      const recordedInPane = recordedTab != null && (recordedTab.paneId ?? 'left') === paneId;
+      const fallbackTab = tabs.find((tab) => tab.active && (tab.paneId ?? 'left') === paneId);
+      const targetTab = recordedInPane ? recordedTab : fallbackTab;
+      const tabId = targetTab?.id ?? null;
+      if (tabId !== null) {
         try {
           await window.urchin.invoke('tab.loadUrl', { tabId, url });
         } catch (error) {
@@ -1264,7 +1289,10 @@ export function App() {
           url,
           active: true,
           paneId,
-          workspaceId: paneId === 'right' ? split.rightWorkspaceId : currentWorkspaceId,
+          workspaceId:
+            paneId === 'right'
+              ? (splitState?.rightWorkspaceId ?? currentWorkspaceId)
+              : currentWorkspaceId,
         });
       } catch (error) {
         log.error('Failed to create pane tab:', error);
@@ -1276,7 +1304,7 @@ export function App() {
       split.enabled,
       split.leftActiveTabId,
       split.rightActiveTabId,
-      split.rightWorkspaceId,
+      tabs,
     ],
   );
 

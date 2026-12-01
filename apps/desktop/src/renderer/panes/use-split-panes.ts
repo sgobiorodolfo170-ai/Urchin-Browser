@@ -22,7 +22,7 @@ export interface UseSplitPanesOptions {
   readonly setActiveTabId: (id: number | null) => void;
   readonly currentWorkspaceId: string;
   readonly lastActiveByWorkspaceRef: React.RefObject<Record<string, number>>;
-  readonly doSelectTab: (tabId: number, paneId?: PaneId) => Promise<void>;
+  readonly doSelectTab: (tabId: number, paneId?: PaneId) => Promise<TabSnapshot | null>;
 }
 
 export function useSplitPanes({
@@ -97,14 +97,29 @@ export function useSplitPanes({
       setRightWorkspaceId(currentWorkspaceId);
       const windowId = await getCurrentWindowId();
       await window.urchin.invoke('ui.splitLayout.set', { windowId, enabled: true, ratio });
-      // 右栏初始化（批 2 镜像当前工作区）：优先复用右栏已有标签，否则新建主页
+      // 右栏初始化（批 2 镜像当前工作区）：优先复用右栏已有标签，否则新建主页。
+      // 2026-12-01 双栏跨栏缺陷修复：候选须既非另一栏活动标签，也未固定/冷冻
+      // （固定/冷冻标签不可跨栏接管）；迁移确认后再记录右栏活动标签。
       const rightTabs = tabs.filter((t) => (t.workspaceId ?? 'default') === currentWorkspaceId);
       const candidate = rightTabs.find(
-        (t) => t.id !== activeTabId && !t.active && !t.url.startsWith('urchin://workspaces'),
+        (t) =>
+          t.id !== activeTabId &&
+          !t.active &&
+          !t.pinned &&
+          !t.frozen &&
+          !t.url.startsWith('urchin://workspaces'),
       );
       if (candidate) {
-        setRightActiveTabId(candidate.id);
-        await doSelectTab(candidate.id, 'right');
+        if (candidate.paneId === 'right') {
+          await doSelectTab(candidate.id, 'right');
+          setRightActiveTabId(candidate.id);
+        } else {
+          // 另一栏的非活动标签：主进程完成迁移后才会返回 paneId==='right'；
+          // 未迁移成功时保持右栏空态（由后续恢复/新建补齐），
+          // 避免把另一栏标签记成右栏活动标签。
+          const confirmed = await doSelectTab(candidate.id, 'right');
+          setRightActiveTabId(confirmed?.paneId === 'right' ? confirmed.id : null);
+        }
       } else {
         const res = (await window.urchin.invoke('tab.create', {
           windowId,
@@ -159,15 +174,30 @@ export function useSplitPanes({
       const list = tabs.filter(
         (t) =>
           (t.workspaceId ?? 'default') === workspaceId &&
-          (t.paneId === 'right' || !t.active) &&
-          !t.url.startsWith('urchin://workspaces'),
+          !t.url.startsWith('urchin://workspaces') &&
+          // 2026-12-01 双栏跨栏缺陷修复：原条件 `t.paneId === 'right' || !t.active`
+          // 会把另一栏的非活动标签纳入候选，随后 doSelectTab 试图把它搬到右栏；
+          // 一旦主进程未迁移，渲染层却已把它记为右栏活动标签，右栏主页书签
+          // 就导航到另一栏的标签上（网页画在另一栏）。此处只接受右栏标签，
+          // 或另一栏中既非活动、也未固定/冷冻的标签（可被安全接管）。
+          (t.paneId === 'right' || (!t.active && !t.pinned && !t.frozen)),
       );
       const last = lastActiveByWorkspaceRef.current?.[workspaceId];
       const target = list.find((tab) => tab.id === last) ?? list[0];
       if (target) {
-        setRightActiveTabId(target.id);
-        await doSelectTab(target.id, 'right');
-        return;
+        if (target.paneId === 'right') {
+          await doSelectTab(target.id, 'right');
+          setRightActiveTabId(target.id);
+          return;
+        }
+        // 另一栏标签：主进程对「已 active」的标签只转移焦点、不迁移归属栏
+        // （约定见 tab-manager-pane.test.ts），故只在该标签确实归属右栏后
+        // 才把它记为右栏活动标签，避免右栏主页书签导航到另一栏的标签上。
+        const confirmed = await doSelectTab(target.id, 'right');
+        if (confirmed?.paneId === 'right') {
+          setRightActiveTabId(confirmed.id);
+          return;
+        }
       }
       const windowId = await getCurrentWindowId();
       const restored = (await window.urchin.invoke('workspace.restoreTabs', {
@@ -175,7 +205,7 @@ export function useSplitPanes({
         workspaceId,
         paneId: 'right',
       })) as { restored: boolean; activeTabId: number | null };
-      if (restored?.restored) {
+      if (restored?.restored && restored.activeTabId !== null) {
         setRightActiveTabId(restored.activeTabId);
         return;
       }
@@ -210,14 +240,23 @@ export function useSplitPanes({
           recordActiveTab(pane, result.activeTabId);
           return;
         }
+        // 2026-12-01 双栏跨栏缺陷修复：候选须未固定/冷冻，且迁移确认后才记录
+        // 该栏活动标签；迁移未生效时不再把它记为本栏活动标签，避免后续
+        // 书签导航落到另一栏的标签上。
         const tab = tabs.find(
           (candidate) =>
             !candidate.active &&
+            !candidate.pinned &&
+            !candidate.frozen &&
             (candidate.workspaceId ?? 'default') === workspaceId &&
             !candidate.url.startsWith('urchin://workspaces'),
         );
         if (tab) {
-          await doSelectTab(tab.id, pane);
+          // 迁移确认后才记录本栏活动标签（约定同 switchRightWorkspace）。
+          const confirmed = await doSelectTab(tab.id, pane);
+          if (confirmed != null && (confirmed.paneId ?? 'left') === pane) {
+            recordActiveTab(pane, confirmed.id);
+          }
           return;
         }
         await window.urchin.invoke('tab.create', {

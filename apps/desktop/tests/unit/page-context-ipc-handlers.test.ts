@@ -68,6 +68,8 @@ function createMockTabManager(exists = true): TabManager & {
   const tab: Tab = {
     ...snapshot,
     htmlFullscreen: false,
+    // 创建时刻（2026-12-01 诊断增强）：destroyed 日志的 aliveMs 依赖该字段
+    createdAt: Date.now(),
     webContents,
     view: {
       webContents: {} as never,

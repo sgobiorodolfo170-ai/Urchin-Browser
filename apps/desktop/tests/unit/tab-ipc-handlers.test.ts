@@ -45,6 +45,8 @@ function createMockTabManager(): TabManager & {
   const tab: Tab = {
     ...snapshot,
     htmlFullscreen: false,
+    // 创建时刻（2026-12-01 诊断增强）：destroyed 日志的 aliveMs 依赖该字段
+    createdAt: Date.now(),
     webContents: {
       loadURL: vi.fn().mockResolvedValue(undefined),
       reload: vi.fn(),
@@ -174,6 +176,37 @@ describe('registerTabHandlers', () => {
     const result = (await ipcMain.invoke('tab.close', { tabId: 1 })) as { closed: boolean };
     expect(result.closed).toBe(false);
     expect(mgr.remove).not.toHaveBeenCalled();
+  });
+
+  // 已销毁 webContents 的关闭快路径（2026-12-01「标签关不掉」根因修复）：
+  // 编辑器守卫会对着已销毁句柄 askForClose 而失败，必须绕开直达摘除。
+  it('tab.close 对已销毁 webContents 的标签跳过守卫并直接移除', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    const guardTabClose = vi.fn().mockResolvedValue(true);
+    registerTabHandlers(ipcMain as never, mgr, { genoffice: { guardTabClose } as never });
+    (mgr._createResult.webContents as unknown as { isDestroyed: () => boolean }).isDestroyed = () =>
+      true;
+
+    const result = (await ipcMain.invoke('tab.close', { tabId: 1 })) as { closed: boolean };
+    expect(result.closed).toBe(true);
+    expect(mgr.remove).toHaveBeenCalledWith(1);
+    // 关键：不得先走守卫（否则对已销毁句柄调用会抛错、整个关闭失败）
+    expect(guardTabClose).not.toHaveBeenCalled();
+  });
+
+  it('tab.close 对正常标签仍先过编辑器守卫', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    const guardTabClose = vi.fn().mockResolvedValue(true);
+    registerTabHandlers(ipcMain as never, mgr, { genoffice: { guardTabClose } as never });
+    (mgr._createResult.webContents as unknown as { isDestroyed: () => boolean }).isDestroyed = () =>
+      false;
+
+    const result = (await ipcMain.invoke('tab.close', { tabId: 1 })) as { closed: boolean };
+    expect(result.closed).toBe(true);
+    expect(guardTabClose).toHaveBeenCalledWith(1);
+    expect(mgr.remove).toHaveBeenCalledWith(1);
   });
 
   // 固定/冷冻入口通道（2026-11-29 用户指令）：透传 TabManager.setPinned / setFrozen

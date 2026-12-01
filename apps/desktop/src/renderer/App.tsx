@@ -435,13 +435,19 @@ export function App() {
   // 声明在 tab 事件订阅 effect 之前：事件路径（新建标签等绕过 handleSelectTab
   // 的激活）的守卫同样要弹此对话框并落位。
 
-  const doCloseTab = useCallback(async (tabId: number) => {
-    try {
-      await window.urchin.invoke('tab.close', { tabId });
-    } catch (e) {
-      log.error('Failed to close tab:', e);
-    }
-  }, []);
+  const doCloseTab = useCallback(
+    async (tabId: number) => {
+      try {
+        await window.urchin.invoke('tab.close', { tabId });
+      } catch (e) {
+        // 关闭失败必须让用户看见（2026-12-01「标签关不掉」修复）：
+        // 此前只写 renderer 日志，界面毫无反馈，用户会反复点 ✕ 并判定为卡死。
+        log.error('Failed to close tab:', e);
+        setActionToast('无法关闭该标签，请重试');
+      }
+    },
+    [setActionToast],
+  );
 
   // 固定/冷冻标签（2026-11-29 用户指令）：右键菜单入口；状态经 tab:event updated
   // 推送回流（TabManager.setPinned/setFrozen → emitUpdated），渲染层无需本地回滚。

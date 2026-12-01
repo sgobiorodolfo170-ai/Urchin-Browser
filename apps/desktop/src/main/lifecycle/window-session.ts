@@ -151,9 +151,16 @@ export function restoreWindowSession(ctx: AppContext, windowId: number): void {
 }
 
 export function saveWindowSession(ctx: AppContext): void {
-  const live = ctx.tabManager
-    .query({})
-    .filter((tab) => tab.workspaceId !== INCOGNITO_WORKSPACE_ID && restorableUrl(tab.url));
+  const live = ctx.tabManager.query({}).filter((tab) => {
+    if (tab.workspaceId === INCOGNITO_WORKSPACE_ID) return false;
+    if (!restorableUrl(tab.url)) return false;
+    // 网页进程已销毁的僵尸记录不入档（2026-12-01「标签关不掉」修复配套）：
+    // 这类标签已无可展示内容，若写进 session.window，下次启动会把它原样恢复，
+    // 等于把「关不掉的标签」永久固化到会话里。正常关闭路径已不会再产生这种
+    // 记录（remove() 容错 + destroyed 自愈摘除），此处兜住「自愈尚未触发时
+    // 恰好退出」的窗口期。冷冻标签句柄仍可用，照常持久化（既有行为不变）。
+    return ctx.tabManager.isTabAlive(tab.id);
+  });
   const tabs: (SavedWorkspaceTab & { workspaceId: string })[] = live.map((tab) => {
     const primary = ctx.sessionWindowId == null || tab.windowId === ctx.sessionWindowId;
     return {

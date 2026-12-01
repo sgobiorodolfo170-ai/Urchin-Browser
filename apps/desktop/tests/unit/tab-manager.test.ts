@@ -1264,3 +1264,238 @@ describe('TabManager GenOffice 编辑器标签（阶段 2）', () => {
     expect(opened?.workspaceId).toBe('work');
   });
 });
+
+/**
+ * 已销毁 webContents 的容错（2026-12-01「右侧栏标签关不掉」根因修复）。
+ *
+ * 缺陷背景：remove() 里 destroy() 无防御，webContents 已销毁时抛
+ * TypeError 并打断集合清理与 removed 推送，标签永久残留、tab.close 每次失败。
+ * 见 docs/右侧栏标签无法关闭-根因调查报告-2026-12-01.md。
+ */
+describe('TabManager 已销毁 webContents 容错（2026-12-01）', () => {
+  /** 让 mock webContents 进入「已销毁」态，并使 destroy() 像真实 Electron 一样抛错。 */
+  function destroyUnderlying(wc: ReturnType<typeof createMockWebContents>) {
+    const target = wc as unknown as {
+      isDestroyed?: () => boolean;
+      destroy: () => void;
+    };
+    let destroyed = false;
+    target.isDestroyed = () => destroyed;
+    target.destroy = () => {
+      if (destroyed) throw new TypeError('Object has been destroyed');
+      destroyed = true;
+    };
+    // 直接置为已销毁（模拟平台/外部路径销毁后、我们自己再调 destroy）
+    destroyed = true;
+  }
+
+  it('remove() 在 webContents 已销毁时不抛错，且照常清理并推送 removed', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const removed = vi.fn();
+    mgr.on('removed', removed);
+    const tab = mgr.create({ windowId: 1, url: 'https://example.com' });
+    destroyUnderlying(factory._views[0]!._webContents);
+
+    expect(() => mgr.remove(tab.id)).not.toThrow();
+
+    expect(mgr.getTab(tab.id)).toBeUndefined();
+    expect(mgr.getCount()).toBe(0);
+    expect(mgr.query({ windowId: 1 })).toHaveLength(0);
+    expect(removed).toHaveBeenCalledWith(expect.objectContaining({ id: tab.id }));
+  });
+
+  it('remove() 在销毁动作抛错时仍然完成清理（异常不外泄）', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1 });
+    const wc = factory._views[0]!._webContents as unknown as {
+      isDestroyed?: () => boolean;
+      destroy: () => void;
+    };
+    // isDestroyed 报 false（句柄看起来还在），但 destroy 本身失败：
+    // 覆盖「销毁中途失败」而非「已销毁」的另一条分支
+    wc.isDestroyed = () => false;
+    wc.destroy = () => {
+      throw new TypeError('Object has been destroyed');
+    };
+
+    expect(() => mgr.remove(tab.id)).not.toThrow();
+    expect(mgr.getTab(tab.id)).toBeUndefined();
+  });
+
+  it('webContents 触发 destroyed 时自动摘除标签（自愈）', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const removed = vi.fn();
+    mgr.on('removed', removed);
+    const tab = mgr.create({ windowId: 1, active: true });
+    const wc = factory._views[0]!._webContents;
+
+    wc._emitEvent('destroyed');
+
+    expect(mgr.getTab(tab.id)).toBeUndefined();
+    expect(mgr.getCount()).toBe(0);
+    expect(removed).toHaveBeenCalledWith(expect.objectContaining({ id: tab.id }));
+  });
+
+  it('自愈摘除后不重复处理迟到的 destroyed 事件（幂等）', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const removed = vi.fn();
+    mgr.on('removed', removed);
+    const tab = mgr.create({ windowId: 1 });
+    const wc = factory._views[0]!._webContents;
+
+    wc._emitEvent('destroyed');
+    // remove() 内部也会 destroy()，真实 Electron 会再次触发 destroyed：
+    // 第二次进来时标签已不在集合中，必须直接返回、不重复发事件
+    wc._emitEvent('destroyed');
+
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(mgr.getTab(tab.id)).toBeUndefined();
+  });
+
+  it('冷冻标签不误触发摘除（forcefullyCrashRenderer 不销毁 webContents）', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1, active: true });
+    mgr.create({ windowId: 1, active: false });
+
+    mgr.setFrozen(tab.id, true);
+
+    // 冷冻只结束渲染进程，标签作为侧栏条目保留
+    expect(mgr.getTab(tab.id)).toBeDefined();
+    expect(mgr.getTab(tab.id)?.frozen).toBe(true);
+  });
+
+  it('冷冻后再解冻，仍可正常关闭（日志时序回归）', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1, active: true });
+    mgr.create({ windowId: 1, active: false });
+    mgr.setFrozen(tab.id, true);
+    mgr.setFrozen(tab.id, false);
+
+    expect(() => mgr.remove(tab.id)).not.toThrow();
+    expect(mgr.getTab(tab.id)).toBeUndefined();
+  });
+});
+
+describe('TabManager destroy 与 destroyed 监听的重入时序（2026-12-01）', () => {
+  it('remove() 主动销毁时即使 destroyed 同步派发，也只发一次 removed', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const removed = vi.fn();
+    mgr.on('removed', removed);
+    const tab = mgr.create({ windowId: 1 });
+    // 收紧 mock：destroy() 同步派发 'destroyed'（真实 Electron 通常异步，
+    // 但不同版本/平台不应被假设成异步，同步重入必须同样安全）
+    const wc = factory._views[0]!._webContents as unknown as {
+      isDestroyed?: () => boolean;
+      destroy: () => void;
+      _emitEvent: (event: string, ...args: unknown[]) => void;
+    };
+    let destroyed = false;
+    wc.isDestroyed = () => destroyed;
+    wc.destroy = () => {
+      destroyed = true;
+      wc._emitEvent('destroyed');
+    };
+
+    mgr.remove(tab.id);
+
+    // 关键：自愈监听看到标签已不在集合中，直接返回；不得二次 remove
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(mgr.getTab(tab.id)).toBeUndefined();
+  });
+});
+
+/**
+ * destroyed 诊断归因（2026-12-01 收窄 webContents 非预期销毁的触发源）。
+ *
+ * 目标：非预期销毁必须留下可追查的上下文（销毁意图/栈/存活时长），
+ * 预期销毁（remove / removeWindowTabs / disposeAll）则不产生噪音告警。
+ *
+ * 断言方式：经 @urchin/logger 的进程级 sink 捕获条目（logger 内部会在模块
+ * 初始化时固定 console 引用，spy console 抓不到，这是踩过的坑）。
+ */
+describe('TabManager destroyed 诊断归因（2026-12-01）', () => {
+  async function captureLogs(run: () => void) {
+    const { addLogSink } = await import('@urchin/logger');
+    const entries: { message: string; meta?: unknown }[] = [];
+    const off = addLogSink((entry) => {
+      entries.push(entry);
+    });
+    try {
+      run();
+    } finally {
+      off();
+    }
+    const text = entries.map((e) => `${e.message} ${JSON.stringify(e.meta ?? {})}`).join('\n');
+    return { entries, text };
+  }
+
+  function setup() {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1, url: 'https://diag.example/' });
+    const wc = factory._views[0]!._webContents;
+    return { factory, mgr, tab, wc };
+  }
+
+  it('非预期销毁输出归因字段（destroyIntent=null / aliveMs / 栈）', async () => {
+    const { tab, wc } = setup();
+
+    const { text } = await captureLogs(() => wc._emitEvent('destroyed'));
+
+    expect(text).toContain('destroyed unexpectedly');
+    expect(text).toContain(`"tabId":${tab.id}`);
+    expect(text).toContain('diag.example');
+    // 无任何代码声明要销毁它 → destroyIntent 为 null（这是判断"元凶身份"的关键）
+    expect(text).toContain('"destroyIntent":null');
+    // 存活时长与调用栈用于区分启动竞态 / 长期存活后回收，并给出发起方
+    expect(text).toContain('"aliveMs"');
+    expect(text).toContain('"stack"');
+  });
+
+  it('remove() 主动销毁不产生「非预期」告警', async () => {
+    const { mgr, tab } = setup();
+
+    const { text } = await captureLogs(() => mgr.remove(tab.id));
+
+    expect(text).not.toContain('destroyed unexpectedly');
+  });
+
+  it('removeWindowTabs() 同步派发 destroyed 时靠 intent 判定为预期', async () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1 });
+    const wc = factory._views[0]!._webContents as unknown as {
+      isDestroyed?: () => boolean;
+      destroy: () => void;
+      _emitEvent: (event: string, ...args: unknown[]) => void;
+    };
+    let destroyed = false;
+    wc.isDestroyed = () => destroyed;
+    // 同步派发：此时标签仍在集合中，只能靠 destroyIntent 判定为预期销毁
+    wc.destroy = () => {
+      destroyed = true;
+      wc._emitEvent('destroyed');
+    };
+
+    const { text } = await captureLogs(() => mgr.removeWindowTabs(1));
+
+    expect(text).not.toContain('destroyed unexpectedly');
+    expect(mgr.getTab(tab.id)).toBeUndefined();
+  });
+
+  it('disposeAll() 登记预期意图，不误报且清空集合', async () => {
+    const { mgr, tab } = setup();
+
+    const { text } = await captureLogs(() => mgr.disposeAll());
+
+    expect(text).not.toContain('destroyed unexpectedly');
+    expect(mgr.getTab(tab.id)).toBeUndefined();
+  });
+});

@@ -262,6 +262,7 @@ export class TabManager {
       pinned: false,
       frozen: false,
       autoplayGuardPending: opts.blockAutoplayUntilUserGesture === true,
+      createdAt: Date.now(),
       webContents,
       view,
     };
@@ -389,9 +390,13 @@ export class TabManager {
 
     const snapshot = this.toSnapshot(tab);
 
-    // 销毁 webContents
-    tab.webContents.destroy?.();
-
+    // 先摘除集合、再销毁 webContents（顺序不可调换，2026-12-01）。
+    //
+    // 顺序理由：destroy() 可能同步派发 'destroyed'（不同 Electron 版本/平台行为不同），
+    // 自愈监听据此回查 `this.tabs.get(tab.id) === tab` 判断是否需要接管。若先销毁，
+    // 标签此刻仍在集合中，监听会重入 remove() 并二次 emit('removed')——同一标签被
+    // 摘两次、激活接任算两轮。先删后销毁让该幂等守卫天然成立。
+    //
     // 从集合移除
     this.tabs.delete(tabId);
     this.faviconSequences.delete(tabId);
@@ -399,6 +404,31 @@ export class TabManager {
     this.navigationStartedAt.delete(tabId);
     this.navigationDomReadyAt.delete(tabId);
     this.windowTabs.get(tab.windowId)?.delete(tabId);
+
+    // 销毁 webContents（防御已销毁对象，2026-12-01「标签关不掉」根因修复）。
+    //
+    // 历史缺陷：此处直接调 destroy() 且无 try/catch。标签的 webContents 一旦已被
+    // 销毁（渲染进程被平台回收 / 视图被其它路径卸载），Electron 抛
+    // `TypeError: Object has been destroyed`，异常打断其后的集合清理与 emit('removed')，
+    // 标签对象永久留在 this.tabs 里 —— tab.close 每次 reject、渲染层收不到 removed
+    // 事件，表现为「右侧栏标签卡死、点 ✕ 毫无反应」，且僵尸记录会被 saveWindowSession
+    // 写进会话、重启后复活（2026-12-01 实测日志：同一 tabId 40 秒内请求关闭 18 次全失效）。
+    //
+    // 约定：销毁只是资源回收的尽力而为，**清理与事件推送是无条件必须完成的**——
+    // 与同文件 removeWindowTabs() / disposeAll() 的防御写法对齐（此前唯独此处遗漏），
+    // 失败仅告警不阻断，否则用户将失去「关掉这个标签」的唯一手段。
+    if (!tab.webContents.isDestroyed?.()) {
+      // 登记销毁意图：供 destroyed 监听区分「预期销毁」与「非预期销毁」（诊断归因）
+      tab.destroyIntent = 'TabManager.remove';
+      try {
+        tab.webContents.destroy?.();
+      } catch (error) {
+        log.warn('failed to destroy tab webContents on remove', {
+          tabId,
+          error: String(error),
+        });
+      }
+    }
 
     // 先发 removed 再发 activated（2026-08-14 修复）：
     // 此前先 activated（view-integration 挂载下一个 tab 的 BrowserView + 设 bounds），
@@ -471,6 +501,9 @@ export class TabManager {
       const tab = this.tabs.get(tabId);
       if (!tab) continue;
       const snapshot = this.toSnapshot(tab);
+      // 登记销毁意图（诊断归因）：本方法先销毁后摘除集合，若 destroy() 同步派发
+      // 'destroyed'，监听仍会看到标签在集合中；有 intent 即判定为预期销毁、不发 WARN。
+      tab.destroyIntent = 'TabManager.removeWindowTabs';
       try {
         tab.webContents.destroy?.();
       } catch {
@@ -751,6 +784,22 @@ export class TabManager {
   getSnapshot(tabId: number): TabSnapshot | undefined {
     const tab = this.tabs.get(tabId);
     return tab ? this.toSnapshot(tab) : undefined;
+  }
+
+  /**
+   * 标签是否仍持有可用的网页句柄（2026-12-01「标签关不掉」修复配套）。
+   *
+   * 用于会话保存时过滤僵尸记录：webContents 已销毁的标签已无可展示内容，
+   * 写进 session.window 会在下次启动时被原样恢复，等于把「关不掉的标签」
+   * 固化进会话。标签不存在时返回 false（同样不该入档）。
+   *
+   * 注意与冷冻态区分：冷冻只结束渲染进程、webContents 句柄仍可用（解冻靠
+   * reload 复用），因此这里返回 true，冷冻标签照常持久化（既有行为不变）。
+   */
+  isTabAlive(tabId: number): boolean {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return false;
+    return !tab.webContents.isDestroyed?.();
   }
 
   /** 注册事件监听。 */
@@ -1072,6 +1121,63 @@ export class TabManager {
       tab.htmlFullscreen = false;
       this.emit('updated', this.toSnapshot(tab));
     });
+
+    // webContents 被销毁的自愈摘除 + 诊断归因（2026-12-01「标签关不掉」根因修复）。
+    //
+    // 与 render-process-gone 的区别：崩溃只是渲染进程死掉，webContents 句柄仍可用
+    // （reload 可恢复，故只置 crashed 标记）；本事件表示句柄本身已销毁，该标签
+    // 再无任何可展示内容，只能摘除。不处理会留下「僵尸记录」：侧栏卡片仍在、
+    // 点击无反应、关闭请求全部失败。
+    //
+    // 冷冻标签不会误触发：setFrozen 用 forcefullyCrashRenderer 只结束渲染进程，
+    // 不销毁 webContents（解冻靠 reload 复用同一句柄）。
+    //
+    // 诊断：本事件同时是「谁是销毁元凶」的唯一观测点。Electron 不告知销毁来源，
+    // 故用 tab.destroyIntent（预期销毁的调用方登记）区分两类：
+    // - 有 intent 且标签已在 remove() 流程中 → 正常路径，静默；
+    // - 标签仍在集合中 / 无 intent → 非预期销毁，输出带上下文与堆栈的 WARN，
+    //   供后续收窄上游触发源（报告 §5）。判据不依赖时序假设：remove() 先摘除
+    //   集合再 destroy，因此「仍在集合中」本身就等价于「不是我们主动关的」。
+    wc.on('destroyed', () => {
+      // 已被移除的标签（remove() 先摘集合再销毁）无需处理；同时构成幂等守卫。
+      if (this.tabs.get(tab.id) !== tab) return;
+
+      // 预期销毁（removeWindowTabs 先销毁后摘集合，同步派发时会走到这里）：
+      // 由该方法的既有清理链路负责，本监听不重复摘除、不刷 WARN。
+      if (tab.destroyIntent) return;
+
+      log.warn('tab webContents destroyed unexpectedly, auto-removing tab', {
+        tabId: tab.id,
+        windowId: tab.windowId,
+        workspaceId: tab.workspaceId,
+        paneId: tab.paneId,
+        url: tab.url,
+        title: tab.title,
+        viewKind: tab.viewKind,
+        /** 是否为唯一活动标签（活动页被销毁会直接造成白屏，优先级更高） */
+        active: tab.active,
+        /** 冷冻态说明：为 true 时由 forcefullyCrashRenderer 触发属预期，若仍看到本条需关注 */
+        frozen: tab.frozen,
+        /** 预期销毁的登记来源；null = 从未有任何代码声明要销毁它 */
+        destroyIntent: tab.destroyIntent ?? null,
+        /** 已加载时长（ms）：越短越可能是启动竞态，越长越可能是内存回收 */
+        aliveMs: Date.now() - tab.createdAt,
+        /** 渲染进程崩溃标记：true 表示先前已崩溃（reload 后重建进程的窗口期） */
+        crashed: tab.crashed,
+        /** 调用栈：直接给出「销毁动作由谁发起」，这是收窄触发源的关键证据 */
+        stack: new Error('destroyed').stack?.split('\n').slice(1, 7).join('\n') ?? null,
+      });
+
+      try {
+        this.remove(tab.id);
+      } catch (error) {
+        // 理论不可达（上面已确认标签仍在集合中）；防御为不抛出到 Electron 事件循环
+        log.error('auto-remove after webContents destroyed failed', {
+          tabId: tab.id,
+          error: String(error),
+        });
+      }
+    });
   }
 
   /**
@@ -1082,6 +1188,8 @@ export class TabManager {
    */
   disposeAll(): void {
     for (const tab of this.tabs.values()) {
+      // 登记销毁意图（诊断归因）：退出清理属预期销毁，不应触发「非预期」告警
+      tab.destroyIntent = 'TabManager.disposeAll';
       try {
         tab.webContents.destroy?.();
       } catch {

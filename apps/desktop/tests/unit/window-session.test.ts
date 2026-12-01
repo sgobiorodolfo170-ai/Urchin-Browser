@@ -39,6 +39,8 @@ function context(record: unknown, legacy: unknown[] = [], restoreDefault = true)
       remove: vi.fn(),
       setPinned,
       setFrozen,
+      // 存活判定（2026-12-01 僵尸记录过滤）：缺省全部存活，保持既有用例语义
+      isTabAlive: vi.fn(() => true),
     },
     pendingWorkspaceTabs: pending,
   } as unknown as AppContext;
@@ -436,5 +438,48 @@ describe('window session recovery', () => {
         paneId: 'left',
       },
     ]);
+  });
+
+  // 僵尸记录过滤（2026-12-01「标签关不掉」修复）：webContents 已销毁的标签
+  // 不再写进会话，否则下次启动会把它原样恢复，把「关不掉的标签」永久固化。
+  it('omits tabs whose webContents is already destroyed', () => {
+    const { ctx, set } = context(null);
+    const snapshot = (id: number, url: string, active: boolean) =>
+      ({
+        id,
+        windowId: 1,
+        url,
+        title: '',
+        favicon: undefined,
+        active,
+        loading: false,
+        canGoBack: false,
+        canGoForward: false,
+        crashed: false,
+        indexInWindow: id,
+        workspaceId: 'default',
+        paneId: 'left',
+        viewKind: 'browser',
+        dirty: false,
+        pinned: false,
+        frozen: false,
+      }) as never;
+    ctx.tabManager.query = vi.fn(
+      () =>
+        [
+          snapshot(1, 'https://alive.example/', true),
+          snapshot(2, 'https://zombie.example/', false),
+        ] as never,
+    );
+    // 仅 id=1 存活；id=2 是已销毁的僵尸记录
+    (ctx.tabManager as unknown as { isTabAlive: (id: number) => boolean }).isTabAlive = (id) =>
+      id === 1;
+
+    saveWindowSession(ctx);
+    const record = (set.mock.calls as unknown as [string, unknown][]).find(
+      ([key]) => key === 'session.window',
+    )?.[1] as { tabs: { url: string }[] };
+    expect(record.tabs).toHaveLength(1);
+    expect(record.tabs[0]?.url).toBe('https://alive.example/');
   });
 });

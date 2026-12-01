@@ -125,6 +125,20 @@ export function registerTabHandlers(
       return { ok: true as const, tabId: req.tabId, closed: false };
     }
 
+    // 网页进程已销毁的标签（2026-12-01「标签关不掉」根因修复）：
+    // 跳过编辑器守卫直达摘除。此时编辑器页面已不存在、无内容可保存，而守卫
+    // 会对着已销毁的 webContents 调用 askForClose，异常会让整个关闭流程失败——
+    // 恰好剥夺用户关掉这个空壳标签的唯一手段。TabManager.remove() 自身已能
+    // 容错销毁态（只告警、照常清理并推送 removed），这里只负责绕开前置守卫。
+    if (closing?.webContents.isDestroyed?.()) {
+      log.warn('tab.close: webContents already destroyed, removing directly', {
+        tabId: req.tabId,
+        url: closing.url,
+      });
+      tabManager.remove(req.tabId);
+      return { ok: true as const, tabId: req.tabId, closed: true };
+    }
+
     const allowed = (await deps.genoffice?.guardTabClose(req.tabId)) ?? true;
     if (!allowed) {
       return { ok: true as const, tabId: req.tabId, closed: false };

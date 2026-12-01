@@ -220,6 +220,21 @@ export interface Tab {
    * 为此类标签安装页面媒体守卫；用户输入后永久解除。
    */
   autoplayGuardPending?: boolean;
+  /**
+   * webContents 销毁归因（仅主进程持有，不进快照；2026-12-01 诊断增强）。
+   *
+   * 记录「最后一次预期销毁该标签的调用方」，供 destroyed 监听在判定为
+   * 非预期销毁时输出可追查的来源。缺省表示从未有任何代码声明要销毁它。
+   * 见 docs/右侧栏标签无法关闭-根因调查报告-2026-12-01.md §5。
+   */
+  destroyIntent?: string;
+  /**
+   * 创建时刻（ms，Date.now()；仅主进程持有，不进快照）。
+   *
+   * 2026-12-01 诊断增强：destroyed 事件里输出 aliveMs（已存活时长），
+   * 用于区分「启动竞态导致的早夭」与「长期存活后被回收」。微秒级精度无意义。
+   */
+  readonly createdAt: number;
   /** 底层 BrowserView / GenOffice WebContentsView（仅主进程持有） */
   readonly view: BrowserViewLike;
 }

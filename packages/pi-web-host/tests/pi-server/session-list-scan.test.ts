@@ -183,14 +183,21 @@ function randomTranscript(r: () => number): string {
 }
 
 describe('scanSessionListInfo equivalence', () => {
-  it('should produce the same fields as the full legacy parser on 300 random transcripts', async () => {
-    for (let seed = 1; seed <= 300; seed++) {
-      const file = tmpFile(randomTranscript(rng(seed)));
-      const expected = await legacyListParse(file, 1234);
-      const got = comparable(await scanSessionListInfo(file, 1234));
-      expect(got, `seed=${seed}`).toEqual(expected);
-    }
-  });
+  // 300 份随机转录等价性是 CPU 密集用例（单跑约 2.9s），在 `--coverage` 全量并发
+  // （workspace 多包 + 82 个测试文件抢核）下会超过仓库默认的 30s 上限而误报超时。
+  // 这里只放宽本用例的时限，断言内容与随机样本数都不变。
+  it(
+    'should produce the same fields as the full legacy parser on 300 random transcripts',
+    { timeout: 180_000 },
+    async () => {
+      for (let seed = 1; seed <= 300; seed++) {
+        const file = tmpFile(randomTranscript(rng(seed)));
+        const expected = await legacyListParse(file, 1234);
+        const got = comparable(await scanSessionListInfo(file, 1234));
+        expect(got, `seed=${seed}`).toEqual(expected);
+      }
+    },
+  );
 });
 
 describe('native CLI metadata', () => {
@@ -235,11 +242,17 @@ describe('native CLI metadata', () => {
     const file = tmpFile(
       [header, marker(), ...noise].map((row) => JSON.stringify(row)).join('\n') + '\n',
     );
+    // JSON 是进程级全局对象：直接 spy 会把这个 worker 里**其他文件**的 JSON.parse
+    // 一起算进 calls（并发全量跑时曾涨到 22~49，单跑本文件却是 5 以下）。
+    // 只统计入参为本用例噪声行的解析次数，判定内容不变、且不受同进程其他测试干扰。
+    const noiseMarker = `"seq":${noise.length - 1}`;
     const parse = vi.spyOn(JSON, 'parse');
     let calls = 0;
     try {
       await scanSessionListInfo(file, 0);
-      calls = parse.mock.calls.length;
+      calls = parse.mock.calls.filter(
+        ([text]) => typeof text === 'string' && text.includes(noiseMarker),
+      ).length;
     } finally {
       parse.mockRestore();
     }

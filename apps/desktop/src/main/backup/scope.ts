@@ -3,10 +3,13 @@
  *
  * 依据：docs/contracts/H-存储层.md ST7（备份与导出）+ FR-SEC-04/05：
  * - 可备份：书签/历史/设置（urchin.db 快照）、AI 对话（pi 库快照）、
- *   documents（笔记 suji + 剪藏 clipper）、summaries、editor-drafts、pages；
+ *   documents（笔记 suji + 剪藏 clipper）、summaries、editor-drafts、pages、
+ *   favicons（已获取的站点图标缓存；2026-12-01 用户反馈：恢复后重新联网获取
+ *   不便。体积受 FaviconService 自身约束——单文件 ≤1MB、总量 ≤4096 个文件；
+ *   恢复后 mtime 重置视为新鲜，7 天 TTL 内无需重新联网）；
  * - 永不备份：全部密钥库（pi/secrets、<dataDir>/secrets 的 .enc 密文）、
  *   API 密钥（provider_config / pi.apiKey / providers.config）、Cookie 与登录态。
- * - 不备份（体积或可再生成）：downloads（用户自留原件）、favicons/screenshots/logs
+ * - 不备份（体积或可再生成）：downloads（用户自留原件）、screenshots/logs
  *   （缓存/日志）、extensions（命名空间库在线 WAL，冷拷贝有撕裂风险，暂缓）、
  *   cookies（会话数据）。
  *
@@ -14,13 +17,26 @@
  *   manifest.json          —— 格式版本 + 范围描述，恢复时先校验
  *   urchin.db              —— 主库在线快照（better-sqlite3 backup()，含 WAL 内容）
  *   pi.db                  —— pi 库在线快照（includesAiConversations=true 时存在）
- *   <scopeDir>/...         —— BACKUP_SCOPE_DIRS 文档树
+ *   <scopeDir>/...         —— BACKUP_SCOPE_DIRS 文档树与图标缓存
  */
 import { join } from 'node:path';
 import { z } from 'zod';
 
-/** 随备份打包的 <dataDir> 子目录（存在才打包；恢复时整目录替换）。 */
-export const BACKUP_SCOPE_DIRS = ['documents', 'summaries', 'editor-drafts', 'pages'] as const;
+/**
+ * 随备份打包的 <dataDir> 子目录（存在才打包；恢复时整目录替换）。
+ *
+ * favicons 于 2026-12-01 纳入（用户指令：恢复备份后站点图标不应重新联网获取）。
+ * 向后兼容：旧档案 scopeDirs 不含 favicons，恢复时跳过（图标按需重新联网获取，
+ * 与旧行为一致）；旧版本应用读到含 favicons 的新档案会在 manifest 校验时报错，
+ * 属前向防线的预期拒绝。formatVersion 维持 1 不变。
+ */
+export const BACKUP_SCOPE_DIRS = [
+  'documents',
+  'summaries',
+  'editor-drafts',
+  'pages',
+  'favicons',
+] as const;
 export type BackupScopeDir = (typeof BACKUP_SCOPE_DIRS)[number];
 
 /** 档案格式版本：manifest.formatVersion 不是本版本时拒绝恢复（前向防线）。 */

@@ -8,6 +8,8 @@
  * 应用逻辑：
  * - 主库：清掉在线残留的 -wal/-shm，快照文件原子替换 <dataDir>/urchin.db；
  * - scopeDirs：整目录替换（rm + cp，语义为「恢复 = 以备份内容覆盖」，UI 已确认）；
+ *   favicons 同语义——备份之后的新缓存图标会被覆盖掉，缺失的图标回到按需
+ *   联网获取的正常缓存生命周期（恢复文件 mtime 重置，7 天 TTL 内视为新鲜）；
  * - pi 库：经 planPiRestore（生产实现感知 pi 升级槽位机制）写入当前生效槽位并
  *   剥离 pi_upgrade_metadata 实例绑定——外部整文件替换若不做剥离，会在
  *   startup-unreviewed-target 等检查上触发「启动需维护复核」死锁。

@@ -147,6 +147,26 @@ describe('applyPendingRestore', () => {
     expect(outcome.piNote).toBe('备份不含 AI 对话');
   });
 
+  it('favicons 图标缓存整目录替换：恢复后无需重新联网获取已备份图标', async () => {
+    const staging = join(userData, 'pending-restore-g');
+    mkdirSync(join(staging, 'favicons'), { recursive: true });
+    writeFileSync(join(staging, MAIN_DB_ENTRY), 'NEW-MAIN-DB');
+    writeFileSync(join(staging, 'favicons', 'c'.repeat(64) + '.bin'), 'icon-from-backup');
+    stageRestore(staging, manifest({ scopeDirs: ['favicons'] }));
+
+    // 当前在线缓存：备份之后又新拿到的图标（整目录替换语义下会被覆盖掉）
+    mkdirSync(join(dataDir, 'favicons'), { recursive: true });
+    writeFileSync(join(dataDir, 'favicons', 'd'.repeat(64) + '.bin'), 'cached-after-backup');
+
+    const outcome = await applyPendingRestore({ userDataPath: userData, dataDir });
+    expect(outcome.applied).toBe(true);
+    expect(outcome.scopeDirsRestored).toEqual(['favicons']);
+    expect(readFileSync(join(dataDir, 'favicons', 'c'.repeat(64) + '.bin'), 'utf8')).toBe(
+      'icon-from-backup',
+    );
+    expect(existsSync(join(dataDir, 'favicons', 'd'.repeat(64) + '.bin'))).toBe(false);
+  });
+
   it('暂存内容损坏时走失败路径：清标记、暂存改名 -failed、弹窗提示、不抛错', async () => {
     const staging = join(userData, 'pending-restore-e');
     // 暂存目录存在但缺主库快照（档案被外部破坏的模拟）

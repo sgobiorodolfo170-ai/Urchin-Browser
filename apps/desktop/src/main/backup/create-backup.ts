@@ -2,7 +2,7 @@
  * Backup 域 · 备份打包（backup.create 的业务实现）
  *
  * 流程：workDir 建临时快照 → 主库/pi 库在线 backup() + 净化 → manifest →
- * yazl 流式写 zip（库快照 + BACKUP_SCOPE_DIRS 文档树直接从源目录入包）。
+ * yazl 流式写 zip（库快照 + BACKUP_SCOPE_DIRS 文档树/图标缓存直接从源目录入包）。
  *
  * 设计理由：
  * - 快照与打包分离：净化必须在快照副本上做，绝不变更在线库；
@@ -60,13 +60,18 @@ export interface CreateBackupResult {
   readonly scopeDirs: readonly string[];
 }
 
-/** 递归收集目录下普通文件的相对路径（跨平台分隔符统一为 '/'）。 */
+/** 递归收集目录下普通文件的相对路径（跨平台分隔符统一为 '/'）。
+ *
+ * `.tmp` 结尾的文件不入包：favicons 等目录的原子写盘（临时文件 + rename）会
+ * 留下写一半的中间态，打包半截内容既浪费体积也可能把垃圾带进恢复现场。
+ */
 function collectTreeFiles(
   rootDir: string,
 ): readonly { readonly abs: string; readonly rel: string }[] {
   const rels = readdirSync(rootDir, { recursive: true, encoding: 'utf8' });
   const files: { abs: string; rel: string }[] = [];
   for (const rel of rels) {
+    if (rel.endsWith('.tmp')) continue;
     const abs = join(rootDir, rel);
     if (!statSync(abs).isFile()) continue;
     files.push({ abs, rel: relative(rootDir, abs).split(sep).join('/') });

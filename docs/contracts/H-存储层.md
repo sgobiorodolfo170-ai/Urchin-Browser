@@ -315,6 +315,7 @@ Windows 上 `safeStorage` 用 DPAPI 加密，只有同一用户账户下能解�
 - **v0.2**: 用户可导出 bookmarks/history 为 HTML/JSON。
 - **v0.3**: 完整 backup/restore（含 settings + ai conversations）。
 - **API key 永不导出**——安全考虑，用户重新安装后需重新输入。
+- **favicons 图标缓存随备份**（2026-12-01 用户反馈：恢复备份后站点图标重新联网获取不便）：`<dataDir>/favicons` 加入 BACKUP_SCOPE_DIRS，恢复时整目录落位，已获取图标在 7 天缓存 TTL 内无需联网。缓存体积受 FaviconService 自身约束（单文件 ≤1MB、总量 ≤4096 个文件、周期清理）；旧备份档案不含该目录，恢复行为不变。单一真源：`apps/desktop/src/main/backup/scope.ts`。
 
 ## 9. 决策记录
 

@@ -2,7 +2,8 @@
  * Backup 域 · 打包 → 暂存 完整往返测试（真实临时目录 + 真实 yazl/yauzl）
  *
  * 验证 createBackupArchive 产出的档案可被 stageRestoreFromArchive 消费：
- * manifest 自洽、库快照字节一致、文档树完整、白名单外目录（secrets）不入包。
+ * manifest 自洽、库快照字节一致、文档树完整、favicons 图标缓存随备份
+ * （2026-12-01 用户指令）、`.tmp` 中间态不入包、白名单外目录（secrets）不入包。
  */
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -41,7 +42,8 @@ describe('createBackupArchive → stageRestoreFromArchive 往返', () => {
   });
 
   it('档案可被恢复暂存消费，内容一致；密钥库不入包', async () => {
-    // 在线数据：主库 + pi 库 + documents/pages 文档树 + 不应入包的 secrets/
+    // 在线数据：主库 + pi 库 + documents/pages 文档树 + favicons 图标缓存 +
+    // 不应入包的 secrets/ 与 .tmp 写盘中间态
     writeFileSync(join(dataDir, MAIN_DB_ENTRY), 'ONLINE-MAIN');
     const piDbPath = join(userData, 'pi', 'ai.db');
     mkdirSync(join(userData, 'pi'), { recursive: true });
@@ -50,6 +52,9 @@ describe('createBackupArchive → stageRestoreFromArchive 往返', () => {
     writeFileSync(join(dataDir, 'documents', 'clipper', 'a.html'), '<html>a</html>');
     mkdirSync(join(dataDir, 'pages'), { recursive: true });
     writeFileSync(join(dataDir, 'pages', 'p.md'), '# page');
+    mkdirSync(join(dataDir, 'favicons'), { recursive: true });
+    writeFileSync(join(dataDir, 'favicons', 'a'.repeat(64) + '.bin'), 'png-bytes');
+    writeFileSync(join(dataDir, 'favicons', 'b'.repeat(64) + '.partial.tmp'), 'half-written');
     mkdirSync(join(dataDir, 'secrets'), { recursive: true });
     writeFileSync(join(dataDir, 'secrets', 'mail.enc'), 'ciphertext');
 
@@ -64,6 +69,7 @@ describe('createBackupArchive → stageRestoreFromArchive 往返', () => {
       snapshotDatabaseFactory: copySnapshotFactory,
     });
     expect(result.piIncluded).toBe(true);
+    expect(result.scopeDirs).toEqual(['documents', 'pages', 'favicons']);
     expect(existsSync(target)).toBe(true);
 
     // 暂存消费
@@ -72,7 +78,7 @@ describe('createBackupArchive → stageRestoreFromArchive 往返', () => {
       userDataPath: userData,
     });
     expect(parsed.includesAiConversations).toBe(true);
-    expect(parsed.scopeDirs).toEqual(['documents', 'pages']);
+    expect(parsed.scopeDirs).toEqual(['documents', 'pages', 'favicons']);
     expect(parsed.appVersion).toBe('0.3.0');
     expect(parsed.createdAt).toBe('2026-11-29T00:00:00.000Z');
     expect(readFileSync(join(stagingDir, MAIN_DB_ENTRY), 'utf8')).toBe('snapshot-of-source');
@@ -81,7 +87,12 @@ describe('createBackupArchive → stageRestoreFromArchive 往返', () => {
       '<html>a</html>',
     );
     expect(readFileSync(join(stagingDir, 'pages', 'p.md'), 'utf8')).toBe('# page');
-    // 白名单外目录（secrets / summaries 缺失）不入包
+    // favicons 图标缓存随备份；.tmp 写盘中间态不入包
+    expect(readFileSync(join(stagingDir, 'favicons', 'a'.repeat(64) + '.bin'), 'utf8')).toBe(
+      'png-bytes',
+    );
+    expect(existsSync(join(stagingDir, 'favicons', 'b'.repeat(64) + '.partial.tmp'))).toBe(false);
+    // 白名单外目录（secrets）不入包
     expect(existsSync(join(stagingDir, 'secrets'))).toBe(false);
     // 恢复标记已就位
     expect(readPendingRestore(userData)?.stagingDir).toBe(stagingDir);

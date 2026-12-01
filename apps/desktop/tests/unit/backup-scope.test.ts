@@ -33,6 +33,7 @@ describe('safeEntryTarget', () => {
     expect(safeEntryTarget(staging, 'pi.db')).not.toBeNull();
     expect(safeEntryTarget(staging, 'documents/clipper/a.html')).not.toBeNull();
     expect(safeEntryTarget(staging, 'pages/x/y.md')).not.toBeNull();
+    expect(safeEntryTarget(staging, 'favicons/0a1b.bin')).not.toBeNull();
   });
 
   it('拒绝逃逸与非法写法', () => {
@@ -100,6 +101,17 @@ describe('backupManifestSchema', () => {
         scopeDirs: ['secrets'],
       }),
     ).toThrow();
+  });
+
+  it('接受 favicons 作为 scope 目录（2026-12-01 站点图标随备份）', () => {
+    const parsed = backupManifestSchema.parse({
+      formatVersion: BACKUP_FORMAT_VERSION,
+      appVersion: '0.3.0',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      includesAiConversations: false,
+      scopeDirs: ['favicons'],
+    });
+    expect(parsed.scopeDirs).toEqual(['favicons']);
   });
 });
 

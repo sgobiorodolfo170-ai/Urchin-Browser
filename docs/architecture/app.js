@@ -40,8 +40,8 @@ A.main = [
     id: 'bookmarks', k: 'M5', n: '书签',
     t: 'bookmarks/ · CRUD + 文件夹',
     d: ['内存索引 + SQLite 持久化，收藏夹面板为独立子窗口入口。'],
-    u: ['面板独立打包 panel.html，不加载主 App 重依赖', '图标走主进程 favicon 缓存'],
-    c: 'src/main/bookmarks/, renderer/panel/',
+    u: ['面板独立打包 panel.html，不加载主 App 重依赖', '图标走主进程 favicon 缓存', 'React 浮层盖不住网页视图，面板必须是独立 BrowserWindow'],
+    c: 'src/main/bookmarks/, panel/bookmark-panel.ts, renderer/panel/',
   },
   {
     id: 'history', k: 'M6', n: '历史',
@@ -170,6 +170,27 @@ A.main.push(
     d: ['整屏框选截图、底部透明悬浮状态栏与悬浮球、每 webContents 独立 zoomFactor。'],
     u: ['状态栏是独立透明子窗口，用轻量 chunk 降低内存', '缩放范围 25%-500%'],
     c: 'src/main/screenshots/, status-bar/, zoom/',
+  },
+  {
+    id: 'interaction', k: '—', n: '右键菜单 / 中转拖拽',
+    t: 'context-menu/ transit/ · 无 preload 注入',
+    d: ['原生右键菜单（复制/粘贴/保存网页/加入中转区）与页面拖拽入中转区，二者写同一份数据。'],
+    u: ['popup 坐标须按 BrowserView 偏移补偿，否则偏左约 44px（左侧栏宽度）', '「加入中转区」经 addToTransit 可选注入，未注入则该项不出现', 'savePage 直接写 saved-pages/，不触发 will-download、不接 DownloadManager'],
+    c: 'src/main/context-menu/, transit/',
+  },
+  {
+    id: 'favicons', k: '—', n: '网站图标缓存',
+    t: 'favicons/ · 双校验 + 哈希落盘',
+    d: ['主进程按标签工作区 session 拉取图标，魔数校验后以源 URL 的 SHA-256 落盘，经 urchin://favicon/<hash> 供标签栏/书签/历史共用。'],
+    u: ['显式拒绝 SVG：特权协议下远程 SVG 作顶层文档可执行脚本', '渲染层直连远程图标会落默认 session，工作区 Cookie 失效', '上限 1 MiB / 8s；失败返回 undefined 由 UI 回退占位图'],
+    c: 'src/main/favicons/',
+  },
+  {
+    id: 'runtime', k: '—', n: '运行时与兼容层',
+    t: 'runtime/ stubs/ polyfills/ · 加载期兜底',
+    d: ['便携 node.exe 路径解析与可运行性探测；undici 顶层加载缺失的桩与垫片。'],
+    u: ['存在≠可运行：必须 spawn node.exe --version（5s 超时）', 'runtime.portableNode 无状态不缓存，如实反映当前机器', 'Electron 43 已内置 node:sqlite / markAsUncloneable，桩与垫片保留但正常路径不生效'],
+    c: 'src/main/runtime/, stubs/, polyfills/',
   }
 );
 A.bus = [
@@ -342,10 +363,10 @@ A.gaps = [
     c: 'docs/AI助手与pi切割整改报告.md:48',
   },
   {
-    sev: 'mid', n: 'Orchestrator 归属描述三种口径',
+    sev: 'mid', n: 'Orchestrator 归属描述三种口径（文档侧已收口）',
     doc: 'docs/02 进程图画成独立 utility 进程；docs/04 模块表写「所在进程 = utility」；docs/03 §3 注说在主进程目录',
     real: 'new Orchestrator(...) 在 main/index.ts:1123 主进程内实例化；ai.* 通道数 0，ensureProviderLoaded 无外部调用方，仅剩实例化与退出清理',
-    fix: '统一为「编排逻辑在主进程，仅 Provider 实现跑子进程」，并把 M11 状态改为「预留 / 未接 UI」',
+    fix: '✅ 2026-12-02：04 M11 改「main（Provider 子进程 utility）／预留」+ 实装口径；02 §1.2 加偏差注记，设计意图按 F15 保留。剩余：M11 去留需单独 ADR',
     c: 'src/main/index.ts:1123 · src/main/lifecycle/cleanup.ts:45',
   },
   {

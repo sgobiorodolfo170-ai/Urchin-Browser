@@ -14,6 +14,8 @@
 
 ## 2. 主进程 TabManager
 
+> **实装注记（2026-12-03）**：本节代码按 TP1 的设计期选择使用 `BrowserView` 仅为示意。2026-11-23 双栏布局起，网页标签已**统一为 `WebContentsView`**（`main/tabs/create-browser-view.ts`）；TP1 为历史决策，以实装为准。
+
 ```typescript
 // apps/desktop/src/main/tabs/tab-manager.ts
 import { EventEmitter } from 'events';

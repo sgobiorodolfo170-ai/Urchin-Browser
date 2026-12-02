@@ -150,6 +150,8 @@ pnpm tsx scripts/gen-ipc-dts.ts
 
 ## 4. Main 进程的 handle 包装器
 
+> **实施状态注记（2026-12-03）**：本节的 `requirePermission` 与权限上下文（`ctx.permissions`）为设计期方案，**代码从未实现**——实装的 `registerHandler`（`packages/ipc-contract/src/server.ts`）对 `event` 直接 `void`，不做来源校验；来源校验仅由日历域、二丫与 `tab.transferToPane` 各自实现。统一默认校验由 [ADR-025 SE1](../decisions/ADR-025-Electron安全校验基线.md) 决定，实施待排期；实施前以该 ADR 为准，不要按本节伪码推断现状。
+
 ```typescript
 // apps/desktop/src/main/ipc/server.ts
 import { ipcMain, IpcMainInvokeEvent } from 'electron';

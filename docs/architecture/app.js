@@ -159,9 +159,9 @@ A.main.push(
   },
   {
     id: 'orchestrator', k: 'M11·M12', n: 'Orchestrator',
-    t: 'orchestrator/ · 预留基础设施',
-    d: ['调度、限流（token-bucket）、重试、流式转译；每 Provider 一个 utilityProcess 子进程。'],
-    u: ['⚠ ai.* 通道在 schema 中已为 0，ensureProviderLoaded 无外部调用方', '仅保留实例化与退出清理（listActiveProviderPids → taskkill）', '当前 AI 能力由 pi / dsh / 二丫三条路线承载'],
+    t: 'orchestrator/ · 已退役（ADR-027，代码待清理）',
+    d: ['原设计：调度、限流（token-bucket）、重试、流式转译；每 Provider 一个 utilityProcess 子进程。'],
+    u: ['⚠ 2026-12-03 已决定退役（ADR-027）：从未加载过 Provider，与二丫零复用', 'ai.* 通道在 schema 中已为 0，ensureProviderLoaded 无外部调用方', '仅保留实例化与退出清理（listActiveProviderPids → taskkill）；不要往这里接新功能', '二丫的模型接入走 erya/model-settings.ts + network-model.ts（OpenAI 兼容 HTTP）'],
     c: 'src/main/orchestrator/',
   },
   {
@@ -366,8 +366,8 @@ A.gaps = [
     sev: 'mid', n: 'Orchestrator 归属描述三种口径（文档侧已收口）',
     doc: 'docs/02 进程图画成独立 utility 进程；docs/04 模块表写「所在进程 = utility」；docs/03 §3 注说在主进程目录',
     real: 'new Orchestrator(...) 在 main/index.ts:1123 主进程内实例化；ai.* 通道数 0，ensureProviderLoaded 无外部调用方，仅剩实例化与退出清理',
-    fix: '✅ 2026-12-02：04 M11 改「main（Provider 子进程 utility）／预留」+ 实装口径；02 §1.2 加偏差注记，设计意图按 F15 保留。剩余：M11 去留需单独 ADR',
-    c: 'src/main/index.ts:1123 · src/main/lifecycle/cleanup.ts:45',
+    fix: '✅ 2026-12-02：04 M11 改「main（Provider 子进程 utility）／预留」+ 实装口径；02 §1.2 加偏差注记。✅ 2026-12-03：ADR-027 决定 M11 / M12 退役，04 / README / 契约 A、I 已同步；剩余：代码清理待实施（清理后删除本图 orchestrator 节点）',
+    c: 'src/main/index.ts:1123 · src/main/lifecycle/cleanup.ts:45 · docs/decisions/ADR-027-M11编排器退役.md',
   },
   {
     sev: 'mid', n: 'packages/browser-host 空目录',
@@ -410,6 +410,34 @@ A.gaps = [
     real: 'v0.3.0 确实是最近 stable（2026-11-18），但代码已到 v0.4.0-dev.354（2026-12-02），dev 迭代 354 轮未在 README 体现',
     fix: '补一句「当前开发线 v0.4.0-dev」，或改为只引用 CHANGELOG 不给具体号',
     c: 'CHANGELOG.md 表尾',
+  },
+  {
+    sev: 'high', n: '安全基线缺口未登记（G-13，已由 ADR-025 承接）',
+    doc: 'docs/02 §4 安全边界只列渲染进程 / 扩展 / Provider / API Key；契约 B §4 把权限校验写成已有设计',
+    real: '全仓无 setPermissionRequestHandler / setPermissionCheckHandler（媒体权限静默批准）、无 certificate-error 处理、主窗口无 will-navigate 锁；electron-builder.yml 无 electronFuses；安装包无签名',
+    fix: '✅ 2026-12-03 决策：ADR-025 SE1–SE4；风险登记 05 §5。实施待排期（SE2 站点权限弹窗 → SE1 IPC 校验 → SE3 证书与导航；SE4 Fuses 以 pi-server 改用独立 node.exe 为前置）',
+    c: 'packages/ipc-contract/src/server.ts · apps/desktop/electron-builder.yml · docs/decisions/ADR-025-Electron安全校验基线.md',
+  },
+  {
+    sev: 'mid', n: '契约 B §4 权限校验从未实现（G-12）',
+    doc: '契约 B §4 registerHandler 伪码含 requirePermission 与 ctx.permissions',
+    real: '实装 registerHandler 对 event 直接 void，无来源 / 权限校验；仅日历 authorize、二丫身份校验、tab.transferToPane 主框架校验各自实现，无覆盖清单',
+    fix: '✅ 2026-12-03：契约 B §4 加「设计期方案、从未实现」注记；统一默认校验见 ADR-025 SE1（待实施）',
+    c: 'packages/ipc-contract/src/server.ts · docs/contracts/B-进程间通信协议.md',
+  },
+  {
+    sev: 'mid', n: 'README 把 M11 / M12 写成完整交付（G-15，已修正）',
+    doc: 'README 模块表：M11「完整（per-provider 子进程隔离…）」、M12「完整契约 v1」；架构亮点「per-provider 强隔离」',
+    real: 'M11 从未加载过 Provider（ensureProviderLoaded 无调用方），且已决定退役（ADR-027）',
+    fix: '✅ 2026-12-03：README 改「已退役」，架构亮点改为「AI 架构（二丫为主 AI、pi / dsh 为外挂）」与「多提供商」',
+    c: 'README.md',
+  },
+  {
+    sev: 'low', n: '网页标签视图类型口径残留（G-14，已修正）',
+    doc: 'README M2「BrowserView + WebContentsView 混挂」；create-browser-view.ts 头注释「BrowserView 工厂」；契约 D §2 代码示意通篇 BrowserView',
+    real: '2026-11-23 双栏布局起网页标签统一为 WebContentsView（create-browser-view.ts 实际 import）',
+    fix: '✅ 2026-12-03：README 与头注释已更正，契约 D §2 加实装注记、代码示意保留为设计史，决策索引 TP1 标历史决策；残余 ipc-schema.ts 注释措辞随下次改动更正',
+    c: 'apps/desktop/src/main/tabs/create-browser-view.ts · docs/contracts/D-标签管理.md',
   },
 ];
 A.ipc = {

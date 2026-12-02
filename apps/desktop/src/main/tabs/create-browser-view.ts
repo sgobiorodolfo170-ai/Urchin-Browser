@@ -1,13 +1,13 @@
 /**
- * M2 Tab Manager · BrowserView 工厂
+ * M2 Tab Manager · 网页视图工厂（WebContentsView）
  *
  * 依据：契约 D §2 / 02-架构设计 §4 安全边界 / M18 Permission/Sandbox
  * 职责：
- * 1. 创建 Electron BrowserView，配置 M18 安全边界
+ * 1. 创建 Electron WebContentsView，配置 M18 安全边界
  * 2. 返回符合 BrowserViewLike 接口的实例（结构化类型兼容）
  *
  * 设计理由（AGENTS.md §七.2 + §六 项目特化审查点「进程隔离」）：
- * - TP1 决策：使用 BrowserView 而非 WebContentsView（v0.1 稳定 API）
+ * - TP1 设计期选择 BrowserView；2026-11-23 双栏布局起统一为 WebContentsView（TP1 为历史决策，见决策索引）
  * - tab 的 webContents 同样启用 sandbox + contextIsolation，与窗口安全边界一致
  *
  * ⚠️ 严禁注入 preload（固化教训）：

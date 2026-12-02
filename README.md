@@ -89,7 +89,7 @@ Windows x64 安装包（NSIS，支持覆盖升级）：
 | 模块                       | 范围                                                                                                                              |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
 | M1 Window Lifecycle        | 完整（多窗口管理 + 单实例锁 + 窗口尺寸记忆）                                                                                      |
-| M2 Tab Manager             | 完整（BrowserView + GenOffice WebContentsView 混挂 + 事件同步 + 持久化）                                                          |
+| M2 Tab Manager             | 完整（网页标签统一 WebContentsView + 事件同步 + 持久化）                                                                          |
 | M3 Navigation Stack        | 完整（loadUrl/stop/back/forward/reload）                                                                                          |
 | M4 Omnibox                 | 完整（URL 解析 + 历史/书签合并补全 + 安全协议拦截 + 本地路径识别）                                                                |
 | M5 Bookmarks               | 完整（CRUD + 收藏夹面板）                                                                                                         |
@@ -97,8 +97,8 @@ Windows x64 安装包（NSIS，支持覆盖升级）：
 | M7 Settings                | 完整（分层默认值 + 跨进程同步 + 数据目录/默认应用等设置页）                                                                       |
 | M8 Storage Layer           | SQLite WAL + safeStorage 加密 + LRU 连接池 + 数据目录可配置（pi 数据独立）                                                        |
 | M10-lite Extension Loader  | 基础（MV3 manifest 校验 + 目录加载 + 生命周期）                                                                                   |
-| M11 AI Orchestrator        | 完整（per-provider 子进程隔离 + 心跳 + 限流 + 重试 + 流式）                                                                       |
-| M12 Provider Plugin API    | 完整契约 v1                                                                                                                       |
+| M11 AI Orchestrator        | 已退役（[ADR-027](./docs/decisions/ADR-027-M11编排器退役.md)：从未运行，二丫直连 OpenAI 兼容接口；代码清理待实施）                |
+| M12 Provider Plugin API    | 已退役（契约 A 废弃）                                                                                                             |
 | M13 AI Side Panel          | demo（流式对话 + 页面上下文注入；`urchin://ai` 入口现由 pi-web 启动器承载）                                                       |
 | M14 Page Context Extractor | demo（Readability 正文抽取）                                                                                                      |
 | M15 DevTools Enhancement   | 原生 F12 与旧链路退出完成，本机 Win11 P0 已验收；Win10 候补，P1 未启动，见[验收报告](./docs/开发者工具P0验收-Win11-2026-11-16.md) |
@@ -214,8 +214,8 @@ pnpm package:win
 
 ## 架构亮点
 
-- **per-provider 强隔离**：每个 AI Provider 运行在独立子进程（utility process），crash 不影响浏览器主进程
-- **Provider 中立**：支持本地路径/npm 包加载第三方 Provider，版本协商 + 安全 warning 流程
+- **AI 架构**：二丫（Erya）是项目主 AI，具备受控 Agent Runtime（模型只提议、宿主执行、逐步审批、权限分级、调用预算、中断恢复）；pi 与 DeepSeek Harness 为随上游迭代的外挂模块，宿主只治理接入面（[ADR-026～028](./docs/decisions/决策索引.md)）
+- **多提供商**：二丫支持任意 OpenAI 兼容提供商（含本地 Ollama），凭据走独立加密存储
 - **GenOffice 视图级融合**：编辑器以独立 WebContentsView 嵌入标签体系，宿主只依赖自包含嵌入包（不 import vendor 依赖树），产物缺失自动回落内置查看器
 - **pi 进程外运行**：pi coding agent 全部运行于 Electron 内置 Node（`ELECTRON_RUN_AS_NODE`）子进程，Electron 主进程零 pi 依赖
 - **类型化 IPC**：zod schema 双向验证 + MessagePort 流式传输

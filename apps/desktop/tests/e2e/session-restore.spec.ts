@@ -8,9 +8,10 @@ import { test, electron } from './helpers/electron-test';
  *
  * 覆盖链路（同一 userData 两次启动）：
  * 1. 首次启动：创建工作区 + 在默认工作区/新工作区各开一个网页标签；
- * 2. 优雅退出（before-quit → performCleanup 写 session.lastTabs）；
- * 3. 同一 userData 重启：工作区元数据仍在、全部工作区标签恢复；
- * 4. 切到自定义工作区：上次打开的标签恢复全部标签。
+ * 2. 优雅退出（before-quit → performCleanup 写会话快照）；
+ * 3. 同一 userData 重启：工作区元数据仍在；启动落点 = 退出时所在工作区
+ *    （2026-12-03 现场还原），其标签即恢复；其余工作区标签懒恢复；
+ * 4. 切回默认工作区：懒恢复的标签回来。
  */
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
@@ -195,25 +196,33 @@ test.describe('重启恢复（TP4 / TP7）', () => {
       });
 
       expect(state.workspaces.map((w) => w.name)).toContain('重启工作区');
+      // 2026-12-03 跨工作区现场还原：退出时活动标签停在自定义工作区 → 启动落点
+      // 回到该工作区，其标签即恢复；默认工作区标签改为懒恢复（切回时恢复）。
+      expect(
+        state.tabs.some(
+          (t) => t.workspaceId === created.workspaceId && t.url.startsWith(workspaceUrl),
+        ),
+      ).toBe(true);
       expect(
         state.tabs.some((t) => t.workspaceId === 'default' && t.url.startsWith(defaultUrl)),
-      ).toBe(true);
+      ).toBe(false);
 
-      // 未访问自定义工作区就再次退出：不能用默认工作区快照覆盖其标签。
-      expect(
-        state.tabs.filter((t) => t.workspaceId === created.workspaceId).map((t) => t.url),
-      ).toEqual([]);
+      // 未访问默认工作区就再次退出：pending 里的默认工作区标签不得丢失或被覆盖。
       const closedAgain = electronApp.waitForEvent('close');
       await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined);
       await closedAgain;
       electronApp = undefined;
       const third = await launchApp(userDataDir);
       electronApp = third.electronApp;
+      const thirdTabs = await listTabs(third.window);
       expect(
-        (await listTabs(third.window))
-          .filter((t) => t.workspaceId === created.workspaceId)
-          .map((t) => t.url),
-      ).toEqual([]);
+        thirdTabs.some(
+          (t) => t.workspaceId === created.workspaceId && t.url.startsWith(workspaceUrl),
+        ),
+      ).toBe(true);
+      expect(
+        thirdTabs.some((t) => t.workspaceId === 'default' && t.url.startsWith(defaultUrl)),
+      ).toBe(false);
       const restoredWindow = third.window;
 
       // ── 4. 切到自定义工作区：显示上次打开的标签 ──
@@ -232,11 +241,17 @@ test.describe('重启恢复（TP4 / TP7）', () => {
         .first()
         .click();
 
+      // ── 4. 切回默认工作区：懒恢复的默认工作区标签回来 ──
+      await restoredWindow
+        .getByRole('button', { name: /默认工作区/ })
+        .first()
+        .click();
+
       await expect
         .poll(
           async () =>
             (await listTabs(restoredWindow)).some(
-              (t) => t.workspaceId === created.workspaceId && t.url.startsWith(workspaceUrl),
+              (t) => t.workspaceId === 'default' && t.url.startsWith(defaultUrl),
             ),
           { timeout: 20_000 },
         )
@@ -311,6 +326,126 @@ test.describe('重启恢复（TP4 / TP7）', () => {
         .map((t) => t.url);
       expect(restoredUrls.some((u) => u.startsWith(urlA))).toBe(true);
       expect(restoredUrls.some((u) => u.startsWith(urlB))).toBe(true);
+    } finally {
+      await electronApp?.close();
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
+    }
+  });
+
+  // 2026-12-03 备忘录立项：多窗口会话还原 + 跨工作区 active 现场还原。
+  // 快照 v2：退出按窗口分别入档（每窗口各自的活动页 + focusedWorkspaceId），
+  // 重启重建次窗口；停在自定义工作区退出后，启动落点回到该工作区而非默认。
+  test('restores a second window with its own tabs and the saved workspace landing', async () => {
+    test.setTimeout(180_000);
+    const { server, base } = await startPageServer();
+    const userDataDir = mkdtempSync(join(tmpdir(), 'urchin-e2e-multi-window-session-'));
+    const mainUrl = `${base}/multi-main`;
+    const wsUrl = `${base}/multi-ws`;
+    const secondUrl = `${base}/multi-second`;
+
+    let electronApp: ElectronApplication | undefined;
+    try {
+      // ── 1. 首次启动：主窗口开默认 + 自定义工作区标签（活动页停在自定义工作区），
+      //     window.create 开第二个窗口并在其中开标签，聚焦次窗口后退出 ──
+      const first = await launchApp(userDataDir);
+      electronApp = first.electronApp;
+      const window = first.window;
+      const created = await window.evaluate(
+        async (urls: { mainUrl: string; wsUrl: string; secondUrl: string }) => {
+          const urchin = (
+            window as unknown as {
+              urchin: { invoke: (c: string, r: unknown) => Promise<unknown> };
+            }
+          ).urchin;
+          const list = (await urchin.invoke('tab.list', {})) as { tabs: TabView[] };
+          const windowId = list.tabs[0]?.windowId;
+          if (windowId == null) throw new Error('no window');
+          const wsRes = (await urchin.invoke('workspace.create', {
+            name: '多窗口工作区',
+            color: 'cyan',
+          })) as { workspace: { id: string } };
+          await urchin.invoke('tab.create', {
+            windowId,
+            url: urls.mainUrl,
+            active: false,
+            workspaceId: 'default',
+          });
+          // 活动页停在自定义工作区：无 layout（单栏）时靠 focusedWorkspaceId 还原现场
+          await urchin.invoke('tab.create', {
+            windowId,
+            url: urls.wsUrl,
+            active: true,
+            workspaceId: wsRes.workspace.id,
+          });
+          const winRes = (await urchin.invoke('window.create', {})) as { windowId: number };
+          await urchin.invoke('tab.create', {
+            windowId: winRes.windowId,
+            url: urls.secondUrl,
+            active: true,
+            workspaceId: 'default',
+          });
+          return { windowId, secondWindowId: winRes.windowId, workspaceId: wsRes.workspace.id };
+        },
+        { mainUrl, wsUrl, secondUrl },
+      );
+
+      await expect
+        .poll(
+          async () => (await listTabs(window)).filter((t) => t.title === 'restore-page').length,
+          { timeout: 20_000 },
+        )
+        .toBe(3);
+      // 聚焦次窗口（lastFocusedWindow 语义）：直接对第二窗口调 focus 触发主进程追踪
+      await electronApp.evaluate(({ BrowserWindow }, secondId: number) => {
+        const win = BrowserWindow.getAllWindows().at(-1);
+        if (!win) throw new Error('no second window');
+        void secondId;
+        win.focus();
+      }, created.secondWindowId);
+
+      const closed = electronApp.waitForEvent('close');
+      await electronApp.evaluate(({ app }) => app.quit()).catch(() => undefined);
+      await closed;
+      electronApp = undefined;
+
+      // ── 2. 同一 userData 重启：两个窗口都回来，各自窗口的标签互不串门 ──
+      const second = await launchApp(userDataDir);
+      electronApp = second.electronApp;
+      // 主窗口计数走原生判定：「挂载了标签 WebContentsView 的 BrowserWindow」。
+      // Playwright 的 windows() 会把标签视图也算成 page，BrowserWindow 全量又包含
+      // 状态栏悬浮层等辅助窗口，两者都不能直接当窗口数（同 bookmark-panel spec 口径）。
+      await expect
+        .poll(
+          () =>
+            second.electronApp.evaluate(
+              ({ BrowserWindow, WebContentsView }) =>
+                BrowserWindow.getAllWindows().filter((win) =>
+                  win.contentView.children.some((child) => child instanceof WebContentsView),
+                ).length,
+            ),
+          { timeout: 20_000, message: '重启后应恢复 2 个浏览器窗口（主窗口 + 次窗口）' },
+        )
+        .toBe(2);
+
+      const tabs = await listTabs(second.window);
+      const mainTabs = tabs.filter((t) => t.windowId === created.windowId);
+      const secondTabs = tabs.filter((t) => t.windowId !== created.windowId);
+      // 主窗口：保存时停在自定义工作区 → 启动落点回到该工作区，活动页即恢复
+      // （v1 时代恒落 default，自定义工作区现场丢失）
+      expect(
+        mainTabs.some(
+          (t) => t.workspaceId === created.workspaceId && t.url.startsWith(wsUrl) && t.active,
+        ),
+      ).toBe(true);
+      // 默认工作区标签按懒恢复设计保留（切回默认工作区时才恢复，与首条用例同口径）
+      expect(mainTabs.some((t) => t.url.startsWith(mainUrl))).toBe(false);
+      // 次窗口：自己的标签恢复到自己的 windowId，不落到主窗口
+      expect(secondTabs.some((t) => t.url.startsWith(secondUrl))).toBe(true);
+      expect(
+        tabs
+          .filter((t) => t.url.startsWith(secondUrl))
+          .every((t) => t.windowId !== created.windowId),
+      ).toBe(true);
     } finally {
       await electronApp?.close();
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));

@@ -300,6 +300,7 @@ const ctx: AppContext = {
   pendingWorkspaceTabs: new Map(),
   sessionWindowId: null,
   sessionLayout: null,
+  sessionFocusedWindowId: null,
   sessionRecoveryBackup: null,
   workspaceSessions: undefined as unknown as WorkspaceSessionManager,
   workspacePartitionRecovery: undefined as unknown as WorkspacePartitionRecovery,
@@ -1256,6 +1257,17 @@ void app.whenReady().then(async () => {
   };
   attachMailLinks(mainWindow.id);
   windowManager.on('window-created', attachMailLinks);
+
+  // 最后聚焦窗口追踪（2026-12-03 多窗口还原）：saveWindowSession 据此写
+  // session.window 的 lastFocusedWindow，恢复后聚焦用户退出时所在的窗口。
+  ctx.sessionFocusedWindowId = mainWindow.id;
+  windowManager.on('window-created', (windowId) => {
+    const managed = windowManager.getWindow(windowId);
+    if (!managed) return;
+    managed.browserWindow.on('focus', () => {
+      ctx.sessionFocusedWindowId = windowId;
+    });
+  });
 
   // 追踪主窗口几何变更（resize/move 防抖 500ms，maximize/close 立即），
   // 落盘 window.bounds 供下次启动恢复。仅主窗口追踪：拖出的新窗口/

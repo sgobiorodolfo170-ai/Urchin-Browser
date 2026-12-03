@@ -74,9 +74,18 @@ describe('saveWindowSessionOnWindowClose', () => {
     saveWindowSessionOnWindowClose(ctx);
     expect(set).toHaveBeenCalledWith(
       'session.window',
-      expect.objectContaining({ version: 1, tabs: [] }),
+      expect.objectContaining({ version: 2, windows: [] }),
     );
     expect(ctx.sessionSavedOnWindowClose).toBe(true);
+  });
+
+  it('keeps the fallback save available while other windows remain open (multi-window)', () => {
+    // 多窗口语义（2026-12-03）：先关掉一个窗口不置「已保存」标志——其余窗口
+    // 的标签仍在变化，托盘退出路径的兜底保存必须仍会执行；否则状态丢失。
+    const { ctx, set } = makeRealCtx({ windowManager: { getAllWindows: () => [{ id: 2 }] } });
+    saveWindowSessionOnWindowClose(ctx);
+    expect(set).toHaveBeenCalledWith('session.window', expect.objectContaining({ version: 2 }));
+    expect(ctx.sessionSavedOnWindowClose).toBe(false);
   });
 
   it('swallows save errors so the window tabs release is not blocked', () => {

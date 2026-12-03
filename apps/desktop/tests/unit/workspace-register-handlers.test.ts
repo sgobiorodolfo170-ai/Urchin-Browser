@@ -128,6 +128,42 @@ describe('registerWorkspaceHandlers', () => {
     expect(pendingTabs.has('w1')).toBe(false);
   });
 
+  it('restores only the requesting window pending entries and keeps the others (multi-window)', async () => {
+    const { ipcMain, handlers } = createMockIpcMain();
+    const { deps, registry, tabManager } = createDeps();
+    const pendingTabs = new Map([
+      [
+        'w1',
+        [
+          { url: 'https://win1.example/', title: '', active: false, windowId: 1 },
+          { url: 'https://win2.example/', title: '', active: false, windowId: 2 },
+          // 未标注归属（保存时并入主窗口的 pending）：任何窗口可消费
+          { url: 'https://shared.example/', title: '', active: false },
+        ],
+      ],
+    ]);
+    registry.has = vi.fn(() => true);
+    tabManager.create = vi.fn().mockReturnValue({ id: 1 });
+    tabManager.setActive = vi.fn();
+    registerWorkspaceHandlers(ipcMain, { ...deps, pendingTabs });
+
+    // 窗口 1 请求：消费自己的 + 未标注归属的两条；窗口 2 的保留
+    await expect(
+      handlers.get('workspace.restoreTabs')?.({ windowId: 1, workspaceId: 'w1' }),
+    ).resolves.toEqual({ restored: true, activeTabId: 1 });
+    expect(tabManager.create).toHaveBeenCalledTimes(2);
+    const remaining = pendingTabs.get('w1') ?? [];
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]?.windowId).toBe(2);
+
+    // 窗口 2 请求：消费最后一条，pending 清空
+    tabManager.create = vi.fn().mockReturnValue({ id: 5 });
+    await expect(
+      handlers.get('workspace.restoreTabs')?.({ windowId: 2, workspaceId: 'w1' }),
+    ).resolves.toEqual({ restored: true, activeTabId: 5 });
+    expect(pendingTabs.has('w1')).toBe(false);
+  });
+
   it('should list workspaces', async () => {
     const { ipcMain, handlers } = createMockIpcMain();
     const { deps, registry } = createDeps();

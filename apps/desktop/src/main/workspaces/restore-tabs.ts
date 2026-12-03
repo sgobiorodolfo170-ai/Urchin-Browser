@@ -7,6 +7,12 @@ export interface SavedWorkspaceTab {
   active: boolean;
   paneId?: PaneId;
   /**
+   * 归属窗口（2026-12-03 多窗口还原；仅主进程懒恢复消费，不进 TabManager.create）。
+   * 恢复期由 window-session 写为本轮运行时 windowId；保存合并进主窗口的
+   * pending 条目不带该字段（任何窗口可消费）。落盘值只为恢复期重映射用。
+   */
+  windowId?: number;
+  /**
    * 固定态（2026-11-29 持久化：重启不清零）；缺省 false。
    * 启动恢复与 workspace.restoreTabs 共用本类型，两条路径行为一致。
    */

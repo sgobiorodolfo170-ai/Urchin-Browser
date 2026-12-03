@@ -96,7 +96,7 @@ pnpm check:e2e-manifest                                   # 检查 manifest 与 
 | `pi-agent-build.spec.ts` | pi agent | 1 | ~300s | **api-key** | **否（skip）** | 命中时建议（需 key） | `packages/pi-web-host/src/pi-server/**` · `main/pi-web-host/**` · `tests/e2e/helpers/pi-agent-driver.ts` · `apps/pi-web/**` |
 | `pi-agent-tetris.spec.ts` | pi agent | 1 | ~300s | **api-key** | **否（skip）** | 命中时建议（需 key） | 同上 |
 | `pi-web-host.spec.ts` | pi 托管 | 2 | 9s | 无 | 是 | 命中时建议 | `main/pi-web-host/**` · `packages/pi-web-host/**` · `apps/pi-web/**` · `renderer/sidebar/**` · `scripts/build-pi-web.mjs` |
-| `session-restore.spec.ts` | 标签与启动 | 1 | 5s | 无 | 是 | 命中时建议 | `main/tabs/**` · `main/workspaces/**` · `main/lifecycle/**` · `main/bootstrap/**` |
+| `session-restore.spec.ts` | 标签与启动 | 5 | ~40s | 无 | 是 | 命中时建议 | `main/tabs/**` · `main/workspaces/**` · `main/lifecycle/**` · `main/bootstrap/**` |
 | `settings-page.spec.ts` | 设置 | 1 | 4s | 无 | 是 | 命中时建议 | `main/settings/**` · `renderer/settings/**` · `renderer/components/**` |
 | `tab-close-activation.spec.ts` | 标签与启动 | 1 | 3s | 无 | 是 | 命中时建议 | `main/tabs/**` · `renderer/tabs/**` · `renderer/sidebar/**` |
 | `tab-order-repro.spec.ts` | 标签与启动 | 1 | 8s | 无 | 是 | 命中时建议 | 同上 |

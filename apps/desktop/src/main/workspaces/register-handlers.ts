@@ -92,8 +92,13 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
       deps.pendingTabs?.delete(req.workspaceId);
       return { restored: false, activeTabId: null };
     }
-    const saved = deps.pendingTabs?.get(req.workspaceId);
-    if (!saved?.length || !deps.registry.has(req.workspaceId)) {
+    // 多窗口归属（2026-12-03）：只消费属于本窗口（或未标注归属——保存时
+    // 并入主窗口的 pending 条目）的标签；其他窗口的条目保留，待其自身触发。
+    const all = deps.pendingTabs?.get(req.workspaceId);
+    const saved = (all ?? []).filter(
+      (tab) => tab.windowId === undefined || tab.windowId === req.windowId,
+    );
+    if (!saved.length || !deps.registry.has(req.workspaceId)) {
       return { restored: false, activeTabId: null };
     }
 
@@ -104,7 +109,11 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
       req.workspaceId,
       req.paneId,
     );
-    deps.pendingTabs?.delete(req.workspaceId);
+    const remaining = (all ?? []).filter(
+      (tab) => tab.windowId !== undefined && tab.windowId !== req.windowId,
+    );
+    if (remaining.length) deps.pendingTabs?.set(req.workspaceId, remaining);
+    else deps.pendingTabs?.delete(req.workspaceId);
     return { restored: true, activeTabId };
   });
 

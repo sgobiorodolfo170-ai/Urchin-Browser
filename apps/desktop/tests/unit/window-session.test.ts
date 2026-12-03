@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AppContext } from '../../src/main/bootstrap/app-context';
+import type { ManagedWindow } from '../../src/main/windows/types';
 import { restoreWindowSession, saveWindowSession } from '../../src/main/lifecycle/window-session';
 
 const sidebar = { expanded: true, width: 180 };
@@ -56,9 +57,9 @@ describe('window session recovery', () => {
     );
     saveWindowSession(ctx);
     expect(set).toHaveBeenCalledWith('session.window', {
-      version: 1,
-      layout: null,
-      tabs: [],
+      version: 2,
+      lastFocusedWindow: null,
+      windows: [],
     });
   });
 
@@ -80,7 +81,19 @@ describe('window session recovery', () => {
     );
     expect(pending.get('default')).toEqual([expect.objectContaining({ url: left.url })]);
     saveWindowSession(ctx);
-    expect(set).toHaveBeenCalledWith('session.window', { version: 1, layout, tabs: [left] });
+    expect(set).toHaveBeenCalledWith('session.window', {
+      version: 2,
+      lastFocusedWindow: null,
+      windows: [
+        {
+          windowId: 1,
+          focusedWorkspaceId: 'default',
+          layout,
+          // pending 条目合并进主窗口（快照序号 1），不带窗口归属
+          tabs: [left],
+        },
+      ],
+    });
   });
 
   it('recovers readable tabs from an invalid layout and retains the original record', () => {
@@ -214,10 +227,14 @@ describe('window session recovery', () => {
     saveWindowSession(ctx);
     const record = (set.mock.calls as unknown as [string, unknown][]).find(
       ([key]) => key === 'session.window',
-    )?.[1] as { tabs: Record<string, unknown>[]; layout: { left: { workspaceId: string } } };
-    expect(record.tabs).toHaveLength(1);
-    expect(record.tabs[0]?.url).toBe('https://normal.example/');
-    expect(record.layout.left.workspaceId).toBe('default');
+    )?.[1] as {
+      windows: { tabs: Record<string, unknown>[]; layout: { left: { workspaceId: string } } }[];
+    };
+    expect(record.windows).toHaveLength(1);
+    const win = record.windows[0]!;
+    expect(win.tabs).toHaveLength(1);
+    expect(win.tabs[0]?.url).toBe('https://normal.example/');
+    expect(win.layout.left.workspaceId).toBe('default');
   });
 
   it('strips incognito tabs from recovery backups', () => {
@@ -363,7 +380,11 @@ describe('window session recovery', () => {
     const set = ctx.settingsManager.set as unknown as { mock: { calls: unknown[][] } };
     const write = set.mock.calls.find((call) => call[0] === 'session.window');
     expect(write).toBeDefined();
-    const savedTabs = (write![1] as { tabs: { url: string; frozen?: boolean }[] }).tabs;
+    const savedTabs = (
+      write![1] as {
+        windows: { tabs: { url: string; frozen?: boolean }[] }[];
+      }
+    ).windows[0]!.tabs;
     expect(savedTabs).toHaveLength(2);
     expect(savedTabs.every((tab) => tab.url.startsWith('https://frozen'))).toBe(true);
     expect(savedTabs.every((tab) => tab.frozen === true)).toBe(true);
@@ -410,9 +431,10 @@ describe('window session recovery', () => {
     const record = (set.mock.calls as unknown as [string, unknown][]).find(
       ([key]) => key === 'session.window',
     )?.[1] as {
-      tabs: Record<string, unknown>[];
+      windows: { tabs: Record<string, unknown>[] }[];
     };
-    expect(record.tabs).toEqual([
+    expect(record.windows).toHaveLength(1);
+    expect(record.windows[0]!.tabs).toEqual([
       {
         workspaceId: 'default',
         url: 'https://pinned.example/',
@@ -478,8 +500,205 @@ describe('window session recovery', () => {
     saveWindowSession(ctx);
     const record = (set.mock.calls as unknown as [string, unknown][]).find(
       ([key]) => key === 'session.window',
-    )?.[1] as { tabs: { url: string }[] };
-    expect(record.tabs).toHaveLength(1);
-    expect(record.tabs[0]?.url).toBe('https://alive.example/');
+    )?.[1] as { windows: { tabs: { url: string }[] }[] };
+    expect(record.windows).toHaveLength(1);
+    expect(record.windows[0]!.tabs).toHaveLength(1);
+    expect(record.windows[0]!.tabs[0]?.url).toBe('https://alive.example/');
+  });
+});
+
+/**
+ * 多窗口会话还原 + 跨工作区 active 现场还原（2026-12-03，备忘录 2026-11-22 立项）。
+ *
+ * 快照格式 v2：{ version:2, lastFocusedWindow, windows:[{windowId(快照序号), bounds?,
+ * focusedWorkspaceId, tabs}] }。v1 / legacy 降级读为单窗口（行为不变）。
+ */
+describe('window session multi-window (v2, 2026-12-03)', () => {
+  /** 完整 Tab 快照替身（saveWindowSession 读 query 结果）。 */
+  const snapshot = (id: number, windowId: number, url: string, active: boolean) =>
+    ({
+      id,
+      windowId,
+      url,
+      title: '',
+      favicon: undefined,
+      active,
+      loading: false,
+      canGoBack: false,
+      canGoForward: false,
+      crashed: false,
+      indexInWindow: id,
+      workspaceId: 'default',
+      paneId: 'left',
+      viewKind: 'browser',
+      dirty: false,
+      pinned: false,
+      frozen: false,
+    }) as never;
+
+  it('saves per-window active state, secondary bounds and the focused window ordinal', () => {
+    const { ctx, set } = context(null);
+    ctx.tabManager.query = vi.fn(
+      () =>
+        [
+          snapshot(1, 10, 'https://a.example/', false),
+          snapshot(2, 10, 'https://b.example/', true), // 主窗口活动页
+          snapshot(3, 20, 'https://c.example/', false),
+          snapshot(4, 20, 'https://d.example/', true), // 次窗口活动页（v1 会在保存侧丢失）
+        ] as never,
+    );
+    ctx.sessionWindowId = 10;
+    ctx.sessionFocusedWindowId = 20;
+    (ctx as unknown as { windowManager: unknown }).windowManager = {
+      getWindow: (id: number) =>
+        ({
+          browserWindow:
+            id === 20 ? { getNormalBounds: () => ({ x: 40, y: 50, width: 900, height: 700 }) } : {},
+        }) as unknown as ManagedWindow,
+    };
+
+    saveWindowSession(ctx);
+    const record = (set.mock.calls as unknown as [string, unknown][]).find(
+      ([key]) => key === 'session.window',
+    )?.[1] as {
+      version: number;
+      lastFocusedWindow: number | null;
+      windows: {
+        windowId: number;
+        bounds?: unknown;
+        tabs: { url: string; active: boolean }[];
+      }[];
+    };
+
+    expect(record.version).toBe(2);
+    expect(record.lastFocusedWindow).toBe(2); // 保存时聚焦的是次窗口（快照序号 2）
+    expect(record.windows).toHaveLength(2);
+    // 主窗口在前（快照序号 1 = 主窗口），不记录 bounds（几何走 window.bounds 机制）
+    expect(record.windows[0]!.windowId).toBe(1);
+    expect(record.windows[0]!.bounds).toBeUndefined();
+    expect(record.windows[0]!.tabs.map((tab) => tab.url)).toEqual([
+      'https://a.example/',
+      'https://b.example/',
+    ]);
+    expect(record.windows[0]!.tabs[1]!.active).toBe(true);
+    // 次窗口：记录 normalBounds，活动页保留
+    expect(record.windows[1]!.windowId).toBe(2);
+    expect(record.windows[1]!.bounds).toEqual({ x: 40, y: 50, width: 900, height: 700 });
+    expect(record.windows[1]!.tabs[1]!.active).toBe(true);
+  });
+
+  it('recreates secondary windows, restores their tabs and focuses the last focused window', () => {
+    const record = {
+      version: 2,
+      lastFocusedWindow: 2,
+      windows: [
+        {
+          windowId: 1,
+          focusedWorkspaceId: 'default',
+          layout: null,
+          tabs: [saved('https://main.example/')],
+        },
+        {
+          windowId: 2,
+          bounds: { x: 10, y: 20, width: 800, height: 600 },
+          focusedWorkspaceId: 'default',
+          tabs: [saved('https://second.example/')],
+        },
+      ],
+    };
+    const { ctx, create, pending } = context(record);
+    const focusSpy = vi.fn();
+    const createWindow = vi.fn(() => ({ id: 900 }));
+    (ctx as unknown as { windowManager: unknown }).windowManager = {
+      createWindow,
+      getWindow: (id: number) =>
+        id === 900
+          ? ({ browserWindow: { focus: focusSpy } } as unknown as ManagedWindow)
+          : undefined,
+    };
+
+    restoreWindowSession(ctx, 701);
+
+    // 次窗口按保存的几何重建
+    expect(createWindow).toHaveBeenCalledWith({ x: 10, y: 20, width: 800, height: 600 });
+    // 两个窗口各自的标签恢复到各自的运行时 windowId
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ windowId: 701, url: 'https://main.example/' }),
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ windowId: 900, url: 'https://second.example/' }),
+    );
+    // 聚焦保存时最后活动的窗口（快照序号 2 → 运行时 900）
+    expect(focusSpy).toHaveBeenCalledTimes(1);
+    expect(pending.size).toBe(0);
+  });
+
+  it('lands on the saved focused workspace even without a split layout', () => {
+    const record = {
+      version: 2,
+      lastFocusedWindow: null,
+      windows: [
+        {
+          windowId: 1,
+          focusedWorkspaceId: 'ws-alpha',
+          layout: null,
+          tabs: [
+            { ...saved('https://alpha.example/'), workspaceId: 'ws-alpha', active: true },
+            { ...saved('https://idle.example/'), workspaceId: 'default', active: false },
+          ],
+        },
+      ],
+    };
+    const { ctx, create, pending } = context(record);
+    (ctx.workspaceRegistry as unknown as { has: (id: string) => boolean }).has = (id: string) =>
+      ['default', 'incognito', 'ws-alpha'].includes(id);
+
+    restoreWindowSession(ctx, 701);
+
+    // 落点工作区 = 保存时所在的 ws-alpha（v1 时代恒落 default，现场丢失）
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: 'ws-alpha', url: 'https://alpha.example/' }),
+    );
+    // 其余工作区照常进 pending 懒恢复，并标注归属窗口
+    const deferred = (pending.get('default') ?? []) as { windowId?: number }[];
+    expect(deferred[0]?.windowId).toBe(701);
+  });
+
+  it('restores two windows sharing one workspace without cross-consuming entries', () => {
+    const record = {
+      version: 2,
+      lastFocusedWindow: null,
+      windows: [
+        {
+          windowId: 1,
+          focusedWorkspaceId: 'default',
+          layout: null,
+          tabs: [saved('https://main.example/')],
+        },
+        {
+          windowId: 2,
+          focusedWorkspaceId: 'default',
+          tabs: [saved('https://second.example/')],
+        },
+      ],
+    };
+    const { ctx, create, pending } = context(record);
+    (ctx as unknown as { windowManager: unknown }).windowManager = {
+      createWindow: vi.fn(() => ({ id: 900 })),
+    };
+
+    restoreWindowSession(ctx, 701);
+
+    // 两个窗口各恢复各的条目，互不越界
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ windowId: 701, url: 'https://main.example/' }),
+    );
+    expect(create).not.toHaveBeenCalledWith(
+      expect.objectContaining({ windowId: 900, url: 'https://main.example/' }),
+    );
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ windowId: 900, url: 'https://second.example/' }),
+    );
+    expect(pending.size).toBe(0);
   });
 });

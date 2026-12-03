@@ -94,6 +94,12 @@ export interface AppContext {
   pendingWorkspaceTabs: Map<string, SavedWorkspaceTab[]>;
   sessionWindowId: number | null;
   sessionLayout: SessionLayout | null;
+  /**
+   * 保存时最后聚焦的窗口（运行时 windowId；2026-12-03 多窗口还原）。
+   * index.ts 在每个窗口 focus 时更新；saveWindowSession 据此写
+   * session.window 的 lastFocusedWindow（快照序号），恢复后聚焦该窗口。
+   */
+  sessionFocusedWindowId: number | null;
   sessionRecoveryBackup: unknown;
 
   /** 全局 WorkspaceSessionManager 实例（TP7 工作区）：自定义工作区 = 持久化分区。 */

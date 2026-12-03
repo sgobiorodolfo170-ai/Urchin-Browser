@@ -330,8 +330,8 @@
     {
       "spec": "session-restore.spec.ts",
       "area": "标签与启动",
-      "tests": 3,
-      "durationSec": 24,
+      "tests": 5,
+      "durationSec": 45,
       "triggers": [
         "apps/desktop/src/main/tabs/**",
         "apps/desktop/src/main/workspaces/**",

@@ -343,6 +343,13 @@ async function restoreTabs(): Promise<void> {
 
 v0.5 引入完整 session restore（含 scroll position / form state，与 FR-PERSIST-02 对齐）——依赖 Electron `webContents.session.persistSessionStorage` 等高级 API。
 
+> **实装注记（2026-12-03）**：实际实现不走 M8 关系表，而是主进程 `lifecycle/window-session.ts`
+> 把快照写入 settings 键 `session.window`（单一真源见[事实登记表](../事实登记表.md) F18）。
+> 快照格式 v2：`{ version:2, lastFocusedWindow, windows:[{ windowId(快照内序号，1=主窗口),
+> bounds?, focusedWorkspaceId, tabs }] }`——每窗口各自记录活动页与启动落点工作区，重启按
+> 窗口重建（次窗口上限 8 个）；v1 / `session.lastTabs` 旧格式降级读为单窗口。上文 windows/tabs
+> 表结构保留为设计史。
+
 ## 8. 隐私模式 session 隔离（TP6）
 
 FR-BROWSE-09 要求隐身窗口「不记录历史、不缓存表单输入、不持久化 Cookie」。落地方式：

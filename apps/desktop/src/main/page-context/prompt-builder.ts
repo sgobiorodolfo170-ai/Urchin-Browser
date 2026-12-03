@@ -12,7 +12,30 @@
  * - 比 markdown 边界更明确（LLM 不会把页面内容误认为 system prompt 部分）
  */
 import type { ExtractedPageContext } from '@urchin/ipc-contract';
-import type { ChatMessage, CompletionRequest } from '@urchin/ai-provider-contract';
+
+/**
+ * 补全请求所需的本地消息类型（2026-12-03 M12 退役）。
+ *
+ * 原类型来自 `@urchin/ai-provider-contract`（M12 契约包，随 ADR-027 删除）。
+ * M14 只负责「页面上下文 → prompt 拼装」，不需要 Provider 插件的完整消息体系，
+ * 故就地保留拼装所需的最小结构，避免为一份已退役的契约再维护一个包。
+ */
+type MessageRole = 'system' | 'user' | 'assistant';
+
+interface ChatMessage {
+  readonly role: MessageRole;
+  readonly content: string;
+}
+
+interface CompletionRequest {
+  readonly conversationId?: string;
+  readonly messages: readonly ChatMessage[];
+  readonly model: string;
+  readonly temperature?: number;
+  readonly maxTokens?: number;
+  readonly stop?: readonly string[];
+  readonly extra?: Record<string, unknown>;
+}
 
 /** PC3 决策：上下文内容长度上限（在拼装 prompt 时再次截断保险） */
 const PROMPT_CONTENT_MAX_LENGTH = 50_000;

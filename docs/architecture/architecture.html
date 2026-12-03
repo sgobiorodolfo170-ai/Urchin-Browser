@@ -799,13 +799,6 @@ A.main.push(
     c: 'src/main/deepseek-harness/',
   },
   {
-    id: 'orchestrator', k: 'M11·M12', n: 'Orchestrator',
-    t: 'orchestrator/ · 预留基础设施',
-    d: ['调度、限流（token-bucket）、重试、流式转译；每 Provider 一个 utilityProcess 子进程。'],
-    u: ['⚠ ai.* 通道在 schema 中已为 0，ensureProviderLoaded 无外部调用方', '仅保留实例化与退出清理（listActiveProviderPids → taskkill）', '当前 AI 能力由 pi / dsh / 二丫三条路线承载'],
-    c: 'src/main/orchestrator/',
-  },
-  {
     id: 'screenshot', k: '—', n: '截图 / 状态栏 / 缩放',
     t: 'screenshots/ status-bar/ zoom/',
     d: ['整屏框选截图、底部透明悬浮状态栏与悬浮球、每 webContents 独立 zoomFactor。'],
@@ -826,12 +819,6 @@ A.procs = [
     d: ['只渲染外壳：侧栏、标签条、地址栏、状态栏、各内部页。网页本体是原生视图，不在这里。'],
     u: ['99 个 tsx 文件', '状态用 useState + window.urchin.on 订阅主进程推送的镜像', '主窗口外还有 5 个独立视图入口，按 ?view= 分流'],
     tag: '崩溃只影响该窗口',
-  },
-  {
-    id: 'provider', n: 'Provider 子进程', pkg: 'orchestrator/electron-factory.ts',
-    d: ['每个第三方 Provider 一个 utilityProcess，首次调用时按需 fork，空闲 5 分钟回收。'],
-    u: ['心跳 5s，超时 15s 判崩溃；崩溃只禁用该 Provider', 'apiVersion 硬匹配，协商失败拒载并通知 UI', 'v0.1 不做签名校验，v0.4 引入 manifest 签名'],
-    tag: '崩溃只影响该 Provider',
   },
   {
     id: 'piweb', n: 'pi-web-host', pkg: 'packages/pi-web-host',
@@ -986,8 +973,8 @@ A.gaps = [
     sev: 'mid', n: 'Orchestrator 归属描述三种口径',
     doc: 'docs/02 进程图画成独立 utility 进程；docs/04 模块表写「所在进程 = utility」；docs/03 §3 注说在主进程目录',
     real: 'new Orchestrator(...) 在 main/index.ts:1123 主进程内实例化；ai.* 通道数 0，ensureProviderLoaded 无外部调用方，仅剩实例化与退出清理',
-    fix: '统一为「编排逻辑在主进程，仅 Provider 实现跑子进程」，并把 M11 状态改为「预留 / 未接 UI」',
-    c: 'src/main/index.ts:1123 · src/main/lifecycle/cleanup.ts:45',
+    fix: '✅ 2026-12-03：ADR-027 决定 M11 / M12 退役并完成代码清理（orchestrator 目录、两个契约包、build:provider、首启复制步骤、provider:event 通道全部删除），本图 orchestrator 与 Provider 子进程节点同步移除',
+    c: 'docs/decisions/ADR-027-M11编排器退役.md',
   },
   {
     sev: 'mid', n: 'packages/browser-host 空目录',

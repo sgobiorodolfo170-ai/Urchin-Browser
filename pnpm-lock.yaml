@@ -174,9 +174,6 @@ importers:
       '@types/yazl':
         specifier: ^3.3.1
         version: 3.3.1
-      '@urchin/ai-provider-contract':
-        specifier: workspace:*
-        version: link:../../packages/ai-provider-contract
       '@urchin/chrome-types':
         specifier: workspace:*
         version: link:../../packages/chrome-types
@@ -186,9 +183,6 @@ importers:
       '@urchin/logger':
         specifier: workspace:*
         version: link:../../packages/logger
-      '@urchin/provider-sdk':
-        specifier: workspace:*
-        version: link:../../packages/provider-sdk
       '@vitejs/plugin-react':
         specifier: ^4.3.2
         version: 4.7.0(vite@5.4.21(@types/node@24.19.2))
@@ -323,22 +317,6 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@24.19.2)(jsdom@30.1.3(@noble/hashes@1.8.0)(canvas@3.2.3))
 
-  packages/ai-provider-contract:
-    dependencies:
-      '@urchin/logger':
-        specifier: workspace:*
-        version: link:../logger
-      zod:
-        specifier: ^3.23.8
-        version: 3.25.76
-    devDependencies:
-      typescript:
-        specifier: ^5.6.0
-        version: 5.9.3
-      vitest:
-        specifier: ^2.1.0
-        version: 2.1.9(@types/node@24.19.2)(jsdom@30.1.3(@noble/hashes@1.8.0)(canvas@3.2.3))
-
   packages/chrome-types:
     devDependencies:
       typescript:
@@ -427,22 +405,6 @@ importers:
       vitest:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@22.19.19)(jsdom@30.1.3(@noble/hashes@1.8.0)(canvas@3.2.3))
-
-  packages/provider-sdk:
-    dependencies:
-      '@urchin/ai-provider-contract':
-        specifier: workspace:*
-        version: link:../ai-provider-contract
-      '@urchin/logger':
-        specifier: workspace:*
-        version: link:../logger
-    devDependencies:
-      typescript:
-        specifier: ^5.6.0
-        version: 5.9.3
-      vitest:
-        specifier: ^2.1.0
-        version: 2.1.9(@types/node@24.19.2)(jsdom@30.1.3(@noble/hashes@1.8.0)(canvas@3.2.3))
 
   vendor/pi/packages/agent:
     dependencies:

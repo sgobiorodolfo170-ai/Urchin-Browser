@@ -2053,37 +2053,6 @@ export type ClipperOpenMhtmlFileReq = z.infer<typeof clipperOpenMhtmlFileReqSche
 export const clipperOpenMhtmlFileResSchema = z.object({ ok: z.literal(true) });
 export type ClipperOpenMhtmlFileRes = z.infer<typeof clipperOpenMhtmlFileResSchema>;
 
-const providerIdSchema = z.string().min(1).max(128);
-
-// ============================================================================
-// W5-D4：Provider 事件推送（单向事件，非 RPC）
-// ============================================================================
-
-/**
- * Provider 事件类型（W5-D4）。
- *
- * 通过 `webContents.send('provider:event', payload)` 推送给渲染进程，
- * 用于 UI 显示 Provider 状态变更 / crash warning banner。
- */
-export const providerEventSchema = z.discriminatedUnion('type', [
-  z.object({
-    type: z.literal('state-changed'),
-    providerId: providerIdSchema,
-    /** Provider 运行时状态 */
-    state: z.enum(['initializing', 'ready', 'crashed', 'disposed']),
-  }),
-  z.object({
-    type: z.literal('crashed'),
-    providerId: providerIdSchema,
-    /** crash 原因（心跳超时 / 异常退出等） */
-    reason: z.string(),
-  }),
-]);
-export type ProviderEvent = z.infer<typeof providerEventSchema>;
-
-/** provider:event 事件通道名 */
-export const PROVIDER_EVENT_CHANNEL = 'provider:event';
-
 // ============================================================================
 // M14 Page Context Extractor（W4-D4 demo）
 // ============================================================================

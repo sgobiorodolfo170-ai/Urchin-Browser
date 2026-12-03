@@ -30,9 +30,6 @@ import type {
   WorkspaceRegistry,
   WorkspaceSessionManager,
 } from '../workspaces';
-import type { ProviderRegistry } from '../orchestrator/provider-registry';
-import type { Orchestrator } from '../orchestrator/orchestrator';
-import type { ProviderConfigStore } from '../orchestrator/pi-config';
 import type { GenOfficeIntegration } from '../genoffice/integration';
 import type { GenOfficeHomeStore } from '../genoffice/home-store';
 import type { BookmarkPanel } from '../panel/bookmark-panel';
@@ -104,18 +101,6 @@ export interface AppContext {
 
   /** 孤儿分区检查、确认后同盘隔离与恢复；不执行永久删除。 */
   workspacePartitionRecovery: WorkspacePartitionRecovery;
-
-  /**
-   * Provider 注册表（M11）：扫描 %APPDATA%/Urchin/providers/ 目录。
-   * 在 app.whenReady() 内初始化，避免模块加载阶段触碰文件系统。
-   */
-  providerRegistry: ProviderRegistry;
-
-  /** AI Orchestrator（M11/M12）：管理 Provider utility 子进程生命周期。 */
-  orchestrator: Orchestrator;
-
-  /** per-provider 配置存储（M12 契约边界）。 */
-  providerConfigStore: ProviderConfigStore;
 
   /** TabManager ↔ WindowManager 集成句柄（BrowserView 挂载 + 事件推送）。 */
   tabViewIntegration: TabViewIntegrationHandle | null;

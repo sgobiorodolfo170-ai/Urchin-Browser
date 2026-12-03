@@ -39,7 +39,6 @@ import {
 interface FakeCtxParts {
   readonly ctx: AppContext;
   readonly dshDispose: ReturnType<typeof vi.fn>;
-  readonly orchestratorDispose: ReturnType<typeof vi.fn>;
   readonly tabsDispose: ReturnType<typeof vi.fn>;
   readonly storageClose: ReturnType<typeof vi.fn>;
 }
@@ -47,7 +46,6 @@ interface FakeCtxParts {
 /** 构造仅含 cleanup 所需字段的假上下文（其余字段为 null/空实现）。 */
 function makeFakeCtx(overrides: Partial<Record<keyof AppContext, unknown>> = {}): FakeCtxParts {
   const dshDispose = vi.fn(() => Promise.resolve());
-  const orchestratorDispose = vi.fn(() => Promise.resolve());
   const tabsDispose = vi.fn();
   const storageClose = vi.fn();
 
@@ -62,10 +60,6 @@ function makeFakeCtx(overrides: Partial<Record<keyof AppContext, unknown>> = {})
       dispose: dshDispose,
     },
     disposeDevtoolsShortcuts: null,
-    orchestrator: {
-      listActiveProviderPids: () => [8765],
-      disposeAll: orchestratorDispose,
-    },
     tabManager: { query: () => [], disposeAll: tabsDispose },
     settingsManager: { set: vi.fn() },
     windowManager: { getAllWindows: () => [] },
@@ -82,7 +76,7 @@ function makeFakeCtx(overrides: Partial<Record<keyof AppContext, unknown>> = {})
     ...overrides,
   } as unknown as AppContext;
 
-  return { ctx, dshDispose, orchestratorDispose, tabsDispose, storageClose };
+  return { ctx, dshDispose, tabsDispose, storageClose };
 }
 
 beforeEach(() => {
@@ -113,21 +107,20 @@ describe('performCleanup', () => {
   });
 
   it('should snapshot child pids before disposing and reap them after graceful cleanup', async () => {
-    const { ctx, dshDispose, orchestratorDispose, tabsDispose, storageClose } = makeFakeCtx();
+    const { ctx, dshDispose, tabsDispose, storageClose } = makeFakeCtx();
 
     await performCleanup(ctx);
 
     expect(dshDispose).toHaveBeenCalledTimes(1);
-    expect(orchestratorDispose).toHaveBeenCalledTimes(1);
     expect(tabsDispose).toHaveBeenCalledTimes(1);
     expect(childMocks.collectChildPids).toHaveBeenCalledTimes(1);
-    // 快照含 dsh 与 Provider 子进程（pi 未启动，pid undefined 被过滤）
+    // 快照含 dsh 与 pi-web-host（pi 未启动，pid undefined 被过滤）；
+    // M11 退役后不再有 ai-provider 子进程来源（ADR-027）
     expect(childMocks.collectChildPids.mock.calls[0]?.[0]).toEqual([
       { label: 'dsh', pid: 4321 },
       { label: 'pi-web-host', pid: undefined },
-      { label: 'ai-provider', pid: 8765 },
     ]);
-    expect(childMocks.terminateChildProcesses).toHaveBeenCalledWith([4321, 8765]);
+    expect(childMocks.terminateChildProcesses).toHaveBeenCalledWith([4321]);
     expect(storageClose).toHaveBeenCalledTimes(1);
     expect(ctx.isCleaningUp).toBe(true);
     expect(ctx.cleanupDone).toBe(true);

@@ -117,7 +117,8 @@ export const MAIN_DB_SANITIZE_SQL = [
 
 export const PI_DB_SANITIZE_SQL = [
   // ST7：API 密钥永不导出。provider_config:<id> 可含 apiKey 覆盖
-  // （index.ts providerConfigStore），pi.apiKey 为防御性兜底（常规走密钥库）。
+  // （M11 时代写入，退役后由 piConfigProvider 只读兼容），pi.apiKey 为防御性兜底
+  // （常规走密钥库）。
   "DELETE FROM settings WHERE key LIKE 'provider_config:%'",
   "DELETE FROM settings WHERE key = 'pi.apiKey'",
   // 密文在 pi/secrets（不随备份）；索引一并清空，恢复后由用户重新录入凭据。

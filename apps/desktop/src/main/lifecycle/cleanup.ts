@@ -41,13 +41,6 @@ function snapshotChildPids(ctx: AppContext): number[] {
   } catch {
     /* 同上 */
   }
-  try {
-    for (const pid of ctx.orchestrator?.listActiveProviderPids() ?? []) {
-      sources.push({ label: 'ai-provider', pid });
-    }
-  } catch {
-    /* 同上 */
-  }
   return collectChildPids(sources);
 }
 
@@ -55,8 +48,7 @@ function snapshotChildPids(ctx: AppContext): number[] {
  * 退出清理流程：在进程退出前释放所有原生资源。
  *
  * 清理顺序（先停止外部 I/O，再关闭本地句柄）：
- * 1. ctx.orchestrator.disposeAll()：kill 所有 Provider utility process，清理心跳/空闲定时器，关闭 MessagePort
- * 2. ctx.tabManager.disposeAll()：显式 destroy 所有 tab 的 webContents（释放渲染进程线程 + GPU）
+ * 1. ctx.tabManager.disposeAll()：显式 destroy 所有 tab 的 webContents（释放渲染进程线程 + GPU）
  * 3. ctx.windowManager：destroy 所有 BrowserWindow
  * 4. ctx.tabViewIntegration.dispose()：清理 tab 事件节流定时器
  * 5. 等待短暂宽限期让 utility process 实际退出（kill 信号异步生效）
@@ -126,16 +118,6 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
         log.error('Failed to dispose devtools shortcuts on quit', { error: String(e) });
       }
       ctx.disposeDevtoolsShortcuts = null;
-    }
-
-    // 1. 清理 AI Provider 子进程（utility process）+ 定时器 + MessagePort
-    if (ctx.orchestrator) {
-      try {
-        // await 确保 disposeAll 内所有 kill/postMessage/port.close 同步执行完毕
-        await ctx.orchestrator.disposeAll();
-      } catch (e) {
-        log.error('Failed to dispose orchestrator on quit', { error: String(e) });
-      }
     }
 
     if (ctx.sessionSavedOnWindowClose) {

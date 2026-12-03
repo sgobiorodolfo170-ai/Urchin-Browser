@@ -18,16 +18,12 @@ import './polyfills/worker-threads-polyfill';
 import { finishProcessExit } from './lifecycle/exit-process';
 import { app, nativeTheme, screen, session, dialog } from 'electron';
 import { join, basename } from 'node:path';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createLogger } from '@urchin/logger';
 
-import {
-  INCOGNITO_WORKSPACE_ID,
-  PROVIDER_EVENT_CHANNEL,
-  type ProviderEvent,
-} from '@urchin/ipc-contract';
+import { INCOGNITO_WORKSPACE_ID } from '@urchin/ipc-contract';
 import {
   WindowManager,
   createBrowserWindow,
@@ -53,7 +49,6 @@ import { SettingsManager } from './settings';
 import { restoreWindowSession, saveWindowSessionOnWindowClose } from './lifecycle/window-session';
 import { SujiPersistence } from './settings/suji-persistence';
 import { DownloadManager } from './downloads';
-import type { ProviderConfigStore } from './orchestrator/pi-config';
 import { parseOpenArgs } from './file-association';
 import { classifyFileKind } from './files';
 import {
@@ -63,9 +58,6 @@ import {
   isGenOfficeEditable,
   resolveOpenTarget,
 } from '../shared/file-routing';
-import { Orchestrator } from './orchestrator/orchestrator';
-import { ProviderRegistry } from './orchestrator/provider-registry';
-import { electronProcessFactory } from './orchestrator/electron-factory';
 import {
   StorageLayer,
   loadSqliteFactory,
@@ -311,9 +303,6 @@ const ctx: AppContext = {
   sessionRecoveryBackup: null,
   workspaceSessions: undefined as unknown as WorkspaceSessionManager,
   workspacePartitionRecovery: undefined as unknown as WorkspacePartitionRecovery,
-  providerRegistry: undefined as unknown as ProviderRegistry,
-  orchestrator: undefined as unknown as Orchestrator,
-  providerConfigStore: undefined as unknown as ProviderConfigStore,
   tabViewIntegration: null,
   disposeContextMenu: null,
   disposeZoomControl: null,
@@ -716,72 +705,6 @@ export function scrollActivePage(dx: number, dy: number, windowId?: number): voi
   }
 }
 
-/**
- * 向所有窗口的渲染进程广播 Provider 事件（W5-D4）。
- *
- * crash 事件需要推送到 UI 显示 warning banner，
- * 状态变更用于刷新 Provider 列表状态。
- */
-function broadcastProviderEvent(event: ProviderEvent): void {
-  const windows = windowManager.getAllWindows();
-  for (const win of windows) {
-    try {
-      win.browserWindow.webContents.send(PROVIDER_EVENT_CHANNEL, event);
-    } catch (err) {
-      log.warn('failed to broadcast provider event', {
-        type: event.type,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-  }
-}
-
-/**
- * 确保内置 Provider 已部署到 userData/providers 目录。
- *
- * 内置 OpenAI 兼容 Provider 支持 OpenAI / Azure OpenAI / Ollama / vLLM 等
- * 兼容 /v1/chat/completions 端点的服务。通过 config.baseUrl 自定义端点。
- *
- * 如果 provider 目录已存在则跳过（不覆盖用户修改）。
- */
-function ensureBuiltinProviders(providersDir: string): void {
-  // OpenAI 兼容 Provider
-  const openaiDir = join(providersDir, 'openai-compatible');
-  const openaiManifest = join(openaiDir, 'manifest.json');
-  if (!existsSync(openaiManifest)) {
-    mkdirSync(openaiDir, { recursive: true });
-    writeFileSync(
-      join(openaiDir, 'manifest.json'),
-      JSON.stringify(
-        {
-          id: 'openai-compatible',
-          name: 'OpenAI Compatible',
-          version: '1.0.0',
-          apiVersion: 'urchin-ai-provider/v1',
-          capabilities: ['chat.completion', 'chat.completion.streaming'],
-          authMethod: 'api_key',
-          rateLimit: { requestsPerMin: 60 },
-        },
-        null,
-        2,
-      ),
-      'utf-8',
-    );
-    // 从构建产物复制 Provider 子进程代码（源码在 src/main/orchestrator/providers/openai-compatible.ts，
-    // 由 build:provider 脚本用 esbuild 编译到 dist/providers/openai-compatible.js）
-    const builtProviderPath = join(__dirname, '..', 'providers', 'openai-compatible.js');
-    if (existsSync(builtProviderPath)) {
-      const providerCode = readFileSync(builtProviderPath, 'utf-8');
-      writeFileSync(join(openaiDir, 'index.js'), providerCode, 'utf-8');
-      log.info('built-in openai-compatible provider deployed', { dir: openaiDir, source: 'dist' });
-    } else {
-      log.error('built-in provider not found in dist, AI will be unavailable', {
-        expectedPath: builtProviderPath,
-      });
-    }
-  }
-}
-
 // 应用就绪
 // Windows 应用用户模型 ID（任务栏分组 / 通知 / 跳转列表身份）。与
 // electron-builder.yml 的 appId 保持一致；必须在创建窗口前设置。
@@ -893,8 +816,6 @@ void app.whenReady().then(async () => {
   // userDataPath 与 dataDir（ctx.currentDataDir）已在模块顶层解析（DD1 决策，
   // sessionData/cookies 重定向需 app ready 前完成），此处直接复用。
   const userDataPath = startupUserDataPath;
-  const providersDir = join(userDataPath, 'providers');
-  ctx.providerRegistry = new ProviderRegistry(providersDir);
 
   const dataDir = ctx.currentDataDir;
   const sl = new StorageLayer(
@@ -1075,69 +996,6 @@ void app.whenReady().then(async () => {
     downloadManager,
   });
 
-  ctx.providerConfigStore = {
-    get(providerId: string): unknown {
-      return sl.piStore.get<unknown>(`provider_config:${providerId}`);
-    },
-    set(providerId: string, config: unknown): void {
-      sl.piStore.set(`provider_config:${providerId}`, config);
-    },
-  };
-
-  /**
-   * 配置提供器：合并 per-provider 配置与全局 AI 设置（apiKey / baseUrl / model）。
-   *
-   * 全局设置（pi.apiKey / pi.baseUrl / pi.model）通过 SettingsManager 读取，
-   * 合并到 provider config 中，使 OpenAI 兼容 Provider 能直接使用设置页配置的密钥和端点。
-   * per-provider 配置（provider_config:<id>）优先级高于全局设置，允许覆盖。
-   *
-   * 注意：ctx.providerConfigStore.get 返回 Promise（配置源可能异步），必须 await。
-   * 若不 await，Promise 对象被展开会把 then/catch/finally 函数注入 config，
-   * 经 port.postMessage 结构化克隆会抛 "An object could not be cloned"。
-   */
-  const mergedConfigProvider = async (providerId: string): Promise<unknown> => {
-    // 等待敏感键预加载完成，确保 pi.apiKey 已从 secretStore 读入内存
-    await ctx.settingsManager.ensureSecretsLoaded();
-    const perProvider = await ctx.providerConfigStore.get(providerId);
-    const globalApiKey = ctx.settingsManager.get('pi.apiKey');
-    const globalBaseUrl = ctx.settingsManager.get('pi.baseUrl');
-    const globalModel = ctx.settingsManager.get('pi.model');
-    const merged: Record<string, unknown> = {
-      ...(typeof perProvider === 'object' && perProvider !== null
-        ? (perProvider as Record<string, unknown>)
-        : {}),
-    };
-    // 全局设置作为默认值，per-provider 配置可覆盖
-    if (typeof globalApiKey === 'string' && globalApiKey && merged.apiKey === undefined) {
-      merged.apiKey = globalApiKey;
-    }
-    if (typeof globalBaseUrl === 'string' && globalBaseUrl && merged.baseUrl === undefined) {
-      merged.baseUrl = globalBaseUrl;
-    }
-    if (typeof globalModel === 'string' && globalModel && merged.model === undefined) {
-      merged.model = globalModel;
-    }
-    return merged;
-  };
-
-  ctx.orchestrator = new Orchestrator({
-    registry: ctx.providerRegistry,
-    processFactory: electronProcessFactory,
-    configProvider: mergedConfigProvider,
-    events: {
-      onProviderStateChanged: (providerId, state) => {
-        broadcastProviderEvent({
-          type: 'state-changed',
-          providerId,
-          state,
-        });
-      },
-      onProviderCrashed: (providerId, reason) => {
-        broadcastProviderEvent({ type: 'crashed', providerId, reason });
-      },
-    },
-  });
-
   // 注：registerIpcHandlers() 已移至主窗口创建后的 setImmediate 延迟块
   //（启动优化 B3：窗口先出——渲染进程发出首个 IPC 远晚于本轮 setImmediate）
 
@@ -1209,24 +1067,6 @@ void app.whenReady().then(async () => {
     lastUrlPerTab.set(snapshot.id, url);
     ctx.historyManager.record(url, snapshot.title, favicon);
   });
-
-  // 监听 AI 设置变更：当 pi.apiKey / pi.baseUrl / pi.model / pi.providerId 变化时，
-  // dispose 已加载的 Provider 子进程，下次调用 ai.chat.start 时会以新配置重新 spawn。
-  // 这是必要的，因为 Provider 子进程在 init 时接收配置并缓存，不会主动重新读取。
-  ctx.settingsManager.on('changed', (key) => {
-    if (
-      key === 'pi.apiKey' ||
-      key === 'pi.baseUrl' ||
-      key === 'pi.model' ||
-      key === 'pi.providerId'
-    ) {
-      log.info('AI settings changed, disposing providers for config reload', { key });
-      void ctx.orchestrator.disposeAll();
-    }
-  });
-
-  // 注：Provider 注册表扫描（ensureBuiltinProviders + scan）已移至主窗口创建后的
-  // setImmediate 延迟块（启动优化 B3）
 
   // 安装 TabManager ↔ WindowManager 集成（BrowserView 挂载 + 事件推送）
   ctx.tabViewIntegration = installTabViewIntegration(
@@ -1475,11 +1315,6 @@ void app.whenReady().then(async () => {
       if (managed) ctx.trayManager?.attachWindow(managed.browserWindow);
     });
     ctx.trayManager.syncWithSetting();
-
-    // 扫描 Provider 注册表（W4：加载已安装的 AI Provider）
-    // 先确保内置 OpenAI 兼容 Provider 已部署到 userData/providers 目录
-    ensureBuiltinProviders(providersDir);
-    ctx.providerRegistry.scan();
 
     // Ctrl+滚轮缩放（v2，修复 v1 不生效根因）：
     // before-input-event 在 Electron 32 仅键盘事件触发（滚轮不达），v1 失效；

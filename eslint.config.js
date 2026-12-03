@@ -107,11 +107,7 @@ export default tseslint.config(
 
   // 主进程 / preload / utility（Node 环境）
   {
-    files: [
-      'apps/desktop/src/main/**/*.ts',
-      'apps/desktop/src/preload/**/*.ts',
-      'packages/ai-orchestrator/src/**/*.ts',
-    ],
+    files: ['apps/desktop/src/main/**/*.ts', 'apps/desktop/src/preload/**/*.ts'],
     languageOptions: {
       globals: {
         process: 'readonly',

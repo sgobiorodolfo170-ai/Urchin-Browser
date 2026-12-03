@@ -1,6 +1,6 @@
 # 契约 I · M11 AI Orchestrator 内部契约
 
-> **已废弃（2026-12-03）**：M11 随 [ADR-027](../decisions/ADR-027-M11编排器退役.md) 退役（实测从未加载过 Provider，与二丫零复用），本文与 OR1-OR9 仅供历史追溯，不再构成交付承诺；新功能不得接入 `main/orchestrator/`。
+> **已废弃（2026-12-03）**：M11 随 [ADR-027](../decisions/ADR-027-M11编排器退役.md) 退役（实测从未加载过 Provider，与二丫零复用），本文与 OR1-OR9 仅供历史追溯，不再构成交付承诺。**`main/orchestrator/` 目录已于 2026-12-03 删除**，文中路径均为设计期示意。
 > CUT-01 实施更新（2026-11-25）：Orchestrator的内部Provider进程基础保留，旧renderer通用对话RPC、agent适配及Host已退役。二丫须注入独立配置与授权网关，不能继承现有Pi配置源；见 [实施记录](../erya(二丫)/20-CUT-B历史证据与凭据规则.md)。
 
 > 状态：已定稿（已废弃） · 日期：2026-07-27  · 关联决策：OR1-OR9

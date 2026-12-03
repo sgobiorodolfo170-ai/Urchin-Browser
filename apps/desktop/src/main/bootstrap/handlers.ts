@@ -766,15 +766,16 @@ export function registerIpcHandlers(ctx: AppContext): void {
   });
 
   // Pi宿主配置只供本进程启动器读取；旧AI/provider RPC已退役。
-  // piConfigProvider 复用 ctx.settingsManager + ctx.providerConfigStore 的合并逻辑，为 pi 适配层提供 apiKey/baseUrl
+  // piConfigProvider 合并 per-provider 配置（provider_config:<id>）与全局 pi.* 设置，
+  // 为 pi 适配层提供 apiKey/baseUrl。per-provider 行由 M11 时代写入，M11 退役后
+  // 不再有新写入方，但仍需读取以兼容已安装用户的历史配置。
   // 内部配置源可能异步；合并前统一await。
   const piConfigProvider = {
     async get(providerId: string): Promise<{ apiKey?: string; baseUrl?: string }> {
       // 等待敏感键预加载完成，确保 pi.apiKey 已从 secretStore 读入内存
       await ctx.settingsManager.ensureSecretsLoaded();
-      const perProvider = ctx.providerConfigStore
-        ? await ctx.providerConfigStore.get(providerId)
-        : null;
+      const perProvider =
+        ctx.storageLayer?.piStore.get<unknown>(`provider_config:${providerId}`) ?? null;
       const cfg =
         typeof perProvider === 'object' && perProvider !== null
           ? (perProvider as Record<string, unknown>)

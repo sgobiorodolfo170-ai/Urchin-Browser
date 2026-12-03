@@ -154,6 +154,25 @@ export function paneKey(windowId: number, paneId: PaneId): string {
 }
 
 /**
+ * 标签生命周期事件轨迹条目（仅主进程持有，不进快照；2026-12-03 诊断增强）。
+ *
+ * 用途：webContents 非预期销毁（`destroyed` 监听判定为无意图销毁）时，随 WARN
+ * 一并输出该标签销毁前的关键事件序列，让一条日志即可定位上游触发源
+ * （docs/右侧栏标签无法关闭-根因调查报告-2026-12-01.md §5 / §11 的后续）。
+ *
+ * 约束：`d` 只放短枚举/数字码（崩溃 reason、错误码、销毁意图来源），
+ * **绝不放完整 URL 或页面内容**——无痕标签的轨迹与普通标签不可区分。
+ */
+export interface TabEventTrailEntry {
+  /** 相对标签 createdAt 的毫秒偏移（与 WARN 的 aliveMs 同口径） */
+  readonly atMs: number;
+  /** 事件名（render-process-gone / navigate / finish-load / freeze / intent / destroyed …） */
+  readonly ev: string;
+  /** 短载荷：崩溃 reason / 加载错误码 / 销毁意图来源；可缺省 */
+  readonly d?: string | number;
+}
+
+/**
  * Tab 内部状态（主进程持有，含不可序列化的 webContents/view）。
  */
 export interface Tab {
@@ -228,6 +247,13 @@ export interface Tab {
    * 见 docs/右侧栏标签无法关闭-根因调查报告-2026-12-01.md §5。
    */
   destroyIntent?: string;
+  /**
+   * 生命周期事件轨迹（仅主进程持有，不进快照；2026-12-03 诊断增强）。
+   *
+   * 环形有界（TabManager 内部维护上限），非预期销毁的 WARN 会整体输出。
+   * 定义见 {@link TabEventTrailEntry}。
+   */
+  eventTrail?: TabEventTrailEntry[];
   /**
    * 创建时刻（ms，Date.now()；仅主进程持有，不进快照）。
    *

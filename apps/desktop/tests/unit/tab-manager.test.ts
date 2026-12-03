@@ -13,6 +13,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { TabManager } from '../../src/main/tabs/tab-manager';
+import { INCOGNITO_WORKSPACE_ID } from '@urchin/ipc-contract';
 import type {
   BrowserViewLike,
   BrowserViewFactory,
@@ -1497,5 +1498,123 @@ describe('TabManager destroyed 诊断归因（2026-12-01）', () => {
 
     expect(text).not.toContain('destroyed unexpectedly');
     expect(mgr.getTab(tab.id)).toBeUndefined();
+  });
+});
+
+/**
+ * 事件轨迹（2026-12-03 收窄 webContents 非预期销毁触发源的观测增强）。
+ *
+ * 目标：非预期销毁的 WARN 除既有归因字段外，还应携带销毁前的关键事件时间线
+ * （崩溃原因 / 导航里程碑 / 冷冻 / 无响应 / DevTools / 销毁意图 / 终局），
+ * 让下一个真实样本一条日志即可定位上游；轨迹有界、无痕标签不含 URL。
+ */
+describe('TabManager 事件轨迹（2026-12-03）', () => {
+  async function captureLogs(run: () => void) {
+    const { addLogSink } = await import('@urchin/logger');
+    const entries: { message: string; meta?: unknown }[] = [];
+    const off = addLogSink((entry) => {
+      entries.push(entry);
+    });
+    try {
+      run();
+    } finally {
+      off();
+    }
+    return {
+      entries,
+      text: entries.map((e) => `${e.message} ${JSON.stringify(e.meta ?? {})}`).join('\n'),
+    };
+  }
+
+  function setup(workspaceId?: string) {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create(
+      workspaceId === undefined
+        ? { windowId: 1, url: 'https://trail.example/' }
+        : { windowId: 1, workspaceId, url: 'https://trail.example/' },
+    );
+    const wc = factory._views[0]!._webContents;
+    return { factory, mgr, tab, wc };
+  }
+
+  it('非预期销毁的 WARN 携带完整轨迹并保持时间顺序', async () => {
+    const { wc } = setup();
+
+    wc._emitEvent('render-process-gone', {}, { reason: 'oom', exitCode: 5 });
+    wc._emitEvent('unresponsive');
+    wc._emitEvent('responsive');
+    wc._emitEvent('devtools-opened');
+    wc._emitEvent('did-navigate', {}, 'https://a.example/');
+    wc._emitEvent('did-finish-load');
+
+    const { text } = await captureLogs(() => wc._emitEvent('destroyed'));
+
+    expect(text).toContain('"trail"');
+    expect(text).toContain('"ev":"render-process-gone"');
+    expect(text).toContain('"d":"oom"');
+    expect(text).toContain('"ev":"unresponsive"');
+    expect(text).toContain('"ev":"devtools-opened"');
+    expect(text).toContain('"ev":"navigate"');
+    expect(text).toContain('"ev":"finish-load"');
+    // 终局条目必须出现在 WARN 里（与本监听同一同步段写入）
+    expect(text).toContain('"ev":"destroyed"');
+    // 时间顺序：崩溃 → 导航 → 销毁
+    const goneAt = text.indexOf('"ev":"render-process-gone"');
+    const navigateAt = text.indexOf('"ev":"navigate"');
+    const destroyedAt = text.indexOf('"ev":"destroyed"');
+    expect(goneAt).toBeGreaterThan(0);
+    expect(goneAt).toBeLessThan(navigateAt);
+    expect(navigateAt).toBeLessThan(destroyedAt);
+  });
+
+  it('冷冻标签的渲染进程退出仍入轨迹（frozen 早退不丢证据）', () => {
+    const { mgr, tab, wc } = setup();
+
+    mgr.setFrozen(tab.id, true);
+    wc._emitEvent('render-process-gone', {}, { reason: 'killed' });
+
+    const trail = JSON.stringify(mgr.getTab(tab.id)?.eventTrail);
+    expect(trail).toContain('"ev":"freeze"');
+    expect(trail).toContain('"ev":"render-process-gone"');
+    expect(trail).toContain('"d":"killed"');
+  });
+
+  it('轨迹环形有界：超出上限时最旧的导航里程碑被挤出', () => {
+    const { mgr, tab, wc } = setup();
+
+    for (let i = 0; i < 20; i += 1) {
+      wc._emitEvent('did-navigate', {}, `https://n${i}.example/`);
+    }
+    wc._emitEvent('render-process-gone', {}, { reason: 'oom' });
+
+    const trail = mgr.getTab(tab.id)!.eventTrail!;
+    expect(trail).toHaveLength(16);
+    expect(trail.at(-1)?.ev).toBe('render-process-gone');
+    // 20 条导航挤掉最早的 5 条，剩 15 条
+    expect(trail.filter((e) => e.ev === 'navigate')).toHaveLength(15);
+  });
+
+  it('无痕标签的轨迹不含 URL（与普通标签不可区分）', () => {
+    const { tab, wc } = setup(INCOGNITO_WORKSPACE_ID);
+
+    wc._emitEvent('did-navigate', {}, 'https://secret.example/other');
+    wc._emitEvent('did-fail-load', {}, -6, 'ERR_FILE_NOT_FOUND', 'https://secret.example/x');
+
+    const trail = JSON.stringify(tab.eventTrail);
+    expect(trail).not.toContain('secret.example');
+    expect(trail).not.toContain('http');
+    expect(trail).toContain('"ev":"navigate"');
+    expect(trail).toContain('"d":-6');
+  });
+
+  it('预期销毁路径仍记录 intent 轨迹，且不产生非预期告警', async () => {
+    const { mgr, tab } = setup();
+
+    const { text } = await captureLogs(() => mgr.remove(tab.id));
+
+    expect(text).not.toContain('destroyed unexpectedly');
+    expect(JSON.stringify(tab.eventTrail)).toContain('"ev":"intent"');
+    expect(JSON.stringify(tab.eventTrail)).toContain('"d":"remove"');
   });
 });

@@ -23,6 +23,7 @@ import type {
   Tab,
   TabEvent,
   TabEventListener,
+  TabEventTrailEntry,
   TabSnapshot,
   WebContentsLike,
   WindowOpenHandlerDetails,
@@ -66,6 +67,15 @@ const DEFAULT_TITLE = '新标签页';
 
 /** 链接打开行为 */
 export type LinkOpenBehavior = 'new-tab' | 'current';
+
+/**
+ * 事件轨迹环形上限（2026-12-03 诊断增强）。
+ *
+ * 取 16 的依据：正常浏览的主框架导航（navigate + finish-load 各一条）约 2 条/页，
+ * 16 条覆盖最近 6-8 个页面的里程碑，同时给崩溃/冷冻/无响应/DevTools/销毁意图
+ * 这些关键事件留足余量；再大会稀释关键信息并增大 WARN 体积。
+ */
+const TAB_EVENT_TRAIL_LIMIT = 16;
 
 /**
  * 判定导航错误是否为"导航被中断"（ERR_ABORTED）。
@@ -341,6 +351,7 @@ export class TabManager {
   setFrozen(tabId: number, frozen: boolean): void {
     const tab = this.tabs.get(tabId);
     if (!tab || tab.frozen === frozen) return;
+    this.pushTrail(tab, frozen ? 'freeze' : 'unfreeze');
 
     if (frozen) {
       tab.frozen = true;
@@ -420,6 +431,7 @@ export class TabManager {
     if (!tab.webContents.isDestroyed?.()) {
       // 登记销毁意图：供 destroyed 监听区分「预期销毁」与「非预期销毁」（诊断归因）
       tab.destroyIntent = 'TabManager.remove';
+      this.pushTrail(tab, 'intent', 'remove');
       try {
         tab.webContents.destroy?.();
       } catch (error) {
@@ -504,6 +516,7 @@ export class TabManager {
       // 登记销毁意图（诊断归因）：本方法先销毁后摘除集合，若 destroy() 同步派发
       // 'destroyed'，监听仍会看到标签在集合中；有 intent 即判定为预期销毁、不发 WARN。
       tab.destroyIntent = 'TabManager.removeWindowTabs';
+      this.pushTrail(tab, 'intent', 'removeWindowTabs');
       try {
         tab.webContents.destroy?.();
       } catch {
@@ -802,6 +815,25 @@ export class TabManager {
     return !tab.webContents.isDestroyed?.();
   }
 
+  /**
+   * 追加生命周期事件轨迹（2026-12-03 诊断增强，非预期销毁定位用）。
+   *
+   * 环形有界：只保留最近 {@link TAB_EVENT_TRAIL_LIMIT} 条，防止高频导航把关键
+   * 事件挤出轨迹。轨迹随 Tab 记录存活，标签摘除后随之 GC，无跨标签泄漏。
+   * `d` 只放短枚举/数字码，无痕标签与普通标签的轨迹内容不可区分（不放 URL）。
+   */
+  private pushTrail(tab: Tab, ev: string, d?: string | number): void {
+    const trail = (tab.eventTrail ??= []);
+    const entry: TabEventTrailEntry =
+      d === undefined
+        ? { atMs: Date.now() - tab.createdAt, ev }
+        : { atMs: Date.now() - tab.createdAt, ev, d };
+    trail.push(entry);
+    if (trail.length > TAB_EVENT_TRAIL_LIMIT) {
+      trail.splice(0, trail.length - TAB_EVENT_TRAIL_LIMIT);
+    }
+  }
+
   /** 注册事件监听。 */
   on(event: TabEvent, listener: TabEventListener): void {
     const arr = this.listeners.get(event) ?? [];
@@ -911,6 +943,7 @@ export class TabManager {
     }
 
     wc.on('did-finish-load', () => {
+      this.pushTrail(tab, 'finish-load');
       tab.loading = false;
       const nav = readNavigationState(wc);
       tab.canGoBack = nav.canGoBack;
@@ -929,6 +962,9 @@ export class TabManager {
 
       // ERR_ABORTED (-3) 是导航被中断（如用户点击了另一个链接），不算真正的失败
       if (errorCode === -3) return;
+
+      // 轨迹只放错误码（数字），错误描述可能含 URL，不入轨迹
+      if (typeof errorCode === 'number') this.pushTrail(tab, 'load-fail', errorCode);
 
       tab.loading = false;
       const nav = readNavigationState(wc);
@@ -1009,6 +1045,8 @@ export class TabManager {
 
     wc.on('did-navigate', (...args: unknown[]) => {
       const url = args[1];
+      // 轨迹：主框架导航里程碑（只记事件名，不记 URL——无痕标签轨迹不可与普通标签区分）
+      this.pushTrail(tab, 'navigate');
       // 阶段 2：genoffice 标签的 URL 是稳定伪地址（编辑器页面在 genoffice-app://
       // 下加载，其导航事件不得覆盖伪地址——否则标签身份/路由判定失效）
       if (typeof url === 'string' && tab.viewKind === 'browser') {
@@ -1103,12 +1141,29 @@ export class TabManager {
         });
     });
 
-    wc.on('render-process-gone', () => {
+    wc.on('render-process-gone', (...args: unknown[]) => {
+      // 崩溃原因入轨迹（oom / crashed / killed / launch-failed …，Electron 官方枚举）。
+      // 注意：必须在 frozen 早退**之前**记录——「冷冻（forcefullyCrashRenderer）→
+      // 渲染进程退出」恰是疑似上游之一，先 return 会把证据丢掉。
+      const details = args[1] as { reason?: unknown; exitCode?: unknown } | undefined;
+      this.pushTrail(
+        tab,
+        'render-process-gone',
+        typeof details?.reason === 'string' ? details.reason : undefined,
+      );
       if (tab.frozen) return;
       tab.crashed = true;
       tab.loading = false;
       this.emit('crashed', this.toSnapshot(tab));
     });
+
+    // 渲染进程失去响应 / 恢复响应：无外部参数，只作为时间线锚点入轨迹。
+    wc.on('unresponsive', () => this.pushTrail(tab, 'unresponsive'));
+    wc.on('responsive', () => this.pushTrail(tab, 'responsive'));
+
+    // DevTools 开关会短暂扰动渲染层，与销毁疑似相关的排查线索（被动观察，不改变行为）。
+    wc.on('devtools-opened', () => this.pushTrail(tab, 'devtools-opened'));
+    wc.on('devtools-closed', () => this.pushTrail(tab, 'devtools-closed'));
 
     // HTML5 全屏（如内嵌视频点击全屏）：更新 tab.htmlFullscreen 并推送 updated 事件。
     // view-integration 据此将 BrowserView 撑满整个窗口，覆盖浏览器 UI 栏
@@ -1146,6 +1201,10 @@ export class TabManager {
       // 由该方法的既有清理链路负责，本监听不重复摘除、不刷 WARN。
       if (tab.destroyIntent) return;
 
+      // 终局条目先入轨迹，再输出 WARN——轨迹与本监听在同一同步段内完成，
+      // 不依赖时序假设（Electron 部分版本同步派发 destroyed）。
+      this.pushTrail(tab, 'destroyed');
+
       log.warn('tab webContents destroyed unexpectedly, auto-removing tab', {
         tabId: tab.id,
         windowId: tab.windowId,
@@ -1164,6 +1223,12 @@ export class TabManager {
         aliveMs: Date.now() - tab.createdAt,
         /** 渲染进程崩溃标记：true 表示先前已崩溃（reload 后重建进程的窗口期） */
         crashed: tab.crashed,
+        /**
+         * 事件轨迹（2026-12-03）：销毁前的关键事件时间线（崩溃原因 / 导航里程碑 /
+         * 冷冻 / 无响应 / DevTools / 销毁意图）。copy 一份快照——下方自愈 remove()
+         * 会追加新的 intent 条目，日志应反映 WARN 时刻的状态。
+         */
+        trail: [...(tab.eventTrail ?? [])],
         /** 调用栈：直接给出「销毁动作由谁发起」，这是收窄触发源的关键证据 */
         stack: new Error('destroyed').stack?.split('\n').slice(1, 7).join('\n') ?? null,
       });
@@ -1190,6 +1255,7 @@ export class TabManager {
     for (const tab of this.tabs.values()) {
       // 登记销毁意图（诊断归因）：退出清理属预期销毁，不应触发「非预期」告警
       tab.destroyIntent = 'TabManager.disposeAll';
+      this.pushTrail(tab, 'intent', 'disposeAll');
       try {
         tab.webContents.destroy?.();
       } catch {

@@ -328,53 +328,82 @@ export function useWorkspaces({
     isWorkspacesTab,
   ]);
 
+  /**
+   * 在目标工作区落位一个标签（切工作区 / 总览页点卡的唯一落位实现）。
+   *
+   * @param candidates 该工作区可激活的候选标签（调用方已剔除冷冻态；总览页按需剔除自身）
+   * @returns true = 该工作区此刻确有活动标签；false = 未落位，调用方必须回退
+   *
+   * 为什么必须核对主进程返回的快照（2026-12-04「总览页偶发打开工作区失败」）：
+   * - `TabManager.setActive` 对**冷冻标签静默返回**：不抛错、不发 activated 事件。
+   *   渲染层若只以「IPC 没 reject」判定成功，就会把这次无声失败当成已切走，
+   *   继续执行后续的「关闭总览页」，反而把用户带到别的（默认）工作区。
+   * - 判据用主进程快照的 active + workspaceId，不靠事件时序猜测。
+   * 候选也必须排除冷冻标签（与 use-split-panes 的候选约定一致），否则每次都会
+   * 选中一个永远激活不了的目标。
+   */
+  const activateWorkspace = useCallback(
+    async (workspaceId: string, candidates: readonly TabSnapshot[]): Promise<boolean> => {
+      const last = lastActiveByWorkspaceRef.current[workspaceId];
+      const target = candidates.find((t) => t.id === last) ?? candidates[0];
+      if (target) {
+        const confirmed = (await doSelectTab(
+          target.id,
+          target.paneId === 'right' ? 'left' : undefined,
+        )) as TabSnapshot | null | undefined;
+        if (confirmed?.active === true) {
+          return (confirmed.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId;
+        }
+        console.warn('Workspace tab activation was not confirmed by main process', {
+          tabId: target.id,
+          workspaceId,
+        });
+        return false;
+      }
+      try {
+        const windowId = await getCurrentWindowId();
+        const restored = (await window.urchin.invoke('workspace.restoreTabs', {
+          windowId,
+          workspaceId,
+        })) as { restored?: boolean; activeTabId?: number | null };
+        // 「恢复了标签但没有活动页」（如存档标签全为冷冻态）不算落位成功：
+        // 否则调用方关掉总览页后该工作区仍无活动页，主进程只能跨工作区接任。
+        if (restored?.restored && restored.activeTabId != null) return true;
+        const created = (await window.urchin.invoke('tab.create', {
+          windowId,
+          url: 'urchin://newtab',
+          active: true,
+          workspaceId,
+        })) as { tab?: TabSnapshot };
+        return created?.tab?.active === true;
+      } catch (e) {
+        console.error('Failed to activate workspace tab:', e);
+        return false;
+      }
+    },
+    [doSelectTab, lastActiveByWorkspaceRef],
+  );
+
   /** 切换工作区：有标签则激活该工作区最近激活/首个标签；空则自动新建主页标签。 */
   const switchWorkspace = useCallback(
     (workspaceId: string) => {
       if (workspaceId === currentWorkspaceId) return;
       beginPendingSwitch(workspaceId);
       setCurrentWorkspaceId(workspaceId);
-      const list = tabs.filter(
+      // 冷冻标签不可激活（主进程静默拒绝），不进候选；全部冷冻时按空工作区新建主页，
+      // 否则切过去会停在旧页并在 1500ms 后被 pending 超时拉回。
+      const candidates = tabs.filter(
         (t) =>
           (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId &&
+          t.frozen !== true &&
           (t.paneId !== 'right' || !t.active),
       );
-      const last = lastActiveByWorkspaceRef.current[workspaceId];
-      const target = list.find((t) => t.id === last) ?? list[0];
-      if (target) {
-        if (target.id !== activeTabId)
-          void doSelectTab(target.id, target.paneId === 'right' ? 'left' : undefined);
-        return;
-      }
       void (async () => {
-        try {
-          const windowId = await getCurrentWindowId();
-          const result = (await window.urchin.invoke('workspace.restoreTabs', {
-            windowId,
-            workspaceId,
-          })) as { restored: boolean };
-          if (result?.restored) return;
-          await window.urchin.invoke('tab.create', {
-            windowId,
-            url: 'urchin://newtab',
-            active: true,
-            workspaceId,
-          });
-        } catch (e) {
-          console.error('Failed to open newtab in workspace:', e);
-          cancelPendingSwitch(true);
-        }
+        const landed = await activateWorkspace(workspaceId, candidates);
+        if (!landed) cancelPendingSwitch(true);
       })();
     },
-    [
-      tabs,
-      currentWorkspaceId,
-      activeTabId,
-      doSelectTab,
-      lastActiveByWorkspaceRef,
-      beginPendingSwitch,
-      cancelPendingSwitch,
-    ],
+    [tabs, currentWorkspaceId, beginPendingSwitch, cancelPendingSwitch, activateWorkspace],
   );
 
   const handleSwitchWorkspace = useCallback(
@@ -466,54 +495,37 @@ export function useWorkspaces({
       void (async () => {
         // 排除总览页自身：总览 tab 归属当前工作区，若将其作为「最近激活标签」
         // 激活后再关闭，会导致主进程移除 active tab 时自动激活到任意剩余 tab
-        const list = tabs.filter(
+        const candidates = tabsRef.current.filter(
           (t) =>
             (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId &&
+            t.frozen !== true &&
             (t.paneId !== 'right' || !t.active) &&
             !t.url.startsWith('urchin://workspaces'),
         );
-        const last = lastActiveByWorkspaceRef.current[workspaceId];
-        const target = list.find((t) => t.id === last) ?? list[0];
         beginPendingSwitch(workspaceId);
         setCurrentWorkspaceId(workspaceId);
-        try {
-          if (target) {
-            // 先激活目标标签（总览页变为 inactive），再关闭总览页；
-            // 否则关闭 active 的总览页会让主进程激活任意剩余 tab
-            if (target.id !== activeTabId)
-              await doSelectTab(target.id, target.paneId === 'right' ? 'left' : undefined);
-          } else {
-            // 空工作区：新建主页标签（目标工作区）
-            const windowId = await getCurrentWindowId();
-            const result = (await window.urchin.invoke('workspace.restoreTabs', {
-              windowId,
-              workspaceId,
-            })) as { restored: boolean };
-            if (!result?.restored) {
-              await window.urchin.invoke('tab.create', {
-                windowId,
-                url: 'urchin://newtab',
-                active: true,
-                workspaceId,
-              });
-            }
-          }
-          // 此刻总览页已非 active，安全关闭
-          if (activeTabId != null) handleCloseTab(activeTabId);
-        } catch (e) {
-          console.error('Failed to switch workspace from overview:', e);
+        const landed = await activateWorkspace(workspaceId, candidates);
+        if (!landed) {
+          // 落位失败时绝不能关总览页（2026-12-04 偶发打开失败）：
+          // 总览页此刻仍是激活标签，关掉它等于让主进程按「关闭激活标签」挑选
+          // 接任者（同工作区无标签时跨工作区兜底），表现为「打开 B 却跳到默认
+          // 工作区」；若目标是冷冻标签，重试还会稳定复现。留在总览页 + 明确
+          // 提示，用户可直接再点一次。
           cancelPendingSwitch(true);
+          showToast?.('打开工作区失败，请重试');
+          return;
         }
+        // 此刻总览页已非 active，安全关闭
+        if (activeTabId != null) handleCloseTab(activeTabId);
       })();
     },
     [
-      tabs,
       activeTabId,
-      doSelectTab,
       handleCloseTab,
-      lastActiveByWorkspaceRef,
       beginPendingSwitch,
       cancelPendingSwitch,
+      activateWorkspace,
+      showToast,
     ],
   );
 

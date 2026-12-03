@@ -21,6 +21,12 @@ export type {
 } from './workspace-partition-recovery';
 export { registerWorkspaceHandlers } from './register-handlers';
 export type { WorkspaceHandlerDeps } from './register-handlers';
+export { installIncognitoSessionCleaner } from './incognito-session';
+export type {
+  IncognitoSessionCleanerDeps,
+  IncognitoTabManagerLike,
+  IncognitoTabSnapshotLike,
+} from './incognito-session';
 export { selectWorkspaceIcon } from './workspace-icon';
 export { createWorkspaceMetricsSampler } from './workspace-metrics';
 export type {

@@ -87,9 +87,18 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     return { workspace };
   });
 
+  // workspace.restoreTabs：懒恢复某工作区在本窗口的存档标签。
+  // 日志保留 windowId/workspaceId 与结果（含 activeTabId）：「总览页打开工作区
+  // 偶发失败」类反馈需要据此判断是「没恢复」（restored=false → 调用方新建主页）
+  // 还是「恢复了但没有活动页」（activeTabId=null，存档标签全为冷冻态）。
   registerHandler(ipcMain, 'workspace.restoreTabs', (req) => {
+    log.info('workspace.restoreTabs', {
+      windowId: req.windowId,
+      workspaceId: req.workspaceId,
+    });
     if (req.workspaceId === INCOGNITO_WORKSPACE_ID) {
       deps.pendingTabs?.delete(req.workspaceId);
+      log.info('workspace.restoreTabs skipped', { reason: 'incognito' });
       return { restored: false, activeTabId: null };
     }
     // 多窗口归属（2026-12-03）：只消费属于本窗口（或未标注归属——保存时
@@ -99,6 +108,9 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
       (tab) => tab.windowId === undefined || tab.windowId === req.windowId,
     );
     if (!saved.length || !deps.registry.has(req.workspaceId)) {
+      log.info('workspace.restoreTabs skipped', {
+        reason: saved.length ? 'workspace-missing' : 'no-saved-tabs',
+      });
       return { restored: false, activeTabId: null };
     }
 
@@ -114,6 +126,7 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     );
     if (remaining.length) deps.pendingTabs?.set(req.workspaceId, remaining);
     else deps.pendingTabs?.delete(req.workspaceId);
+    log.info('workspace.restoreTabs done', { restored: true, activeTabId });
     return { restored: true, activeTabId };
   });
 

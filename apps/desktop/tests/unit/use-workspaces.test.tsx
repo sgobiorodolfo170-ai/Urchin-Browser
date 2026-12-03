@@ -53,7 +53,11 @@ function makeOptions(tabs: TabSnapshot[], activeTabId: number | null): UseWorksp
     getSnapshotAreas: () => ({ focused: null, other: null, split: false }),
     isInternalPage: false,
     lastActiveByWorkspaceRef: { current: {} },
-    doSelectTab: vi.fn(() => Promise.resolve()),
+    // 主进程 tab.setActive 的成功返回值：激活后的快照（落位校验以它为准）
+    doSelectTab: vi.fn((tabId: number) => {
+      const tab = tabs.find((candidate) => candidate.id === tabId);
+      return Promise.resolve(tab ? { ...tab, active: true } : null);
+    }),
     doCloseTab: vi.fn(() => Promise.resolve()),
     handleCloseTab: vi.fn(),
   };
@@ -62,10 +66,16 @@ function makeOptions(tabs: TabSnapshot[], activeTabId: number | null): UseWorksp
 let invokeMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
-  invokeMock = vi.fn((channel: string) => {
+  invokeMock = vi.fn((channel: string, request?: { workspaceId?: string }) => {
     if (channel === 'workspace.list')
       return Promise.resolve({ workspaces: WORKSPACES, openTabCounts: { default: 1, w1: 2 } });
-    if (channel === 'tab.create') return Promise.resolve({ tab: { id: 99 } });
+    if (channel === 'workspace.restoreTabs')
+      return Promise.resolve({ restored: false, activeTabId: null });
+    // 新建标签的成功返回值：主进程确认的激活快照
+    if (channel === 'tab.create')
+      return Promise.resolve({
+        tab: { ...makeTab(99, request?.workspaceId ?? 'default'), active: true },
+      });
     return Promise.resolve({});
   });
   Object.defineProperty(window, 'urchin', {
@@ -145,7 +155,9 @@ describe('useWorkspaces pending switch', () => {
       if (channel === 'workspace.create') return Promise.resolve({ workspace: created });
       if (channel === 'workspace.list')
         return Promise.resolve({ workspaces: [...WORKSPACES, created] });
-      return Promise.resolve({ tab: { id: 99 } });
+      if (channel === 'workspace.restoreTabs')
+        return Promise.resolve({ restored: false, activeTabId: null });
+      return Promise.resolve({ tab: { ...makeTab(99, created.id), active: true } });
     });
 
     await act(() => result.current.handleCreateAndSwitchWorkspace(created.name, 'green'));
@@ -311,5 +323,140 @@ describe('useWorkspaces pending switch', () => {
 
     expect(showToast).toHaveBeenCalledWith('无法在工作区打开页面：工作区不存在');
     expect(result.current.workspaces.map((workspace) => workspace.id)).toEqual(['default']);
+  });
+});
+
+/**
+ * 总览页点卡打开工作区（2026-12-04 偶发失败回归）。
+ *
+ * 症状：当前在 C 工作区的总览页点 B 卡，B 没打开却跳到默认工作区，重试无效。
+ * 根因组合：① 落位无声失败（冷冻标签被主进程静默拒绝激活 / 懒恢复没产出活动页）
+ * 时渲染层不校验，② 随后无条件关闭总览页 → 主进程按「关闭激活标签」跨工作区
+ * 挑接任者（常见为默认工作区）。用例锁死「未确认落位就不许关总览页」。
+ */
+describe('useWorkspaces overview switch', () => {
+  /** 总览页标签（归属 default，作为当前激活标签）。 */
+  function overviewTab(): TabSnapshot {
+    return { ...makeTab(90, 'default'), url: 'urchin://workspaces', active: true };
+  }
+
+  function activeSnapshot(tab: TabSnapshot, workspaceId: string): TabSnapshot {
+    return { ...tab, active: true, workspaceId };
+  }
+
+  it('closes the overview page only after the target tab is confirmed active', async () => {
+    const overview = overviewTab();
+    const target = makeTab(2, 'w1');
+    const doSelectTab = vi.fn(() => Promise.resolve(activeSnapshot(target, 'w1')));
+    const handleCloseTab = vi.fn();
+    const options = {
+      ...makeOptions([overview, target], overview.id),
+      doSelectTab,
+      handleCloseTab,
+    };
+    const { result } = await renderLoaded(options);
+
+    await act(async () => {
+      result.current.handleOverviewSwitch('w1');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(doSelectTab).toHaveBeenCalledWith(2, undefined);
+    expect(handleCloseTab).toHaveBeenCalledWith(overview.id);
+    expect(result.current.currentWorkspaceId).toBe('w1');
+  });
+
+  it('keeps the overview page and warns when activation is silently rejected', async () => {
+    const overview = overviewTab();
+    const target = makeTab(2, 'w1');
+    // 主进程未真正激活（静默拒绝 / 标签刚被销毁）：快照 active 仍为 false
+    const doSelectTab = vi.fn(() => Promise.resolve({ ...target, active: false }));
+    const handleCloseTab = vi.fn();
+    const showToast = vi.fn();
+    const options = {
+      ...makeOptions([overview, target], overview.id),
+      doSelectTab,
+      handleCloseTab,
+      showToast,
+    };
+    const { result } = await renderLoaded(options);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    await act(async () => {
+      result.current.handleOverviewSwitch('w1');
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(handleCloseTab).not.toHaveBeenCalled();
+    expect(showToast).toHaveBeenCalledWith('打开工作区失败，请重试');
+    // 回退到真实活动标签所属工作区（总览页仍属 default）
+    expect(result.current.currentWorkspaceId).toBe('default');
+  });
+
+  it('skips frozen tabs and creates a new home tab instead', async () => {
+    const overview = overviewTab();
+    const frozen = { ...makeTab(2, 'w1'), frozen: true };
+    const handleCloseTab = vi.fn();
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === 'workspace.list')
+        return Promise.resolve({ workspaces: WORKSPACES, openTabCounts: {} });
+      if (channel === 'workspace.restoreTabs')
+        return Promise.resolve({ restored: false, activeTabId: null });
+      if (channel === 'tab.create')
+        return Promise.resolve({ tab: { ...makeTab(99, 'w1'), active: true } });
+      return Promise.resolve({});
+    });
+    const doSelectTab = vi.fn();
+    const options = {
+      ...makeOptions([overview, frozen], overview.id),
+      doSelectTab,
+      handleCloseTab,
+    };
+    const { result } = await renderLoaded(options);
+
+    await act(async () => {
+      result.current.handleOverviewSwitch('w1');
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    // 冷冻标签不进候选，直接走新建主页
+    expect(doSelectTab).not.toHaveBeenCalled();
+    expect(invokeMock).toHaveBeenCalledWith('tab.create', {
+      windowId: 1,
+      url: 'urchin://newtab',
+      active: true,
+      workspaceId: 'w1',
+    });
+    expect(handleCloseTab).toHaveBeenCalledWith(overview.id);
+  });
+
+  it('creates a home tab when lazy restore reports no active tab', async () => {
+    const overview = overviewTab();
+    const handleCloseTab = vi.fn();
+    invokeMock.mockImplementation((channel: string) => {
+      if (channel === 'workspace.list')
+        return Promise.resolve({ workspaces: WORKSPACES, openTabCounts: {} });
+      // 「恢复了标签但没有活动页」（存档标签全为冷冻态）
+      if (channel === 'workspace.restoreTabs')
+        return Promise.resolve({ restored: true, activeTabId: null });
+      if (channel === 'tab.create')
+        return Promise.resolve({ tab: { ...makeTab(99, 'w1'), active: true } });
+      return Promise.resolve({});
+    });
+    const options = { ...makeOptions([overview], overview.id), handleCloseTab };
+    const { result } = await renderLoaded(options);
+
+    await act(async () => {
+      result.current.handleOverviewSwitch('w1');
+      for (let i = 0; i < 6; i++) await Promise.resolve();
+    });
+
+    expect(invokeMock).toHaveBeenCalledWith(
+      'tab.create',
+      expect.objectContaining({ workspaceId: 'w1', active: true }),
+    );
+    expect(handleCloseTab).toHaveBeenCalledWith(overview.id);
   });
 });

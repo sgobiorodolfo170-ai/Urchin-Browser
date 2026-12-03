@@ -95,6 +95,7 @@ import {
   WorkspacePartitionRecovery,
   WorkspaceRegistry,
   WorkspaceSessionManager,
+  installIncognitoSessionCleaner,
   partitionForWorkspace,
   type WorkspacePersistence,
 } from './workspaces';
@@ -891,6 +892,14 @@ void app.whenReady().then(async () => {
       getDataDir: () => ctx.currentDataDir,
       downloadManager,
     });
+  });
+
+  // 无痕工作区「关掉即失效」（2026-12-04 用户指令）：内存分区不落盘，但会随
+  // 进程存活——关标签只销毁 webContents、不碰 session，导致重开仍是登录态。
+  // 这里在最后一个无痕标签关闭后清空该分区，语义对齐「临时登录」的预期。
+  installIncognitoSessionCleaner({
+    tabs: tabManager,
+    clearSessionData: () => ctx.workspaceSessions.clearData(INCOGNITO_WORKSPACE_ID),
   });
 
   downloadManager.configurePersistence(sl.mainStore, (id) =>

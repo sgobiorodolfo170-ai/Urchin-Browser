@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ChevronRight, ChevronDown, ListChecks, Check } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
-import { ERYA_CHAT_SYSTEM } from '../../shared/erya-chat';
+import { eryaChatSystem } from '../../shared/erya-chat';
 import { preview, previewError } from './preview-client';
 
 export function contextParts(data: EryaPreviewData | null | undefined, draft: string) {
@@ -29,7 +29,8 @@ export function contextParts(data: EryaPreviewData | null | undefined, draft: st
     return [{ name: '本次完整外发载荷', chars: data.outbound.body.length }];
   }
   return [
-    { name: '系统指令', chars: ERYA_CHAT_SYSTEM.length },
+    // 尚无待确认外发载荷时按界面语言缺省版本估算系统指令长度。
+    { name: '系统指令', chars: eryaChatSystem().length },
     {
       name: '最近 4 轮已完成对话',
       chars: (data?.chats ?? [])

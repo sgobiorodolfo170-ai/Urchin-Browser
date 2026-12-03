@@ -55,6 +55,7 @@ import type { EryaPrincipal } from './runtime';
 import { EryaModelSettingsStore } from './model-settings';
 import { EryaNetworkModel } from './network-model';
 import { EryaChatSession, type EryaChatOptions } from './chat-session';
+import { ERYA_CHAT_LOCALE_FALLBACK } from '../../shared/erya-chat';
 import { EryaPolicy, policyHash } from './policy';
 import { policyCatalog } from './policy-catalog';
 import { reviewEryaRisk } from './risk-reviewer';
@@ -1051,6 +1052,11 @@ export function installEryaPreview(
               expectedRevision,
               state,
             }))!,
+        },
+        // 界面语言（设置 → 通用 → 界面语言）决定普通对话系统提示词的语言版本。
+        () => {
+          const locale = ctx.settingsManager?.get('language');
+          return typeof locale === 'string' ? locale : ERYA_CHAT_LOCALE_FALLBACK;
         },
       );
     }

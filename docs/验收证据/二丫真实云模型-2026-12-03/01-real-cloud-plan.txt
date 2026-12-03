@@ -1,0 +1,68 @@
+二丫真实云模型验证 · 运行记录
+日期：2026-12-03
+环境：Windows 11 / Node v24.22.3 / vitest 2.1.9（apps/desktop，node 环境）
+被测入口：apps/desktop/src/main/erya/network-model.ts（EryaNetworkModel.plan，二丫唯一出站 HTTP 适配器）
+凭据：用户提供，运行时仅经环境变量注入（ERYA_LIVE_KEY，长度 116）；未写入仓库、未落盘、未打印
+端点：https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions（OpenAI 兼容模式）
+模型：deepseek-v4.1-flash-1017（thinking 模型，响应含 reasoning_content）
+
+场景：笔记本资源（resourceType=notebook / scope=profile / resourceId=notebook / resourceRevision=rev-1）
+goal：在选中的笔记本里新建一条笔记：标题「真实云模型验证」，内容「二丫已通过真实云模型完成一次规划」。
+
+结论：通过（1 例，测试耗时 1730 ms，端到端 1726 ms）
+- 出站确认票据：endpoint 同上 / model=deepseek-v4.1-flash-1017 / bytes=7355 /
+  payloadHash=81836ac766a2e74409d0a06131cb55c63feffc0594649760ef9813ee1708f2ec
+- usage 记账：promptTokens=1551 / completionTokens=113 / totalTokens=1664，revision=6b132292-b47c-4e6b-ab3d-0f1360580645
+- 云端原始 content（239 字符）：
+  {"schemaVersion":1,"steps":[{"toolId":"note.create","toolVersion":1,"arguments":{"resource":{"resourceType":"notebook","resourceId":"notebook","scope":"profile","resourceRevision":"rev-1"},"title":"真实云模型验证","content":"二丫已通过真实云模型完成一次规划"}}]}
+- 适配器返回（经 modelPlanSchema / 作用域校验后）：schemaVersion=1，steps=[note.create]，resource 与输入 contextRef 逐字一致
+
+原始控制台记录（含 fetch 响应摘要）：
+
+DEBUG_FETCH {"status":200,"finishReason":"stop","contentLen":239,"content":"{\"schemaVersion\":1,\"steps\":[{\"toolId\":\"note.create\",\"toolVersion\":1,\"arguments\":{\"resource\":{\"resourceType\":\"notebook\",\"resourceId\":\"notebook\",\"scope\":\"profile\",\"resourceRevision\":\"rev-1\"},\"title\":\"真实云模型验证\",\"content\":\"二丫已通过真实云模型完成一次规划\"}}]}","refusal":null,"usage":{"prompt_tokens":1551,"total_tokens":1664,"completion_tokens":113,"prompt_tokens_details":{"cached_tokens":0,"image_tokens":0,"text_tokens":1551},"completion_tokens_details":{"reasoning_tokens":41,"text_tokens":71}}}
+
+LIVE_RESULT {
+  "elapsedMs": 1726,
+  "model": "deepseek-v4.1-flash-1017",
+  "usage": [
+    {
+      "revision": "6b132292-b47c-4e6b-ab3d-0f1360580645",
+      "promptTokens": 1551,
+      "completionTokens": 113,
+      "totalTokens": 1664
+    }
+  ],
+  "outbound": [
+    {
+      "endpoint": "https://token-plan.maas.qianwenaiapi.com/compatible-mode/v1/chat/completions",
+      "model": "deepseek-v4.1-flash-1017",
+      "bytes": 7355,
+      "payloadHash": "81836ac766a2e74409d0a06131cb55c63feffc0594649760ef9813ee1708f2ec"
+    }
+  ],
+  "plan": {
+    "schemaVersion": 1,
+    "steps": [
+      {
+        "toolId": "note.create",
+        "toolVersion": 1,
+        "arguments": {
+          "resource": {
+            "resourceType": "notebook",
+            "resourceId": "notebook",
+            "scope": "profile",
+            "resourceRevision": "rev-1"
+          },
+          "title": "真实云模型验证",
+          "content": "二丫已通过真实云模型完成一次规划"
+        }
+      }
+    ]
+  }
+}
+
+✓ tests/unit/zz-live-cloud.test.ts (1 test) 1730ms
+
+说明：验证用一次性用例（zz-live-cloud.test.ts）在跑完后即删除，不入库——它依赖外网与真实凭据，
+不适合作为回归测试；能长期防复发的部分已固化为 erya-network-model.test.ts 的离线断言（提示词必须写明
+toolId / toolVersion 字段名）。

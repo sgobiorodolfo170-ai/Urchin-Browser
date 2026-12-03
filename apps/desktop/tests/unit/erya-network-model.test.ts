@@ -234,6 +234,22 @@ describe('Erya bounded network planning over real HTTP', () => {
       await f.close();
     }
   });
+  it('states the exact step field names so real models need not guess the plan contract', async () => {
+    // 2026-12-03 真实云模型验证发现：原文只写 {"schemaVersion":1,"steps":[...]}，
+    // 未给出步骤字段名，真实模型（DeepSeek V4.1）自行猜成 tool / version，被
+    // modelPlanSchema 拒绝后只暴露 MODEL_REQUEST_FAILED。
+    const f = await fixture();
+    try {
+      await f.model.plan(input, new AbortController().signal);
+      const ticket = f.confirm.mock.calls[0]![0] as { body: string };
+      // 正文是 JSON 序列化后的字符串，字段名带转义引号，按裸名断言即可
+      expect(ticket.body).toContain('toolId');
+      expect(ticket.body).toContain('toolVersion');
+      expect(ticket.body).toContain('verbatim copy of one supplied contextRef');
+    } finally {
+      await f.close();
+    }
+  });
   it.each(['deny', 'revoke', 'change', 'abort'] as const)(
     'makes zero requests when confirmation fails: %s',
     async (kind) => {

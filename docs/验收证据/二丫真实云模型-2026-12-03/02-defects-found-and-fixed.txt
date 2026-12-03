@@ -1,0 +1,53 @@
+二丫真实云模型验证 · 失败归因与修复
+日期：2026-12-03
+
+背景：二丫此前只用本机合成模型（fixture 服务器）验收，合成响应由测试自己编造，天然符合
+modelPlanSchema。真实云模型必须自己「猜」出计划 JSON 的形状，因此这次验证第一次暴露了
+提示词侧的契约缺口——不是传输层问题，也不是模型能力问题。
+
+一、失败序列（同一端点/模型/凭据，共 4 次；第 4 次通过）
+
+| 次序 | maxOutputTokens | 云端 finish_reason / content | 适配器结果 | 根因 |
+| --- | --- | --- | --- | --- |
+| 1 | 512 | length（reasoning 吃掉预算，content 为空） | MODEL_REQUEST_FAILED | thinking 模型的 reasoning_tokens 计入 completion，512 不够 |
+| 2 | 2048 | stop / `{"tool":"note.create","version":1,...}` | MODEL_REQUEST_FAILED | **产品缺陷 1**：rules 只写 `{"schemaVersion":1,"steps":[...]}`，从未给出步骤字段名 |
+| 3 | 2048 | stop / `{"toolId":"note.create","toolVersion":1,"arguments":{"resource":"notebook",...}}` | MODEL_REQUEST_FAILED | **产品缺陷 2**：rules 未要求 `resource` 逐字复制 contextRef，模型简写成 id 字符串 |
+| 4 | 2048 | stop / 完整且逐字引用 resource | 通过 | 两处提示词缺口补齐后一次通过 |
+
+二、产品缺陷与修复（apps/desktop/src/main/erya/network-model.ts 的 rules 常量）
+
+1. 步骤字段名缺失 → 补：「Return JSON only: {"schemaVersion":1,"steps":[{"toolId":"<exact tool id
+   named in this prompt>","toolVersion":1,"arguments":{...}}]} — every step must use exactly these
+   three keys. At most 8 steps.」
+   证据：第 2 次云端返回使用 `tool` / `version`，与 `proposalSchema` 的 `toolId` / `toolVersion`
+   不一致，被 strict 校验拒绝。
+2. resource 引用形态缺失 → 补：「Every "resource" argument must be a verbatim copy of one supplied
+   contextRef object ({"resourceType","resourceId","scope","resourceRevision"}), never a bare id
+   string.」
+   证据：第 3 次云端返回 `"resource":"notebook"`，与 `resourceRefSchema` 及适配器末尾的
+   「resource 必须与某个 contextRef 深相等」校验（MODEL_SCOPE）冲突。
+
+3. 失败可见性（未改，记录现状）：适配器把所有内部异常统一收敛为 `MODEL_REQUEST_FAILED`
+   （不泄漏供应商正文/URL/凭据，见 network-model.ts 末尾注释），因此 UI 无法区分「网络失败」
+   「响应格式不符」「计划被 schema 拒绝」。本次靠临时包裹 fetch 才定位到具体原因，属可观测性缺口，
+   留待后续决策（是否在日志侧加结构化失败分类，仍不回传供应商内容）。
+
+三、与产品无关的两项（避免误记）
+
+1. 首次场景用 `resourceType=tab` 猜 `page.read`：模型明确拒绝并说明「tab 不是 page 资源」——这是
+   正确行为，不是缺陷；换成 notebook 场景后模型正常出计划。
+2. 中途一次用 `scope=workspace` 的 notebook 资源：`noteCreateArgsSchema` 要求 notebook 必须是
+   `profile` 作用域，故校验失败——验证脚手架写错，不是产品缺陷。
+
+四、本次未覆盖（不得据本记录宣称已覆盖）
+
+- UI 全链路：审批弹窗、出站确认卡、预算与用量展示、日志/工作流回放、工作区隔离。
+- 邮件与日历类工具（需真实 IMAP/SMTP/日历账号），以及多步计划（note.create 之外的工具）。
+- 预算耗尽、撤销授权、超时（60s）、输出超限（>maxOutputTokens）等负路径的真实云端表现。
+- 其他提供商（OpenAI / 通义 / Kimi / Ollama）；本次只验证一家 OpenAI 兼容端点。
+
+五、回归固化
+
+`apps/desktop/tests/unit/erya-network-model.test.ts` 新增离线用例
+「states the exact step field names so real models need not guess the plan contract」：断言发给模型的
+正文必须包含 `"toolId"` 与 `"toolVersion"`，防止提示词再次退化。

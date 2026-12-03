@@ -1,9 +1,12 @@
 /**
  * 右侧边栏
  *
- * 结构：宽度拖拽手柄（展开态）+ 展开态（工作区选项卡条 + 新建标签行 + 标签卡片列表）/
+ * 结构：宽度拖拽手柄（展开态）+ 展开态（工作区图标 + 布局切换 + 新建标签行 + 标签卡片列表）/
  * 折叠态（工作区图标 + 新建标签「+」+ 当前工作区标签图标列）。
  * 新建标签入口在两态均位于顶部（2026-11-13 用户指令，原底部按钮移除）。
+ * 工作区入口两态统一为**单个**当前工作区图标（2026-12-04 用户指令：展开态不再
+ * 平铺全部工作区图标，原多图标选项卡条 / 横向滚动 / 「+ 新建工作区」一并移除；
+ * 新建与管理工作区改由总览页卡片完成）。
  *
  * 与 LeftSidebar 同一模式：尺寸与悬停展开状态由 App 持有（rightWidth 同时
  * 驱动主进程 BrowserView bounds），本组件只消费状态并通过回调上抛动作，
@@ -12,9 +15,8 @@
 import { Columns2, Plus } from 'lucide-react';
 import { TabBar } from '../tabs/TabBar';
 import type { TabSnapshot } from '../tabs/types';
-import { WorkspaceBar } from '../workspaces/WorkspaceBar';
 import { WorkspaceSwitcher, type WorkspaceSwitcherMode } from '../workspaces/WorkspaceSwitcher';
-import type { Workspace, WorkspaceColor } from '../workspaces/types';
+import type { Workspace } from '../workspaces/types';
 import type { DoubleTapHandlers } from '../lib/use-double-tap';
 import type { useWindowDrag } from '../lib/use-window-drag';
 import { cn } from '../lib/utils';
@@ -38,13 +40,10 @@ export interface RightSidebarProps {
   readonly onResizeStart: (e: React.PointerEvent) => void;
   readonly onResizeMove: (e: React.PointerEvent) => void;
   readonly onResizeEnd: (e: React.PointerEvent) => void;
-  // WorkspaceBar（展开态选项卡条）
+  // 工作区图标（两态共用同一个切换器：展开态不再平铺全部工作区）
   readonly workspaces: readonly Workspace[];
   readonly currentWorkspaceId: string;
-  readonly onSelectWorkspace: (workspaceId: string) => void;
   readonly onCycleWorkspace: (direction: 1 | -1) => void;
-  readonly onCreateWorkspace: (name: string, color: WorkspaceColor, icon?: string) => Promise<void>;
-  readonly onWorkspaceContextMenu: (e: React.MouseEvent, workspace: Workspace) => void;
   // TabBar（展开/折叠两态共用）
   readonly tabs: readonly TabSnapshot[];
   readonly activeTabId: number | null;
@@ -83,10 +82,7 @@ export function RightSidebar({
   onResizeEnd,
   workspaces,
   currentWorkspaceId,
-  onSelectWorkspace,
   onCycleWorkspace,
-  onCreateWorkspace,
-  onWorkspaceContextMenu,
   tabs,
   activeTabId,
   onSelectTab,
@@ -148,15 +144,18 @@ export function RightSidebar({
       )}
       {effectiveExpanded ? (
         <>
-          {/* 工作区选项卡条（TP7）：替换原「标签页」标题位 */}
-          <WorkspaceBar
-            workspaces={workspaces}
-            currentWorkspaceId={currentWorkspaceId}
-            onSelect={onSelectWorkspace}
-            onCycle={onCycleWorkspace}
-            onCreate={onCreateWorkspace}
-            onContextMenu={onWorkspaceContextMenu}
-          />
+          {/* 工作区入口（2026-12-04 用户指令）：展开态与折叠态一致，只显示当前
+           *  工作区的一个图标；切换/总览页入口沿用同一 WorkspaceSwitcher 语义。 */}
+          <div className="flex h-11 shrink-0 items-center border-b border-border px-2">
+            <WorkspaceSwitcher
+              workspace={workspaces.find((w) => w.id === currentWorkspaceId)}
+              mode={switcherMode}
+              onCycle={onCycleWorkspace}
+              onClick={onSwitcherClick}
+              onPointerEnter={onSwitcherPointerEnter}
+              onPointerLeave={onSwitcherPointerLeave}
+            />
+          </div>
 
           {/* 单/双栏布局切换（双栏布局批 2）：工作区选项卡条下方、新建标签上方 */}
           <div className="shrink-0 px-2 pb-1 pt-1">

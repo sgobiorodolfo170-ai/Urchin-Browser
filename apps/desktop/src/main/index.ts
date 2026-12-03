@@ -1290,6 +1290,11 @@ void app.whenReady().then(async () => {
   const mainWebContents = mainWindow.browserWindow.webContents as unknown as Electron.WebContents;
   mainWebContents.on('context-menu', (_event, params) => {
     const mainTab = tabManager.query({ windowId: mainWindow.id }).find((t) => t.active);
+    // 工作区总览页（urchin://workspaces）不出通用网页右键菜单（2026-12-04 用户指令）：
+    // 该页是卡片网格，复制/粘贴/翻译页面/保存网页对它都没有意义，此前右键弹的是
+    // 网页菜单（选项与总览页不匹配）。卡片自身的动作菜单由渲染层提供
+    // （编辑工作区 / 冷冻工作区），主进程若同时弹出只会两层叠在一起。
+    if (mainTab?.url.startsWith('urchin://workspaces')) return;
     handleContextMenu(mainWebContents, params, mainTab, contextMenuDeps);
   });
 

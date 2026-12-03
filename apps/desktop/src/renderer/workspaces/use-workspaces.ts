@@ -619,6 +619,45 @@ export function useWorkspaces({
     [refreshWorkspaces],
   );
 
+  /**
+   * 冷冻一个工作区下的全部标签（总览页卡片右键菜单，2026-12-04 用户指令）。
+   *
+   * 语义与「标签右键 → 冷冻」完全一致：逐个 tab.setFrozen(true)，主进程结束渲染
+   * 进程、保留侧栏条目，解冻时重新加载。三条约束：
+   * - 只处理本窗口内的标签：其它窗口的标签不在本 renderer 的 tabs 快照里，
+   *   跨窗口批量冷冻需要新增 IPC 通道，超出本次需求；
+   * - 跳过已是冷冻态的标签（主进程 setFrozen 幂等，这里省掉无意义的 IPC）；
+   * - 跳过总览页自身：它是瞬态页且此刻就是激活标签，冷冻它等于把用户正在看的
+   *   页面冻掉，同时触发主进程「关闭/冷冻激活页后接任」的兜底。
+   * 激活标签排在最后冷冻，避免中途多次触发接任挑选。
+   */
+  const handleFreezeWorkspaceTabs = useCallback(
+    async (workspaceId: string): Promise<void> => {
+      const targets = tabsRef.current.filter(
+        (t) =>
+          (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId &&
+          t.frozen !== true &&
+          !t.url.startsWith('urchin://workspaces'),
+      );
+      if (targets.length === 0) {
+        showToast?.('该工作区没有可冷冻的标签');
+        return;
+      }
+      const ordered = [...targets].sort((a, b) => Number(a.active) - Number(b.active));
+      let frozen = 0;
+      for (const tab of ordered) {
+        try {
+          await window.urchin.invoke('tab.setFrozen', { tabId: tab.id, frozen: true });
+          frozen += 1;
+        } catch (e) {
+          console.error('Failed to freeze tab:', e);
+        }
+      }
+      showToast?.(frozen > 0 ? `已冷冻 ${frozen} 个标签` : '冷冻失败，请重试');
+    },
+    [showToast],
+  );
+
   /** 在另一工作区打开当前页（标签右键菜单）。 */
   const handleOpenInWorkspace = useCallback(
     async (workspaceId: string, tab: { url: string }) => {
@@ -743,6 +782,7 @@ export function useWorkspaces({
     handleRemoveWorkspace,
     handleClearWorkspaceData,
     handleReorderWorkspaces,
+    handleFreezeWorkspaceTabs,
     handleOpenInWorkspace,
     handleOpenInNewWorkspace,
     handleOpenWorkspacesPage,

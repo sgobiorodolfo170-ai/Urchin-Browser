@@ -161,9 +161,28 @@ test('双栏切换后两栏分别显示且右栏可独立切换工作区', async
       .toEqual(expectedCursor);
     await moveSystemCursor(mainBounds.x + 10, mainBounds.y + 10);
 
-    // 在 WorkspaceBar 选择工作区B（onSelectWorkspace = switchRightWorkspace）
+    // 右栏切换工作区（2026-12-04：展开态不再平铺工作区图标）——
+    // 点右栏顶部单工作区图标打开右栏总览页，再点「工作区B」卡（switchRightWorkspace）。
     await window.waitForTimeout(500);
-    await window.getByRole('button', { name: '工作区B' }).first().click();
+    await invokeInPage(window, 'settings.set', {
+      key: 'ui.workspaceSwitcherMode',
+      value: 'cards',
+    });
+    await window.evaluate(() => {
+      (window as unknown as Window).dispatchEvent(
+        new CustomEvent('urchin:settings-changed', {
+          detail: { keys: ['ui.workspaceSwitcherMode'] },
+        }),
+      );
+    });
+    await window.locator('[data-pane="right"] button[aria-label^="切换工作区"]').first().click();
+    const rightOverview = window.locator('[data-pane="right"] [aria-label="工作区总览"]');
+    await expect(rightOverview).toBeVisible({ timeout: 15_000 });
+    await rightOverview
+      .locator('button[title^="切换到工作区"]')
+      .filter({ hasText: '工作区B' })
+      .first()
+      .click();
     await window.waitForTimeout(1000);
     await window.screenshot({ path: 'tmp/split-ws-switch.png' });
 

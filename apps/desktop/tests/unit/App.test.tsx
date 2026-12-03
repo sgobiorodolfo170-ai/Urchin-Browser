@@ -430,17 +430,15 @@ describe('App (Browser Shell)', () => {
       return Promise.resolve({ tabs: [tab] });
     });
 
-    // jsdom 未实现 scrollIntoView：WorkspaceBar 活动块滚到鼠标处的布局副作用需要桩
-    Element.prototype.scrollIntoView = vi.fn();
-
     renderApp();
     await expandRightSidebar();
 
-    // 2026-11-13 用户指令：工作区全色块内叠加名称首字标识（与折叠态 Switcher 同惯例）
+    // 2026-12-04 用户指令：展开态与折叠态一致，只显示当前工作区的一个图标
+    // （原多图标选项卡条与「+ 新建工作区」已移除）。
     await waitFor(() => {
       expect(screen.getByText('日')).toBeInTheDocument();
     });
-    expect(screen.getByLabelText('日常冲浪')).toBeInTheDocument();
+    expect(screen.getByLabelText('切换工作区：日常冲浪')).toBeInTheDocument();
   });
 
   it('should call tab.close when close button clicked', async () => {

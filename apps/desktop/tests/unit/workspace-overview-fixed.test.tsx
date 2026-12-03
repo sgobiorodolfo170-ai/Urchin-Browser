@@ -47,6 +47,8 @@ it('keeps default and incognito cards fixed in the first two cells', () => {
       onSwitch={onSwitch}
       onCreate={() => Promise.resolve()}
       onReorder={onReorder}
+      onEditWorkspace={() => undefined}
+      onFreezeWorkspace={() => undefined}
     />,
   );
 

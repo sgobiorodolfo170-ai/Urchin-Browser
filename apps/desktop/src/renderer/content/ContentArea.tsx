@@ -24,7 +24,7 @@ import {
   type WorkspaceOverviewItem,
 } from '../workspaces/WorkspaceOverviewPage';
 import type { TabSnapshot } from '../tabs/types';
-import type { WorkspaceColor } from '../workspaces/types';
+import type { Workspace, WorkspaceColor } from '../workspaces/types';
 import { CONTENT_ZOOM_MAX, CONTENT_ZOOM_MIN, CONTENT_ZOOM_STEP } from '../lib/layout-constants';
 
 export interface ContentAreaProps {
@@ -52,6 +52,10 @@ export interface ContentAreaProps {
   readonly onOverviewCreate: (name: string, color: WorkspaceColor, icon?: string) => Promise<void>;
   /** 总览页拖拽重排：提交非默认工作区新顺序（乐观更新在 App，持久化走 workspace.reorder） */
   readonly onOverviewReorder: (orderedIds: readonly string[]) => void;
+  /** 总览页卡片右键「编辑工作区」：打开工作区管理对话框（状态在 App） */
+  readonly onOverviewEditWorkspace: (workspace: Workspace) => void;
+  /** 总览页卡片右键「冷冻工作区」：冷冻该工作区全部标签（语义同标签冷冻） */
+  readonly onOverviewFreezeWorkspace: (workspace: Workspace) => void;
   /** 编辑守卫三键确认请求（状态与触发在 App：关闭/切换入口 + tab:event 弹回） */
   readonly guardAsk: EditorGuardAsk | null;
   /** 取消守卫确认（取消按钮 / Esc / 遮罩点击共用） */
@@ -73,6 +77,8 @@ export function ContentArea({
   onOverviewSwitch,
   onOverviewCreate,
   onOverviewReorder,
+  onOverviewEditWorkspace,
+  onOverviewFreezeWorkspace,
   guardAsk,
   onGuardDismiss,
 }: ContentAreaProps) {
@@ -205,6 +211,8 @@ export function ContentArea({
                 onSwitch={onOverviewSwitch}
                 onCreate={onOverviewCreate}
                 onReorder={onOverviewReorder}
+                onEditWorkspace={onOverviewEditWorkspace}
+                onFreezeWorkspace={onOverviewFreezeWorkspace}
               />
             ) : isFileViewerTab ? (
               /* 本地文件查看器/文件夹浏览器：React 组件渲染（urchin://file-viewer），

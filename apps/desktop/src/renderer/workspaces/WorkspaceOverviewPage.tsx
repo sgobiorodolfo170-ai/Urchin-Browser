@@ -31,7 +31,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Check, Plus } from 'lucide-react';
+import { Check, Pencil, Plus, Snowflake } from 'lucide-react';
 import type { WorkspaceResourceMetrics } from '@urchin/ipc-contract';
 import { suppressNextClick } from '../lib/suppress-next-click';
 import { cn } from '../lib/utils';
@@ -45,8 +45,9 @@ import { extractIpcMessage, INCOGNITO_WORKSPACE_ID } from './types';
 const GRID_COLUMNS = 3;
 /** 总览页网格单屏行数：3 行 × 3 列 = 9 卡；「新建」卡恒居全部卡片末位。 */
 const GRID_ROWS = 3;
-/** 网格间距（对应 Tailwind gap-5），换算行高时需扣除行间空隙。 */
-const GRID_GAP = 20;
+/** 网格间距（对应 Tailwind gap-10），换算行高时需扣除行间空隙。
+ *  2026-12-04 用户指令：卡片间距扩大一倍（20 → 40）。 */
+const GRID_GAP = 40;
 /** 页面滚动容器上下内边距（Tailwind py-8），换算网格可视高度时扣除。 */
 const PAGE_PADDING_Y = 32;
 /** 单卡最小高度：窗口过矮时行高不再收缩，改由页面滚动兜底。 */
@@ -72,7 +73,22 @@ export interface WorkspaceOverviewPageProps {
   readonly onCreate: (name: string, color: WorkspaceColor, icon?: string) => Promise<void>;
   /** 拖拽重排提交：非默认工作区新顺序（App 乐观更新 + workspace.reorder 持久化）。 */
   readonly onReorder: (orderedIds: readonly string[]) => void;
+  /** 卡片右键「编辑工作区」（2026-12-04 用户指令）：App 打开工作区管理对话框。 */
+  readonly onEditWorkspace: (workspace: Workspace) => void;
+  /** 卡片右键「冷冻工作区」：冷冻该工作区下全部标签（语义同标签冷冻）。 */
+  readonly onFreezeWorkspace: (workspace: Workspace) => void;
 }
+
+/** 卡片右键菜单位置与目标（视口相对坐标；fixed 定位，避免被网格滚动裁切）。 */
+interface CardMenuState {
+  readonly x: number;
+  readonly y: number;
+  readonly workspace: Workspace;
+}
+
+/** 右键菜单估算尺寸：仅用于把菜单夹在视口内，避免贴边溢出。 */
+const CARD_MENU_WIDTH = 184;
+const CARD_MENU_HEIGHT = 92;
 
 /** 拖拽起止与悬停目标的会话状态（ref：纯拖拽协议状态，不参与渲染）。 */
 interface DragSession {
@@ -347,6 +363,7 @@ const WorkspaceCard = memo(function WorkspaceCard({
   metrics,
   active,
   onSwitch,
+  onContextMenu,
   dragging = false,
   onCardPointerDown,
   onCardPointerMove,
@@ -357,6 +374,11 @@ const WorkspaceCard = memo(function WorkspaceCard({
   readonly metrics?: WorkspaceResourceMetrics;
   readonly active: boolean;
   readonly onSwitch: (workspaceId: string) => void;
+  /** 右键：打开工作区卡片菜单（编辑 / 冷冻），阻止原生网页菜单。 */
+  readonly onContextMenu?: (
+    event: React.MouseEvent<HTMLButtonElement>,
+    workspace: Workspace,
+  ) => void;
   /** 拖拽中的卡片：视觉层加描边提示（顺序在预览中已生效）。 */
   readonly dragging?: boolean;
   /** 拖拽引擎三键（未注入 = 固定卡：默认工作区）。 */
@@ -416,6 +438,11 @@ const WorkspaceCard = memo(function WorkspaceCard({
       aria-pressed={active}
       data-workspace-card-dragging={dragging || undefined}
       onClick={() => onSwitch(workspace.id)}
+      onContextMenu={
+        onContextMenu
+          ? (event) => onContextMenu(event, workspace)
+          : (event) => event.preventDefault()
+      }
       onPointerDown={
         onCardPointerDown ? (event) => onCardPointerDown(event, workspace.id) : undefined
       }
@@ -472,16 +499,32 @@ const WorkspaceCard = memo(function WorkspaceCard({
           <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', colorInfo.avatar)} />
           <span className="min-w-0 truncate">{workspace.name}</span>
         </span>
+        {/* 内存/网络指标（2026-12-04 用户指令：展示框扩大一倍并优化排版）：
+         *  字号 10→13px、内边距与圆角同步放大，两行右对齐、等宽数字，数值用
+         *  主文本色强调、单位随数值同行，缩略图上有半透明底保证可读性。 */}
         <span
           data-workspace-card-metrics
           aria-hidden="true"
-          className="pointer-events-none absolute right-2 top-2 z-20 flex max-w-[calc(100%-1rem)] flex-col items-end gap-0.5 whitespace-nowrap rounded-md border border-border bg-surface px-2 py-1 text-[10px] font-medium leading-tight tabular-nums text-text-secondary"
+          className="pointer-events-none absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-1 whitespace-nowrap rounded-lg border border-border/80 bg-surface/95 px-3 py-2 text-[13px] font-medium leading-tight shadow-sm backdrop-blur-sm tabular-nums text-text-secondary"
         >
-          <span data-workspace-memory>内存 {formatMetricBytes(metrics?.memoryBytes)}</span>
-          <span className="flex gap-1.5">
-            <span data-workspace-upload>↑ {formatMetricRate(metrics?.uploadBytesPerSecond)}</span>
-            <span data-workspace-download>
-              ↓ {formatMetricRate(metrics?.downloadBytesPerSecond)}
+          <span data-workspace-memory className="flex items-center gap-2">
+            <span className="text-[12px] font-normal opacity-70">内存</span>
+            <span className="font-semibold text-text tabular-nums">
+              {formatMetricBytes(metrics?.memoryBytes)}
+            </span>
+          </span>
+          <span className="flex items-center gap-3">
+            <span data-workspace-upload className="flex items-center gap-1">
+              <span className="text-[12px] font-normal opacity-70">↑</span>
+              <span className="font-semibold text-text tabular-nums">
+                {formatMetricRate(metrics?.uploadBytesPerSecond)}
+              </span>
+            </span>
+            <span data-workspace-download className="flex items-center gap-1">
+              <span className="text-[12px] font-normal opacity-70">↓</span>
+              <span className="font-semibold text-text tabular-nums">
+                {formatMetricRate(metrics?.downloadBytesPerSecond)}
+              </span>
             </span>
           </span>
         </span>
@@ -604,6 +647,8 @@ export function WorkspaceOverviewPage({
   onSwitch,
   onCreate,
   onReorder,
+  onEditWorkspace,
+  onFreezeWorkspace,
 }: WorkspaceOverviewPageProps): React.JSX.Element {
   const pageRef = useRef<HTMLDivElement | null>(null);
   const rowHeight = useGridRowHeight(pageRef);
@@ -613,6 +658,23 @@ export function WorkspaceOverviewPage({
   }, [onSwitch, onReorder]);
   const switchCard = useCallback((id: string) => actions.current.onSwitch(id), []);
   const reorderCards = useCallback((ids: readonly string[]) => actions.current.onReorder(ids), []);
+
+  // 卡片右键菜单（2026-12-04 用户指令）：原生网页菜单（复制/粘贴/翻译/保存网页）
+  // 在总览页毫无意义（主进程侧也对本页不再弹出），改由此处提供工作区动作。
+  const [cardMenu, setCardMenu] = useState<CardMenuState | null>(null);
+  const openCardMenu = useCallback(
+    (event: React.MouseEvent<HTMLButtonElement>, workspace: Workspace) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setCardMenu({
+        x: Math.max(8, Math.min(event.clientX, window.innerWidth - CARD_MENU_WIDTH - 8)),
+        y: Math.max(8, Math.min(event.clientY, window.innerHeight - CARD_MENU_HEIGHT - 8)),
+        workspace,
+      });
+    },
+    [],
+  );
+  const closeCardMenu = useCallback(() => setCardMenu(null), []);
 
   // 固定卡集合 = 默认工作区 + 无痕工作区；其余卡片才参与拖拽重排。
   const defaultItem = items.find((it) => it.workspace.isDefault) ?? null;
@@ -653,7 +715,7 @@ export function WorkspaceOverviewPage({
       {/* 3×3 网格：3 行行高 = 可视高度/3，恰好铺满首屏；卡片总数超过 9 时内容
        *  超出页面可视区，由页面滚动条（可见滑块）承接滚动，「新建」卡恒居末位。 */}
       <div
-        className="grid w-full gap-5"
+        className="grid w-full gap-10"
         style={{
           gridTemplateColumns: `repeat(${GRID_COLUMNS}, minmax(0, 1fr))`,
           gridTemplateRows: `repeat(${GRID_ROWS}, ${rowHeight}px)`,
@@ -668,6 +730,7 @@ export function WorkspaceOverviewPage({
             metrics={defaultItem.metrics}
             active={defaultItem.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
+            onContextMenu={openCardMenu}
           />
         )}
 
@@ -679,6 +742,7 @@ export function WorkspaceOverviewPage({
             metrics={incognitoItem.metrics}
             active={incognitoItem.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
+            onContextMenu={openCardMenu}
           />
         )}
 
@@ -690,6 +754,7 @@ export function WorkspaceOverviewPage({
             metrics={item.metrics}
             active={item.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
+            onContextMenu={openCardMenu}
             onCardPointerDown={handleCardPointerDown}
             onCardPointerMove={handleCardPointerMove}
             onCardPointerEnd={handleCardPointerEnd}
@@ -699,6 +764,53 @@ export function WorkspaceOverviewPage({
 
         <NewWorkspaceCard onCreate={onCreate} />
       </div>
+
+      {/* 卡片右键菜单（fixed 定位 + 遮罩关闭）：不占用网格布局，也不受滚动裁剪。
+       *  菜单项按产品既有术语：标签侧称「冷冻」，此处同一语义延用到工作区。 */}
+      {cardMenu && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            aria-hidden
+            onClick={closeCardMenu}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              closeCardMenu();
+            }}
+          />
+          <div
+            role="menu"
+            aria-label={`工作区 ${cardMenu.workspace.name} 菜单`}
+            className="fixed z-50 w-[184px] rounded-lg border border-border bg-surface p-1 shadow-dropdown"
+            style={{ left: cardMenu.x, top: cardMenu.y }}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onEditWorkspace(cardMenu.workspace);
+                closeCardMenu();
+              }}
+              className="ui-interactive flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-text hover:bg-surface-secondary"
+            >
+              <Pencil className="h-4 w-4 shrink-0 text-text-secondary" />
+              <span>编辑工作区</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onFreezeWorkspace(cardMenu.workspace);
+                closeCardMenu();
+              }}
+              className="ui-interactive flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-text hover:bg-surface-secondary"
+            >
+              <Snowflake className="h-4 w-4 shrink-0 text-text-secondary" />
+              <span>冷冻工作区</span>
+            </button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

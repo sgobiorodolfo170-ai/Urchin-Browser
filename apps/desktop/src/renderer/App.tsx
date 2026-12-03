@@ -1212,14 +1212,13 @@ export function App() {
     visibleTabs,
     handleSwitchWorkspace,
     handleCycleWorkspace,
-    handleCreateWorkspace,
-    handleCreateAndSwitchWorkspace,
     handleOverviewSwitch,
     handleOverviewCreate,
     handleUpdateWorkspace,
     handleRemoveWorkspace,
     handleClearWorkspaceData,
     handleReorderWorkspaces,
+    handleFreezeWorkspaceTabs,
     handleOpenInWorkspace,
     handleOpenInNewWorkspace,
     handleOpenWorkspacesPage,
@@ -1235,6 +1234,23 @@ export function App() {
     handleCloseTab,
     showToast: setActionToast,
   });
+
+  /** 总览页卡片右键「编辑工作区」：复用管理工作区对话框（状态在 App 根层）。 */
+  const handleOverviewEditWorkspace = useCallback(
+    (workspace: Workspace) => {
+      void refreshWorkspaces();
+      setWorkspaceManagerTarget(workspace);
+    },
+    [refreshWorkspaces],
+  );
+
+  /** 总览页卡片右键「冷冻工作区」：冷冻该工作区全部标签（语义同标签冷冻）。 */
+  const handleOverviewFreezeWorkspace = useCallback(
+    (workspace: Workspace) => {
+      void handleFreezeWorkspaceTabs(workspace.id);
+    },
+    [handleFreezeWorkspaceTabs],
+  );
 
   const split = useSplitPanes({
     tabs,
@@ -1937,6 +1953,8 @@ export function App() {
                 onOverviewSwitch={handleOverviewSwitch}
                 onOverviewCreate={handleOverviewCreate}
                 onOverviewReorder={handleReorderWorkspaces}
+                onOverviewEditWorkspace={handleOverviewEditWorkspace}
+                onOverviewFreezeWorkspace={handleOverviewFreezeWorkspace}
                 guardAsk={editorGuardAsk}
                 onGuardDismiss={() => setEditorGuardAsk(null)}
               />
@@ -1960,14 +1978,7 @@ export function App() {
               onResizeEnd={handleRightResizeEnd}
               workspaces={workspaces}
               currentWorkspaceId={currentWorkspaceId}
-              onSelectWorkspace={handleSwitchWorkspace}
               onCycleWorkspace={handleCycleWorkspace}
-              onCreateWorkspace={handleCreateAndSwitchWorkspace}
-              onWorkspaceContextMenu={(e, workspace) => {
-                e.preventDefault();
-                void refreshWorkspaces();
-                setWorkspaceManagerTarget(workspace);
-              }}
               tabs={visibleTabs}
               activeTabId={split.leftActiveTabId}
               onSelectTab={(id) => handleSelectTab(id, split.enabled ? 'left' : undefined)}
@@ -2053,20 +2064,12 @@ export function App() {
                   }}
                   onOverviewCreate={handleOverviewCreate}
                   onOverviewReorder={handleReorderWorkspaces}
+                  onOverviewEditWorkspace={handleOverviewEditWorkspace}
+                  onOverviewFreezeWorkspace={handleOverviewFreezeWorkspace}
                   guardAsk={editorGuardAsk}
                   onGuardDismiss={() => setEditorGuardAsk(null)}
                   workspaces={workspaces}
-                  onSelectWorkspace={(id) => void split.switchRightWorkspace(id)}
                   onCycleWorkspace={handleCycleRightWorkspace}
-                  onCreateWorkspace={async (name, color, icon) => {
-                    const workspace = await handleCreateWorkspace(name, color, icon);
-                    if (workspace) await split.switchRightWorkspace(workspace.id);
-                  }}
-                  onWorkspaceContextMenu={(e, workspace) => {
-                    e.preventDefault();
-                    void refreshWorkspaces();
-                    setWorkspaceManagerTarget(workspace);
-                  }}
                   tabs={rightVisibleTabs}
                   onSelectTab={(tabId) => {
                     split.focusPane('right');

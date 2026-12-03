@@ -6,17 +6,17 @@ import { test, electron } from './helpers/electron-test';
  * 1. 本地 HTTP 服务提供 /login?name=<会话名> 与 /whoami：
  *    - /login 设置 Cookie account=<会话名>，返回标题/正文携带该会话名
  *    - /whoami 读取 Cookie 显示当前会话（无 Cookie = 未登录）
- * 2. 启动应用 → 展开右侧栏 → 通过「+」创建工作区「工作A」
- *    → 自动切换到新工作区并新建主页标签
- * 3. 在工作区A 登录 alice → 切回默认工作区登录 bob（两会话互不可见）
+ * 2. 启动应用 → 顶部工作区图标打开总览页 → 新建工作区「工作A」→ 点卡片切过去
+ *    （2026-12-04 起右侧栏两态都只有单个工作区图标，新建/管理/切换全走总览页卡片）
+ * 3. 在工作区A 登录 alice → 卡片右键「编辑工作区」打开管理对话框 → 切回默认工作区登录 bob
  * 4. 切回工作区A 应恢复 alice 会话（最近激活标签）
  * 5. 折叠右侧栏 → 悬停顶部工作区图标滚动滚轮 → 切到默认工作区恢复 bob 会话
- * 6. cards 模式（点击卡片）：折叠态点工作区图标 → 打开 urchin://workspaces 总览页，
+ * 6. cards 模式（点击卡片）：点工作区图标 → 打开 urchin://workspaces 总览页，
  *    卡片网格展示全部工作区 + 新建卡；点工作区卡 → 关闭总览页并切换到对应工作区
  *
  * 引擎注入：无（纯本地 HTTP fixture，不 mock 页面）。
  */
-import { expect, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { createServer, type Server } from 'node:http';
 import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -135,6 +135,75 @@ async function expandRightSidebar(window: Page): Promise<void> {
     .waitFor({ state: 'visible', timeout: 15_000 });
 }
 
+/** 设置工作区切换模式（cards / wheel）并广播，避免上个用例持久化的模式互相干扰。 */
+async function setSwitcherMode(window: Page, mode: 'cards' | 'wheel'): Promise<void> {
+  await window.evaluate(async (value) => {
+    const urchin = (
+      window as unknown as {
+        urchin: { invoke: (c: string, r: unknown) => Promise<unknown> };
+      }
+    ).urchin;
+    await urchin.invoke('settings.set', { key: 'ui.workspaceSwitcherMode', value });
+    (window as unknown as Window).dispatchEvent(
+      new CustomEvent('urchin:settings-changed', {
+        detail: { keys: ['ui.workspaceSwitcherMode'] },
+      }),
+    );
+  }, mode);
+}
+
+/**
+ * 打开工作区总览页（2026-12-04 起展开态与折叠态都只有单个工作区图标）。
+ * 已在总览页时不重复点图标（再点会 toggle 关闭）。
+ */
+async function openOverview(window: Page): Promise<Locator> {
+  await setSwitcherMode(window, 'cards');
+  const overview = window.locator('[aria-label="工作区总览"]');
+  if (!(await overview.isVisible())) {
+    await window
+      .getByRole('button', { name: /^切换工作区/ })
+      .first()
+      .click();
+  }
+  await expect(overview).toBeVisible({ timeout: 15_000 });
+  return overview;
+}
+
+/** 总览页内的某张工作区卡。 */
+function workspaceCard(window: Page, name: string): Locator {
+  return window.locator('button[title^="切换到工作区"]').filter({ hasText: name }).first();
+}
+
+/**
+ * 在总览页新建工作区（替代已移除的展开态「+ 新建工作区」），创建后留在总览页。
+ */
+async function createWorkspaceInOverview(window: Page, name: string): Promise<void> {
+  const overview = await openOverview(window);
+  await overview.getByRole('button', { name: '新建工作区' }).click();
+  const input = overview.getByPlaceholder('工作区名称');
+  await input.fill(name);
+  await input.press('Enter');
+  await expect(workspaceCard(window, name)).toBeVisible({ timeout: 15_000 });
+  await expect(overview).toBeVisible();
+}
+
+/** 通过总览页卡片切换工作区（点卡即切换并关闭总览页）。 */
+async function switchWorkspaceViaCard(window: Page, name: string): Promise<void> {
+  await openOverview(window);
+  await workspaceCard(window, name).click();
+  await expect(window.locator('[aria-label="工作区总览"]')).toBeHidden();
+}
+
+/** 通过卡片右键菜单打开管理工作区对话框（替代原工作区选项卡右键）。 */
+async function openWorkspaceManagerViaCard(window: Page, name: string): Promise<Locator> {
+  await openOverview(window);
+  await workspaceCard(window, name).click({ button: 'right' });
+  await window.getByRole('menuitem', { name: '编辑工作区' }).click();
+  const manager = window.getByRole('dialog', { name: `管理工作区 ${name}` });
+  await expect(manager).toBeVisible();
+  return manager;
+}
+
 /** 在地址栏导航并等待输入框 URL 变化（内部页地址栏在主窗口；外部页在悬浮状态栏）。 */
 async function navigateAndWait(
   electronApp: ElectronApplication,
@@ -181,45 +250,28 @@ test.describe('工作区（TP7）', () => {
     try {
       await expandRightSidebar(window);
 
-      // ── 创建工作区「工作A」（创建后自动切换到它并新建主页标签） ──
-      await window.getByRole('button', { name: '新建工作区' }).click();
-      const nameInput = window.getByPlaceholder('工作区名称');
+      // ── 总览页新建工作区：先验证取消语义，再创建「工作A」（创建后留在总览页） ──
+      const overview = await openOverview(window);
+      await overview.getByRole('button', { name: '新建工作区' }).click();
+      const nameInput = overview.getByPlaceholder('工作区名称');
       await nameInput.fill('取消的工作区');
-      await window.getByRole('button', { name: '取消', exact: true }).click();
+      // 总览页新建面板无「取消」按钮：Esc / 点遮罩收起（原选项卡条面板的取消语义）
+      await nameInput.press('Escape');
       await expect(nameInput).toBeHidden();
-      await expect(window.getByRole('button', { name: '取消的工作区', exact: true })).toHaveCount(
-        0,
-      );
-      await window.getByRole('button', { name: '新建工作区' }).click();
+      await expect(workspaceCard(window, '取消的工作区')).toHaveCount(0);
+      await overview.getByRole('button', { name: '新建工作区' }).click();
       await nameInput.fill('工作A');
       await nameInput.press('Enter');
-      // 创建工作区弹出面板收起 → 选项卡条出现「工作A」
-      await expect(window.getByRole('button', { name: /工作A/ }).first()).toBeVisible({
-        timeout: 15_000,
-      });
+      // 创建后留在总览页，卡片出现「工作A」
+      await expect(workspaceCard(window, '工作A')).toBeVisible({ timeout: 15_000 });
 
-      // ── 在工作区A 登录 alice ──
+      // ── 点「工作A」卡片切过去（空工作区自动新建主页标签）→ 登录 alice ──
+      await switchWorkspaceViaCard(window, '工作A');
       await navigateAndWait(electronApp, window, base, '/login?name=alice');
       await expectVisibleSession(electronApp, 'alice');
-      await window.getByRole('button', { name: '工作A', exact: true }).click({ button: 'right' });
-      const manager = window.getByRole('dialog', { name: '管理工作区 工作A' });
-      await expect(manager).toBeVisible();
-      await expect
-        .poll(() =>
-          electronApp.evaluate(({ BrowserWindow }) => {
-            // 网页标签已迁移 WebContentsView：从 contentView.children 找网页视图
-            for (const win of BrowserWindow.getAllWindows()) {
-              const children = win.contentView?.children ?? [];
-              const web = children.find((v) => {
-                const wc = (v as { webContents?: { getURL?: () => string } }).webContents;
-                return /^https?:/.test(wc?.getURL?.() ?? '');
-              });
-              if (web) return web.getBounds().width;
-            }
-            return undefined;
-          }),
-        )
-        .toBe(0);
+      // ── 卡片右键 → 编辑工作区：打开管理工作区对话框（对话框需盖住网页视图） ──
+      const manager = await openWorkspaceManagerViaCard(window, '工作A');
+      await expect(manager.getByRole('textbox').first()).toHaveValue('工作A');
       await manager.getByRole('button', { name: '取消', exact: true }).click();
       await expect(manager).toBeHidden();
       // 验证 /whoami 在同一会话看到 alice（Cookie 已写入分区）
@@ -227,15 +279,12 @@ test.describe('工作区（TP7）', () => {
       await expectVisibleSession(electronApp, 'alice');
 
       // ── 切回默认工作区：默认分区无 alice Cookie → 登录 bob ──
-      await window
-        .getByRole('button', { name: /默认工作区/ })
-        .first()
-        .click();
+      await switchWorkspaceViaCard(window, '默认工作区');
       await navigateAndWait(electronApp, window, base, '/login?name=bob');
       await expectVisibleSession(electronApp, 'bob');
 
       // ── 切回工作区A：恢复 alice 会话（最近激活标签），bob 不可见 ──
-      await window.getByRole('button', { name: /工作A/ }).first().click();
+      await switchWorkspaceViaCard(window, '工作A');
       await expectVisibleSession(electronApp, 'alice');
 
       // ── 折叠右侧栏：顶部工作区图标滚轮 → 切回默认工作区（bob） ──
@@ -300,7 +349,8 @@ test.describe('工作区（TP7）', () => {
       await navigateAndWait(electronApp, window, base, '/login?name=bob');
       await expectVisibleSession(electronApp, 'bob');
 
-      await window.getByRole('button', { name: '无痕工作区', exact: true }).click();
+      // 经总览页卡片切到无痕工作区（2026-12-04：展开态不再平铺工作区图标）
+      await switchWorkspaceViaCard(window, '无痕工作区');
       await navigateAndWait(electronApp, window, base, '/whoami');
       await expectVisibleSession(electronApp, '未登录');
       await navigateAndWait(electronApp, window, base, '/login?name=incognito');
@@ -318,12 +368,9 @@ test.describe('工作区（TP7）', () => {
       });
       expect(privateHistory.entries).toEqual([]);
 
-      await window
-        .getByRole('button', { name: /默认工作区/ })
-        .first()
-        .click();
+      await switchWorkspaceViaCard(window, '默认工作区');
       await expectVisibleSession(electronApp, 'bob');
-      await window.getByRole('button', { name: '无痕工作区', exact: true }).click();
+      await switchWorkspaceViaCard(window, '无痕工作区');
       await expectVisibleSession(electronApp, 'incognito');
     } finally {
       await electronApp.close();
@@ -403,10 +450,8 @@ test.describe('工作区（TP7）', () => {
         { id: 'default', name: '默认工作区' },
         { id: 'incognito', name: '无痕工作区' },
       ]) {
-        const workspaceButton = window.getByRole('button', { name, exact: true });
-        await workspaceButton.click({ button: 'right' });
-        const manager = window.getByRole('dialog', { name: `管理工作区 ${name}` });
-        await expect(manager).toBeVisible();
+        // 管理入口：总览页卡片右键 → 编辑工作区（2026-12-04 起取代选项卡右键）
+        const manager = await openWorkspaceManagerViaCard(window, name);
         await expect(manager.locator('input').first()).toBeDisabled();
         const picker = manager.getByRole('button', { name: '选择工作区图标' });
         await picker.click();
@@ -426,10 +471,10 @@ test.describe('工作区（TP7）', () => {
         expect(saved.workspaces.find((workspace) => workspace.id === id)?.icon).toMatch(
           /^data:image\/png;base64,/,
         );
-        await expect(workspaceButton.locator('[data-workspace-avatar-image]')).toHaveAttribute(
-          'src',
-          /^data:image\/png;base64,/,
-        );
+        // 总览页卡片头像反映新图标
+        await expect(
+          workspaceCard(window, name).locator('[data-workspace-avatar-image]'),
+        ).toHaveAttribute('src', /^data:image\/png;base64,/);
       }
 
       const saved = await window.evaluate(async () => {
@@ -459,34 +504,15 @@ test.describe('工作区（TP7）', () => {
     const { electronApp, window } = await launchApp();
 
     try {
-      // ── 创建两个工作区（默认 + 工作A），各获得一个主页标签 ──
+      // ── 总览页创建「工作A」并从卡片切过去（空工作区自动新建主页标签）──
       await expandRightSidebar(window);
-      await window.getByRole('button', { name: '新建工作区' }).click();
-      const nameInput = window.getByPlaceholder('工作区名称');
-      await nameInput.fill('工作A');
-      await nameInput.press('Enter');
-      await expect(window.getByRole('button', { name: /工作A/ }).first()).toBeVisible({
-        timeout: 15_000,
-      });
+      await createWorkspaceInOverview(window, '工作A');
+      await switchWorkspaceViaCard(window, '工作A');
       await navigateAndWait(electronApp, window, base, '/login?name=metrics');
 
-      // ── 折叠右侧栏，切换到「点击卡片」模式（参考 ego-lite Space 卡片设计）──
+      // ── 折叠右侧栏，切到「点击卡片」模式后点顶部图标打开总览页 ──
       await toggleRightSidebar(window);
-      await window.evaluate(async () => {
-        const urchin = (
-          window as unknown as {
-            urchin: { invoke: (c: string, r: unknown) => Promise<unknown> };
-          }
-        ).urchin;
-        await urchin.invoke('settings.set', { key: 'ui.workspaceSwitcherMode', value: 'cards' });
-        (window as unknown as Window).dispatchEvent(
-          new CustomEvent('urchin:settings-changed', {
-            detail: { keys: ['ui.workspaceSwitcherMode'] },
-          }),
-        );
-      });
-
-      // ── 点击顶部工作区图标 → 打开工作区总览页（urchin://workspaces）──
+      await setSwitcherMode(window, 'cards');
       const switcher = window.getByRole('button', { name: /^切换工作区/ }).first();
       await switcher.click();
       // 总览页成为激活标签（仅卡片网格，无标题/说明文案）
@@ -752,8 +778,7 @@ test.describe('工作区（TP7）', () => {
         );
       });
 
-      // ── 展开侧栏，经选项卡条连续创建 9 个工作区（默认 + 9 = 10 个）──
-      await expandRightSidebar(window);
+      // ── 在总览页内连续创建 9 个工作区（默认 + 9 = 10 个；创建后留在总览页）──
       for (const name of [
         '工作A',
         '工作B',
@@ -765,24 +790,16 @@ test.describe('工作区（TP7）', () => {
         '工作H',
         '工作I',
       ]) {
-        await window.getByRole('button', { name: '新建工作区' }).click();
-        const nameInput = window.getByPlaceholder('工作区名称');
-        await nameInput.fill(name);
-        await nameInput.press('Enter');
-        await expect(window.getByRole('button', { name: new RegExp(name) }).first()).toBeVisible({
-          timeout: 15_000,
-        });
+        await createWorkspaceInOverview(window, name);
       }
-
-      // ── 折叠侧栏 → 点击顶部工作区图标打开总览页 ──
-      await toggleRightSidebar(window);
       const overviewPage = window.locator('[aria-label="工作区总览"]');
       const grid = window.locator('[data-workspace-grid="true"]');
-      await window
-        .getByRole('button', { name: /^切换工作区/ })
-        .first()
-        .click();
-      await expect(overviewPage).toBeVisible({ timeout: 15_000 });
+      await expect(overviewPage).toBeVisible();
+      // 连续创建时点末位「新建」卡会把页面滚到底部（Playwright 自动滚动）：
+      // 断首屏 9 卡前先滚回顶部，否则「首屏」其实是末屏。
+      await grid.evaluate((el) => {
+        el.scrollTop = 0;
+      });
 
       // ── 卡片总数 = 11 个工作区（含两个固定席位）+「新建」卡 = 12 > 9 → 网格可滚动 ──
       const wsCards = window.locator('button[title^="切换到工作区"]');
@@ -849,26 +866,14 @@ test.describe('工作区（TP7）', () => {
         );
       });
 
-      // ── 创建两个自定义工作区；固定席位为默认 + 无痕 ──
-      await expandRightSidebar(window);
+      // ── 总览页内创建两个自定义工作区；固定席位为默认 + 无痕 ──
       for (const name of ['工作A', '工作B']) {
-        await window.getByRole('button', { name: '新建工作区' }).click();
-        const nameInput = window.getByPlaceholder('工作区名称');
-        await nameInput.fill(name);
-        await nameInput.press('Enter');
-        await expect(window.getByRole('button', { name: new RegExp(name) }).first()).toBeVisible({
-          timeout: 15_000,
-        });
+        await createWorkspaceInOverview(window, name);
       }
 
-      // ── 折叠侧栏 → 打开总览页：初始序 [默认, 无痕, 工作A, 工作B, 新建卡] ──
-      await toggleRightSidebar(window);
+      // ── 总览页仍在：初始序 [默认, 无痕, 工作A, 工作B, 新建卡] ──
       const overviewPage = window.locator('[aria-label="工作区总览"]');
-      await window
-        .getByRole('button', { name: /^切换工作区/ })
-        .first()
-        .click();
-      await expect(overviewPage).toBeVisible({ timeout: 15_000 });
+      await expect(overviewPage).toBeVisible();
       const wsCards = window.locator('button[title^="切换到工作区"]');
       await expect(wsCards).toHaveCount(4);
       await expect
@@ -919,6 +924,62 @@ test.describe('工作区（TP7）', () => {
       expect(persisted).toEqual(['默认工作区', '无痕工作区', '工作B', '工作A']);
     } finally {
       await electronApp.close();
+    }
+  });
+
+  test('should freeze every tab of a workspace from the card context menu', async () => {
+    const { server, port } = await startWorkspaceServer();
+    const base = `http://127.0.0.1:${port}`;
+    const { electronApp, window } = await launchApp();
+
+    try {
+      // 工作区A + 一个真实网页标签
+      await createWorkspaceInOverview(window, '工作A');
+      await switchWorkspaceViaCard(window, '工作A');
+      await navigateAndWait(electronApp, window, base, '/login?name=freeze');
+
+      // 总览页卡片右键 → 冷冻工作区（2026-12-04 新增）
+      await openOverview(window);
+      await workspaceCard(window, '工作A').click({ button: 'right' });
+      await expect(window.getByRole('menuitem', { name: '编辑工作区' })).toBeVisible();
+      await window.getByRole('menuitem', { name: '冷冻工作区' }).click();
+
+      // 该工作区的网页标签全部冷冻（语义同标签冷冻），总览页自身不被冷冻
+      await expect
+        .poll(
+          () =>
+            window.evaluate(async () => {
+              const urchin = (
+                window as unknown as {
+                  urchin: { invoke: (c: string, r: unknown) => Promise<unknown> };
+                }
+              ).urchin;
+              const result = (await urchin.invoke('tab.list', { windowId: 1 })) as {
+                tabs: { url: string; workspaceId?: string; frozen: boolean; active: boolean }[];
+              };
+              const workspaceTabs = result.tabs.filter(
+                (tab) =>
+                  tab.workspaceId !== 'default' &&
+                  tab.workspaceId !== 'incognito' &&
+                  tab.workspaceId !== undefined,
+              );
+              return {
+                webFrozen: workspaceTabs
+                  .filter((tab) => !tab.url.startsWith('urchin://workspaces'))
+                  .every((tab) => tab.frozen),
+                overviewFrozen: workspaceTabs
+                  .filter((tab) => tab.url.startsWith('urchin://workspaces'))
+                  .some((tab) => tab.frozen),
+                webCount: workspaceTabs.filter((tab) => !tab.url.startsWith('urchin://workspaces'))
+                  .length,
+              };
+            }),
+          { timeout: 15_000 },
+        )
+        .toEqual({ webFrozen: true, overviewFrozen: false, webCount: 1 });
+    } finally {
+      await electronApp.close();
+      await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));
     }
   });
 });

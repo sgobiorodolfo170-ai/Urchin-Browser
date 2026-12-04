@@ -31,7 +31,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { Check, Pencil, Plus, Snowflake } from 'lucide-react';
+import { Check, Pencil, Plus, Snowflake, Sun } from 'lucide-react';
 import type { WorkspaceResourceMetrics } from '@urchin/ipc-contract';
 import { suppressNextClick } from '../lib/suppress-next-click';
 import { cn } from '../lib/utils';
@@ -67,6 +67,11 @@ export interface WorkspaceOverviewItem {
    * 为 true 时卡片忽略截图，直接用工作区图标铺满整卡（用户指令 2026-12-04）。
    */
   readonly homepageActive?: boolean;
+  /**
+   * 该工作区可冷冻标签是否已全部冷冻（2026-12-04 用户指令）：
+   * 为 true 时卡片右键菜单的「冷冻工作区」切换为「解冻工作区」。
+   */
+  readonly allTabsFrozen?: boolean;
 }
 
 export interface WorkspaceOverviewPageProps {
@@ -82,6 +87,8 @@ export interface WorkspaceOverviewPageProps {
   readonly onEditWorkspace: (workspace: Workspace) => void;
   /** 卡片右键「冷冻工作区」：冷冻该工作区下全部标签（语义同标签冷冻）。 */
   readonly onFreezeWorkspace: (workspace: Workspace) => void;
+  /** 卡片右键「解冻工作区」：解冻该工作区下全部已冷冻标签（与冷冻按状态二选一）。 */
+  readonly onUnfreezeWorkspace: (workspace: Workspace) => void;
 }
 
 /** 卡片右键菜单位置与目标（视口相对坐标；fixed 定位，避免被网格滚动裁切）。 */
@@ -675,6 +682,7 @@ export function WorkspaceOverviewPage({
   onReorder,
   onEditWorkspace,
   onFreezeWorkspace,
+  onUnfreezeWorkspace,
 }: WorkspaceOverviewPageProps): React.JSX.Element {
   const pageRef = useRef<HTMLDivElement | null>(null);
   const rowHeight = useGridRowHeight(pageRef);
@@ -701,6 +709,12 @@ export function WorkspaceOverviewPage({
     [],
   );
   const closeCardMenu = useCallback(() => setCardMenu(null), []);
+
+  // 菜单目标的冷冻状态：该工作区可冷冻标签是否已全部冷冻（决定显示「冷冻/解冻工作区」）。
+  // 打开菜单后状态可能被其它窗口改变，故每次渲染按 items 现算，不缓存进 CardMenuState。
+  const cardMenuAllFrozen =
+    cardMenu !== null &&
+    items.find((item) => item.workspace.id === cardMenu.workspace.id)?.allTabsFrozen === true;
 
   // 固定卡集合 = 默认工作区 + 无痕工作区；其余卡片才参与拖拽重排。
   const defaultItem = items.find((it) => it.workspace.isDefault) ?? null;
@@ -825,17 +839,24 @@ export function WorkspaceOverviewPage({
               <Pencil className="h-4 w-4 shrink-0 text-text-secondary" />
               <span>编辑工作区</span>
             </button>
+            {/* 冷冻/解冻二选一（2026-12-04 用户指令）：该工作区可冷冻标签已全部
+             *  冷冻时切换为「解冻工作区」，解冻后自动变回「冷冻工作区」。 */}
             <button
               type="button"
               role="menuitem"
               onClick={() => {
-                onFreezeWorkspace(cardMenu.workspace);
+                if (cardMenuAllFrozen) onUnfreezeWorkspace(cardMenu.workspace);
+                else onFreezeWorkspace(cardMenu.workspace);
                 closeCardMenu();
               }}
               className="ui-interactive flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-sm text-text hover:bg-surface-secondary"
             >
-              <Snowflake className="h-4 w-4 shrink-0 text-text-secondary" />
-              <span>冷冻工作区</span>
+              {cardMenuAllFrozen ? (
+                <Sun className="h-4 w-4 shrink-0 text-text-secondary" />
+              ) : (
+                <Snowflake className="h-4 w-4 shrink-0 text-text-secondary" />
+              )}
+              <span>{cardMenuAllFrozen ? '解冻工作区' : '冷冻工作区'}</span>
             </button>
           </div>
         </>

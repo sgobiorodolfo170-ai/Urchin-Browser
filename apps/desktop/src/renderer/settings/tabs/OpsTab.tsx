@@ -54,6 +54,26 @@ const WORKSPACE_FIELDS: readonly SettingField[] = [
     ],
   },
 ];
+
+/**
+ * 标签页设置（2026-12-04 用户指令）。
+ *
+ * 「内存自动回收」语义必须与「冷冻」区分清楚：回收只结束闲置标签的渲染进程，
+ * 不显示雪花标识、不限制拖拽/关闭，用户再次点击该标签时自动重新加载；
+ * 固定标签、正在播放音频/视频的标签、当前活动标签不回收。
+ */
+const TAB_FIELDS: readonly SettingField[] = [
+  {
+    key: 'tabs.autoReleaseMinutes',
+    label: '标签内存自动回收',
+    desc: '后台标签闲置超过该时长后释放其渲染进程内存（不显示冷冻标识、不影响点击，再次点击标签会自动重新加载）。0 表示关闭自动回收；固定标签与正在播放音视频的标签不回收。',
+    type: 'number',
+    min: 0,
+    max: 720,
+    step: 5,
+    unit: '分钟',
+  },
+];
 // ───────────────── 更新选项卡 ─────────────────
 
 /** update.* IPC 状态快照（与 packages/ipc-contract updateStateSchema 对齐）。 */
@@ -172,6 +192,14 @@ export function OpsTab({
         title="工作区"
         headingBelowDivider
         fields={WORKSPACE_FIELDS}
+        entries={entries}
+        onChange={onChange}
+      />
+
+      <SettingsSection
+        title="标签页"
+        headingBelowDivider
+        fields={TAB_FIELDS}
         entries={entries}
         onChange={onChange}
       />

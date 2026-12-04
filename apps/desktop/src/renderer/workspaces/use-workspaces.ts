@@ -622,38 +622,55 @@ export function useWorkspaces({
   /**
    * 冷冻一个工作区下的全部标签（总览页卡片右键菜单，2026-12-04 用户指令）。
    *
-   * 语义与「标签右键 → 冷冻」完全一致：逐个 tab.setFrozen(true)，主进程结束渲染
-   * 进程、保留侧栏条目，解冻时重新加载。三条约束：
-   * - 只处理本窗口内的标签：其它窗口的标签不在本 renderer 的 tabs 快照里，
-   *   跨窗口批量冷冻需要新增 IPC 通道，超出本次需求；
-   * - 跳过已是冷冻态的标签（主进程 setFrozen 幂等，这里省掉无意义的 IPC）；
-   * - 跳过总览页自身：它是瞬态页且此刻就是激活标签，冷冻它等于把用户正在看的
-   *   页面冻掉，同时触发主进程「关闭/冷冻激活页后接任」的兜底。
-   * 激活标签排在最后冷冻，避免中途多次触发接任挑选。
+   * 语义与「标签右键 → 冷冻」完全一致：主进程结束渲染进程、保留侧栏条目，
+   * 解冻时重新加载。走 tab.maintenance(freeze-workspace) 由主进程一次性批量执行
+   *（2026-12-04 二次修订）：逐标签 IPC 会被主进程按「单标签冷冻」处理、每冻一个
+   * 就重挑接任标签；批量入口把激活标签排在最后统一处理，跳过的规则也收在主进程：
+   * - 只处理本窗口内的标签（IPC 侧按调用方窗口收口）；
+   * - 跳过总览页自身（瞬态页，此刻正是用户站着的页面）。
    */
   const handleFreezeWorkspaceTabs = useCallback(
     async (workspaceId: string): Promise<void> => {
-      const targets = tabsRef.current.filter(
-        (t) =>
-          (t.workspaceId ?? DEFAULT_WORKSPACE_ID) === workspaceId &&
-          t.frozen !== true &&
-          !t.url.startsWith('urchin://workspaces'),
-      );
-      if (targets.length === 0) {
-        showToast?.('该工作区没有可冷冻的标签');
-        return;
+      try {
+        const windowId = await getCurrentWindowId();
+        const res = (await window.urchin.invoke('tab.maintenance', {
+          windowId,
+          action: 'freeze-workspace',
+          workspaceId,
+        })) as { affected: number };
+        showToast?.(
+          res.affected > 0 ? `已冷冻 ${res.affected} 个标签` : '该工作区没有可冷冻的标签',
+        );
+      } catch (e) {
+        console.error('Failed to freeze workspace tabs:', e);
+        showToast?.('冷冻失败，请重试');
       }
-      const ordered = [...targets].sort((a, b) => Number(a.active) - Number(b.active));
-      let frozen = 0;
-      for (const tab of ordered) {
-        try {
-          await window.urchin.invoke('tab.setFrozen', { tabId: tab.id, frozen: true });
-          frozen += 1;
-        } catch (e) {
-          console.error('Failed to freeze tab:', e);
-        }
+    },
+    [showToast],
+  );
+
+  /**
+   * 解冻一个工作区下的全部已冷冻标签（总览页卡片右键「解冻工作区」）。
+   *
+   * 批量解冻不改变激活标签：标签在后台重新加载，侧栏显示加载态，
+   * 用户当前所在的页面不被打断（与单标签解冻「立刻跳过去」不同）。
+   */
+  const handleUnfreezeWorkspaceTabs = useCallback(
+    async (workspaceId: string): Promise<void> => {
+      try {
+        const windowId = await getCurrentWindowId();
+        const res = (await window.urchin.invoke('tab.maintenance', {
+          windowId,
+          action: 'unfreeze-workspace',
+          workspaceId,
+        })) as { affected: number };
+        showToast?.(
+          res.affected > 0 ? `已解冻 ${res.affected} 个标签` : '该工作区没有已冷冻的标签',
+        );
+      } catch (e) {
+        console.error('Failed to unfreeze workspace tabs:', e);
+        showToast?.('解冻失败，请重试');
       }
-      showToast?.(frozen > 0 ? `已冷冻 ${frozen} 个标签` : '冷冻失败，请重试');
     },
     [showToast],
   );
@@ -755,6 +772,14 @@ export function useWorkspaces({
             : (lastActiveByWorkspaceRef.current[ws.id] ?? null);
         const tab =
           activeId === null ? undefined : tabs.find((candidate) => candidate.id === activeId);
+        // 该工作区「可冷冻」标签是否已全部冷冻（总览页卡片菜单在冷冻/解冻之间切换，
+        // 2026-12-04 用户指令）：排除总览页自身（冷冻动作也跳过它），避免瞬态页
+        // 让状态永远停在「未全冷冻」。
+        const wsTabs = tabs.filter(
+          (candidate) =>
+            (candidate.workspaceId ?? DEFAULT_WORKSPACE_ID) === ws.id &&
+            !candidate.url.startsWith('urchin://workspaces'),
+        );
         return {
           workspace: ws,
           snapshot: workspaceSnapshots[ws.id],
@@ -762,6 +787,8 @@ export function useWorkspaces({
           // 主页（urchin://newtab）没有可预览内容：卡片改为工作区图标铺满整卡
           //（用户指令 2026-12-04），优先于已有截图。
           homepageActive: !!tab?.url?.startsWith('urchin://newtab'),
+          allTabsFrozen:
+            wsTabs.length > 0 && wsTabs.every((candidate) => candidate.frozen === true),
         };
       }),
     [
@@ -803,6 +830,7 @@ export function useWorkspaces({
     handleClearWorkspaceData,
     handleReorderWorkspaces,
     handleFreezeWorkspaceTabs,
+    handleUnfreezeWorkspaceTabs,
     handleOpenInWorkspace,
     handleOpenInNewWorkspace,
     handleOpenWorkspacesPage,

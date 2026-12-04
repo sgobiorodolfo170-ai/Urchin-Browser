@@ -38,6 +38,8 @@ const DEFAULTS: Record<string, unknown> = {
   'translate.engine': 'auto',
   'translate.autoTranslate': false,
   'startup.restoreTabs': true,
+  // 标签内存自动回收（分钟，0=关闭；与主进程 DEFAULT_SETTINGS 同步）
+  'tabs.autoReleaseMinutes': 30,
   'ui.minimizeToTray': false,
   'clipper.defaultFormat': 'markdown',
   'clipper.cleanSnapshot': true,

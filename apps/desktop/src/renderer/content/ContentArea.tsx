@@ -56,6 +56,8 @@ export interface ContentAreaProps {
   readonly onOverviewEditWorkspace: (workspace: Workspace) => void;
   /** 总览页卡片右键「冷冻工作区」：冷冻该工作区全部标签（语义同标签冷冻） */
   readonly onOverviewFreezeWorkspace: (workspace: Workspace) => void;
+  /** 总览页卡片右键「解冻工作区」：解冻该工作区全部已冷冻标签（与冷冻按状态二选一） */
+  readonly onOverviewUnfreezeWorkspace: (workspace: Workspace) => void;
   /** 编辑守卫三键确认请求（状态与触发在 App：关闭/切换入口 + tab:event 弹回） */
   readonly guardAsk: EditorGuardAsk | null;
   /** 取消守卫确认（取消按钮 / Esc / 遮罩点击共用） */
@@ -79,6 +81,7 @@ export function ContentArea({
   onOverviewReorder,
   onOverviewEditWorkspace,
   onOverviewFreezeWorkspace,
+  onOverviewUnfreezeWorkspace,
   guardAsk,
   onGuardDismiss,
 }: ContentAreaProps) {
@@ -213,6 +216,7 @@ export function ContentArea({
                 onReorder={onOverviewReorder}
                 onEditWorkspace={onOverviewEditWorkspace}
                 onFreezeWorkspace={onOverviewFreezeWorkspace}
+                onUnfreezeWorkspace={onOverviewUnfreezeWorkspace}
               />
             ) : isFileViewerTab ? (
               /* 本地文件查看器/文件夹浏览器：React 组件渲染（urchin://file-viewer），

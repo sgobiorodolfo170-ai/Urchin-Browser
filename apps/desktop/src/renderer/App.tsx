@@ -248,6 +248,38 @@ export function App() {
     return () => clearTimeout(timer);
   }, [actionToast]);
 
+  // 标签维护结果提示（2026-12-04 用户指令）：悬浮球右键菜单在主进程执行
+  // 「一键关闭 / 一键冷冻 / 一键解冻 / 一键释放」后把统计推回来。释放内存没有
+  // 视觉变化，没有这条 toast 用户无法判断动作是否生效。
+  useEffect(() => {
+    const off = window.urchin.on('tab:maintenance', (payload) => {
+      const { action, affected, skipped } = payload as {
+        action: 'close-all' | 'freeze-all' | 'unfreeze-all' | 'release-idle';
+        affected: number;
+        skipped: number;
+      };
+      const suffix = skipped > 0 ? `，跳过 ${skipped} 个` : '';
+      if (action === 'close-all') {
+        setActionToast(affected > 0 ? `已关闭 ${affected} 个标签${suffix}` : '没有可关闭的标签');
+        return;
+      }
+      if (action === 'unfreeze-all') {
+        setActionToast(affected > 0 ? `已解冻 ${affected} 个标签${suffix}` : '没有已冷冻的标签');
+        return;
+      }
+      if (action === 'freeze-all') {
+        setActionToast(
+          affected > 0 ? `已冷冻 ${affected} 个标签${suffix}` : '没有可冷冻的后台标签',
+        );
+        return;
+      }
+      setActionToast(
+        affected > 0 ? `已释放 ${affected} 个标签的内存${suffix}` : '没有可释放的闲置标签',
+      );
+    });
+    return off;
+  }, []);
+
   // 截图当前网页（地址栏截图按钮）：主进程弹出整屏框选覆盖窗口，用户拖拽框选
   // 确认后裁剪保存到 <数据目录>/screenshots/ 并打开所在文件夹。
   const handleScreenshot = useCallback(async () => {
@@ -1219,6 +1251,7 @@ export function App() {
     handleClearWorkspaceData,
     handleReorderWorkspaces,
     handleFreezeWorkspaceTabs,
+    handleUnfreezeWorkspaceTabs,
     handleOpenInWorkspace,
     handleOpenInNewWorkspace,
     handleOpenWorkspacesPage,
@@ -1250,6 +1283,14 @@ export function App() {
       void handleFreezeWorkspaceTabs(workspace.id);
     },
     [handleFreezeWorkspaceTabs],
+  );
+
+  /** 总览页卡片右键「解冻工作区」：解冻该工作区全部已冷冻标签（与冷冻按状态二选一）。 */
+  const handleOverviewUnfreezeWorkspace = useCallback(
+    (workspace: Workspace) => {
+      void handleUnfreezeWorkspaceTabs(workspace.id);
+    },
+    [handleUnfreezeWorkspaceTabs],
   );
 
   const split = useSplitPanes({
@@ -1955,6 +1996,7 @@ export function App() {
                 onOverviewReorder={handleReorderWorkspaces}
                 onOverviewEditWorkspace={handleOverviewEditWorkspace}
                 onOverviewFreezeWorkspace={handleOverviewFreezeWorkspace}
+                onOverviewUnfreezeWorkspace={handleOverviewUnfreezeWorkspace}
                 guardAsk={editorGuardAsk}
                 onGuardDismiss={() => setEditorGuardAsk(null)}
               />
@@ -2066,6 +2108,7 @@ export function App() {
                   onOverviewReorder={handleReorderWorkspaces}
                   onOverviewEditWorkspace={handleOverviewEditWorkspace}
                   onOverviewFreezeWorkspace={handleOverviewFreezeWorkspace}
+                  onOverviewUnfreezeWorkspace={handleOverviewUnfreezeWorkspace}
                   guardAsk={editorGuardAsk}
                   onGuardDismiss={() => setEditorGuardAsk(null)}
                   workspaces={workspaces}

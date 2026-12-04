@@ -45,6 +45,9 @@ function createMockTabManager(): TabManager & {
   const tab: Tab = {
     ...snapshot,
     htmlFullscreen: false,
+    // 已释放内存标记与最近激活时刻（2026-12-04 标签内存回收）
+    released: false,
+    lastActiveAt: Date.now(),
     // 创建时刻（2026-12-01 诊断增强）：destroyed 日志的 aliveMs 依赖该字段
     createdAt: Date.now(),
     webContents: {

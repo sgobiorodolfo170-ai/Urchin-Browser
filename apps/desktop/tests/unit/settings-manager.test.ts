@@ -102,8 +102,9 @@ describe('SettingsManager', () => {
     //   notebook.state 笔记与便利贴整体状态 M27/
     //   mail.state 邮箱页三区栏宽 2026-11-10/
     //   transit.items 中转区项目索引/
-    //   ui.minimizeToTray 关闭窗口驻留托盘默认关闭 2026-11-10） + 自定义 1 项
-    expect(entries).toHaveLength(48);
+    //   ui.minimizeToTray 关闭窗口驻留托盘默认关闭 2026-11-10/
+    //   tabs.autoReleaseMinutes 标签内存自动回收阈值 2026-12-04） + 自定义 1 项
+    expect(entries).toHaveLength(49);
     expect(mgr.get('home.frequentSiteOrder')).toEqual([]);
     expect(mgr.get('home.recentSiteOrder')).toEqual([]);
 

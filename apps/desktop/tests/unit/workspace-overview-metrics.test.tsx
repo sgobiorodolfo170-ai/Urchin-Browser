@@ -14,6 +14,8 @@ function renderCard(
   handlers: {
     onEditWorkspace?: (workspace: WorkspaceOverviewItem['workspace']) => void;
     onFreezeWorkspace?: (workspace: WorkspaceOverviewItem['workspace']) => void;
+    onUnfreezeWorkspace?: (workspace: WorkspaceOverviewItem['workspace']) => void;
+    allTabsFrozen?: boolean;
   } = {},
 ): HTMLElement {
   vi.stubGlobal(
@@ -27,6 +29,7 @@ function renderCard(
     {
       workspace: { id: 'default', name: '默认', color: 'blue', isDefault: true, createdAt: 0 },
       metrics,
+      allTabsFrozen: handlers.allTabsFrozen,
     },
   ];
   render(
@@ -38,6 +41,7 @@ function renderCard(
       onReorder={() => undefined}
       onEditWorkspace={handlers.onEditWorkspace ?? (() => undefined)}
       onFreezeWorkspace={handlers.onFreezeWorkspace ?? (() => undefined)}
+      onUnfreezeWorkspace={handlers.onUnfreezeWorkspace ?? (() => undefined)}
     />,
   );
   return screen.getByRole('button', { name: /默认/ });
@@ -94,6 +98,28 @@ it('opens the card menu on right click and freezes the workspace', () => {
   expect(screen.queryByRole('menu')).toBeNull();
 });
 
+it('switches the card menu item to unfreeze when every tab of the workspace is frozen', () => {
+  const onFreezeWorkspace = vi.fn();
+  const onUnfreezeWorkspace = vi.fn();
+  const card = renderCard(undefined, {
+    onFreezeWorkspace,
+    onUnfreezeWorkspace,
+    allTabsFrozen: true,
+  });
+
+  fireEvent.contextMenu(card);
+
+  const menu = screen.getByRole('menu', { name: '工作区 默认 菜单' });
+  expect(within(menu).queryByRole('menuitem', { name: '冷冻工作区' })).toBeNull();
+  fireEvent.click(within(menu).getByRole('menuitem', { name: '解冻工作区' }));
+
+  expect(onUnfreezeWorkspace).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'default', name: '默认' }),
+  );
+  expect(onFreezeWorkspace).not.toHaveBeenCalled();
+  expect(screen.queryByRole('menu')).toBeNull();
+});
+
 it('opens the workspace manager from the card menu', () => {
   const onEditWorkspace = vi.fn();
   const card = renderCard(undefined, { onEditWorkspace });
@@ -137,6 +163,7 @@ it('shows the workspace icon filling the card instead of the snapshot when the p
       onReorder={() => undefined}
       onEditWorkspace={() => undefined}
       onFreezeWorkspace={() => undefined}
+      onUnfreezeWorkspace={() => undefined}
     />,
   );
   const avatarImage = document.querySelector('img[data-workspace-avatar-image]');

@@ -4,6 +4,24 @@
   "note": "E2E 按需选择单一真源：每个 spec 一条。durationSec 为本机 2026-11-10 全量实测（JSON reporter 单 spec 合计，含 Electron 启动开销）；pi-agent 两条因缺 OPENCODE_API_KEY 全量时 skip，durationSec 为真实 agent 场景的保守估计（timeout 900s）。ciRuns = CI 上会真实执行（false 表示当前 CI 环境缺依赖而 skip）。规则见 docs/E2E用例选择表.md。",
   "specs": [
     {
+      "spec": "acceptance-matrix.spec.ts",
+      "area": "验收矩阵",
+      "tests": 8,
+      "durationSec": 180,
+      "triggers": [
+        "apps/desktop/src/main/tabs/**",
+        "apps/desktop/src/main/lifecycle/**",
+        "apps/desktop/src/main/status-bar/**",
+        "apps/desktop/src/main/erya/**",
+        "apps/desktop/src/renderer/status-bar/**",
+        "apps/desktop/tests/e2e/acceptance-matrix.spec.ts"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "五类验收（基础/典型/重负载/AI/稳定性）；真实 agent 长任务缺 key 自 skip；全量或发布前建议执行"
+    },
+    {
       "spec": "bookmark-folder-delete.spec.ts",
       "area": "收藏夹面板",
       "tests": 2,
@@ -391,6 +409,23 @@
       "ciRuns": true,
       "alwaysRecommend": false,
       "note": "新建标签后旧标签状态不变、新标签置顶"
+    },
+    {
+      "spec": "tab-maintenance.spec.ts",
+      "area": "标签与启动",
+      "tests": 1,
+      "durationSec": 25,
+      "triggers": [
+        "apps/desktop/src/main/tabs/**",
+        "apps/desktop/src/main/status-bar/**",
+        "apps/desktop/src/main/bootstrap/**",
+        "apps/desktop/src/renderer/status-bar/**",
+        "packages/ipc-contract/src/schemas/**"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "一键释放/冷冻/关闭：无冷冻标识的后台内存回收 + 点击自动重载"
     },
     {
       "spec": "translate.spec.ts",

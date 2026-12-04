@@ -87,11 +87,13 @@ function setup(
     destroy: ReturnType<typeof vi.fn>;
     getBounds: ReturnType<typeof vi.fn>;
     ensureClearOfRect: ReturnType<typeof vi.fn>;
+    openContextMenu: ReturnType<typeof vi.fn>;
     isDragging: boolean;
   }[] = [];
   const overlayOptions: ConstructorParameters<typeof StatusBarOverlay>[0][] = [];
   const ballOptions: ConstructorParameters<typeof StatusBarBall>[0][] = [];
   const onOverlayAction = vi.fn();
+  const onBallContextMenu = vi.fn();
   const scrollPage = vi.fn();
   const options: StatusBarWindowRegistryOptions = {
     windowManager: manager,
@@ -100,6 +102,7 @@ function setup(
     onLoadOverlay: vi.fn(() => Promise.resolve()),
     onLoadBall: vi.fn(() => Promise.resolve()),
     onOverlayAction,
+    onBallContextMenu,
     getBallConfig: () => ({ theme: 'dark', sensitivityVertical: 1, sensitivityHorizontal: 1 }),
     scrollPage,
     getActiveContents: () => activeContents,
@@ -138,6 +141,7 @@ function setup(
         destroy: vi.fn(),
         getBounds: vi.fn(() => null),
         ensureClearOfRect: vi.fn(),
+        openContextMenu: vi.fn(() => true),
         isDragging: false,
       };
       balls.push(ball);
@@ -153,6 +157,7 @@ function setup(
     overlayOptions,
     ballOptions,
     onOverlayAction,
+    onBallContextMenu,
     scrollPage,
     registry,
   };
@@ -187,6 +192,23 @@ describe('StatusBarWindowRegistry', () => {
 
     expect(onOverlayAction).toHaveBeenCalledWith(2, { type: 'back' });
     expect(scrollPage).toHaveBeenCalledWith(2, 10, 20);
+  });
+
+  it('opens the ball context menu only for registered ball senders', async () => {
+    const { registry, balls, ballOptions, overlayOptions } = setup();
+    const ballChild = { webContents: { id: 'ball' } } as unknown as BrowserWindow;
+    const overlayChild = { webContents: { id: 'overlay' } } as unknown as BrowserWindow;
+    await ballOptions[1]!.onLoad(ballChild);
+    await overlayOptions[1]!.onLoad(overlayChild);
+
+    // 主渲染进程 / 未知 sender / 地址栏子窗口都不应触发球菜单
+    expect(registry.openBallContextMenu({})).toBe(false);
+    expect(registry.openBallContextMenu(overlayChild.webContents)).toBe(false);
+    expect(balls[1]!.openContextMenu).not.toHaveBeenCalled();
+
+    expect(registry.openBallContextMenu(ballChild.webContents)).toBe(true);
+    expect(balls[1]!.openContextMenu).toHaveBeenCalledTimes(1);
+    expect(balls[0]!.openContextMenu).not.toHaveBeenCalled();
   });
 
   it('authorizes snapping only for drag movement and gives the ball only card bounds', () => {

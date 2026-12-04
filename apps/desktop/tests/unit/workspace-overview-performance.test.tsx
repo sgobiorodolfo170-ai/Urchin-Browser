@@ -60,6 +60,7 @@ it('commits an updated snapshot without rerendering other workspace cards', () =
         onReorder={onReorder}
         onEditWorkspace={() => undefined}
         onFreezeWorkspace={() => undefined}
+        onUnfreezeWorkspace={() => undefined}
       />
     </Profiler>
   );

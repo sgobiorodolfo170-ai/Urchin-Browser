@@ -51,6 +51,11 @@ export interface StatusBarWindowRegistryOptions {
   onLoadOverlay: (win: BrowserWindow, windowId: number) => Promise<void>;
   onLoadBall: (win: BrowserWindow, windowId: number) => Promise<void>;
   onOverlayAction: (windowId: number, action: UiStatusBarActionReq) => void;
+  /**
+   * 悬浮球右键菜单（2026-12-04 用户指令）：上层用原生 Menu 弹出，
+   * 菜单项为标签维护动作（一键关闭 / 一键冷冻 / 一键释放）。
+   */
+  onBallContextMenu: (windowId: number, win: BrowserWindow) => void;
   getBallConfig: () => StatusBarBallConfig;
   scrollPage: (windowId: number, dx: number, dy: number) => void;
   getActiveContents: (windowId: number) => WebContentsLike | undefined;
@@ -94,6 +99,20 @@ export class StatusBarWindowRegistry {
     const child = this.senders.get(sender);
     if (child) return child.windowId;
     return this.options.windowManager.getWindowByWebContents(sender)?.id;
+  }
+
+  /**
+   * 悬浮球右键菜单（2026-12-04 用户指令）。
+   *
+   * 只接受已登记的球窗口 sender：主渲染进程或其它窗口的调用一律忽略，
+   * 避免菜单在错误窗口弹出或在无球窗口时凭空出现。
+   */
+  openBallContextMenu(sender: unknown): boolean {
+    const owner = this.senders.get(sender);
+    if (owner?.kind !== 'ball') return false;
+    const entry = this.entries.get(owner.windowId);
+    if (!entry) return false;
+    return entry.ball.openContextMenu();
   }
 
   /** 主渲染进程推送状态；仅更新来源窗口。 */
@@ -287,6 +306,7 @@ export class StatusBarWindowRegistry {
       },
       onToggleCollapse: () => entry.overlay.toggleCollapsed(),
       onScroll: (dx, dy) => this.options.scrollPage(windowId, dx, dy),
+      onContextMenu: (win) => this.options.onBallContextMenu(windowId, win),
       onPositionChanged: (dragged = false) => entry.overlay.refreshPosition(dragged),
       getBarBounds: () => entry.overlay.getCardBounds(),
       getLayout: () => this.options.getLayout(windowId),

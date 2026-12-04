@@ -25,6 +25,7 @@ export type {
   SplitLayoutState,
 } from './view-integration';
 export type {
+  BulkTabResult,
   WebContentsLike,
   BrowserViewLike,
   BrowserViewFactory,

@@ -396,6 +396,7 @@ export function registerIpcHandlers(ctx: AppContext): void {
     canMoveToPane: (sender, windowId) =>
       ctx.windowManager.getWindowByWebContents(sender)?.id === windowId &&
       getSplitLayout(windowId).enabled,
+    resolveWindowId: (sender) => ctx.windowManager.getWindowByWebContents(sender)?.id,
     genoffice: ctx.genofficeIntegration ?? undefined,
   });
   const transferTab = createTabTransfer({
@@ -1295,6 +1296,13 @@ export function registerIpcHandlers(ctx: AppContext): void {
   // UI 域 handler：悬浮球点击切换折叠/展开
   registerHandler(ipcMain, 'ui.statusbar.ball.click', (_req, callCtx) => {
     ctx.statusBars?.toggleCollapsed(callCtx.event.sender);
+    return { ok: true as const };
+  });
+
+  // UI 域 handler：悬浮球右键单击（未拖动）弹出维护菜单（2026-12-04 用户指令）。
+  // 菜单必须由主进程原生 Menu 弹出（球窗口仅 52px），见 status-bar/ball-menu.ts。
+  registerHandler(ipcMain, 'ui.statusbar.ball.menu', (_req, callCtx) => {
+    ctx.statusBars?.openBallContextMenu(callCtx.event.sender);
     return { ok: true as const };
   });
 

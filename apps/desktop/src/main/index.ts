@@ -23,7 +23,7 @@ import { stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createLogger } from '@urchin/logger';
 
-import { INCOGNITO_WORKSPACE_ID } from '@urchin/ipc-contract';
+import { INCOGNITO_WORKSPACE_ID, type TabMaintenanceAction } from '@urchin/ipc-contract';
 import {
   WindowManager,
   createBrowserWindow,
@@ -38,8 +38,10 @@ import {
   getLayoutState,
   getFocusedPane,
   type BrowserViewLike,
+  type BulkTabResult,
   type PaneId,
 } from './tabs';
+import { normalizeAutoReleaseMinutes, startIdleReclaimer } from './tabs/idle-reclaimer';
 import { HistoryManager, type HistoryPersistence } from './history';
 import { BookmarkManager } from './bookmarks';
 import { SqliteBookmarkPersistence } from './bookmarks/sqlite-persistence';
@@ -82,6 +84,7 @@ import {
   type StatusBarBallConfig,
   type StatusBarWindowManager,
 } from './status-bar/window-registry';
+import { popupBallMenu } from './status-bar/ball-menu';
 import type { SelectionRect } from './translate/selection-rect';
 import { TrayManager } from './tray';
 import { displayNameForLocale } from '../shared/brand';
@@ -310,6 +313,7 @@ const ctx: AppContext = {
   disposeZoomControl: null,
   disposeDragInjection: null,
   disposeTranslateManager: null,
+  disposeIdleReclaimer: null,
   translateManagerRef: null,
   disposeDevtoolsShortcuts: null,
   disposeBrowserShortcuts: null,
@@ -685,6 +689,41 @@ function readBallConfig(): StatusBarBallConfig {
 /** 下发悬浮球配置到每个浏览器窗口。 */
 export function sendBallConfig(): void {
   ctx.statusBars?.sendConfigAll();
+}
+
+/**
+ * 标签内存自动回收阈值（分钟，0 = 关闭；缺失/非法回退默认 30）。
+ * 设置页修改后下一轮扫描即生效（idle-reclaimer 每轮重新读取）。
+ */
+export function readAutoReleaseMinutes(): number {
+  return normalizeAutoReleaseMinutes(ctx.settingsManager.get('tabs.autoReleaseMinutes'));
+}
+
+/**
+ * 执行标签维护动作（悬浮球右键菜单入口，2026-12-04 用户指令）。
+ *
+ * 关闭/冷冻/解冻/释放全部在主进程完成，不回流渲染层；执行完把统计推给该窗口
+ * 渲染层做 toast 反馈——「一键释放」没有任何视觉变化，缺少反馈用户会以为没生效。
+ */
+export function runTabMaintenance(windowId: number, action: TabMaintenanceAction): void {
+  let result: BulkTabResult;
+  switch (action) {
+    case 'close-all':
+      result = tabManager.closeAllTabs(windowId);
+      break;
+    case 'freeze-all':
+      result = tabManager.freezeAllTabs(windowId);
+      break;
+    case 'unfreeze-all':
+      result = tabManager.unfreezeAllTabs(windowId);
+      break;
+    default:
+      // 球菜单只发窗口级动作；工作区级（freeze-/unfreeze-workspace）走 tab.maintenance
+      result = tabManager.releaseIdleTabs(windowId, 0);
+  }
+  const owner = ctx.windowManager.getWindow(windowId)?.browserWindow;
+  owner?.webContents.send('tab:maintenance', { action, ...result });
+  log.info('tab maintenance', { windowId, action, ...result });
 }
 
 /**
@@ -1529,6 +1568,23 @@ void app.whenReady().then(async () => {
           }
         }
       },
+      // 悬浮球右键菜单（2026-12-04 用户指令）：原生菜单 + 四个标签维护动作。
+      // 作用域固定为本窗口的全部工作区（菜单在哪个窗口的球上弹出就作用于哪个窗口）；
+      // 冷冻/解冻按当前状态二选一：窗口内该冷的都冷了，冷冻项自动变为解冻
+      //（用户在菜单里看到的永远是「下一步能做的那件事」）。
+      onBallContextMenu: (windowId, ballWindow) => {
+        const freeze = tabManager.getFreezeMenuState(windowId);
+        popupBallMenu(
+          ballWindow,
+          {
+            closeAll: () => runTabMaintenance(windowId, 'close-all'),
+            freezeAll: () => runTabMaintenance(windowId, 'freeze-all'),
+            unfreezeAll: () => runTabMaintenance(windowId, 'unfreeze-all'),
+            releaseIdle: () => runTabMaintenance(windowId, 'release-idle'),
+          },
+          { freezeMode: freeze.frozen > 0 && freeze.freezable === 0 ? 'unfreeze' : 'freeze' },
+        );
+      },
       getBallConfig: readBallConfig,
       scrollPage: (windowId, dx, dy) => scrollActivePage(dx, dy, windowId),
       getActiveContents: (windowId) =>
@@ -1585,6 +1641,14 @@ void app.whenReady().then(async () => {
       const tab = tabManager.getTab(snapshot.id);
       const fs = tab?.htmlFullscreen ?? false;
       ctx.statusBars?.setHtmlFullscreen(snapshot.windowId, fs);
+    });
+
+    // 标签内存自动回收（2026-12-04 用户指令，ADR-029）：每 60s 扫描一次，
+    // 释放闲置超过 tabs.autoReleaseMinutes 的后台标签渲染进程。0 = 关闭。
+    // 静默执行只记日志：回收没有视觉变化，逐次提示反而打扰；用户可在设置页调整阈值。
+    ctx.disposeIdleReclaimer = startIdleReclaimer({
+      tabManager,
+      getMinutes: readAutoReleaseMinutes,
     });
 
     markStartup('main:deferred-end');

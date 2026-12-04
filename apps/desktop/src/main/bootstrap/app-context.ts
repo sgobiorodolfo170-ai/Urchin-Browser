@@ -123,6 +123,12 @@ export interface AppContext {
   /** 网页翻译管理器卸载句柄（dev.80，M24：停轮询/移除导航钩子/清状态）。 */
   disposeTranslateManager: (() => void) | null;
 
+  /**
+   * 标签内存自动回收定时器卸载句柄（2026-12-04，ADR-029）。
+   * 退出清理时先停止轮询，避免定时器在销毁链中再访问已销毁的 webContents。
+   */
+  disposeIdleReclaimer: (() => void) | null;
+
   /** 网页翻译管理器引用（dev.81：右键菜单翻译动作与划词结果回传使用）。 */
   translateManagerRef: TranslateManager | null;
 

@@ -242,6 +242,17 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
       ctx.disposeTranslateManager = null;
     }
 
+    // 4.9.1 标签内存自动回收定时器（2026-12-04，ADR-029）：先停轮询再销毁标签
+    // webContents，避免定时器在销毁链中触碰已销毁对象。
+    if (ctx.disposeIdleReclaimer) {
+      try {
+        ctx.disposeIdleReclaimer();
+      } catch (e) {
+        log.error('Failed to dispose idle reclaimer on quit', { error: String(e) });
+      }
+      ctx.disposeIdleReclaimer = null;
+    }
+
     // 5. 宽限期：utility process 的 kill 信号已发出但进程实际退出需要短暂时间，
     //    等待 150ms 让子进程完成退出，避免主进程先退导致子进程残留
     await new Promise<void>((resolve) => setTimeout(resolve, 150));

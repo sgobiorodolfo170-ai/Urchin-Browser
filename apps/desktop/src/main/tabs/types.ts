@@ -68,6 +68,11 @@ export interface WebContentsLike {
   destroy?(): void;
   /** 强制结束渲染进程（休眠标签释放内存；webContents 与事件监听保留，解冻后 reload） */
   forcefullyCrashRenderer?(): void;
+  /**
+   * 当前是否正在输出音频（可选，Electron webContents 才有）。
+   * 自动/批量释放内存前用它跳过正在播放音频/视频的标签，避免「后台音乐突然消失」。
+   */
+  isCurrentlyAudible?(): boolean;
   /** 是否已销毁（可选，Electron webContents 才有） */
   isDestroyed?(): boolean;
   /** 聚焦页面（可选，Electron webContents 才有；focusActivePage 用，P2-7） */
@@ -231,6 +236,19 @@ export interface Tab {
    * 并结束渲染进程释放内存；解冻时重新加载并激活。与 pinned 互斥。
    */
   frozen: boolean;
+  /**
+   * 是否已释放内存（2026-12-04 用户指令）：与 frozen 的差别只在「语义与外观」——
+   * 渲染进程同样已结束，但**不进快照、不显示冷冻标识、不改变任何交互限制**；
+   * 再次激活（点击标签）时自动重新加载。仅主进程持有，重启后不复原（下次照常加载）。
+   */
+  released: boolean;
+  /**
+   * 最后一次成为活动标签的时刻（ms，Date.now()；仅主进程持有）。
+   *
+   * 自动内存回收（`tabs.autoReleaseMinutes`）据此判定闲置时长；创建时即置为
+   * 当前时刻，使「后台打开后从未激活」的标签也有可用基准。
+   */
+  lastActiveAt: number;
   /** 底层 webContents（仅主进程持有） */
   readonly webContents: WebContentsLike;
   /**
@@ -263,6 +281,16 @@ export interface Tab {
   readonly createdAt: number;
   /** 底层 BrowserView / GenOffice WebContentsView（仅主进程持有） */
   readonly view: BrowserViewLike;
+}
+
+/**
+ * 批量标签维护结果（2026-12-04 一键关闭/冷冻/释放的内存回收统计）。
+ *
+ * affected = 实际处理数；skipped = 按规则跳过的标签数（固定/活动/已冷冻/发声中等）。
+ */
+export interface BulkTabResult {
+  readonly affected: number;
+  readonly skipped: number;
 }
 
 /**

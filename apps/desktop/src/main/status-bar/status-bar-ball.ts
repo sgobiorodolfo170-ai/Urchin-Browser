@@ -125,6 +125,13 @@ export interface StatusBarBallOptions {
   onToggleCollapse: () => void;
   /** 拖动滚动网页（dx/dy 像素，正值向右/下） */
   onScroll: (dx: number, dy: number) => void;
+  /**
+   * 右键单击（未拖动）弹出维护菜单（2026-12-04 用户指令）。
+   *
+   * 由上层用原生 Menu 构建并 popup：球窗口仅 52px，渲染层浮层会被窗口边界裁剪；
+   * 菜单超出球窗口显示由系统菜单窗口保证（与地址栏右键菜单同一做法）。
+   */
+  onContextMenu?: (win: BrowserWindow) => void;
   /** 位置改变后回调；仅实际拖动位移传 true，自动避让不授权磁吸。 */
   onPositionChanged?: (dragged?: boolean) => void;
   /** 获取地址栏卡片避让区域（不含展开面板；null 表示不可见） */
@@ -235,6 +242,19 @@ export class StatusBarBall {
     // 随后 onPositionChanged 触发地址栏刷新收敛——稳态球与地址栏不重叠。
     const barBounds = this.options.getBarBounds?.() ?? null;
     if (barBounds) this.ensureClearOfRect(barBounds);
+  }
+
+  /**
+   * 弹出悬浮球右键菜单（2026-12-04 用户指令）。
+   *
+   * 只在球窗口可用时转交上层（上层持有 TabManager 与菜单项文案）；
+   * 返回 false 表示此刻没有可弹菜单的球窗口，渲染层无需补救。
+   */
+  openContextMenu(): boolean {
+    const win = this.win;
+    if (!win || win.isDestroyed() || !this.options.onContextMenu) return false;
+    this.options.onContextMenu(win);
+    return true;
   }
 
   /** 当前球窗口 bounds（屏幕坐标，含四周阴影边距；供地址栏避让计算；null = 球不可用） */

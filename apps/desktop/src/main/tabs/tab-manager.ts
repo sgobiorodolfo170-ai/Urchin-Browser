@@ -18,6 +18,7 @@
  */
 import type {
   BrowserViewFactory,
+  BulkTabResult,
   CreateTabOptions,
   FaviconResolver,
   Tab,
@@ -271,6 +272,8 @@ export class TabManager {
       dirty: false,
       pinned: false,
       frozen: false,
+      released: false,
+      lastActiveAt: Date.now(),
       autoplayGuardPending: opts.blockAutoplayUntilUserGesture === true,
       createdAt: Date.now(),
       webContents,
@@ -356,6 +359,9 @@ export class TabManager {
     if (frozen) {
       tab.frozen = true;
       tab.pinned = false;
+      // 冷冻取代「已释放」状态：两者都结束渲染进程，但冷冻是显式且带标识的，
+      // 不解开 released 会让解冻时的 reload 语义被误判为「点击自动恢复」。
+      tab.released = false;
       tab.loading = false;
       tab.crashed = false;
       tab.canGoBack = false;
@@ -371,20 +377,307 @@ export class TabManager {
       return;
     }
 
+    this.resumeFrozenTab(tab, true);
+  }
+
+  /**
+   * 解冻单个标签：清冷冻标记 + 重新加载。
+   *
+   * @param activate 是否激活该标签。单标签解冻（标签右键/CLI）为 true，让用户
+   *   立刻看到解冻结果；批量解冻为 false——逐个激活会导致标签连续抢占视图、
+   *   切换闪烁，批量场景保持用户当前页面不动，标签在后台重新加载。
+   */
+  private resumeFrozenTab(tab: Tab, activate: boolean): void {
     tab.frozen = false;
     tab.crashed = false;
     tab.loading = true;
     tab.canGoBack = false;
     tab.canGoForward = false;
     this.emitUpdated(tab);
-    this.setActive(tabId);
+    if (activate) this.setActive(tab.id);
     try {
       tab.webContents.reload();
     } catch (error) {
       tab.loading = false;
       this.emitUpdated(tab);
-      log.warn('failed to resume tab renderer', { tabId, error: String(error) });
+      log.warn('failed to resume tab renderer', { tabId: tab.id, error: String(error) });
     }
+  }
+
+  /**
+   * 释放单个标签的内存（2026-12-04 用户指令：一键释放 / 自动回收）。
+   *
+   * 与 setFrozen 的差别：不置 frozen、不进快照、不减透明度、不禁止拖拽/关闭，
+   * 也不要求「解冻」——再次激活时由 setActive 自动重载（resumeReleasedTab）。
+   * 跳过规则见 {@link isReleasable}。
+   *
+   * @returns 是否真的释放（不满足条件时为 false，调用方据此统计）
+   */
+  releaseTab(tabId: number): boolean {
+    const tab = this.tabs.get(tabId);
+    if (!tab || !this.isReleasable(tab)) return false;
+    tab.released = true;
+    tab.loading = false;
+    tab.crashed = false;
+    tab.canGoBack = false;
+    tab.canGoForward = false;
+    this.pushTrail(tab, 'release');
+    try {
+      tab.webContents.forcefullyCrashRenderer?.();
+    } catch (error) {
+      log.warn('failed to release tab renderer', { tabId, error: String(error) });
+    }
+    this.emitUpdated(tab);
+    return true;
+  }
+
+  /**
+   * 释放判定（批量释放与自动回收共用）：
+   * - 活动标签（含双栏两栏各自的）正在看，不能释放；
+   * - 固定标签是用户明确的偏好，不动它；
+   * - 已冷冻 / 已释放没有可回收的渲染进程；
+   * - genoffice 编辑器有未保存内容语义，冷冻路径有保存守卫、释放路径更不该静默丢弃；
+   * - 内部页（urchin://newtab / workspaces / settings…）没有独立的网页内存收益；
+   * - 正在播放音频/视频的标签释放会中断用户可感知的声音。
+   */
+  private isReleasable(tab: Tab): boolean {
+    if (tab.active || tab.pinned || tab.frozen || tab.released) return false;
+    if (tab.viewKind !== 'browser') return false;
+    if (tab.url.startsWith('urchin://')) return false;
+    if (tab.webContents.isCurrentlyAudible?.() === true) return false;
+    return true;
+  }
+
+  /**
+   * 恢复已释放内存的标签：清标记 + 重新加载。
+   *
+   * 只从 setActive 调用（点击标签 / 关闭邻位接任 / IPC 激活），因此恢复后仍走
+   * 常规激活流程；先发起 reload 让激活瞬间看到进度而不是空白页。
+   */
+  private resumeReleasedTab(tab: Tab): void {
+    tab.released = false;
+    tab.crashed = false;
+    tab.canGoBack = false;
+    tab.canGoForward = false;
+    tab.loading = true;
+    // 自动回收的冷却起点刷新：恢复后立即视为「刚用过」，不会下一轮立刻被回收
+    tab.lastActiveAt = Date.now();
+    this.pushTrail(tab, 'resume');
+    this.emitUpdated(tab);
+    try {
+      tab.webContents.reload();
+    } catch (error) {
+      tab.loading = false;
+      this.emitUpdated(tab);
+      log.warn('failed to resume released tab', { tabId: tab.id, error: String(error) });
+    }
+  }
+
+  /**
+   * 批量关闭窗口内全部标签（悬浮球右键「一键关闭」，2026-12-04 用户指令）。
+   *
+   * 跳过两类：固定标签（固定 = 不可关闭，2026-11-29 用户指令）与 genoffice
+   * 编辑器标签（有未保存内容，单标签关闭走原生保存/放弃/取消守卫；批量关闭
+   * 逐个弹窗用户会连点多次且可能误选「放弃」，故保守保留，由用户单独关闭）。
+   * 其余标签（含冷冻/已释放/内部页）一律移除。为避免逐个 remove 活动标签时反复
+   * 「相邻接任激活 → view 重挂载」造成闪烁，循环内先摘除 active 标记，
+   * 收尾时统一激活一个幸存标签；窗口清空则按冷冻兜底同款建一个主页标签。
+   */
+  closeAllTabs(windowId: number): BulkTabResult {
+    const ids = [...(this.windowTabs.get(windowId) ?? [])];
+    const wasActive = ids.filter((id) => this.tabs.get(id)?.active === true);
+    let affected = 0;
+    let skipped = 0;
+    for (const id of ids) {
+      const tab = this.tabs.get(id);
+      if (!tab) continue;
+      if (tab.pinned || tab.viewKind !== 'browser') {
+        skipped += 1;
+        continue;
+      }
+      tab.active = false;
+      try {
+        this.remove(id);
+        affected += 1;
+      } catch (error) {
+        skipped += 1;
+        log.warn('bulk close failed for tab', { tabId: id, error: String(error) });
+      }
+    }
+    // remove() 只在被移除标签 active 时清映射；上面已提前摘除 active，这里统一清理。
+    this.activeTabPerPane.delete(paneKey(windowId, 'left'));
+    this.activeTabPerPane.delete(paneKey(windowId, 'right'));
+    const remaining = [...(this.windowTabs.get(windowId) ?? [])];
+    if (remaining.length === 0) {
+      this.create({ windowId, url: DEFAULT_URL, active: true });
+    } else {
+      // 优先把「原本是活动页的幸存标签」重新激活（固定 / 编辑器），否则取最后一个
+      const preferred = wasActive.find((id) => {
+        const survivor = this.tabs.get(id);
+        return survivor?.pinned === true || survivor?.viewKind === 'genoffice';
+      });
+      const fallbackId = preferred ?? remaining[remaining.length - 1];
+      if (fallbackId !== undefined) this.setActive(fallbackId);
+    }
+    return { affected, skipped };
+  }
+
+  /**
+   * 批量冷冻窗口内全部可冷冻标签（悬浮球右键「一键冷冻」，2026-12-04 用户指令）。
+   *
+   * 跳过规则：活动标签（双栏两栏各自的）、固定、已冷冻、已释放、genoffice、
+   * 内部页、正在播放音频/视频的标签——与「标签右键 → 冷冻」的单标签语义一致，
+   * 只是把范围扩到全部工作区。
+   */
+  freezeAllTabs(windowId: number): BulkTabResult {
+    const ids = [...(this.windowTabs.get(windowId) ?? [])];
+    let affected = 0;
+    let skipped = 0;
+    for (const id of ids) {
+      const tab = this.tabs.get(id);
+      if (!tab) continue;
+      if (!this.isFreezable(tab)) {
+        skipped += 1;
+        continue;
+      }
+      this.setFrozen(id, true);
+      affected += 1;
+    }
+    return { affected, skipped };
+  }
+
+  /**
+   * 冷冻判定（「一键冷冻」「冷冻工作区」与菜单状态共用）：
+   * 与 {@link isReleasable} 同源的资源视角，额外跳过内部页——冷冻内部页没有
+   * 内存收益，还会让用户在总览页/设置页上看到雪花。
+   */
+  private isFreezable(tab: Tab): boolean {
+    if (tab.active || tab.pinned || tab.frozen || tab.released) return false;
+    if (tab.viewKind !== 'browser' || tab.url.startsWith('urchin://')) return false;
+    if (tab.webContents.isCurrentlyAudible?.() === true) return false;
+    return true;
+  }
+
+  /**
+   * 解冻窗口内全部已冷冻标签（悬浮球右键「一键解冻」，2026-12-04 用户指令）。
+   *
+   * 与「一键冷冻」互为一对：冷冻后菜单切换为解冻，解冻后回到冷冻。
+   * 批量解冻不改变激活标签（见 {@link resumeFrozenTab}），标签在后台重新加载。
+   */
+  unfreezeAllTabs(windowId: number): BulkTabResult {
+    const ids = [...(this.windowTabs.get(windowId) ?? [])];
+    let affected = 0;
+    let skipped = 0;
+    for (const id of ids) {
+      const tab = this.tabs.get(id);
+      if (!tab) continue;
+      if (!tab.frozen) {
+        skipped += 1;
+        continue;
+      }
+      this.pushTrail(tab, 'unfreeze');
+      this.resumeFrozenTab(tab, false);
+      affected += 1;
+    }
+    return { affected, skipped };
+  }
+
+  /**
+   * 冷冻指定工作区的全部标签（总览页卡片右键，2026-12-04 用户指令）。
+   *
+   * 与「一键冷冻」的差别：工作区级包含该工作区的**激活标签**——用户在总览页
+   * 收起一个工作区时，期望它整体进入冷冻态，而不是留一个正在加载的标签。
+   * 激活标签排在最后冷冻，避免中途反复触发「关闭/冷冻激活页后接任」的挑选。
+   * 跳过：已冷冻标签、总览页自身（瞬态页，此刻正是用户站着的页面）。
+   */
+  freezeWorkspaceTabs(windowId: number, workspaceId: string): BulkTabResult {
+    const ids = [...(this.windowTabs.get(windowId) ?? [])];
+    const targets: Tab[] = [];
+    let skipped = 0;
+    for (const id of ids) {
+      const tab = this.tabs.get(id);
+      if (!tab) continue;
+      if (
+        tab.workspaceId !== workspaceId ||
+        tab.frozen ||
+        tab.url.startsWith('urchin://workspaces')
+      ) {
+        skipped += 1;
+        continue;
+      }
+      targets.push(tab);
+    }
+    targets.sort((a, b) => Number(a.active) - Number(b.active));
+    let affected = 0;
+    for (const tab of targets) {
+      this.setFrozen(tab.id, true);
+      affected += 1;
+    }
+    return { affected, skipped };
+  }
+
+  /** 解冻指定工作区的全部已冷冻标签（总览页卡片「解冻工作区」）。 */
+  unfreezeWorkspaceTabs(windowId: number, workspaceId: string): BulkTabResult {
+    const ids = [...(this.windowTabs.get(windowId) ?? [])];
+    let affected = 0;
+    let skipped = 0;
+    for (const id of ids) {
+      const tab = this.tabs.get(id);
+      if (!tab) continue;
+      if (tab.workspaceId !== workspaceId || !tab.frozen) {
+        skipped += 1;
+        continue;
+      }
+      this.pushTrail(tab, 'unfreeze');
+      this.resumeFrozenTab(tab, false);
+      affected += 1;
+    }
+    return { affected, skipped };
+  }
+
+  /**
+   * 悬浮球右键菜单的冷冻/解冻状态（2026-12-04 用户指令）。
+   *
+   * - freezable：还能冷冻的标签数（规则同 {@link isFreezable}）；
+   * - frozen：已冷冻标签数。
+   *
+   * 菜单判定：`frozen > 0 && freezable === 0`（该冷都冷了）显示「一键解冻」，
+   * 否则显示「一键冷冻」——与用户「冷冻后变为解冻、解冻后再变回冷冻」的预期一致。
+   */
+  getFreezeMenuState(windowId: number): { freezable: number; frozen: number } {
+    let freezable = 0;
+    let frozen = 0;
+    for (const id of this.windowTabs.get(windowId) ?? []) {
+      const tab = this.tabs.get(id);
+      if (!tab) continue;
+      if (tab.frozen) {
+        frozen += 1;
+        continue;
+      }
+      if (this.isFreezable(tab)) freezable += 1;
+    }
+    return { freezable, frozen };
+  }
+
+  /**
+   * 释放窗口内闲置标签的内存（悬浮球右键「一键释放」= idleMs 0；设置页自动回收 = N 分钟）。
+   *
+   * @param idleMs 闲置阈值（自 lastActiveAt 起算；0 表示不限闲置时长）
+   */
+  releaseIdleTabs(windowId: number, idleMs: number): BulkTabResult {
+    const now = Date.now();
+    let affected = 0;
+    let skipped = 0;
+    for (const [id, tab] of this.tabs) {
+      if (tab.windowId !== windowId) continue;
+      if (!this.isReleasable(tab) || now - tab.lastActiveAt < idleMs) {
+        skipped += 1;
+        continue;
+      }
+      if (this.releaseTab(id)) affected += 1;
+      else skipped += 1;
+    }
+    return { affected, skipped };
   }
 
   /**
@@ -569,6 +862,10 @@ export class TabManager {
     // 渲染层已拦点击，此处兜底 IPC 直调与事件弹回路径。
     if (tab.frozen) return;
 
+    // 已释放内存的标签（2026-12-04 用户指令）：点击即可用——先重建渲染进程再激活。
+    // 与冷冻的区别是没有任何交互限制：这里不拒绝、不要求先「解冻」。
+    if (tab.released) this.resumeReleasedTab(tab);
+
     if (tab.active) {
       // 共享列表跨栏选择已显示的标签时，只把原生焦点交给宿主视图——不迁移
       // paneId（约定见 tab-manager-pane.test.ts「activates a shared inactive tab
@@ -576,6 +873,7 @@ export class TabManager {
       // 因此调用方不得假设「请求某栏后该标签就归该栏」：渲染层须以标签真实
       // paneId 为准选择导航目标（App.tsx handlePaneNavigate 已按此校验）。
       if (paneId !== undefined && paneId !== tab.paneId) tab.webContents.focus?.();
+      tab.lastActiveAt = Date.now();
       this.applyRestoreAutoplayGuard(tab);
       return;
     }
@@ -587,6 +885,7 @@ export class TabManager {
 
     // 激活当前 tab
     tab.active = true;
+    tab.lastActiveAt = Date.now();
     this.activeTabPerPane.set(paneKey(tab.windowId, tab.paneId ?? DEFAULT_PANE_ID), tabId);
 
     this.emit('activated', this.toSnapshot(tab));
@@ -748,12 +1047,15 @@ export class TabManager {
   }
 
   getResourceTargets(): readonly { workspaceId: string; webContents: WebContentsLike }[] {
-    return Array.from(this.tabs.values())
-      .filter((tab) => !tab.frozen)
-      .map((tab) => ({
-        workspaceId: tab.workspaceId,
-        webContents: tab.webContents,
-      }));
+    return (
+      Array.from(this.tabs.values())
+        // 冷冻 / 已释放内存的标签渲染进程已结束，采集侧不能再访问其 webContents
+        .filter((tab) => !tab.frozen && !tab.released)
+        .map((tab) => ({
+          workspaceId: tab.workspaceId,
+          webContents: tab.webContents,
+        }))
+    );
   }
 
   /**
@@ -1151,7 +1453,8 @@ export class TabManager {
         'render-process-gone',
         typeof details?.reason === 'string' ? details.reason : undefined,
       );
-      if (tab.frozen) return;
+      // 冷冻 / 主动释放内存（2026-12-04）都会结束渲染进程，属预期退出，不算崩溃。
+      if (tab.frozen || tab.released) return;
       tab.crashed = true;
       tab.loading = false;
       this.emit('crashed', this.toSnapshot(tab));
@@ -1356,6 +1659,9 @@ export class TabManager {
       snapshot.dirty ? '1' : '0',
       snapshot.pinned ? '1' : '0',
       snapshot.frozen ? '1' : '0',
+      // 已释放内存（不进快照）：状态翻转时仍要推一次 updated，
+      // 否则「释放 → 点击恢复」的 loading 变化可能被去重键吞掉。
+      tab.released ? '1' : '0',
     ].join('\u0000');
     if (this.lastUpdatedKeys.get(tab.id) === key) return;
     this.lastUpdatedKeys.set(tab.id, key);

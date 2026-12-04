@@ -31,6 +31,12 @@ export interface TabHandlerDeps {
   readonly canMoveToPane?: (sender: unknown, windowId: number) => boolean;
   readonly getFocusedPane?: (windowId: number) => PaneId;
   readonly hasWorkspace?: (workspaceId: string) => boolean;
+  /**
+   * 解析 IPC 调用方所属窗口（2026-12-04 tab.maintenance）。
+   * 批量关闭/冷冻/释放只作用于调用方窗口，避免一个窗口的入口误伤
+   * 其它窗口的浏览现场；缺省（单测/旧路径）回退请求体里的 windowId。
+   */
+  readonly resolveWindowId?: (sender: unknown) => number | undefined;
   readonly genoffice?: {
     resolveTabCreate(url: string): {
       url: string;
@@ -169,6 +175,51 @@ export function registerTabHandlers(
     return { ok: true as const };
   });
 
+  // tab.maintenance：标签内存维护（2026-12-04 用户指令）。
+  // 入口是悬浮球右键菜单（主进程原生菜单）与总览页工作区卡片；菜单走主进程内部调用，
+  // 该通道供渲染层入口与 E2E 复测同一套逻辑。窗口级动作作用于「调用方窗口的全部
+  // 工作区」，工作区级动作（freeze-workspace / unfreeze-workspace）由 workspaceId 限定。
+  registerHandler(ipcMain, 'tab.maintenance', (req, callCtx) => {
+    const windowId = deps.resolveWindowId?.(callCtx.event.sender) ?? req.windowId;
+    // workspaceId 的必填性由 tabMaintenanceReqSchema 的 refine 保证，
+    // 这里 `?? ''` 只是类型收窄（不存在的工作区自然匹配 0 个标签）。
+    const workspaceId = req.workspaceId ?? '';
+    let result;
+    switch (req.action) {
+      case 'close-all':
+        result = tabManager.closeAllTabs(windowId);
+        break;
+      case 'freeze-all':
+        result = tabManager.freezeAllTabs(windowId);
+        break;
+      case 'unfreeze-all':
+        result = tabManager.unfreezeAllTabs(windowId);
+        break;
+      case 'freeze-workspace':
+        result = tabManager.freezeWorkspaceTabs(windowId, workspaceId);
+        break;
+      case 'unfreeze-workspace':
+        result = tabManager.unfreezeWorkspaceTabs(windowId, workspaceId);
+        break;
+      default:
+        result = tabManager.releaseIdleTabs(windowId, 0);
+    }
+    log.info('tab.maintenance', {
+      windowId,
+      action: req.action,
+      workspaceId: req.workspaceId,
+      affected: result.affected,
+      skipped: result.skipped,
+    });
+    return {
+      ok: true as const,
+      windowId,
+      action: req.action,
+      ...(req.workspaceId ? { workspaceId: req.workspaceId } : {}),
+      ...result,
+    };
+  });
+
   // tab.list：查询标签列表
   registerHandler(ipcMain, 'tab.list', (req) => {
     log.info('tab.list', { windowId: req.windowId });
@@ -298,7 +349,9 @@ export function registerTabHandlers(
     log.info('tab.captureThumbnail', { tabId: req.tabId });
 
     const tab = tabManager.getTab(req.tabId);
-    if (!tab || tab.frozen) {
+    // 冷冻 / 已释放内存的标签渲染进程已结束，抓图必然失败；直接返回 null
+    // 让总览页降级到 favicon + 标题，不产生 WARN 噪音。
+    if (!tab || tab.frozen || tab.released) {
       return { tabId: req.tabId, dataUrl: null };
     }
 

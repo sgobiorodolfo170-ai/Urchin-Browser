@@ -78,6 +78,7 @@ pnpm check:e2e-manifest                                   # 检查 manifest 与 
 
 | spec | 能力域 | 例数 | 耗时 | 依赖 | CI 真实执行 | 建议级别 | 触发改动路径（manifest triggers） |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| `acceptance-matrix.spec.ts` | 验收矩阵 | 8（1 例需 key 自 skip） | ~180s | 无 | 是 | 全量/发布前 | `main/tabs/**` · `main/lifecycle/**` · `main/status-bar/**` · `main/erya/**` · `renderer/status-bar/**` |
 | `bookmark-folder-delete.spec.ts` | 收藏夹面板 | 2 | 6s | 无 | 是 | 命中时建议 | `main/bookmarks/**` · `main/panel/**` · `renderer/panel/**` |
 | `bookmark-panel-visibility.spec.ts` | 收藏夹面板 | 1 | 6s | 无 | 是 | 命中时建议 | 收藏夹 + `main/status-bar/**` · `renderer/status-bar/**` |
 | `clipper-mhtml-viewer.spec.ts` | 剪藏 | 1 | 15s | 无 | 是 | 命中时建议 | `main/clipper/**` · `main/files/**` · `main/protocol/**` · `renderer/files/**` |
@@ -99,6 +100,7 @@ pnpm check:e2e-manifest                                   # 检查 manifest 与 
 | `session-restore.spec.ts` | 标签与启动 | 5 | ~40s | 无 | 是 | 命中时建议 | `main/tabs/**` · `main/workspaces/**` · `main/lifecycle/**` · `main/bootstrap/**` |
 | `settings-page.spec.ts` | 设置 | 1 | 4s | 无 | 是 | 命中时建议 | `main/settings/**` · `renderer/settings/**` · `renderer/components/**` |
 | `tab-close-activation.spec.ts` | 标签与启动 | 1 | 3s | 无 | 是 | 命中时建议 | `main/tabs/**` · `renderer/tabs/**` · `renderer/sidebar/**` |
+| `tab-maintenance.spec.ts` | 标签与启动 | 1 | ~25s | 无 | 是 | 命中时建议 | `main/tabs/**` · `main/status-bar/**` · `main/bootstrap/**` · `renderer/status-bar/**` · `packages/ipc-contract/src/schemas/**` |
 | `tab-order-repro.spec.ts` | 标签与启动 | 1 | 8s | 无 | 是 | 命中时建议 | 同上 |
 | `translate.spec.ts` | 翻译 | 1 | 3s | 无 | 是 | 命中时建议 | `main/translate/**` · `renderer/translate/**` · `main/status-bar/**` · `renderer/status-bar/**` |
 | `workspaces.spec.ts` | 工作区 | 4 | 55s | 无 | 是 | 命中时建议 | `main/workspaces/**` · `renderer/workspaces/**` · `renderer/sidebar/**` · `main/tabs/**` |

@@ -133,7 +133,7 @@ A.main.push(
     id: 'ipc', k: 'M17', n: 'IPC 路由',
     t: 'packages/ipc-contract · 4,499 行',
     d: ['zod schema 单一真源，registerHandler / typedInvoke 双向校验。'],
-    u: ['172 条通道、24 个域', 'preload 只暴露 typedInvoke，不给 ipcRenderer', '通道漂移由类型系统 + 运行时 parse 双重拦截'],
+    u: ['174 条通道、24 个域', 'preload 只暴露 typedInvoke，不给 ipcRenderer', '通道漂移由类型系统 + 运行时 parse 双重拦截'],
     c: 'packages/ipc-contract/src/',
   },
   {
@@ -428,8 +428,8 @@ A.gaps = [
   },
 ];
 A.ipc = {
-  ui: ['ui.find.close','ui.find.open','ui.find.query','ui.layout.setState','ui.panel.close','ui.panel.getPickerContext','ui.panel.saveBookmarkPicker','ui.panel.toggle','ui.pointer.centerInSidebar','ui.sessionLayout.get','ui.sessionLayout.set','ui.splitLayout.get','ui.splitLayout.set','ui.statusbar.action','ui.statusbar.ball.click','ui.statusbar.ball.dragEnd','ui.statusbar.ball.dragStart','ui.statusbar.ball.scroll','ui.statusbar.collapse','ui.statusbar.getState','ui.statusbar.setExpanded','ui.statusbar.sync','ui.theme.set','ui.window.dragBy'],
-  tab: ['tab.captureThumbnail','tab.close','tab.create','tab.detachDrag.cancel','tab.detachDrag.start','tab.getPageBackground','tab.goBack','tab.goForward','tab.list','tab.loadUrl','tab.moveToPane','tab.reload','tab.reorder','tab.setActive','tab.setFrozen','tab.setPinned','tab.stop','tab.transferToPane'],
+  ui: ['ui.find.close','ui.find.open','ui.find.query','ui.layout.setState','ui.panel.close','ui.panel.getPickerContext','ui.panel.saveBookmarkPicker','ui.panel.toggle','ui.pointer.centerInSidebar','ui.sessionLayout.get','ui.sessionLayout.set','ui.splitLayout.get','ui.splitLayout.set','ui.statusbar.action','ui.statusbar.ball.click','ui.statusbar.ball.dragEnd','ui.statusbar.ball.dragStart','ui.statusbar.ball.menu','ui.statusbar.ball.scroll','ui.statusbar.collapse','ui.statusbar.getState','ui.statusbar.setExpanded','ui.statusbar.sync','ui.theme.set','ui.window.dragBy'],
+  tab: ['tab.captureThumbnail','tab.close','tab.create','tab.detachDrag.cancel','tab.detachDrag.start','tab.getPageBackground','tab.goBack','tab.goForward','tab.list','tab.loadUrl','tab.maintenance','tab.moveToPane','tab.reload','tab.reorder','tab.setActive','tab.setFrozen','tab.setPinned','tab.stop','tab.transferToPane'],
   mail: ['mail.account.add','mail.account.delete','mail.account.list','mail.account.setPassword','mail.account.test','mail.attachment.fromPath','mail.attachment.select','mail.folder.list','mail.message.fetch','mail.message.list','mail.message.markRead','mail.message.send','mail.message.translate','mail.oauth.config.get','mail.oauth.config.set','mail.oauth.login','mail.source.read'],
   calendar: ['calendar.checkConflicts','calendar.createEvent','calendar.deleteEvent','calendar.dismissReminder','calendar.exportBackup','calendar.findFreeSlots','calendar.getEvent','calendar.importBackup','calendar.listCalendars','calendar.listEvents','calendar.listReminders','calendar.restoreEvent','calendar.saveCalendar','calendar.updateEvent'],
   download: ['download.cancel','download.clear','download.close','download.installMedia','download.list','download.mediaState','download.open','download.pause','download.preview','download.resume','download.scan','download.showInFolder','download.start'],
@@ -459,7 +459,7 @@ A.eryaNote = { channel: 'erya.preview', actions: 36 };
 
 A.domainNote = {
   ui: '布局/状态栏/主题/查找，最大域',
-  tab: '标签创建、导航、固定、冷冻、跨栏迁移',
+  tab: '标签创建、导航、固定、冷冻、内存释放/维护、跨栏迁移',
   mail: '账号、OAuth、收发信、附件',
   calendar: 'M28 事件 CRUD + 冲突 + 备份',
   download: '下载生命周期与资源探索',

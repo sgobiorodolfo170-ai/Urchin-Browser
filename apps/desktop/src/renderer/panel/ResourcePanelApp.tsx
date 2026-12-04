@@ -9,6 +9,22 @@ import {
 } from '@urchin/ipc-contract';
 import { DownloadsTab } from './DownloadsTab';
 
+type PanelTab = 'resources' | 'downloads';
+
+/**
+ * 主进程 → 面板页面的选项卡切换推送（与 src/main/clipper/panel.ts 的
+ * CLIPPER_PANEL_SELECT_TAB_CHANNEL 同名）：下载动作发生时若面板已打开，
+ * 主进程原地推 tab 而不重建窗口，避免闪动与批量下载反复重建。
+ */
+const SELECT_TAB_CHANNEL = 'clipper:select-tab';
+
+/** 面板初始选项卡：下载动作自动弹出时主进程以 ?tab=downloads 打开。 */
+function initialTab(): PanelTab {
+  return new URLSearchParams(location.search).get('tab') === 'downloads'
+    ? 'downloads'
+    : 'resources';
+}
+
 const LABELS = {
   video: '视频',
   picture: '图片',
@@ -91,7 +107,7 @@ function ResourceThumbnail({
 }
 export function ResourcePanelApp() {
   const tabId = Number(new URLSearchParams(location.search).get('tabId'));
-  const [tab, setTab] = useState<'resources' | 'downloads'>('resources');
+  const [tab, setTab] = useState<PanelTab>(initialTab);
   const [showFiltered, setShowFiltered] = useState(false);
   const [preview, setPreview] = useState<{ name: string; url: string } | null>(null);
   const previewRef = useRef<HTMLElement>(null);
@@ -156,13 +172,35 @@ export function ResourcePanelApp() {
       if (request === generation.current) setLoading(false);
     }
   };
+  /**
+   * 资源列表首次可见时才探查网页。
+   *
+   * 下载动作自动弹出面板（?tab=downloads）时首屏是下载列表，此时不必也
+   * 不应立即探查网页：既不浪费一次全框架 executeJavaScript，也避免挂靠标签
+   * 已失效时在下载列表上方闪出「网页已关闭」错误条。
+   */
+  const scannedTabId = useRef<number | null>(null);
   useEffect(() => {
+    if (tab !== 'resources' || scannedTabId.current === tabId) return;
+    scannedTabId.current = tabId;
     const scanGeneration = generation;
     void scan();
     return () => {
       scanGeneration.current++;
     };
-  }, [tabId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, tabId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /**
+   * 主进程推送的选项卡切换（下载动作发生时面板已打开 → 原地切到下载列表，
+   * 主进程不重建窗口）。preload 未提供 on（单测/极旧壳）时静默跳过。
+   */
+  useEffect(() => {
+    const unsubscribe = window.urchin.on?.(SELECT_TAB_CHANNEL, (payload) => {
+      const next = (payload as { tab?: unknown } | undefined)?.tab;
+      if (next === 'resources' || next === 'downloads') setTab(next);
+    });
+    return () => unsubscribe?.();
+  }, []);
   const available = resources.filter((resource) => showFiltered || !resource.excludedReason);
   const filteredCount = resources.filter((resource) => resource.excludedReason).length;
   const visible = available.filter((resource) => filter === 'all' || resource.category === filter);

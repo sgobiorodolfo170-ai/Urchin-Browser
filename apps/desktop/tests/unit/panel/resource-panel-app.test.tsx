@@ -17,6 +17,14 @@ import type { DownloadItem } from '@urchin/ipc-contract';
 import { ResourcePanelApp } from '../../../src/renderer/panel/ResourcePanelApp';
 
 const invoke = vi.fn();
+/** 主进程 → 面板页面的选项卡推送回调（clipper:select-tab） */
+let selectTabListener: ((payload: unknown) => void) | undefined;
+const on = vi.fn((channel: string, callback: (payload: unknown) => void) => {
+  if (channel === 'clipper:select-tab') selectTabListener = callback;
+  return () => {
+    selectTabListener = undefined;
+  };
+});
 
 /** 资源 tab 挂载即扫描：合法空响应与就绪媒体组件，避免 zod 解析失败走错误分支 */
 const EMPTY_SCAN = { resources: [] };
@@ -53,8 +61,10 @@ beforeEach(() => {
     if (channel === 'tab.list') return { tabs: [{ id: 9, active: true }] };
     return {};
   });
+  on.mockClear();
+  selectTabListener = undefined;
   Object.defineProperty(window, 'urchin', {
-    value: { invoke },
+    value: { invoke, on },
     writable: true,
     configurable: true,
   });
@@ -62,6 +72,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  window.history.replaceState({}, '', '/');
 });
 
 describe('ResourcePanelApp · tab 结构', () => {
@@ -119,6 +130,34 @@ describe('ResourcePanelApp · tab 结构', () => {
       expect(invoke.mock.calls.some(([ch]) => ch === 'download.list')).toBe(true);
     });
     expect(await screen.findByText('暂无下载记录')).toBeInTheDocument();
+  });
+
+  it('opens directly on the downloads tab (tab=downloads) without scanning the page', async () => {
+    // 下载动作自动弹出：主进程以 ?tab=downloads 加载，首帧即下载列表
+    window.history.replaceState({}, '', '/panel.html?mode=downloads&tabId=1&tab=downloads');
+    render(<ResourcePanelApp />);
+    await waitFor(() => {
+      expect(invoke.mock.calls.some(([ch]) => ch === 'download.list')).toBe(true);
+    });
+    expect(screen.getByRole('tab', { name: '下载列表' })).toHaveAttribute('aria-selected', 'true');
+    // 下载列表首屏不必探查网页（也避免标签失效时闪出错误条）
+    expect(invoke.mock.calls.some(([ch]) => ch === 'download.scan')).toBe(false);
+  });
+
+  it('switches tab in place when main pushes clipper:select-tab', async () => {
+    render(<ResourcePanelApp />);
+    await screen.findByText('资源列表');
+    expect(screen.getByRole('tab', { name: '资源列表' })).toHaveAttribute('aria-selected', 'true');
+
+    // 面板已打开时又有下载动作 → 主进程推送切 tab（不重建窗口）
+    expect(selectTabListener).toBeTypeOf('function');
+    act(() => {
+      selectTabListener?.({ tab: 'downloads' });
+    });
+    expect(screen.getByRole('tab', { name: '下载列表' })).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => {
+      expect(invoke.mock.calls.some(([ch]) => ch === 'download.list')).toBe(true);
+    });
   });
 });
 

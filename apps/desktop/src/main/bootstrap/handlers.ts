@@ -54,7 +54,7 @@ import { TabDetachDragSupervisor } from '../tabs/tab-detach-drag';
 import { registerHistoryHandlers } from '../history';
 import { registerBookmarkHandlers } from '../bookmarks';
 import { registerSettingsHandlers } from '../settings';
-import { registerDownloadHandlers } from '../downloads';
+import { registerDownloadHandlers, type DownloadItem } from '../downloads';
 import { registerResourceHandlers } from '../downloads/resource-handlers';
 import { registerImportHandlers } from '../import';
 import { registerBackupHandlers } from '../backup';
@@ -550,8 +550,10 @@ export function registerIpcHandlers(ctx: AppContext): void {
     getParentWindow: () => ctx.windowManager.getWindow(resourceWindowId)?.browserWindow ?? null,
     preloadPath: join(__dirname, '..', 'preload', 'index.js'),
     getLayout: () => getLayoutState('left', resourceWindowId),
-    onLoad: async (win, tabId) => {
-      const query = { mode: 'downloads', tabId: String(tabId) };
+    onLoad: async (win, tabId, tab) => {
+      // tab 随 query 下发（而非只靠推送）：页面首帧就落在正确选项卡，
+      // 不会出现「先资源列表后跳下载列表」的闪动（下载动作自动弹出时 tab=downloads）
+      const query = { mode: 'downloads', tabId: String(tabId), tab };
       if (!app.isPackaged && process.env.NODE_ENV !== 'production') {
         const url = new URL(process.env.URCHIN_RENDERER_URL ?? 'http://localhost:5173');
         url.pathname = '/panel.html';
@@ -575,8 +577,50 @@ export function registerIpcHandlers(ctx: AppContext): void {
     },
   });
 
+  /**
+   * 取下载面板应挂靠的 tabId：优先面板上次所在窗口的焦点窗格活动标签。
+   *
+   * tabId 只影响「资源列表」选项卡的网页探查，取活动标签即可；
+   * 自动弹面板时用户正在下载，活动标签就是发起下载的页面（绝大多数场景）。
+   */
+  const panelTabId = (): number | undefined => {
+    const windowId = ctx.windowManager.getWindow(resourceWindowId)?.id ?? defaultWindowId(ctx);
+    return ctx.tabManager.getActiveTabInPane(windowId, getFocusedPane(windowId))?.id;
+  };
+
+  /**
+   * 下载动作 → 自动弹出地址栏下载面板并定位「下载列表」选项卡
+   * （2026-12-04 用户指令：有下载动作时即可查看进度与下载情况）。
+   *
+   * 三点约束：
+   * - 只对真正进入列表的下载生效：无痕下载（ephemeral）只驻留内存、不进 list()，
+   *   弹面板只会看到「暂无下载记录」，故跳过；
+   * - 面板已打开 → selectTab 原地切 tab（不重建），批量资源下载（每项一次 created）
+   *   不会反复重建面板、也不会打断用户正在看的列表；
+   * - 面板未打开/页面未就绪 → open(..., { tab: 'downloads', focus: false })，
+   *   以 query 首帧落在下载列表，且 showInactive 不抢焦点，不打断网页浏览与输入。
+   */
+  const onDownloadStarted = (item: DownloadItem): void => {
+    // ephemeral 下载不在 list() 内：这一步同时过滤无痕下载
+    if (!downloadManager.list().some((entry) => entry.id === item.id)) return;
+    const tabId = panelTabId();
+    if (tabId === undefined) {
+      log.warn('download panel auto-open skipped: no active tab');
+      return;
+    }
+    resourceWindowId = ctx.tabManager.getTab(tabId)?.windowId ?? defaultWindowId(ctx);
+    if (resourcePanel.selectTab('downloads')) {
+      log.info('download panel switched to downloads tab', { tabId });
+      return;
+    }
+    resourcePanel.open(tabId, { tab: 'downloads', focus: false });
+    log.info('download panel auto-opened on downloads tab', { tabId });
+  };
+  downloadManager.on('created', onDownloadStarted);
+
   const disposeNativeDownloads = ctx.disposeDownloads;
   ctx.disposeDownloads = async () => {
+    downloadManager.off('created', onDownloadStarted);
     await disposeResources();
     await disposeNativeDownloads?.();
   };

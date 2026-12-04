@@ -30,6 +30,34 @@ interface PanelHostWindow {
 }
 export type { PanelHostWindow };
 
+/**
+ * 面板内选项卡（下载面板：资源列表 / 下载列表）。
+ *
+ * 下载动作触发自动弹出时直接定位「下载列表」（2026-12-04 用户指令），
+ * 使下载进度无需用户再点一次选项卡即可见。
+ */
+export type ClipperPanelTab = 'resources' | 'downloads';
+
+/**
+ * 主进程 → 面板页面的选项卡切换推送。
+ *
+ * 面板已打开时原地切换（不重建窗口），避免用户正在看的列表闪烁/滚动位置丢失，
+ * 也避免批量资源下载（每项一次 created）反复重建面板。
+ * 渲染侧监听点：src/renderer/panel/ResourcePanelApp.tsx（字面量同名通道）。
+ */
+export const CLIPPER_PANEL_SELECT_TAB_CHANNEL = 'clipper:select-tab';
+
+/** 打开面板的可选行为。 */
+export interface ClipperPanelOpenOptions {
+  /** 初始选项卡，默认 'resources'（经页面 query 传递，不依赖推送时序）。 */
+  readonly tab?: ClipperPanelTab;
+  /**
+   * 是否抢焦点，默认 true。
+   * 下载动作自动弹出传 false（showInactive）：面板只是通知进度，不该打断用户浏览/输入。
+   */
+  readonly focus?: boolean;
+}
+
 export interface ClipperPanelOptions {
   /** 下载等持续任务面板可以保持打开，由用户显式关闭。 */
   readonly closeOnBlur?: boolean;
@@ -37,7 +65,7 @@ export interface ClipperPanelOptions {
   readonly preloadPath: string;
   readonly getLayout: () => { leftWidth: number; rightWidth: number; bottomHeight: number };
   /** 加载面板页面（dev: dev server + ?view=clipper；prod: loadFile + query） */
-  readonly onLoad: (win: BrowserWindow, tabId: number) => Promise<void>;
+  readonly onLoad: (win: BrowserWindow, tabId: number, tab: ClipperPanelTab) => Promise<void>;
   /** 面板宽度上限（px），默认剪藏 560；下载面板传 DOWNLOAD_PANEL_WIDTH（560 × 2/3） */
   readonly width?: number;
   /** 水平定位策略：'center'（默认）中区居中；'right-edge' 网页右缘贴齐避让滚动条 */
@@ -80,6 +108,8 @@ export function computeClipperPanelBounds(params: {
 
 export class ClipperPanel {
   private win: BrowserWindow | null = null;
+  /** 面板页面是否加载完成（selectTab 的推送前提：页面未就绪时推送会丢失） */
+  private ready = false;
   private readonly options: ClipperPanelOptions;
 
   constructor(options: ClipperPanelOptions) {
@@ -90,9 +120,16 @@ export class ClipperPanel {
     return this.win !== null && !this.win.isDestroyed();
   }
 
-  /** 打开面板；已打开时先关闭再按新 tabId 重载，避免旧页面残留 */
-  open(tabId: number): void {
+  /**
+   * 打开面板；已打开时先关闭再按新 tabId 重载，避免旧页面残留。
+   *
+   * @param options.tab 初始选项卡（默认 'resources'），随页面 query 下发，不依赖推送时序
+   * @param options.focus 是否抢焦点（默认 true）；自动弹出场景传 false 走 showInactive
+   */
+  open(tabId: number, options: ClipperPanelOpenOptions = {}): void {
     if (this.isOpen) this.close();
+    const tab = options.tab ?? 'resources';
+    this.ready = false;
     const parent = this.options.getParentWindow();
     if (!parent) {
       log.warn('clipper panel: parent window not available');
@@ -147,22 +184,41 @@ export class ClipperPanel {
     win.webContents.on('will-navigate', (event) => event.preventDefault());
 
     void this.options
-      .onLoad(win, tabId)
+      .onLoad(win, tabId, tab)
       .then(() => {
-        if (!win.isDestroyed()) win.show();
+        if (win.isDestroyed()) return;
+        // 加载期间面板可能已被关闭/重建：只认当前窗口，避免旧 promise 给新窗口打标记
+        if (this.win === win) this.ready = true;
+        if (options.focus === false) win.showInactive();
+        else win.show();
       })
       .catch((err: unknown) => {
         log.error('clipper panel load failed', { error: String(err) });
         if (!win.isDestroyed()) win.destroy();
         this.win = null;
+        this.ready = false;
       });
-    log.info('clipper panel opened', { tabId });
+    log.info('clipper panel opened', { tabId, tab, focus: options.focus !== false });
+  }
+
+  /**
+   * 已打开时原地切换选项卡（推送事件，不重建窗口）。
+   *
+   * @returns true = 已推送；false = 面板未打开或页面尚未加载完成
+   *          （调用方此时应改用 open(tabId, { tab }) 按 query 重载，保证结果确定）
+   */
+  selectTab(tab: ClipperPanelTab): boolean {
+    const win = this.win;
+    if (!win || win.isDestroyed() || !this.ready) return false;
+    win.webContents.send(CLIPPER_PANEL_SELECT_TAB_CHANNEL, { tab });
+    return true;
   }
 
   /** 关闭并销毁面板窗口（幂等） */
   close(): void {
     if (this.win && !this.win.isDestroyed()) this.win.destroy();
     this.win = null;
+    this.ready = false;
     log.info('clipper panel closed');
   }
 

@@ -104,3 +104,44 @@ it('opens the workspace manager from the card menu', () => {
   expect(onEditWorkspace).toHaveBeenCalledWith(expect.objectContaining({ id: 'default' }));
   expect(screen.queryByRole('menu')).toBeNull();
 });
+
+it('shows the workspace icon filling the card instead of the snapshot when the page is the homepage', () => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = vi.fn();
+      disconnect = vi.fn();
+    },
+  );
+  const icon = 'data:image/png;base64,aWNvbi1wbmc=';
+  const snapshot = 'data:image/jpeg;base64,c25hcHNob3Q=';
+  render(
+    <WorkspaceOverviewPage
+      items={[
+        {
+          workspace: {
+            id: 'default',
+            name: '默认',
+            color: 'blue',
+            isDefault: true,
+            createdAt: 0,
+            icon,
+          },
+          snapshot,
+          homepageActive: true,
+        },
+      ]}
+      currentWorkspaceId="default"
+      onSwitch={() => undefined}
+      onCreate={() => Promise.resolve()}
+      onReorder={() => undefined}
+      onEditWorkspace={() => undefined}
+      onFreezeWorkspace={() => undefined}
+    />,
+  );
+  const avatarImage = document.querySelector('img[data-workspace-avatar-image]');
+  expect(avatarImage).toHaveAttribute('src', icon);
+  // 图标铺满整卡：不再使用截图，图标容器撑满卡片内容区
+  expect(document.querySelector(`img[src="${snapshot}"]`)).toBeNull();
+  expect(avatarImage?.parentElement).toHaveClass('absolute', 'inset-0', 'h-full', 'w-full');
+});

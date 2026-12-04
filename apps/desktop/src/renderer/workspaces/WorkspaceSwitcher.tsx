@@ -60,7 +60,10 @@ export function WorkspaceSwitcher({
       ref={btnRef}
       type="button"
       className={cn(
-        'ui-interactive group relative flex h-10 w-10 shrink-0 select-none items-center justify-center rounded-md border shadow-sm',
+        // 自定义图标须铺满整个图形框（2026-12-04 用户指令：原图标 32px 小于 40px 按钮，
+        // 四周露出按钮底色形成白边）：overflow-hidden 裁掉图标溢出圆角的部分，
+        // 图标层按按钮同尺寸铺满。
+        'ui-interactive group relative flex h-10 w-10 shrink-0 select-none items-center justify-center overflow-hidden rounded-md border shadow-sm',
         'border-border/60 bg-surface hover:border-primary/40',
       )}
       title={
@@ -76,7 +79,7 @@ export function WorkspaceSwitcher({
       onClick={onClick}
     >
       {workspace ? (
-        <WorkspaceAvatar workspace={workspace} className="h-8 w-8 text-sm" />
+        <WorkspaceAvatar workspace={workspace} className="h-10 w-10 rounded-md text-sm" />
       ) : (
         <span className="text-text-secondary">—</span>
       )}

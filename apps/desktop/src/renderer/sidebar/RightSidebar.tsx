@@ -145,7 +145,8 @@ export function RightSidebar({
       {effectiveExpanded ? (
         <>
           {/* 工作区入口（2026-12-04 用户指令）：展开态与折叠态一致，只显示当前
-           *  工作区的一个图标；切换/总览页入口沿用同一 WorkspaceSwitcher 语义。 */}
+           *  工作区的一个图标；切换/总览页入口沿用同一 WorkspaceSwitcher 语义。
+           *  行内自动居中已退役（2026-12-04 用户指令），恢复默认靠左排列。 */}
           <div className="flex h-11 shrink-0 items-center border-b border-border px-2">
             <WorkspaceSwitcher
               workspace={workspaces.find((w) => w.id === currentWorkspaceId)}

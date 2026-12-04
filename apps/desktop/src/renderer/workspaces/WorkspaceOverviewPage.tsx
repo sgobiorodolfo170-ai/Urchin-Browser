@@ -62,6 +62,11 @@ export interface WorkspaceOverviewItem {
   readonly snapshot?: string;
   /** 工作区关联进程的实时资源使用；首帧或采集不可用时字段为 null。 */
   readonly metrics?: WorkspaceResourceMetrics;
+  /**
+   * 该工作区当前页是否为浏览器主页（urchin://newtab）。
+   * 为 true 时卡片忽略截图，直接用工作区图标铺满整卡（用户指令 2026-12-04）。
+   */
+  readonly homepageActive?: boolean;
 }
 
 export interface WorkspaceOverviewPageProps {
@@ -322,12 +327,23 @@ const WorkspaceCardPreview = memo(function WorkspaceCardPreview({
   name,
   color,
   icon,
+  homepage = false,
 }: {
   snapshot?: string;
   name: string;
   color: WorkspaceColor;
   icon?: string;
+  /** 当前页是主页：忽略截图，工作区图标铺满整卡（用户指令 2026-12-04）。 */
+  homepage?: boolean;
 }): React.JSX.Element {
+  if (homepage) {
+    return (
+      <WorkspaceAvatar
+        workspace={{ name, color, icon }}
+        className="absolute inset-0 h-full w-full rounded-none text-[72px]"
+      />
+    );
+  }
   if (snapshot) {
     return (
       <img
@@ -361,6 +377,7 @@ const WorkspaceCard = memo(function WorkspaceCard({
   workspace,
   snapshot,
   metrics,
+  homepage = false,
   active,
   onSwitch,
   onContextMenu,
@@ -372,6 +389,8 @@ const WorkspaceCard = memo(function WorkspaceCard({
   readonly workspace: Workspace;
   readonly snapshot?: string;
   readonly metrics?: WorkspaceResourceMetrics;
+  /** 该工作区当前页是主页：图标铺满整卡，优先于截图。 */
+  readonly homepage?: boolean;
   readonly active: boolean;
   readonly onSwitch: (workspaceId: string) => void;
   /** 右键：打开工作区卡片菜单（编辑 / 冷冻），阻止原生网页菜单。 */
@@ -413,12 +432,12 @@ const WorkspaceCard = memo(function WorkspaceCard({
       const rect = el.getBoundingClientRect();
       const offsetX = (event.clientX - rect.left) / Math.max(1, rect.width) - 0.5;
       const offsetY = (event.clientY - rect.top) / Math.max(1, rect.height) - 0.5;
-      // 倾斜幅度 ±10°/±15°、抬升 16px、放大 5%：比上一版更明显的 3D 悬浮，
+      // 倾斜幅度 ±10°/±15°、抬升 20px、放大 6%：比上一版更明显的 3D 悬浮，
       // 但仍控制整窗截图的透视拉伸，避免文字与网页缩略图失真。
       el.style.setProperty('--tilt-x', `${(-offsetY * 10).toFixed(2)}deg`);
       el.style.setProperty('--tilt-y', `${(offsetX * 15).toFixed(2)}deg`);
-      el.style.setProperty('--lift', '-16px');
-      el.style.setProperty('--scale', '1.05');
+      el.style.setProperty('--lift', '-20px');
+      el.style.setProperty('--scale', '1.06');
       el.style.setProperty('--glow-x', `${((offsetX + 0.5) * 100).toFixed(1)}%`);
       el.style.setProperty('--glow-y', `${((offsetY + 0.5) * 100).toFixed(1)}%`);
       el.style.setProperty('--glow-opacity', '1');
@@ -464,7 +483,11 @@ const WorkspaceCard = memo(function WorkspaceCard({
         data-workspace-card-visual="true"
         className={cn(
           'absolute inset-0 block overflow-hidden rounded-xl border bg-surface-secondary',
-          'transition-[transform,border-color] duration-150 ease-out will-change-transform motion-reduce:transition-none',
+          // 3D 悬浮（2026-12-04 用户指令）：静态层保留一层浅投影作为「离面」基线，
+          // 悬停时投影大幅加深并拉开，配合倾斜/抬升让卡片真正浮离网格。
+          'shadow-[0_6px_18px_-10px_rgba(15,23,42,0.28)]',
+          'hover:shadow-[0_28px_56px_-20px_rgba(15,23,42,0.55)]',
+          'transition-[transform,border-color,box-shadow] duration-150 ease-out will-change-transform motion-reduce:transition-none',
           active
             ? 'border-primary/70 outline outline-2 outline-primary/50 outline-offset-2'
             : 'border-border hover:border-primary/60',
@@ -480,6 +503,7 @@ const WorkspaceCard = memo(function WorkspaceCard({
           name={workspace.name}
           color={workspace.color}
           icon={workspace.icon}
+          homepage={homepage}
         />
         {/* 指针跟随高光：只做受光提亮，不遮挡截图内容 */}
         <span
@@ -491,29 +515,31 @@ const WorkspaceCard = memo(function WorkspaceCard({
               'radial-gradient(380px circle at var(--glow-x, 50%) var(--glow-y, 50%), rgba(255,255,255,0.4), transparent 64%)',
           }}
         />
-        {/* 工作区名：实色胶囊标签（无渐变/无阴影），保持整窗截图比例不被底部遮罩侵占 */}
+        {/* 工作区名（2026-12-04 用户指令）：改为 3D 悬浮胶囊——全圆角 + 投影拉开
+         *  悬浮高度 + 顶部 1px 高光，与标签页凸起样式同一套视觉语言。 */}
         <span
           data-workspace-card-name
-          className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-md border border-border bg-surface px-2 py-0.5 text-[13px] font-medium text-text"
+          className="absolute bottom-2 left-2 z-20 flex max-w-[calc(100%-1rem)] items-center gap-1.5 rounded-full border border-border/80 bg-surface/95 px-2.5 py-1 text-[13px] font-medium text-text shadow-[0_8px_18px_-8px_rgba(15,23,42,0.45)] backdrop-blur-sm before:pointer-events-none before:absolute before:inset-x-2.5 before:top-0 before:h-px before:bg-white/70"
         >
           <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', colorInfo.avatar)} />
           <span className="min-w-0 truncate">{workspace.name}</span>
         </span>
         {/* 内存/网络指标（2026-12-04 用户指令：展示框扩大一倍并优化排版）：
-         *  字号 10→13px、内边距与圆角同步放大，两行右对齐、等宽数字，数值用
-         *  主文本色强调、单位随数值同行，缩略图上有半透明底保证可读性。 */}
+         *  字号 10→13px、内边距与圆角同步放大，等宽数字，数值用主文本色强调、
+         *  单位随数值同行；展示框加投影与顶部高光形成 3D 悬浮立体感。
+         *  内存行两端对齐：「内存」标签居左且加粗实色，数值居右（2026-12-04）。 */}
         <span
           data-workspace-card-metrics
           aria-hidden="true"
-          className="pointer-events-none absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col items-end gap-1 whitespace-nowrap rounded-lg border border-border/80 bg-surface/95 px-3 py-2 text-[13px] font-medium leading-tight shadow-sm backdrop-blur-sm tabular-nums text-text-secondary"
+          className="pointer-events-none absolute right-3 top-3 z-20 flex max-w-[calc(100%-1.5rem)] flex-col items-stretch gap-1 whitespace-nowrap rounded-xl border border-border/80 bg-surface/95 px-3 py-2 text-[13px] font-medium leading-tight text-text-secondary shadow-[0_10px_24px_-10px_rgba(15,23,42,0.4)] backdrop-blur-sm tabular-nums before:pointer-events-none before:absolute before:inset-x-3 before:top-0 before:h-px before:bg-white/70"
         >
-          <span data-workspace-memory className="flex items-center gap-2">
-            <span className="text-[12px] font-normal opacity-70">内存</span>
+          <span data-workspace-memory className="flex w-full items-center justify-between gap-2">
+            <span className="text-[12px] font-bold text-text">内存</span>
             <span className="font-semibold text-text tabular-nums">
               {formatMetricBytes(metrics?.memoryBytes)}
             </span>
           </span>
-          <span className="flex items-center gap-3">
+          <span className="flex items-center justify-end gap-3">
             <span data-workspace-upload className="flex items-center gap-1">
               <span className="text-[12px] font-normal opacity-70">↑</span>
               <span className="font-semibold text-text tabular-nums">
@@ -728,6 +754,7 @@ export function WorkspaceOverviewPage({
             workspace={defaultItem.workspace}
             snapshot={defaultItem.snapshot}
             metrics={defaultItem.metrics}
+            homepage={defaultItem.homepageActive}
             active={defaultItem.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
             onContextMenu={openCardMenu}
@@ -740,6 +767,7 @@ export function WorkspaceOverviewPage({
             workspace={incognitoItem.workspace}
             snapshot={incognitoItem.snapshot}
             metrics={incognitoItem.metrics}
+            homepage={incognitoItem.homepageActive}
             active={incognitoItem.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
             onContextMenu={openCardMenu}
@@ -752,6 +780,7 @@ export function WorkspaceOverviewPage({
             workspace={item.workspace}
             snapshot={item.snapshot}
             metrics={item.metrics}
+            homepage={item.homepageActive}
             active={item.workspace.id === currentWorkspaceId}
             onSwitch={switchCard}
             onContextMenu={openCardMenu}

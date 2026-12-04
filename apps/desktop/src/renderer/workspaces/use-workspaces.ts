@@ -747,12 +747,32 @@ export function useWorkspaces({
   /** 总览页数据：每工作区一张卡片 + 已采集的整窗快照（无快照时组件渲染占位）。 */
   const workspaceOverviewItems: readonly WorkspaceOverviewItem[] = useMemo(
     () =>
-      workspaces.map((ws) => ({
-        workspace: ws,
-        snapshot: workspaceSnapshots[ws.id],
-        metrics: workspaceMetrics[ws.id],
-      })),
-    [workspaces, workspaceSnapshots, workspaceMetrics],
+      workspaces.map((ws) => {
+        // 该工作区当前页：当前工作区取激活标签，其余取最近激活指针（tab:event 维护）。
+        const activeId =
+          ws.id === activeWorkspaceId
+            ? activeTabId
+            : (lastActiveByWorkspaceRef.current[ws.id] ?? null);
+        const tab =
+          activeId === null ? undefined : tabs.find((candidate) => candidate.id === activeId);
+        return {
+          workspace: ws,
+          snapshot: workspaceSnapshots[ws.id],
+          metrics: workspaceMetrics[ws.id],
+          // 主页（urchin://newtab）没有可预览内容：卡片改为工作区图标铺满整卡
+          //（用户指令 2026-12-04），优先于已有截图。
+          homepageActive: !!tab?.url?.startsWith('urchin://newtab'),
+        };
+      }),
+    [
+      workspaces,
+      workspaceSnapshots,
+      workspaceMetrics,
+      tabs,
+      activeTabId,
+      activeWorkspaceId,
+      lastActiveByWorkspaceRef,
+    ],
   );
 
   // 当前工作区的标签（展开/折叠列表都按工作区过滤，TP7）

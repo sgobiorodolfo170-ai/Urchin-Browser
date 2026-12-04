@@ -287,6 +287,59 @@ export type TabDetachDragCancelReq = z.infer<typeof tabDetachDragCancelReqSchema
 export const tabDetachDragCancelResSchema = z.object({ ok: z.literal(true) });
 export type TabDetachDragCancelRes = z.infer<typeof tabDetachDragCancelResSchema>;
 
+/**
+ * 标签内存维护（2026-12-04 用户指令；悬浮球右键菜单、总览页工作区卡片与设置页共用）。
+ *
+ * 窗口级动作作用于**请求窗口内的全部工作区**（不跨窗口，避免误伤其它窗口的浏览现场）：
+ * - close-all：关闭全部标签，固定标签按既有「不可关闭」规则保留；
+ * - freeze-all：冷冻全部可冷冻标签（跳过活动/固定/已冷冻/正在播放音频/genoffice/总览页）；
+ * - unfreeze-all：解冻窗口内全部已冷冻标签（与 freeze-all 互为一对，菜单按状态二选一）；
+ * - release-idle：只结束闲置标签的渲染进程回收内存——**不置冷冻标识、不改变标签外观**，
+ *   再次点击该标签时自动重新加载（与 frozen 的区别：frozen 需显式解冻且显示雪花）。
+ *
+ * 工作区级动作限定 `workspaceId`（总览页卡片右键，语义同标签冷冻）：
+ * - freeze-workspace：冷冻该工作区内全部标签（含当前激活标签，激活标签最后处理）；
+ * - unfreeze-workspace：解冻该工作区内全部已冷冻标签。
+ */
+export const tabMaintenanceActionSchema = z.enum([
+  'close-all',
+  'freeze-all',
+  'unfreeze-all',
+  'release-idle',
+  'freeze-workspace',
+  'unfreeze-workspace',
+]);
+export type TabMaintenanceAction = z.infer<typeof tabMaintenanceActionSchema>;
+
+export const tabMaintenanceReqSchema = z
+  .object({
+    windowId: windowIdSchema,
+    action: tabMaintenanceActionSchema,
+    /** 工作区级动作（freeze-workspace / unfreeze-workspace）的目标工作区；窗口级动作省略 */
+    workspaceId: z.string().min(1).optional(),
+  })
+  .refine(
+    (req) =>
+      req.action === 'freeze-workspace' || req.action === 'unfreeze-workspace'
+        ? req.workspaceId !== undefined
+        : true,
+    { message: '工作区级标签维护必须指定 workspaceId', path: ['workspaceId'] },
+  );
+export type TabMaintenanceReq = z.infer<typeof tabMaintenanceReqSchema>;
+
+export const tabMaintenanceResSchema = z.object({
+  ok: z.literal(true),
+  windowId: windowIdSchema,
+  action: tabMaintenanceActionSchema,
+  /** 工作区级动作回显的目标工作区（窗口级动作省略） */
+  workspaceId: z.string().optional(),
+  /** 实际处理（关闭/冷冻/解冻/释放）的标签数 */
+  affected: z.number().int().nonnegative(),
+  /** 按规则跳过的标签数（固定/活动/已冷冻/正在播放音频等） */
+  skipped: z.number().int().nonnegative(),
+});
+export type TabMaintenanceRes = z.infer<typeof tabMaintenanceResSchema>;
+
 // ============================================================================
 // Window 域
 // ============================================================================
@@ -1007,6 +1060,18 @@ export const uiStatusBarBallClickReqSchema = z.object({}).default({});
 export type UiStatusBarBallClickReq = z.infer<typeof uiStatusBarBallClickReqSchema>;
 export const uiStatusBarBallClickResSchema = z.object({ ok: z.literal(true) });
 export type UiStatusBarBallClickRes = z.infer<typeof uiStatusBarBallClickResSchema>;
+
+/**
+ * ui.statusbar.ball.menu：悬浮球右键单击（未拖动）弹出维护菜单（2026-12-04 用户指令）。
+ *
+ * 菜单由主进程用原生 Menu 构建并 popup——球窗口只有 52px，渲染层浮层会被窗口边界裁剪。
+ * 菜单项为标签维护三动作（关闭全部 / 冷冻全部 / 释放闲置），动作直接在主进程内
+ * 调用 TabManager，不回流渲染层。
+ */
+export const uiStatusBarBallMenuReqSchema = z.object({}).default({});
+export type UiStatusBarBallMenuReq = z.infer<typeof uiStatusBarBallMenuReqSchema>;
+export const uiStatusBarBallMenuResSchema = z.object({ ok: z.literal(true) });
+export type UiStatusBarBallMenuRes = z.infer<typeof uiStatusBarBallMenuResSchema>;
 
 /** ui.find.*：焦点栏原生网页页内查找，查找框由状态栏悬浮层呈现。 */
 export const uiFindOpenReqSchema = z.object({}).default({});
@@ -2805,6 +2870,7 @@ export const ipcSchema = {
     req: tabDetachDragStartReqSchema,
     res: tabDetachDragStartResSchema,
   },
+  'tab.maintenance': { req: tabMaintenanceReqSchema, res: tabMaintenanceResSchema },
   'tab.detachDrag.cancel': {
     req: tabDetachDragCancelReqSchema,
     res: tabDetachDragCancelResSchema,
@@ -2925,6 +2991,10 @@ export const ipcSchema = {
   'ui.statusbar.ball.dragEnd': {
     req: uiStatusBarBallDragEndReqSchema,
     res: uiStatusBarBallDragEndResSchema,
+  },
+  'ui.statusbar.ball.menu': {
+    req: uiStatusBarBallMenuReqSchema,
+    res: uiStatusBarBallMenuResSchema,
   },
   'ui.find.open': { req: uiFindOpenReqSchema, res: uiFindOpenResSchema },
   'ui.find.query': { req: uiFindQueryReqSchema, res: uiFindQueryResSchema },

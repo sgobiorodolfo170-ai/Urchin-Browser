@@ -10,21 +10,30 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
   webBlockedReasonSchema,
+  webDialogSnapshotSchema,
+  webDownloadSnapshotSchema,
   webGapKindSchema,
   webRoleSchema,
+  webUploadFileSchema,
   type EryaResourceRef,
   type EryaWebLocateArgs,
   type EryaWebLocateResult,
   type EryaWebClickArgs,
   type EryaWebClickResult,
+  type EryaWebExpectDownloadArgs,
+  type EryaWebExpectDownloadResult,
   type EryaWebFillArgs,
   type EryaWebFillResult,
+  type EryaWebHandleDialogArgs,
+  type EryaWebHandleDialogResult,
   type EryaWebObserveArgs,
   type EryaWebObserveResult,
   type EryaWebScrollArgs,
   type EryaWebScrollResult,
   type EryaWebSelectArgs,
   type EryaWebSelectResult,
+  type EryaWebUploadArgs,
+  type EryaWebUploadResult,
   type EryaWebWaitForArgs,
   type EryaWebWaitForResult,
 } from '../../shared/erya-contract';
@@ -57,6 +66,13 @@ export const WEB_CLICK_SCRIPT_TIMEOUT_MS = 5000;
 export const WEB_CLICK_SETTLE_MAX_MS = 1000;
 const WEB_CLICK_POLL_MS = 50;
 const WEB_JOURNAL_MAX = 256;
+/** 弹窗等待与 beforeunload 关闭后的导航观察上限。 */
+export const WEB_DIALOG_WATCH_MAX_MS = 8000;
+export const WEB_DIALOG_SETTLE_MAX_MS = 1000;
+/** 上传文件数上限与下载轮询步长。 */
+export const WEB_UPLOAD_MAX_FILES = 10;
+const WEB_UPLOAD_MARKER_PREFIX = 'u-';
+const WEB_DOWNLOAD_POLL_MS = 100;
 
 export type WebObservedRole = z.infer<typeof webRoleSchema>;
 
@@ -89,12 +105,54 @@ export interface WebTabSummary {
   readonly origin: string;
 }
 
+/** 宿主签发的 JS 弹窗快照；dialogRef 只在会话内有效。 */
+export type WebDialogSnapshot = z.infer<typeof webDialogSnapshotSchema>;
+export type WebDownloadSnapshot = z.infer<typeof webDownloadSnapshotSchema>;
+
+/** 弹窗监听句柄：ready 未就绪时调用方不得产生点击效果。 */
+export interface WebDialogWatch {
+  readonly event: Promise<WebDialogSnapshot | null>;
+  readonly ready: Promise<boolean>;
+  cancel(): void;
+}
+
+/** 宿主固定窄 CDP 适配器：只观察/处理当前弹窗，不向模型开放 CDP。 */
+export interface WebDialogAdapter {
+  watch(tabId: string, signal: AbortSignal): WebDialogWatch | null;
+  /** 当前仍打开的弹窗；不可观察或已关闭返回 null。 */
+  pending(tabId: string): WebDialogSnapshot | null;
+  handle(tabId: string, dialogRef: string, decision: 'accept' | 'dismiss'): Promise<boolean>;
+}
+
+/** 原生选择器返回的文件；path 只在宿主内使用，不进模型与 journal。 */
+export interface WebPickedFile {
+  readonly name: string;
+  readonly size: number;
+  readonly path: string;
+}
+
+export interface WebUploadAdapter {
+  /** 打开原生选择器；用户取消返回 null。 */
+  pickFiles(): Promise<readonly WebPickedFile[] | null>;
+  /** 用固定 CDP 把文件设置到带标记的 input[type=file]。 */
+  setFiles(tabId: string, marker: string, files: readonly WebPickedFile[]): Promise<boolean>;
+}
+
+/** 既有 DownloadManager 的只读视图；不暴露保存路径。 */
+export interface WebDownloadAdapter {
+  list(): readonly WebDownloadSnapshot[];
+}
+
 export interface WebAutomationHost {
   profileId(): string;
   /** 返回 null 表示目标不存在、不是普通网页或协议不受支持。 */
   targetFor(tabId: string): WebTargetSnapshot | null;
   /** 同一窗口的普通网页标签，仅用于点击后关联新标签，不参与授权。 */
   tabsInWindow?(windowId: string): readonly WebTabSummary[];
+  /** 弹窗通道缺失时按 unsupported-control 拒绝，不退回 DOM 脚本猜测。 */
+  dialog?: WebDialogAdapter;
+  upload?: WebUploadAdapter;
+  downloads?: WebDownloadAdapter;
 }
 
 /** 不透明元素引用的宿主侧记录；path 与 fingerprint 永不返回模型。 */
@@ -139,29 +197,53 @@ export interface WebWriteContext extends WebObserveContext {
 
 interface WebJournalBase {
   readonly receipt: EryaReceipt;
-  readonly record: WebElementRecord;
   readonly taskId: string;
   readonly workspaceId: string;
   readonly createdAt: number;
 }
-interface WebClickJournalEntry extends WebJournalBase {
+interface WebElementJournalBase extends WebJournalBase {
+  readonly record: WebElementRecord;
+}
+interface WebClickJournalEntry extends WebElementJournalBase {
   readonly toolId: 'web.click';
   readonly result: EryaWebClickResult;
 }
-interface WebFillJournalEntry extends WebJournalBase {
+interface WebFillJournalEntry extends WebElementJournalBase {
   readonly toolId: 'web.fill';
   readonly result: EryaWebFillResult;
   /** 只存摘要，不存 fill 原文。 */
   readonly expectedHash: string;
   readonly expectedLength: number;
 }
-interface WebSelectJournalEntry extends WebJournalBase {
+interface WebSelectJournalEntry extends WebElementJournalBase {
   readonly toolId: 'web.select';
   readonly result: EryaWebSelectResult;
   readonly expectedValue: string;
   readonly expectedLabel?: string;
 }
-type WebWriteJournalEntry = WebClickJournalEntry | WebFillJournalEntry | WebSelectJournalEntry;
+interface WebDialogJournalEntry extends WebJournalBase {
+  readonly toolId: 'web.handleDialog';
+  readonly result: EryaWebHandleDialogResult;
+  readonly dialog: WebDialogSnapshot;
+  readonly decision: 'accept' | 'dismiss';
+}
+interface WebUploadJournalEntry extends WebElementJournalBase {
+  readonly toolId: 'web.upload';
+  readonly result: EryaWebUploadResult;
+  readonly files: readonly { readonly name: string; readonly size: number }[];
+}
+interface WebDownloadJournalEntry extends WebElementJournalBase {
+  readonly toolId: 'web.expectDownload';
+  readonly result: EryaWebExpectDownloadResult;
+  readonly download: WebDownloadSnapshot;
+}
+type WebWriteJournalEntry =
+  | WebClickJournalEntry
+  | WebFillJournalEntry
+  | WebSelectJournalEntry
+  | WebDialogJournalEntry
+  | WebUploadJournalEntry
+  | WebDownloadJournalEntry;
 
 const rawDomNodeSchema = z
   .object({
@@ -354,6 +436,35 @@ const rawScrollSchema = z
     atBottom: z.boolean().optional(),
     atLeft: z.boolean().optional(),
     atRight: z.boolean().optional(),
+  })
+  .strict();
+
+const rawUploadPreflightSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    multiple: z.boolean().optional(),
+  })
+  .strict();
+const rawUploadMarkSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    multiple: z.boolean().optional(),
+  })
+  .strict();
+const rawUploadStateSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    connected: z.boolean().optional(),
+    files: z.array(webUploadFileSchema).max(WEB_UPLOAD_MAX_FILES).optional(),
   })
   .strict();
 
@@ -634,6 +745,95 @@ function webFieldGuard(): string {
     const maxLength = Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : -1;
     return { ok: true, kind: type === 'textarea' ? 'textarea' : 'input', inputType: type, maxLength, currentLength: String(el.value || '').length };
   };`;
+}
+
+/** upload 三个脚本共用的文件输入判定；只回读 name/size，不读取内容。 */
+function webFileGuard(): string {
+  return `  const fileInputOf = (el) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'input' || String(el.getAttribute('type') || '').toLowerCase() !== 'file') return { blocked: 'unsupported-control' };
+    if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') return { blocked: 'unsupported-control' };
+    if (!isVisible(el)) return { blocked: 'unsupported-control' };
+    return { ok: true, multiple: el.multiple === true };
+  };
+  const filesOf = (el) => {
+    const out = [];
+    const list = el.files;
+    if (!list) return out;
+    for (let index = 0; index < list.length && out.length < ${WEB_UPLOAD_MAX_FILES}; index += 1) {
+      const file = list[index];
+      out.push({ name: String(file.name || '').slice(0, 255), size: Number.isFinite(file.size) ? Math.max(0, Math.floor(file.size)) : 0 });
+    }
+    return out;
+  };`;
+}
+
+export function buildWebUploadPreflightScript(args: WebClickTargetArgs): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+${webFileGuard()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  return fileInputOf(el);
+})()`;
+}
+
+/** 给目标 input 打临时标记，供宿主窄 CDP 精确设置文件；随后必须清理。 */
+export function buildWebUploadMarkScript(args: WebClickTargetArgs & { marker: string }): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+${webFileGuard()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  const info = fileInputOf(el);
+  if (info.blocked) return info;
+  el.setAttribute('data-urchin-upload', ARGS.marker);
+  return { ok: true, multiple: info.multiple };
+})()`;
+}
+
+/** 清理临时标记并回读 input.files；marker 为空时只回读（核验用）。 */
+export function buildWebUploadStateScript(
+  args: WebClickTargetArgs & { marker?: string | null },
+): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+${webFileGuard()}
+  if (ARGS.marker) {
+    let marked = null;
+    try { marked = document.querySelector('[data-urchin-upload="' + ARGS.marker + '"]'); } catch (error) { marked = null; }
+    if (marked && marked.getAttribute('data-urchin-upload') === ARGS.marker) marked.removeAttribute('data-urchin-upload');
+  }
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  return { ok: true, connected: true, files: filesOf(el) };
+})()`;
+}
+
+/** 标记清理兜底：授权被取消/导航打断时也尽量移除临时属性。 */
+function buildWebUploadCleanupScript(marker: string): string {
+  return `(() => {
+  const marker = ${JSON.stringify(marker)};
+  let marked = null;
+  try { marked = document.querySelector('[data-urchin-upload="' + marker + '"]'); } catch (error) { marked = null; }
+  if (marked && marked.getAttribute('data-urchin-upload') === marker) marked.removeAttribute('data-urchin-upload');
+  return { ok: true };
+})()`;
 }
 
 export function buildWebFillPreflightScript(args: WebClickTargetArgs): string {
@@ -1289,6 +1489,7 @@ export class WebAutomationService {
     const record = lease.elements.get(args.ref);
     if (!record) throw new EryaFault('REVISION_CONFLICT');
     if (!record.interactive) throw new EryaFault('STATE');
+    this.assertNoDialog(target.tabId);
 
     const targetArgs = {
       refPath: record.path,
@@ -1314,19 +1515,73 @@ export class WebAutomationService {
     const tabsBefore = new Set(
       (this.host.tabsInWindow?.(target.windowId) ?? []).map((tab) => tab.tabId),
     );
-    context.authorize();
-
+    const watch = this.beginDialogWatch(target.tabId);
     let raw: unknown;
     let scriptFailed = false;
+    let dialog: WebDialogSnapshot | null = null;
     try {
-      raw = await this.execute(
-        target.webContents,
-        buildWebClickScript(targetArgs),
-        context,
-        scriptTimeout,
+      if (watch && !(await watch.ready)) throw new EryaFault('STATE');
+      context.authorize();
+      if (watch) {
+        const scriptOutcome = this.execute(
+          target.webContents,
+          buildWebClickScript(targetArgs),
+          context,
+          scriptTimeout,
+        ).then(
+          (value) => ({ kind: 'script' as const, value, failed: false }),
+          () => ({ kind: 'script' as const, value: undefined, failed: true }),
+        );
+        const dialogOutcome = watch.event.then((event) =>
+          event
+            ? Promise.resolve({ kind: 'dialog' as const, event })
+            : new Promise<never>(() => undefined),
+        );
+        const outcome = await Promise.race([scriptOutcome, dialogOutcome]);
+        if (outcome.kind === 'dialog') dialog = outcome.event;
+        else {
+          raw = outcome.value;
+          scriptFailed = outcome.failed;
+        }
+      } else {
+        try {
+          raw = await this.execute(
+            target.webContents,
+            buildWebClickScript(targetArgs),
+            context,
+            scriptTimeout,
+          );
+        } catch {
+          scriptFailed = true;
+        }
+      }
+    } finally {
+      watch?.cancel();
+    }
+    if (dialog) {
+      const receipt = this.writeReceipt(
+        context.operationId,
+        target,
+        this.nextEffectRevision(target),
       );
-    } catch {
-      scriptFailed = true;
+      const result: EryaWebClickResult = {
+        resource: args.resource,
+        document: this.documentIdentity(target, lease),
+        status: 'dialog_open',
+        dialog,
+        receipt,
+        observedAt: this.now(),
+      };
+      this.recordJournal({
+        toolId: 'web.click',
+        receipt,
+        result,
+        record,
+        taskId: context.taskId,
+        workspaceId: context.workspaceId,
+        createdAt: this.now(),
+      });
+      return result;
     }
 
     const parsedRaw = scriptFailed ? null : rawClickSchema.safeParse(raw);
@@ -1462,6 +1717,7 @@ export class WebAutomationService {
     const record = lease.elements.get(args.ref);
     if (!record) throw new EryaFault('REVISION_CONFLICT');
     if (!record.interactive) throw new EryaFault('STATE');
+    this.assertNoDialog(target.tabId);
     const targetArgs = this.elementArgs(record);
     const preflight = rawFillPreflightSchema.safeParse(
       await this.execute(
@@ -1569,6 +1825,7 @@ export class WebAutomationService {
     const record = lease.elements.get(args.ref);
     if (!record) throw new EryaFault('REVISION_CONFLICT');
     if (!record.interactive) throw new EryaFault('STATE');
+    this.assertNoDialog(target.tabId);
     const targetArgs = this.elementArgs(record);
     const preflight = rawSelectPreflightSchema.safeParse(
       await this.execute(
@@ -1674,6 +1931,89 @@ export class WebAutomationService {
     return true;
   }
 
+  verifyHandleDialog(receipt: EryaReceipt, args: EryaWebHandleDialogArgs): Promise<boolean> {
+    return Promise.resolve(this.handleDialogVerified(receipt, args));
+  }
+
+  private handleDialogVerified(receipt: EryaReceipt, args: EryaWebHandleDialogArgs): boolean {
+    const entry = this.journal.get(receipt.operationId);
+    if (!entry) return false;
+    if (
+      entry.toolId !== 'web.handleDialog' ||
+      JSON.stringify(entry.receipt) !== JSON.stringify(receipt)
+    )
+      return false;
+    const target = this.host.targetFor(args.resource.resourceId);
+    if (!target) return false;
+    if (target.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
+      return false;
+    if (entry.result.documentAfter) {
+      if (target.documentRevision !== entry.result.documentAfter.documentRevision) return false;
+    } else if (target.documentRevision !== entry.result.document.documentRevision) return false;
+    const pending = this.host.dialog?.pending(target.tabId) ?? null;
+    return pending?.dialogRef !== entry.dialog.dialogRef;
+  }
+
+  async verifyUpload(receipt: EryaReceipt, args: EryaWebUploadArgs): Promise<boolean> {
+    const entry = this.journal.get(receipt.operationId);
+    if (!entry) return false;
+    if (entry.toolId !== 'web.upload' || JSON.stringify(entry.receipt) !== JSON.stringify(receipt))
+      return false;
+    const target = this.host.targetFor(args.resource.resourceId);
+    if (!target) return false;
+    if (target.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
+      return false;
+    if (target.documentRevision !== entry.result.document.documentRevision) return false;
+    const parsed = rawUploadStateSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebUploadStateScript(this.elementArgs(entry.record)),
+        {
+          taskId: entry.taskId,
+          workspaceId: entry.workspaceId,
+          signal: new AbortController().signal,
+          deadline: this.now() + WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        },
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success || parsed.data.missing || parsed.data.stale || parsed.data.blocked)
+      return false;
+    if (parsed.data.ok !== true || !parsed.data.files) return false;
+    if (parsed.data.files.length !== entry.files.length) return false;
+    return parsed.data.files.every(
+      (file, index) =>
+        file.name === entry.files[index]!.name && file.size === entry.files[index]!.size,
+    );
+  }
+
+  verifyDownload(receipt: EryaReceipt, args: EryaWebExpectDownloadArgs): Promise<boolean> {
+    return Promise.resolve(this.downloadVerified(receipt, args));
+  }
+
+  private downloadVerified(receipt: EryaReceipt, args: EryaWebExpectDownloadArgs): boolean {
+    const entry = this.journal.get(receipt.operationId);
+    if (!entry) return false;
+    if (
+      entry.toolId !== 'web.expectDownload' ||
+      JSON.stringify(entry.receipt) !== JSON.stringify(receipt)
+    )
+      return false;
+    const target = this.host.targetFor(args.resource.resourceId);
+    if (!target) return false;
+    if (target.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
+      return false;
+    const adapter = this.host.downloads;
+    if (!adapter) return false;
+    return adapter
+      .list()
+      .some(
+        (item) =>
+          item.downloadId === entry.download.downloadId &&
+          item.filename === entry.download.filename,
+      );
+  }
+
   async scroll(args: EryaWebScrollArgs, context: WebObserveContext): Promise<EryaWebScrollResult> {
     const target = this.resolveTarget(args.resource, context.workspaceId);
     let lease: WebCaptureLease | undefined;
@@ -1733,6 +2073,305 @@ export class WebAutomationService {
     };
   }
 
+  /** 只处理宿主当前签发的 JS 弹窗；prompt 与系统权限弹窗交用户，不自动 accept。 */
+  async handleDialog(
+    args: EryaWebHandleDialogArgs,
+    context: WebWriteContext,
+  ): Promise<EryaWebHandleDialogResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const adapter = this.host.dialog;
+    if (!adapter) throw new EryaFault('STATE');
+    const pending = adapter.pending(target.tabId);
+    if (!pending) throw new EryaFault('REVISION_CONFLICT');
+    const parsed = webDialogSnapshotSchema.safeParse(pending);
+    if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+    const dialog = parsed.data;
+    if (dialog.dialogRef !== args.dialogRef) throw new EryaFault('REVISION_CONFLICT');
+    if (dialog.type === 'prompt') throw new EryaFault('STATE');
+    this.ensureCurrent(target);
+
+    context.authorize();
+    let closed = false;
+    try {
+      closed = await adapter.handle(target.tabId, dialog.dialogRef, args.decision);
+    } catch {
+      closed = false;
+    }
+    if (!closed) throw new EryaFault('TOOL_FAILED');
+    const after = await this.waitForDialogSettle(
+      target,
+      dialog.type === 'beforeunload' ? WEB_DIALOG_SETTLE_MAX_MS : 0,
+      context,
+    );
+    if (!after) throw new EryaFault('TOOL_FAILED');
+    const navigated = after.documentRevision !== target.documentRevision;
+    if (navigated) this.captures.delete(lease.captureId);
+    const receipt = this.writeReceipt(
+      context.operationId,
+      target,
+      navigated ? after.documentRevision : this.nextEffectRevision(target),
+    );
+    const result: EryaWebHandleDialogResult = {
+      resource: args.resource,
+      document: this.documentIdentity(target, lease),
+      status: 'closed',
+      dialogType: dialog.type,
+      accepted: args.decision === 'accept',
+      ...(navigated
+        ? {
+            documentAfter: {
+              tabId: after.tabId,
+              origin: after.origin,
+              frameRef: WEB_FRAME_REF,
+              documentRevision: after.documentRevision,
+            },
+          }
+        : {}),
+      receipt,
+      observedAt: this.now(),
+    };
+    this.recordJournal({
+      toolId: 'web.handleDialog',
+      receipt,
+      result,
+      dialog,
+      decision: args.decision,
+      taskId: context.taskId,
+      workspaceId: context.workspaceId,
+      createdAt: this.now(),
+    });
+    return result;
+  }
+
+  /** 用户在原生选择器选文件；宿主窄 CDP 设置 input.files，回读 name/size，不提交。 */
+  async upload(args: EryaWebUploadArgs, context: WebWriteContext): Promise<EryaWebUploadResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const record = lease.elements.get(args.ref);
+    if (!record) throw new EryaFault('REVISION_CONFLICT');
+    if (!record.interactive) throw new EryaFault('STATE');
+    const adapter = this.host.upload;
+    if (!adapter) throw new EryaFault('STATE');
+    this.assertNoDialog(target.tabId);
+
+    const targetArgs = this.elementArgs(record);
+    const preflight = rawUploadPreflightSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebUploadPreflightScript(targetArgs),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!preflight.success) throw new EryaFault('TOOL_FAILED');
+    if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.blocked) throw new EryaFault('STATE');
+    if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
+    this.ensureCurrent(target);
+
+    let picked: readonly WebPickedFile[] | null = null;
+    try {
+      picked = await adapter.pickFiles();
+    } catch {
+      picked = null;
+    }
+    if (!picked || picked.length === 0) throw new EryaFault('STATE');
+    if (picked.length > WEB_UPLOAD_MAX_FILES) throw new EryaFault('STATE');
+    if (picked.length > 1 && preflight.data.multiple !== true) throw new EryaFault('STATE');
+    const files = picked.map((file) => {
+      const parsed = webUploadFileSchema.safeParse({ name: file.name, size: file.size });
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      return parsed.data;
+    });
+
+    const marker = `${WEB_UPLOAD_MARKER_PREFIX}${randomBytes(8).toString('hex')}`;
+    const mark = rawUploadMarkSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebUploadMarkScript({ ...targetArgs, marker }),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!mark.success) throw new EryaFault('TOOL_FAILED');
+    if (mark.data.missing || mark.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (mark.data.blocked) throw new EryaFault('STATE');
+    if (mark.data.ok !== true) throw new EryaFault('TOOL_FAILED');
+
+    let markerCleared = false;
+    try {
+      context.authorize();
+      let attached = false;
+      try {
+        attached = await adapter.setFiles(target.tabId, marker, picked);
+      } catch {
+        attached = false;
+      }
+      let state: z.infer<typeof rawUploadStateSchema> | null = null;
+      try {
+        const parsed = rawUploadStateSchema.safeParse(
+          await this.execute(
+            target.webContents,
+            buildWebUploadStateScript({ ...targetArgs, marker }),
+            context,
+            WEB_CLICK_SCRIPT_TIMEOUT_MS,
+          ),
+        );
+        markerCleared = true;
+        state = parsed.success ? parsed.data : null;
+      } catch {
+        state = null;
+      }
+      if (
+        !attached ||
+        !state ||
+        state.missing ||
+        state.stale ||
+        state.blocked ||
+        state.ok !== true ||
+        !state.files
+      )
+        throw new EryaFault('TOOL_FAILED');
+      if (state.files.length !== files.length) throw new EryaFault('TOOL_FAILED');
+      for (let index = 0; index < files.length; index += 1) {
+        if (
+          state.files[index]!.name !== files[index]!.name ||
+          state.files[index]!.size !== files[index]!.size
+        )
+          throw new EryaFault('TOOL_FAILED');
+      }
+      const receipt = this.writeReceipt(
+        context.operationId,
+        target,
+        this.nextEffectRevision(target),
+      );
+      const result: EryaWebUploadResult = {
+        resource: args.resource,
+        document: this.documentIdentity(target, lease),
+        status: 'attached',
+        files: state.files,
+        fileCount: state.files.length,
+        receipt,
+        observedAt: this.now(),
+      };
+      this.recordJournal({
+        toolId: 'web.upload',
+        receipt,
+        result,
+        record,
+        files,
+        taskId: context.taskId,
+        workspaceId: context.workspaceId,
+        createdAt: this.now(),
+      });
+      lease.lastUsedAt = this.now();
+      return result;
+    } finally {
+      if (!markerCleared && !context.signal.aborted) {
+        try {
+          await this.execute(
+            target.webContents,
+            buildWebUploadCleanupScript(marker),
+            { ...context, deadline: this.now() + WEB_CLICK_SCRIPT_TIMEOUT_MS },
+            WEB_CLICK_SCRIPT_TIMEOUT_MS,
+          );
+        } catch {
+          // 临时标记不承载业务语义；清理失败不改变本次结果。
+        }
+      }
+    }
+  }
+
+  /** 点击后由既有 DownloadManager 核实际记录；不返回保存路径、不执行下载内容。 */
+  async expectDownload(
+    args: EryaWebExpectDownloadArgs,
+    context: WebWriteContext,
+  ): Promise<EryaWebExpectDownloadResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const record = lease.elements.get(args.ref);
+    if (!record) throw new EryaFault('REVISION_CONFLICT');
+    if (!record.interactive) throw new EryaFault('STATE');
+    const adapter = this.host.downloads;
+    if (!adapter) throw new EryaFault('STATE');
+    this.assertNoDialog(target.tabId);
+
+    const targetArgs = this.elementArgs(record);
+    const preflight = rawClickPreflightSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebClickPreflightScript(targetArgs),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!preflight.success) throw new EryaFault('TOOL_FAILED');
+    if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.blocked) throw new EryaFault('STATE');
+    if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
+    this.ensureCurrent(target);
+
+    const baseline = new Set(adapter.list().map((item) => item.downloadId));
+    context.authorize();
+    try {
+      await this.execute(
+        target.webContents,
+        buildWebClickScript(targetArgs),
+        context,
+        Math.min(args.timeoutMs, WEB_CLICK_SCRIPT_TIMEOUT_MS),
+      );
+    } catch {
+      // 下载触发后页面脚本可能被中断；以 DownloadManager 的实际记录为准。
+    }
+
+    const started = this.now();
+    const limit =
+      context.deadline === null
+        ? args.timeoutMs
+        : Math.min(args.timeoutMs, context.deadline - started);
+    const deadline = started + Math.max(0, limit);
+    let download: WebDownloadSnapshot | null = null;
+    for (;;) {
+      if (context.signal.aborted) throw new EryaFault('CANCELLED');
+      const fresh = adapter.list().find((item) => !baseline.has(item.downloadId));
+      if (fresh) {
+        const parsed = webDownloadSnapshotSchema.safeParse(fresh);
+        if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+        download = parsed.data;
+        break;
+      }
+      if (this.now() >= deadline) break;
+      await this.sleep(
+        Math.min(WEB_DOWNLOAD_POLL_MS, Math.max(1, deadline - this.now())),
+        context.signal,
+      );
+    }
+    if (!download) throw new EryaFault('TOOL_FAILED');
+
+    const receipt = this.writeReceipt(context.operationId, target, this.nextEffectRevision(target));
+    const result: EryaWebExpectDownloadResult = {
+      resource: args.resource,
+      document: this.documentIdentity(target, lease),
+      status: 'started',
+      download,
+      receipt,
+      observedAt: this.now(),
+    };
+    this.recordJournal({
+      toolId: 'web.expectDownload',
+      receipt,
+      result,
+      record,
+      download,
+      taskId: context.taskId,
+      workspaceId: context.workspaceId,
+      createdAt: this.now(),
+    });
+    lease.lastUsedAt = this.now();
+    return result;
+  }
+
   private elementArgs(record: WebElementRecord): WebClickTargetArgs {
     return {
       refPath: record.path,
@@ -1771,6 +2410,16 @@ export class WebAutomationService {
             tab.tabId === entry.result.openedTab!.tabId &&
             tab.origin === entry.result.openedTab!.origin,
         );
+    }
+    if (entry.result.status === 'dialog_open') {
+      if (!entry.result.dialog) return false;
+      if (
+        target.documentRevision !== entry.result.document.documentRevision ||
+        target.origin !== entry.result.document.origin
+      )
+        return false;
+      const pending = this.host.dialog?.pending(target.tabId) ?? null;
+      return !!pending && pending.dialogRef === entry.result.dialog.dialogRef;
     }
     if (entry.result.status !== 'applied') return false;
     if (
@@ -1879,6 +2528,72 @@ export class WebAutomationService {
 
   private openedTab(target: WebPageTarget, before: ReadonlySet<string>): WebTabSummary | undefined {
     return this.host.tabsInWindow?.(target.windowId).find((tab) => !before.has(tab.tabId));
+  }
+
+  /** 非弹窗工具执行前，若宿主已观察到未处理弹窗则先交给 handleDialog。 */
+  private assertNoDialog(tabId: string) {
+    const adapter = this.host.dialog;
+    if (!adapter) return;
+    let pending: WebDialogSnapshot | null = null;
+    try {
+      pending = adapter.pending(tabId);
+    } catch {
+      pending = null;
+    }
+    if (pending) throw new EryaFault('STATE');
+  }
+
+  /** 点击前预置弹窗监听；监听未就绪时禁止产生点击效果。 */
+  private beginDialogWatch(tabId: string): {
+    event: Promise<WebDialogSnapshot | null>;
+    ready: Promise<boolean>;
+    cancel: () => void;
+  } | null {
+    const adapter = this.host.dialog;
+    if (!adapter) return null;
+    const controller = new AbortController();
+    const watch = adapter.watch(tabId, controller.signal);
+    if (!watch) throw new EryaFault('STATE');
+    let cancelled = false;
+    return {
+      event: watch.event.then(
+        (raw) => {
+          if (raw === null) return null;
+          const parsed = webDialogSnapshotSchema.safeParse(raw);
+          return parsed.success ? parsed.data : null;
+        },
+        () => null,
+      ),
+      ready: watch.ready.then(
+        (value) => value,
+        () => false,
+      ),
+      cancel: () => {
+        if (cancelled) return;
+        cancelled = true;
+        watch.cancel();
+      },
+    };
+  }
+
+  private async waitForDialogSettle(
+    target: WebPageTarget,
+    limitMs: number,
+    context: WebWriteContext,
+  ): Promise<WebTargetSnapshot | null> {
+    const started = this.now();
+    const deadline =
+      context.deadline === null ? started + limitMs : Math.min(started + limitMs, context.deadline);
+    for (;;) {
+      if (context.signal.aborted) throw new EryaFault('CANCELLED');
+      const current = this.host.targetFor(target.tabId);
+      if (current && current.documentRevision !== target.documentRevision) return current;
+      if (this.now() >= deadline) return current;
+      await this.sleep(
+        Math.min(WEB_CLICK_POLL_MS, Math.max(1, deadline - this.now())),
+        context.signal,
+      );
+    }
   }
 
   private waitSatisfied(kind: EryaWebWaitForArgs['condition']['kind'], probe: RawWaitProbe) {

@@ -11,11 +11,14 @@ import {
   resourceRefSchema,
   isEryaWriteTool,
   webClickResultSchema,
+  webExpectDownloadResultSchema,
   webFillResultSchema,
+  webHandleDialogResultSchema,
   webLocateResultSchema,
   webObserveResultSchema,
   webScrollResultSchema,
   webSelectResultSchema,
+  webUploadResultSchema,
   webWaitForResultSchema,
   type EryaResourceRef,
   type EryaProposal,
@@ -1165,6 +1168,21 @@ export class EryaPrototypeRuntime {
     }
     if (step.proposal.toolId === 'web.select') {
       const parsed = webSelectResultSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
+      return parsed.data.receipt;
+    }
+    if (step.proposal.toolId === 'web.handleDialog') {
+      const parsed = webHandleDialogResultSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
+      return parsed.data.receipt;
+    }
+    if (step.proposal.toolId === 'web.upload') {
+      const parsed = webUploadResultSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
+      return parsed.data.receipt;
+    }
+    if (step.proposal.toolId === 'web.expectDownload') {
+      const parsed = webExpectDownloadResultSchema.safeParse(raw);
       if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
       return parsed.data.receipt;
     }

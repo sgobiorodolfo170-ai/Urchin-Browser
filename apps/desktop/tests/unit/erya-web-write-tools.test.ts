@@ -38,6 +38,9 @@ import {
   buildWebSelectPreflightScript,
   buildWebSelectScript,
   buildWebSelectStateScript,
+  buildWebUploadMarkScript,
+  buildWebUploadPreflightScript,
+  buildWebUploadStateScript,
   type WebAutomationContents,
   type WebAutomationHost,
   type WebTabSummary,
@@ -188,7 +191,15 @@ describe('WEB-02 工具登记与写边界', () => {
       expect(entry!.permissionPolicy, item.toolId).toBe(expectedPolicy[item.toolId]);
       expect(entry!.receiptLookup, item.toolId).toBe(item.write);
       expect(entry!.riskReview, item.toolId).toBe(item.write ? 'reviewer' : 'none');
-      const verified = ['web.click', 'web.fill', 'web.select', 'web.scroll'].includes(item.toolId);
+      const verified = [
+        'web.click',
+        'web.fill',
+        'web.select',
+        'web.scroll',
+        'web.handleDialog',
+        'web.upload',
+        'web.expectDownload',
+      ].includes(item.toolId);
       expect(entry!.verificationStatus, item.toolId).toBe(
         verified ? 'verified' : 'schema-verified',
       );
@@ -203,9 +214,15 @@ describe('WEB-02 工具登记与写边界', () => {
     const capabilities = getEryaCapabilities().filter((item) => ids.has(item.toolId));
     expect(capabilities).toHaveLength(toolCases.length);
     for (const capability of capabilities) {
-      const verified = ['web.click', 'web.fill', 'web.select', 'web.scroll'].includes(
-        capability.toolId,
-      );
+      const verified = [
+        'web.click',
+        'web.fill',
+        'web.select',
+        'web.scroll',
+        'web.handleDialog',
+        'web.upload',
+        'web.expectDownload',
+      ].includes(capability.toolId);
       expect(capability.available, capability.toolId).toBe(verified);
       expect(capability.unavailableReason, capability.toolId).toBe(
         verified ? null : 'not-verified',
@@ -1521,6 +1538,41 @@ function createWebReadWriteRuntime(script: unknown, behavior: 'ok' | 'pre-effect
           receipt,
           observedAt: 1,
         });
+      if (proposal.toolId === 'web.handleDialog')
+        return Promise.resolve({
+          resource: proposal.arguments.resource,
+          document,
+          status: 'closed',
+          dialogType: 'confirm',
+          accepted: true,
+          receipt,
+          observedAt: 1,
+        });
+      if (proposal.toolId === 'web.upload')
+        return Promise.resolve({
+          resource: proposal.arguments.resource,
+          document,
+          status: 'attached',
+          files: [{ name: 'a.txt', size: 3 }],
+          fileCount: 1,
+          receipt,
+          observedAt: 1,
+        });
+      if (proposal.toolId === 'web.expectDownload')
+        return Promise.resolve({
+          resource: proposal.arguments.resource,
+          document,
+          status: 'started',
+          download: {
+            downloadId: 'dl-2',
+            filename: 'report.pdf',
+            state: 'progressing',
+            receivedBytes: 0,
+            totalBytes: 2048,
+          },
+          receipt,
+          observedAt: 1,
+        });
       return Promise.reject(Error('unexpected write'));
     },
     findWebReceipt: () => Promise.resolve(null),
@@ -1746,5 +1798,469 @@ describe('web.click 运行时写路径', () => {
     );
     expect(reconciled.steps[0]!.state).toBe('succeeded');
     expect(reconciled.state).toBe('completed');
+  });
+});
+
+const uploadNode = {
+  path: 'html:nth-of-type(1) > body:nth-of-type(1) > input:nth-of-type(1)',
+  role: 'textbox',
+  name: '附件',
+  tag: 'input',
+  interactive: true,
+  disabled: false,
+};
+const uploadFile = { name: 'a.txt', size: 3 };
+const dialogSnapshot = {
+  dialogRef: 'dlg-abcdefgh',
+  type: 'confirm' as const,
+  message: '确定提交？',
+};
+
+function adapterHost(overrides: Partial<WebAutomationHost>) {
+  const fake = createClickHost();
+  const host: WebAutomationHost = { ...fake.host, ...overrides };
+  return { fake, host, service: new WebAutomationService(host) };
+}
+
+describe('web.upload 固定窄脚本', () => {
+  it('只接受 input[type=file]；标记可设置、回读后清理', () => {
+    document.body.innerHTML =
+      '<input type="file" aria-label="附件"><input type="text" aria-label="普通">';
+    const file = document.querySelector<HTMLInputElement>('input[type=file]')!;
+    const args = {
+      refPath: elementPath(file),
+      role: 'textbox',
+      name: '附件',
+      tag: 'input',
+    };
+    expect(window.eval(buildWebUploadPreflightScript(args))).toMatchObject({
+      ok: true,
+      multiple: false,
+    });
+    const marker = 'u-0123456789abcdef';
+    expect(window.eval(buildWebUploadMarkScript({ ...args, marker }))).toMatchObject({ ok: true });
+    expect(file.getAttribute('data-urchin-upload')).toBe(marker);
+    const uploaded = new File(['abc'], 'a.txt', { type: 'text/plain' });
+    Object.defineProperty(file, 'files', { value: [uploaded], configurable: true });
+    expect(window.eval(buildWebUploadStateScript({ ...args, marker }))).toMatchObject({
+      ok: true,
+      connected: true,
+      files: [{ name: 'a.txt', size: 3 }],
+    });
+    expect(file.hasAttribute('data-urchin-upload')).toBe(false);
+
+    const text = document.querySelector<HTMLInputElement>('input[type=text]')!;
+    expect(
+      window.eval(
+        buildWebUploadPreflightScript({
+          refPath: elementPath(text),
+          role: 'textbox',
+          name: '普通',
+          tag: 'input',
+        }),
+      ),
+    ).toMatchObject({ blocked: 'unsupported-control' });
+    expect(window.eval(buildWebUploadPreflightScript({ ...args, name: '其他' }))).toMatchObject({
+      stale: true,
+    });
+  });
+});
+
+describe('WebAutomationService.handleDialog', () => {
+  it('只处理宿主当前签发的 dialogRef，关闭后返回可核验回执', async () => {
+    let current: typeof dialogSnapshot | null = { ...dialogSnapshot };
+    const handled: { ref: string; decision: string }[] = [];
+    const { fake, service } = adapterHost({
+      dialog: {
+        watch: () => null,
+        pending: () => (current ? { ...current } : null),
+        handle: vi.fn((_tabId: string, ref: string, decision: 'accept' | 'dismiss') => {
+          if (current?.dialogRef !== ref) return Promise.resolve(false);
+          handled.push({ ref, decision });
+          current = null;
+          return Promise.resolve(true);
+        }),
+      },
+    });
+    const { captureId } = await prepareClick(service, fake);
+    const context = clickContext();
+    const args = webHandleDialogArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      dialogRef: dialogSnapshot.dialogRef,
+      decision: 'accept',
+    });
+    const result = await service.handleDialog(args, context);
+    expect(result).toMatchObject({ status: 'closed', dialogType: 'confirm', accepted: true });
+    expect(context.authorize).toHaveBeenCalledTimes(1);
+    expect(handled).toEqual([{ ref: dialogSnapshot.dialogRef, decision: 'accept' }]);
+    expect(webHandleDialogResultSchema.safeParse(result).success).toBe(true);
+    expect(await service.verifyHandleDialog(result.receipt!, args)).toBe(true);
+  });
+
+  it('prompt 与伪造 dialogRef 在授权前拒绝，不自动 accept', async () => {
+    const promptHost = adapterHost({
+      dialog: {
+        watch: () => null,
+        pending: () => ({ ...dialogSnapshot, type: 'prompt' }),
+        handle: vi.fn(() => Promise.resolve(true)),
+      },
+    });
+    const promptTarget = await prepareClick(promptHost.service, promptHost.fake);
+    const promptContext = clickContext();
+    await expect(
+      promptHost.service.handleDialog(
+        webHandleDialogArgsSchema.parse({
+          resource: tabRef,
+          captureId: promptTarget.captureId,
+          dialogRef: dialogSnapshot.dialogRef,
+          decision: 'accept',
+        }),
+        promptContext,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    expect(promptContext.authorize).not.toHaveBeenCalled();
+
+    const forgedHost = adapterHost({
+      dialog: {
+        watch: () => null,
+        pending: () => ({ ...dialogSnapshot }),
+        handle: vi.fn(() => Promise.reject<boolean>(new Error('不应被调用'))),
+      },
+    });
+    const forgedTarget = await prepareClick(forgedHost.service, forgedHost.fake);
+    const forgedContext = clickContext();
+    await expect(
+      forgedHost.service.handleDialog(
+        webHandleDialogArgsSchema.parse({
+          resource: tabRef,
+          captureId: forgedTarget.captureId,
+          dialogRef: 'dlg-zzzzzzzz',
+          decision: 'dismiss',
+        }),
+        forgedContext,
+      ),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(forgedContext.authorize).not.toHaveBeenCalled();
+  });
+
+  it('宿主拒绝关闭时记为失败，不伪造成功', async () => {
+    const { fake, service } = adapterHost({
+      dialog: {
+        watch: () => null,
+        pending: () => ({ ...dialogSnapshot }),
+        handle: vi.fn(() => Promise.resolve(false)),
+      },
+    });
+    const { captureId } = await prepareClick(service, fake);
+    await expect(
+      service.handleDialog(
+        webHandleDialogArgsSchema.parse({
+          resource: tabRef,
+          captureId,
+          dialogRef: dialogSnapshot.dialogRef,
+          decision: 'dismiss',
+        }),
+        clickContext(),
+      ),
+    ).rejects.toMatchObject({ code: 'TOOL_FAILED' });
+  });
+});
+
+describe('web.click 弹窗检测', () => {
+  it('点击触发弹窗时返回 dialog_open + dialogRef，不自动处理', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk);
+    fake.hangOnExecute();
+    let resolveDialog: (value: typeof dialogSnapshot | null) => void = () => undefined;
+    const event = new Promise<typeof dialogSnapshot | null>((resolve) => {
+      resolveDialog = resolve;
+    });
+    const handle = vi.fn(() => Promise.resolve(true));
+    const host: WebAutomationHost = {
+      ...fake.host,
+      dialog: {
+        watch: () => ({ event, ready: Promise.resolve(true), cancel: () => resolveDialog(null) }),
+        pending: () => null,
+        handle,
+      },
+    };
+    const service = new WebAutomationService(host);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const args = webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 500 });
+    const pending = service.click(args, clickContext());
+    await vi.waitFor(() => expect(fake.scripts).toHaveLength(3));
+    resolveDialog(dialogSnapshot);
+    const result = await pending;
+    expect(result.status).toBe('dialog_open');
+    expect(result.dialog).toEqual(dialogSnapshot);
+    expect(result.receipt).toBeDefined();
+    expect(handle).not.toHaveBeenCalled();
+    expect(webClickResultSchema.safeParse(result).success).toBe(true);
+  });
+
+  it('弹窗监听未就绪时在授权前拒绝，不产生点击效果', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk);
+    const host: WebAutomationHost = {
+      ...fake.host,
+      dialog: {
+        watch: () => ({
+          event: new Promise(() => undefined),
+          ready: Promise.resolve(false),
+          cancel: () => undefined,
+        }),
+        pending: () => null,
+        handle: vi.fn(() => Promise.resolve(true)),
+      },
+    };
+    const service = new WebAutomationService(host);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const context = clickContext();
+    await expect(
+      service.click(
+        webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 }),
+        context,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    expect(context.authorize).not.toHaveBeenCalled();
+    expect(fake.scripts).toHaveLength(2);
+  });
+
+  it('已有未处理弹窗时其他写工具在授权前停止', async () => {
+    const fake = createClickHost();
+    const host: WebAutomationHost = {
+      ...fake.host,
+      dialog: {
+        watch: () => null,
+        pending: () => ({ ...dialogSnapshot }),
+        handle: vi.fn(() => Promise.resolve(true)),
+      },
+    };
+    const service = new WebAutomationService(host);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const context = clickContext();
+    await expect(
+      service.click(
+        webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 }),
+        context,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    expect(context.authorize).not.toHaveBeenCalled();
+    expect(fake.scripts).toHaveLength(1);
+  });
+});
+
+describe('WebAutomationService.upload', () => {
+  it('用户选定文件后由宿主设置并回读；结果不含路径', async () => {
+    const fake = createClickHost();
+    const setFiles = vi.fn<
+      (tabId: string, marker: string, files: readonly { path: string }[]) => Promise<boolean>
+    >(() => Promise.resolve(true));
+    const host: WebAutomationHost = {
+      ...fake.host,
+      upload: {
+        pickFiles: vi.fn(() => Promise.resolve([{ ...uploadFile, path: 'C:/tmp/a.txt' }])),
+        setFiles,
+      },
+    };
+    const service = new WebAutomationService(host);
+    const { ref, captureId } = await prepareNode(service, fake, uploadNode);
+    fake.queueRaw(
+      { ok: true, multiple: false },
+      { ok: true, multiple: false },
+      { ok: true, connected: true, files: [uploadFile] },
+    );
+    const context = clickContext();
+    const args = webUploadArgsSchema.parse({ resource: tabRef, captureId, ref });
+    const result = await service.upload(args, context);
+    expect(result).toMatchObject({ status: 'attached', files: [uploadFile], fileCount: 1 });
+    expect(context.authorize).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).not.toContain('C:/tmp');
+    const [tabId, marker, files] = setFiles.mock.calls[0]!;
+    expect(tabId).toBe('tab-1');
+    expect(marker).toMatch(/^u-[a-f0-9]{16}$/);
+    expect(files.map((file) => file.path)).toEqual(['C:/tmp/a.txt']);
+    fake.queueRaw({ ok: true, connected: true, files: [uploadFile] });
+    expect(await service.verifyUpload(result.receipt!, args)).toBe(true);
+  });
+
+  it('非文件控件在授权前拒绝；用户取消选择不产生效果', async () => {
+    const blocked = createClickHost();
+    blocked.queueRaw({ blocked: 'unsupported-control' });
+    const blockedPick = vi.fn(() => Promise.resolve([{ ...uploadFile, path: 'C:/tmp/a.txt' }]));
+    const blockedHost: WebAutomationHost = {
+      ...blocked.host,
+      upload: { pickFiles: blockedPick, setFiles: vi.fn(() => Promise.resolve(true)) },
+    };
+    const blockedService = new WebAutomationService(blockedHost);
+    const blockedTarget = await prepareNode(blockedService, blocked, uploadNode);
+    const blockedContext = clickContext();
+    await expect(
+      blockedService.upload(
+        webUploadArgsSchema.parse({
+          resource: tabRef,
+          captureId: blockedTarget.captureId,
+          ref: blockedTarget.ref,
+        }),
+        blockedContext,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    expect(blockedPick).not.toHaveBeenCalled();
+    expect(blockedContext.authorize).not.toHaveBeenCalled();
+
+    const cancelled = createClickHost();
+    cancelled.queueRaw({ ok: true, multiple: false });
+    const cancelledHost: WebAutomationHost = {
+      ...cancelled.host,
+      upload: {
+        pickFiles: vi.fn(() => Promise.resolve(null)),
+        setFiles: vi.fn(() => Promise.resolve(true)),
+      },
+    };
+    const cancelledService = new WebAutomationService(cancelledHost);
+    const cancelledTarget = await prepareNode(cancelledService, cancelled, uploadNode);
+    const cancelledContext = clickContext();
+    await expect(
+      cancelledService.upload(
+        webUploadArgsSchema.parse({
+          resource: tabRef,
+          captureId: cancelledTarget.captureId,
+          ref: cancelledTarget.ref,
+        }),
+        cancelledContext,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    expect(cancelledContext.authorize).not.toHaveBeenCalled();
+    expect(cancelled.scripts).toHaveLength(2);
+  });
+});
+
+describe('WebAutomationService.expectDownload', () => {
+  const existing = {
+    downloadId: 'dl-1',
+    filename: 'old.zip',
+    state: 'completed' as const,
+    receivedBytes: 10,
+    totalBytes: 10,
+  };
+  const fresh = {
+    downloadId: 'dl-2',
+    filename: 'report.pdf',
+    state: 'progressing' as const,
+    receivedBytes: 0,
+    totalBytes: 2048,
+  };
+
+  it('基线之后的下载记录才计入；回执可核验且不含保存路径', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk, clickExecuteOk);
+    const list = vi.fn(() => (fake.scripts.length >= 3 ? [existing, fresh] : [existing]));
+    const host: WebAutomationHost = { ...fake.host, downloads: { list } };
+    const service = new WebAutomationService(host);
+    const { ref, captureId } = await prepareNode(service, fake, clickNode);
+    const context = clickContext();
+    const args = webExpectDownloadArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      ref,
+      timeoutMs: 1000,
+    });
+    const result = await service.expectDownload(args, context);
+    expect(result).toMatchObject({ status: 'started', download: fresh });
+    expect(context.authorize).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).not.toContain('savePath');
+    expect(await service.verifyDownload(result.receipt!, args)).toBe(true);
+  });
+
+  it('超时没有新下载记录时失败，不伪造 started', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk, clickExecuteOk);
+    const host: WebAutomationHost = {
+      ...fake.host,
+      downloads: { list: () => [existing] },
+    };
+    const service = new WebAutomationService(host);
+    const { ref, captureId } = await prepareNode(service, fake, clickNode);
+    await expect(
+      service.expectDownload(
+        webExpectDownloadArgsSchema.parse({
+          resource: tabRef,
+          captureId,
+          ref,
+          timeoutMs: 1000,
+        }),
+        clickContext(),
+      ),
+    ).rejects.toMatchObject({ code: 'TOOL_FAILED' });
+  });
+});
+
+const handleDialogProposal = {
+  toolId: 'web.handleDialog' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: {
+      resourceType: 'tab' as const,
+      resourceId: 'tab-1',
+      resourceRevision: 'rev-1',
+      scope: 'workspace' as const,
+    },
+    captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+    dialogRef: 'dlg-abcdefgh',
+    decision: 'accept' as const,
+  },
+};
+const uploadProposal = {
+  toolId: 'web.upload' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: {
+      resourceType: 'tab' as const,
+      resourceId: 'tab-1',
+      resourceRevision: 'rev-1',
+      scope: 'workspace' as const,
+    },
+    captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+    ref: 'el-abcdefgh',
+  },
+};
+const downloadProposal = {
+  toolId: 'web.expectDownload' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: {
+      resourceType: 'tab' as const,
+      resourceId: 'tab-1',
+      resourceRevision: 'rev-1',
+      scope: 'workspace' as const,
+    },
+    captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+    ref: 'el-abcdefgh',
+    timeoutMs: 1000,
+  },
+};
+
+describe('web.handleDialog / web.upload / web.expectDownload 运行时路径', () => {
+  it.each([
+    ['web.handleDialog', handleDialogProposal],
+    ['web.upload', uploadProposal],
+    ['web.expectDownload', downloadProposal],
+  ] as const)('%s 审批后执行并核验通过', async (toolId, proposal) => {
+    const fixture = createWebReadWriteRuntime({
+      schemaVersion: 1 as const,
+      steps: [proposal],
+    });
+    const grant = fixture.grant(proposal.toolId);
+    let task = fixture.task(grant.grantId);
+    task = await fixture.runtime.plan(fixture.ui, task.id, task.revision);
+    task = await fixture.runtime.runNext(fixture.ui, task.id, task.revision);
+    expect(task.state).toBe('awaiting_approval');
+    const approved = fixture.approve(task.steps[0]!.approval!);
+    const done = await fixture.runtime.runNext(fixture.ui, task.id, approved.revision);
+    expect(done.state).toBe('completed');
+    expect(done.steps[0]!.state).toBe('succeeded');
+    expect(fixture.writes()).toEqual([toolId]);
+    expect(fixture.verifyCalls()).toEqual([toolId]);
   });
 });

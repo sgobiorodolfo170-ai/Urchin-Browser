@@ -65,6 +65,12 @@ export interface AppContext {
   disposeDownloads?: () => Promise<void> | void;
 
   /**
+   * 全局下载管理器（M23）。二丫 web.expectDownload 只读取记录核对
+   * 「本次操作触发的下载」，不暴露 savePath/url，也不执行文件。
+   */
+  downloadManager?: import('../downloads/download-manager').DownloadManager;
+
+  /**
    * 全局 HistoryManager 实例（M6）。在 app.whenReady() 中初始化，注入
    * StorageLayer 持久化。启动时从 SQLite 加载已有历史记录，变更时同步写入。
    */

@@ -35,13 +35,7 @@ const manifest = JSON.parse(readFileSync(resolve(repoRoot, MANIFEST_REL), 'utf8'
 const actionsById = new Map(manifest.actions.map((action) => [action.actionId, action]));
 
 /** F004 第 2 步登记但尚未运行验收；第 7 步收口时移除此例外。 */
-const WEB_02_PENDING = new Set([
-  'web.handleDialog',
-  'web.upload',
-  'web.expectDownload',
-  'web.submitApproved',
-  'web.verify',
-]);
+const WEB_02_PENDING = new Set(['web.submitApproved', 'web.verify']);
 
 describe('二丫工具登记（ALL-02 第 1 步）', () => {
   it('覆盖 toolIdSchema 的全部工具且不重复', () => {

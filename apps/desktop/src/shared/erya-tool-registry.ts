@@ -153,6 +153,9 @@ const VERIFIED_TOOLS = new Set<EryaToolId>([
   'web.fill',
   'web.select',
   'web.scroll',
+  'web.handleDialog',
+  'web.upload',
+  'web.expectDownload',
 ]);
 
 const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =>

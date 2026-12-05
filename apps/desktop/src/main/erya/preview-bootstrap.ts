@@ -34,6 +34,12 @@ import { EryaJournalClient } from './journal-client';
 import { EryaDurableSession } from './durable-session';
 import { EryaPageDomain } from './page-domain';
 import { WebAutomationService } from './web-automation';
+import {
+  createWebDebuggerHub,
+  createWebDialogAdapter,
+  createWebDownloadAdapter,
+  createWebUploadAdapter,
+} from './web-native-adapters';
 import { SqliteBookmarkPersistence } from '../bookmarks/sqlite-persistence';
 import { createEryaBookmarkDomain } from './bookmark-domain';
 import { createEryaNoteDomain } from './note-domain';
@@ -305,6 +311,11 @@ export function installEryaPreview(
         : undefined;
     },
   });
+  const webDebugger = createWebDebuggerHub();
+  const webContentsFor = (tabId: string): WebContents | null => {
+    const tab = ctx.tabManager.getTab(Number(tabId));
+    return tab?.viewKind === 'browser' ? (tab.webContents as WebContents) : null;
+  };
   const webAutomation = new WebAutomationService({
     profileId: profile,
     targetFor: (tabId) => pages.document(tabId),
@@ -322,6 +333,9 @@ export function installEryaPreview(
             return [];
           }
         }),
+    dialog: createWebDialogAdapter(webDebugger, webContentsFor),
+    upload: createWebUploadAdapter(webDebugger, webContentsFor),
+    downloads: createWebDownloadAdapter(() => ctx.downloadManager?.list() ?? []),
   });
   const persistence = new SqliteBookmarkPersistence(ctx.storageLayer!.mainStore);
   const notebookService = ctx.settingsManager ? new NotebookDomain(ctx.settingsManager) : null;
@@ -589,6 +603,12 @@ export function installEryaPreview(
               return webAutomation.fill(proposal.arguments, writeContext);
             if (proposal.toolId === 'web.select')
               return webAutomation.select(proposal.arguments, writeContext);
+            if (proposal.toolId === 'web.handleDialog')
+              return webAutomation.handleDialog(proposal.arguments, writeContext);
+            if (proposal.toolId === 'web.upload')
+              return webAutomation.upload(proposal.arguments, writeContext);
+            if (proposal.toolId === 'web.expectDownload')
+              return webAutomation.expectDownload(proposal.arguments, writeContext);
             return Promise.reject(Error('PERMISSION_DENIED'));
           },
           findWebReceipt: (operationId) => Promise.resolve(webAutomation.findReceipt(operationId)),
@@ -599,6 +619,12 @@ export function installEryaPreview(
               return webAutomation.verifyFill(receipt, proposal.arguments);
             if (proposal.toolId === 'web.select')
               return webAutomation.verifySelect(receipt, proposal.arguments);
+            if (proposal.toolId === 'web.handleDialog')
+              return webAutomation.verifyHandleDialog(receipt, proposal.arguments);
+            if (proposal.toolId === 'web.upload')
+              return webAutomation.verifyUpload(receipt, proposal.arguments);
+            if (proposal.toolId === 'web.expectDownload')
+              return webAutomation.verifyDownload(receipt, proposal.arguments);
             return Promise.resolve(false);
           },
         },
@@ -3483,6 +3509,7 @@ export function installEryaPreview(
       g.gate.invalidate();
     }
     windows.dispose();
+    webDebugger.dispose();
     if (journal) await (await journal).close();
   };
 }

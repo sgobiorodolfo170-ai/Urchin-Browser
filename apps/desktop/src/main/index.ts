@@ -956,6 +956,7 @@ void app.whenReady().then(async () => {
     }),
   );
   ctx.disposeDownloads = () => downloadManager.shutdown();
+  ctx.downloadManager = downloadManager;
 
   // 图标解析：按标签所属工作区选择 session（Cookie/代理与页面一致），
   // 由 FaviconService 下载、校验并落盘，返回 urchin://favicon/<hash>。

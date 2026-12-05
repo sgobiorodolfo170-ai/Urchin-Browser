@@ -757,6 +757,7 @@ describe('App (Browser Shell)', () => {
         windowId: 1,
         url: piUrl,
         active: true,
+        workspaceId: 'default',
       }),
     );
   });
@@ -787,6 +788,7 @@ describe('App (Browser Shell)', () => {
         windowId: 1,
         url: 'urchin://settings',
         active: true,
+        workspaceId: 'default',
       }),
     );
   });
@@ -817,6 +819,7 @@ describe('App (Browser Shell)', () => {
         windowId: 1,
         url: 'urchin://genoffice-home',
         active: true,
+        workspaceId: 'default',
       }),
     );
   });
@@ -847,6 +850,7 @@ describe('App (Browser Shell)', () => {
         windowId: 1,
         url: 'urchin://notebook',
         active: true,
+        workspaceId: 'default',
       }),
     );
   });

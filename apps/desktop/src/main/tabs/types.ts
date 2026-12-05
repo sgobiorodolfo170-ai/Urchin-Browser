@@ -210,8 +210,13 @@ export interface Tab {
   crashed: boolean;
   /** 在窗口中的位置索引 */
   indexInWindow: number;
-  /** 所属工作区（TP7）：决定使用的 session 分区（default = 默认 session）。 */
-  readonly workspaceId: string;
+  /**
+   * 所属工作区（TP7）：决定新标签使用的 session 分区（default = 默认 session）。
+   *
+   * 可由 TabManager.moveTabToWorkspace 改写（左侧栏功能页跨工作区“穿越”）：
+   * 只改逻辑归属、不重建 webContents，因此已建标签继续沿用创建时的工作区分区。
+   */
+  workspaceId: string;
   /** 所属栏（双栏布局；默认 left，单栏时全部标签均为 left；切回单栏时可被焦点栏接管改写） */
   paneId: PaneId;
   /**

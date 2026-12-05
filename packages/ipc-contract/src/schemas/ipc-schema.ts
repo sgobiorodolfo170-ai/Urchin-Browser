@@ -2845,6 +2845,18 @@ export const ipcSchema = {
     req: tabSetActiveReqSchema.extend({ paneId: z.enum(['left', 'right']) }),
     res: z.object({ moved: z.boolean() }),
   },
+  /**
+   * 移动标签到另一工作区（2026-12-05 用户指令：左侧栏功能页唯一性）。
+   * 主进程只改写逻辑归属，不重建 webContents，页面运行状态保持不变；
+   * 涉及无痕工作区的跨区移动返回 moved=false（session 隔离不可互通）。
+   */
+  'tab.moveToWorkspace': {
+    req: z.object({
+      tabId: tabIdSchema,
+      workspaceId: workspaceIdSchema,
+    }),
+    res: z.object({ moved: z.boolean() }),
+  },
   'tab.transferToPane': {
     req: z.object({
       tabId: tabIdSchema,

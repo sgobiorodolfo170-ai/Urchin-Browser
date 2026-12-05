@@ -987,6 +987,29 @@ export class TabManager {
     this.applyRestoreAutoplayGuard(tab);
   }
 
+  /**
+   * 将标签移动到另一工作区（2026-12-05 用户指令：左侧栏功能页跨工作区“穿越”）。
+   *
+   * 只改写逻辑归属，不重建 webContents / view，也不切换 session 分区：
+   * 页面保持原工作区的登录态与运行内存（dsh/pi 服务连接、邮件会话等），
+   * 满足「移动后保持原运行状态不变」。session 隔离仅对新开标签成立。
+   *
+   * @returns false = 未移动（标签不存在，或涉及无痕工作区的跨区移动——
+   *          无痕会话不得与非无痕互通）；同工作区视为已就位（幂等 true）。
+   */
+  moveTabToWorkspace(tabId: number, workspaceId: string): boolean {
+    const tab = this.tabs.get(tabId);
+    if (!tab) return false;
+    if (tab.workspaceId === workspaceId) return true;
+    if (tab.workspaceId === INCOGNITO_WORKSPACE_ID || workspaceId === INCOGNITO_WORKSPACE_ID) {
+      return false;
+    }
+    tab.workspaceId = workspaceId;
+    // 快照去重键包含 workspaceId，emitUpdated 会照常推送归属变化。
+    this.emitUpdated(tab);
+    return true;
+  }
+
   /** 同工作区内移动视图。拖动活动标签时交换两栏的活动视图。 */
   moveTabToPane(tabId: number, destination: PaneId): boolean {
     const tab = this.tabs.get(tabId);

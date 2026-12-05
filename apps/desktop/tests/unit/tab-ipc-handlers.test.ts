@@ -77,6 +77,7 @@ function createMockTabManager(): TabManager & {
     setActive: vi.fn(),
     setPinned: vi.fn(),
     setFrozen: vi.fn(),
+    moveTabToWorkspace: vi.fn().mockReturnValue(true),
     // 冻结前快照捕获（2026-12-05）：mock 空实现，不改变 handler 透传断言
     captureFrozenSnapshot: vi.fn(() => Promise.resolve()),
     captureSnapshotsForFreeze: vi.fn(() => Promise.resolve()),
@@ -288,6 +289,33 @@ describe('registerTabHandlers', () => {
     };
     expect(mgr.setActive).toHaveBeenCalledWith(1);
     expect(result.tab).toEqual(mgr._snapshot);
+  });
+
+  // 功能页跨工作区“穿越”（2026-12-05）：移动只改逻辑归属，页面状态保留
+  it('should register tab.moveToWorkspace handler', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    registerTabHandlers(ipcMain as never, mgr);
+
+    const result = (await ipcMain.invoke('tab.moveToWorkspace', {
+      tabId: 1,
+      workspaceId: 'workspace-b',
+    })) as { moved: boolean };
+    expect(mgr.moveTabToWorkspace).toHaveBeenCalledWith(1, 'workspace-b');
+    expect(result.moved).toBe(true);
+  });
+
+  it('tab.moveToWorkspace 对不存在的工作区返回 NOT_FOUND', async () => {
+    const ipcMain = createMockIpcMain();
+    const mgr = createMockTabManager();
+    registerTabHandlers(ipcMain as never, mgr, { hasWorkspace: () => false });
+
+    const result = (await ipcMain.invoke('tab.moveToWorkspace', {
+      tabId: 1,
+      workspaceId: 'missing',
+    })) as { code?: string };
+    expect(result.code).toBe('NOT_FOUND');
+    expect(mgr.moveTabToWorkspace).not.toHaveBeenCalled();
   });
 
   it('should register tab.loadUrl handler', async () => {

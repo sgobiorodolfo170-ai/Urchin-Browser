@@ -321,6 +321,42 @@ describe('TabManager', () => {
     expect(listener).toHaveBeenCalledWith(mgr.getSnapshot(t2.id));
   });
 
+  // 功能页跨工作区“穿越”（2026-12-05）：只改逻辑归属，保留 webContents 与运行状态
+  it('moves a tab to another workspace without recreating its view', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1, workspaceId: 'workspace-a', url: 'urchin://settings' });
+    const updated = vi.fn();
+    mgr.on('updated', updated);
+
+    expect(mgr.moveTabToWorkspace(tab.id, 'workspace-b')).toBe(true);
+
+    expect(mgr.getSnapshot(tab.id)?.workspaceId).toBe('workspace-b');
+    // 不重建视图、不重载：页面运行状态（登录态/内存）原样保留
+    expect(mgr.getTab(tab.id)?.webContents).toBe(tab.webContents);
+    expect(mgr.getTab(tab.id)?.view).toBe(tab.view);
+    expect(updated).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: 'workspace-b' }));
+  });
+
+  it('moveTabToWorkspace 同工作区幂等，缺失标签返回 false', () => {
+    const mgr = new TabManager(createMockFactory());
+    const tab = mgr.create({ windowId: 1, workspaceId: 'workspace-a' });
+
+    expect(mgr.moveTabToWorkspace(tab.id, 'workspace-a')).toBe(true);
+    expect(mgr.moveTabToWorkspace(9999, 'workspace-b')).toBe(false);
+  });
+
+  it('moveTabToWorkspace 拒绝无痕与非无痕之间的跨区移动', () => {
+    const mgr = new TabManager(createMockFactory());
+    const normal = mgr.create({ windowId: 1, workspaceId: 'default' });
+    const incognito = mgr.create({ windowId: 1, workspaceId: INCOGNITO_WORKSPACE_ID });
+
+    expect(mgr.moveTabToWorkspace(normal.id, INCOGNITO_WORKSPACE_ID)).toBe(false);
+    expect(mgr.moveTabToWorkspace(incognito.id, 'default')).toBe(false);
+    expect(mgr.getSnapshot(normal.id)?.workspaceId).toBe('default');
+    expect(mgr.getSnapshot(incognito.id)?.workspaceId).toBe(INCOGNITO_WORKSPACE_ID);
+  });
+
   it('should load URL on create when url provided', () => {
     const factory = createMockFactory();
     const mgr = new TabManager(factory);

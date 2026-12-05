@@ -652,7 +652,13 @@ export function App() {
           snapshot.paneId === 'right'
             ? rightLastActiveByWorkspaceRef.current
             : lastActiveByWorkspaceRef.current;
-        lastActive[snapshot.workspaceId ?? DEFAULT_WORKSPACE_ID] = snapshot.id;
+        const workspaceId = snapshot.workspaceId ?? DEFAULT_WORKSPACE_ID;
+        // 功能页跨工作区“穿越”（2026-12-05）：一个标签只归属一个工作区，
+        // 清理旧工作区里指向它的陈旧指针，避免切回旧工作区时选中已迁走的标签。
+        for (const key of Object.keys(lastActive)) {
+          if (key !== workspaceId && lastActive[key] === snapshot.id) delete lastActive[key];
+        }
+        lastActive[workspaceId] = snapshot.id;
       }
       if (evt.type === 'removed') {
         for (const lastActive of [
@@ -784,21 +790,8 @@ export function App() {
   }, []);
 
   // 左侧栏模块入口 handlers（设置/GenOffice 主页/pi/邮箱/笔记/DeepSeek Harness）
-  // 已收拢于 lib/use-module-openers.ts（真源仍归 App 域，见下方 hook 调用点）。
-  const {
-    handleOpenSettings,
-    handleOpenGenOfficeHome,
-    handleOpenPi,
-    handleOpenMail,
-    handleOpenNotebook,
-    handleOpenDeepSeekHarness,
-  } = useModuleOpeners({
-    tabs,
-    activeTabId,
-    setActionToast,
-    setPiServiceState,
-    setDshStarting,
-  });
+  // 收拢于 lib/use-module-openers.ts；调用点下移至工作区/双栏状态之后
+  // （功能页唯一性需要 currentWorkspaceId / 右栏工作区，2026-12-05）。
 
   // doCloseTab / doSelectTab / handleCloseTab / handleSelectTab / editorGuardAsk /
   // beforeunload 兜底声明于上方「编辑守卫」区（tab 事件订阅 effect 之前）。
@@ -1290,6 +1283,27 @@ export function App() {
     doSelectTab,
   });
   splitRef.current = split;
+
+  // 左侧栏模块入口 handlers（设置/GenOffice 主页/pi/邮箱/笔记/DeepSeek Harness）。
+  // 功能页唯一性（2026-12-05）：实例在其它工作区时移到当前工作区并保持运行状态。
+  // 依赖工作区/双栏状态，因此声明在 useWorkspaces / useSplitPanes 之后。
+  const {
+    handleOpenSettings,
+    handleOpenGenOfficeHome,
+    handleOpenPi,
+    handleOpenMail,
+    handleOpenNotebook,
+    handleOpenDeepSeekHarness,
+  } = useModuleOpeners({
+    tabs,
+    activeTabId,
+    setActionToast,
+    setPiServiceState,
+    setDshStarting,
+    currentWorkspaceId,
+    rightWorkspaceId: split.rightWorkspaceId,
+    splitEnabled: split.enabled,
+  });
 
   useEffect(() => {
     if (!split.enabled) return;

@@ -253,6 +253,19 @@ export function registerTabHandlers(
     return { moved };
   });
 
+  // tab.moveToWorkspace：把现有标签移动到另一工作区（左侧栏功能页唯一性，
+  // 2026-12-05 用户指令）。只改逻辑归属、不重建视图，页面运行状态保留；
+  // 无痕 ↔ 非无痕的跨区移动由 TabManager 拒绝（moved=false）。
+  registerHandler(ipcMain, 'tab.moveToWorkspace', (req) => {
+    log.info('tab.moveToWorkspace', { tabId: req.tabId, workspaceId: req.workspaceId });
+    if (deps.hasWorkspace?.(req.workspaceId) === false) {
+      throw new IpcError(IpcErrorCode.NOT_FOUND, 'Workspace not found', {
+        channel: 'tab.moveToWorkspace',
+      });
+    }
+    return { moved: tabManager.moveTabToWorkspace(req.tabId, req.workspaceId) };
+  });
+
   registerHandler(ipcMain, 'tab.setActive', (req) => {
     log.info('tab.setActive', { tabId: req.tabId });
 

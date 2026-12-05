@@ -350,6 +350,14 @@ export const eryaToolCapabilitySchema = z
     receiptLookup: z.boolean(),
     cancelMode: z.enum(['cooperative', 'best-effort', 'none']),
     adapterVersion: z.literal(1),
+    schemas: z
+      .object({
+        input: z.string().min(1).max(120),
+        output: z.string().min(1).max(120),
+        resourceResolver: z.string().min(1).max(120),
+        receiptQuery: z.string().min(1).max(120).nullable(),
+      })
+      .strict(),
   })
   .strict();
 export type EryaToolCapability = z.infer<typeof eryaToolCapabilitySchema>;

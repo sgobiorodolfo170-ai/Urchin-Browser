@@ -188,6 +188,12 @@ describe('二丫设置', () => {
         receiptLookup: false,
         cancelMode: 'none',
         adapterVersion: 1,
+        schemas: {
+          input: 'erya.tool.page.read.args.v1',
+          output: 'erya.tool.page.read.result.v1',
+          resourceResolver: 'erya.resource.tab.v1',
+          receiptQuery: null,
+        },
       },
     ];
     install(vi.fn(() => Promise.resolve({ ok: true, data: { ...data, capabilities } })));

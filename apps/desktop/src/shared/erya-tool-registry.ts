@@ -9,6 +9,17 @@ import type { EryaToolId } from './erya-contract';
 
 export type EryaPermissionPolicy = 'R' | 'N' | 'W' | 'H';
 
+export interface EryaToolSchemaRefs {
+  /** 输入参数 schema 的稳定引用；实际 Zod 校验器按此引用注册。 */
+  readonly input: string;
+  /** 输出结果 schema 的稳定引用。 */
+  readonly output: string;
+  /** 资源解析器引用（profile / workspace 作用域）。 */
+  readonly resourceResolver: string;
+  /** 写工具回执查询引用；只读工具为 null。 */
+  readonly receiptQuery: string | null;
+}
+
 export interface EryaToolRegistryEntry {
   readonly toolId: EryaToolId;
   readonly toolVersion: 1;
@@ -24,6 +35,7 @@ export interface EryaToolRegistryEntry {
   readonly handoffPolicy: 'none' | 'on-obstacle';
   readonly adapterVersion: 1;
   readonly testRefs: readonly string[];
+  readonly schemas: EryaToolSchemaRefs;
   readonly capabilityStatus: 'preview';
   readonly available: false;
   readonly unavailableReason: 'not-verified';
@@ -42,7 +54,20 @@ export interface EryaToolCapability {
   readonly receiptLookup: boolean;
   readonly cancelMode: 'cooperative' | 'best-effort' | 'none';
   readonly adapterVersion: 1;
+  readonly schemas: EryaToolSchemaRefs;
 }
+
+const schemaRefsFor = (
+  toolId: EryaToolId,
+  scope: 'profile' | 'workspace',
+  receiptLookup: boolean,
+): EryaToolSchemaRefs =>
+  Object.freeze({
+    input: `erya.tool.${toolId}.args.v1`,
+    output: `erya.tool.${toolId}.result.v1`,
+    resourceResolver: scope === 'workspace' ? 'erya.resource.tab.v1' : 'erya.resource.profile.v1',
+    receiptQuery: receiptLookup ? `erya.tool.${toolId}.receipt.v1` : null,
+  });
 
 const MAIL_TEST = 'apps/desktop/tests/unit/mail-manager.test.ts';
 const CALENDAR_TEST = 'apps/desktop/tests/unit/calendar.test.ts';
@@ -75,6 +100,7 @@ const entry = (
     handoffPolicy,
     adapterVersion: 1 as const,
     testRefs,
+    schemas: schemaRefsFor(toolId, scope, access === 'write'),
     capabilityStatus: 'preview' as const,
     available: false as const,
     unavailableReason: 'not-verified' as const,
@@ -147,6 +173,7 @@ export function getEryaCapabilities(): readonly EryaToolCapability[] {
         receiptLookup: item.receiptLookup,
         cancelMode: item.cancelMode,
         adapterVersion: item.adapterVersion,
+        schemas: item.schemas,
       }),
     ),
   );

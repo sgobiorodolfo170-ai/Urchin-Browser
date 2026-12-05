@@ -409,6 +409,87 @@ function main() {
     fail('baseline.genofficeEditorActions 与矩阵动作数不一致');
   }
 
+  // NF 其余领域：设计文档 §2.3 的七个父项必须逐动作落地。
+  const NF_REMAINING_EXPECTED = {
+    'NF-NOTE-UI': ['setMode', 'expandNotebook', 'resizePanes'],
+    'NF-LAYOUT': [
+      'openPanel',
+      'closePanel',
+      'resizeSidebar',
+      'reorderSidebar',
+      'setTheme',
+      'expandStatusbar',
+      'collapseStatusbar',
+    ],
+    'NF-PAGE-UI': [
+      'copySelection',
+      'pasteSelection',
+      'findText',
+      'zoomIn',
+      'zoomOut',
+      'resetZoom',
+      'savePage',
+      'scroll',
+    ],
+    'NF-VIEWER': [
+      'openSibling',
+      'playMedia',
+      'pauseMedia',
+      'seekMedia',
+      'setVolume',
+      'findInDocument',
+      'openEditor',
+      'save',
+      'saveAs',
+      'recoverDraft',
+      'discardDraft',
+    ],
+    'NF-SYSTEM': [
+      'minimizeToTray',
+      'restoreFromTray',
+      'quit',
+      'changeDataDirectory',
+      'importCookies',
+    ],
+    'NF-DEVTOOLS': ['openNative', 'closeNative', 'focusNative'],
+    'NF-EXTENSION': ['list', 'load', 'unload', 'enable', 'disable'],
+  };
+  const allowedNfRemainingIds = new Set();
+  let nfRemainingCount = 0;
+  for (const [parent, operations] of Object.entries(NF_REMAINING_EXPECTED)) {
+    for (const operation of operations) {
+      const id = `${parent}/${operation}`;
+      allowedNfRemainingIds.add(id);
+      nfRemainingCount += 1;
+      const action = manifest.actions.find((item) => item.actionId === id);
+      if (!action) {
+        fail(`NF 其余领域缺少动作: ${id}`);
+        continue;
+      }
+      if (action.sourceKind !== 'non-rpc') fail(`${id}: 必须为 non-rpc`);
+      if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
+      if (!action.toolId) fail(`${id}: 必须登记拟 toolId`);
+      if (action.capabilityStatus !== 'implemented') {
+        fail(`${id}: 当前 UI/领域动作应标记 implemented`);
+      }
+      if (!action.phase) fail(`${id}: 必须登记阶段`);
+    }
+  }
+  for (const action of manifest.actions) {
+    if (
+      !Object.keys(NF_REMAINING_EXPECTED).some((parent) => action.actionId.startsWith(`${parent}/`))
+    ) {
+      continue;
+    }
+    if (!allowedNfRemainingIds.has(action.actionId)) {
+      fail(`NF 其余领域动作不在设计表 §2.3 集合内: ${action.actionId}`);
+    }
+  }
+  const nfDomainActions = manifest.actions.filter((action) => action.origin === 'design-nf').length;
+  if (manifest.baseline?.nfDomainActions !== nfDomainActions) {
+    fail('baseline.nfDomainActions 与 design-nf 动作数不一致');
+  }
+
   // 覆盖率统计必须与清单一致，防止手工修改后漂移。
   const included = manifest.actions.filter((action) => action.coverage === 'included');
   const computed = {
@@ -456,6 +537,7 @@ function main() {
     `设置键 ${settingsRows.length}（动作 ${settingsRows.length * 3}）；` +
     `GenOffice Home ${genofficeRows.length}（真实 ${genofficeRealCount}/桩 ${genofficeStubCount}）；` +
     `GenOffice Editor ${editorKinds.length}×${GENOFFICE_EDITOR_OPERATIONS.length}=${editorKinds.length * GENOFFICE_EDITOR_OPERATIONS.length}；` +
+    `NF 其余领域 ${nfRemainingCount}；` +
     `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 
   for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);

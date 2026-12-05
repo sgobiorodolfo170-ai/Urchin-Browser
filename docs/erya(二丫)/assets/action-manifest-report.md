@@ -1,30 +1,30 @@
-# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice 报告（ALL-01 第 5 步）
+# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice 报告（ALL-01 第 6 步）
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
-> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 首域 37 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个。
-> 本报告覆盖 RPC 面、NF 首域、23 个可见设置键、GenOffice Home 与六编辑器能力矩阵；工作台及 NF 其余领域尚未展开，不能当作全量覆盖。
+> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个。
+> 本报告覆盖 RPC 面、NF 领域、23 个可见设置键、GenOffice Home 与六编辑器矩阵；NF-ERYA 增量与 Pi/DSH 工作台协议尚未展开，不能当作全量覆盖。
 
 ## 1. 覆盖概览
 
 | 指标 | 数值 | 说明 |
 | --- | --- | --- |
-| 清单总行 | 419 | 含退役通道 |
-| U 分母候选 | 330 | 排除内部 I 与退役通道 |
+| 清单总行 | 461 | 含退役通道 |
+| U 分母候选 | 372 | 排除内部 I 与退役通道 |
 | 已登记工具（preview） | 29 | registry.ts 当前 29 个工具中已映射的动作 |
-| 计划工具 | 287 | 有拟 toolId，尚未登记 |
+| 计划工具 | 329 | 有拟 toolId，尚未登记 |
 | 无工具（含交接/受控分支） | 14 | 需领域适配或人工接管 |
 | 已验收 V | 0 | 尚无逐动作验收，不发布覆盖率比例 |
-| 仅人工交接 H | 9 | 不计入自动覆盖 |
+| 仅人工交接 H | 11 | 不计入自动覆盖 |
 | unknown | 0 | 当前清单已清零；字段级细节见下方限制 |
 
 ## 2. 分布
 
 | 维度 | 分布 |
 | --- | --- |
-| 策略 | H:53 · N:27 · R:83 · W:167 |
-| 阶段 | A:5 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:173 · F:25 · G:77 |
-| 能力状态 | deprecated:12 · implemented:316 · planned:41 · unsupported:50 |
-| 工具状态 | none:14 · planned:287 · preview:29 |
+| 策略 | H:61 · N:48 · R:86 · W:177 |
+| 阶段 | A:5 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:205 · F:35 · G:77 |
+| 能力状态 | deprecated:12 · implemented:358 · planned:41 · unsupported:50 |
+| 工具状态 | none:14 · planned:329 · preview:29 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
 
@@ -65,9 +65,9 @@
 | N-workspace.partitions.restore | workspace.partitions.restore | H | approval | native.workspace.partitions.restore | F |
 | N-workspace.restoreTabs | workspace.restoreTabs | W | approval | native.workspace.restoreTabs | E |
 
-## 4. NF 首域动作（2026-12-05，第 2 步）
+## 4. NF 领域动作（2026-12-05，第 2/6 步）
 
-覆盖笔记本/笔记/任务/画布便签/邮件草稿；其中画布 resize/媒体/视口类动作按完整画布 E 批登记为 planned。
+覆盖笔记本/笔记/任务/画布便签/邮件草稿与界面/布局/页内操作/查看器/系统/DevTools/扩展，共 79 个动作；画布 resize/媒体/视口类按完整画布 E 批登记为 planned。
 
 | actionId | 操作 | 策略 | 能力状态 | toolId | 阶段 |
 | --- | --- | --- | --- | --- | --- |
@@ -87,9 +87,27 @@
 | NF-CANVAS/setFontSize | setFontSize | W | planned | sticky.setFontSize | E |
 | NF-CANVAS/updateText | updateText | W | implemented | sticky.update | B |
 | NF-CANVAS/zoom | zoom | N | planned | canvas.zoom | E |
+| NF-DEVTOOLS/closeNative | closeNative | N | implemented | native.devtools.closeNative | E |
+| NF-DEVTOOLS/focusNative | focusNative | N | implemented | native.devtools.focusNative | E |
+| NF-DEVTOOLS/openNative | openNative | N | implemented | native.devtools.openNative | E |
+| NF-EXTENSION/disable | disable | H | implemented | native.extension.disable | F |
+| NF-EXTENSION/enable | enable | H | implemented | native.extension.enable | F |
+| NF-EXTENSION/list | list | R | implemented | native.extension.list | F |
+| NF-EXTENSION/load | load | H | implemented | native.extension.load | F |
+| NF-EXTENSION/unload | unload | H | implemented | native.extension.unload | F |
+| NF-LAYOUT/closePanel | closePanel | N | implemented | native.layout.closePanel | E |
+| NF-LAYOUT/collapseStatusbar | collapseStatusbar | N | implemented | native.layout.collapseStatusbar | E |
+| NF-LAYOUT/expandStatusbar | expandStatusbar | N | implemented | native.layout.expandStatusbar | E |
+| NF-LAYOUT/openPanel | openPanel | N | implemented | native.layout.openPanel | E |
+| NF-LAYOUT/reorderSidebar | reorderSidebar | W | implemented | native.layout.reorderSidebar | E |
+| NF-LAYOUT/resizeSidebar | resizeSidebar | W | implemented | native.layout.resizeSidebar | E |
+| NF-LAYOUT/setTheme | setTheme | W | implemented | native.layout.setTheme | E |
 | NF-MAIL-DRAFT/create | draft.create | W | implemented | mail.draft.create | C |
 | NF-MAIL-DRAFT/get | draft.get | R | implemented | mail.draft.get | C |
 | NF-MAIL-DRAFT/update | draft.update | W | implemented | mail.draft.update | C |
+| NF-NOTE-UI/expandNotebook | expandNotebook | N | implemented | native.noteUi.expandNotebook | E |
+| NF-NOTE-UI/resizePanes | resizePanes | W | implemented | native.noteUi.resizePanes | E |
+| NF-NOTE-UI/setMode | setMode | N | implemented | native.noteUi.setMode | E |
 | NF-NOTE/create | create | W | implemented | note.create | A/B/E |
 | NF-NOTE/delete | delete | H | implemented | note.delete | E |
 | NF-NOTE/get | get | R | implemented | note.read | A/B/E |
@@ -102,12 +120,36 @@
 | NF-NOTEBOOK/list | list | R | implemented | notebook.list | A/B/E |
 | NF-NOTEBOOK/rename | rename | W | implemented | notebook.rename | A/B/E |
 | NF-NOTEBOOK/select | select | N | implemented | native.notebook.select | A/B/E |
+| NF-PAGE-UI/copySelection | copySelection | W | implemented | native.pageUi.copySelection | E |
+| NF-PAGE-UI/findText | findText | R | implemented | native.pageUi.findText | E |
+| NF-PAGE-UI/pasteSelection | pasteSelection | W | implemented | native.pageUi.pasteSelection | E |
+| NF-PAGE-UI/resetZoom | resetZoom | N | implemented | native.pageUi.resetZoom | E |
+| NF-PAGE-UI/savePage | savePage | W | implemented | native.pageUi.savePage | E |
+| NF-PAGE-UI/scroll | scroll | N | implemented | native.pageUi.scroll | E |
+| NF-PAGE-UI/zoomIn | zoomIn | N | implemented | native.pageUi.zoomIn | E |
+| NF-PAGE-UI/zoomOut | zoomOut | N | implemented | native.pageUi.zoomOut | E |
+| NF-SYSTEM/changeDataDirectory | changeDataDirectory | H | implemented | native.system.changeDataDirectory | F |
+| NF-SYSTEM/importCookies | importCookies | H | implemented | native.system.importCookies | F |
+| NF-SYSTEM/minimizeToTray | minimizeToTray | N | implemented | native.system.minimizeToTray | F |
+| NF-SYSTEM/quit | quit | H | implemented | native.system.quit | F |
+| NF-SYSTEM/restoreFromTray | restoreFromTray | N | implemented | native.system.restoreFromTray | F |
 | NF-TASK/create | create | W | implemented | task.create | B/E |
 | NF-TASK/delete | delete | H | implemented | task.delete | E |
 | NF-TASK/list | list | R | implemented | task.list | B/E |
 | NF-TASK/read | read | R | implemented | task.read | B/E |
 | NF-TASK/setDone | setDone | W | implemented | task.complete | B/E |
 | NF-TASK/update | update | W | implemented | task.update | B/E |
+| NF-VIEWER/discardDraft | discardDraft | H | implemented | native.viewer.discardDraft | E |
+| NF-VIEWER/findInDocument | findInDocument | R | implemented | native.viewer.findInDocument | E |
+| NF-VIEWER/openEditor | openEditor | N | implemented | native.viewer.openEditor | E |
+| NF-VIEWER/openSibling | openSibling | N | implemented | native.viewer.openSibling | E |
+| NF-VIEWER/pauseMedia | pauseMedia | N | implemented | native.viewer.pauseMedia | E |
+| NF-VIEWER/playMedia | playMedia | N | implemented | native.viewer.playMedia | E |
+| NF-VIEWER/recoverDraft | recoverDraft | W | implemented | native.viewer.recoverDraft | E |
+| NF-VIEWER/save | save | W | implemented | native.viewer.save | E |
+| NF-VIEWER/saveAs | saveAs | W | implemented | native.viewer.saveAs | E |
+| NF-VIEWER/seekMedia | seekMedia | N | implemented | native.viewer.seekMedia | E |
+| NF-VIEWER/setVolume | setVolume | N | implemented | native.viewer.setVolume | E |
 
 ## 5. 可见设置键动作（2026-12-05，第 3 步）
 
@@ -204,7 +246,7 @@
 
 ## 8. 待展开面（不计入本报告分母）
 
-- NF 其余领域（NOTE-UI / NF-SETTINGS 界面语义命令 / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）
+- NF-ERYA-INPUT / BUBBLE / SETTINGS / DATA（输入区、双气泡与二丫设置/数据增量）
 - Pi / DSH 工作台任务协议
 
 ## 9. 已登记工具映射缺口

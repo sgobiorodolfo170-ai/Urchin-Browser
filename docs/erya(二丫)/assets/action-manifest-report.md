@@ -1,17 +1,17 @@
-# 二丫原子动作清单 · RPC 基线 + NF 首域报告（ALL-01 第 2 步）
+# 二丫原子动作清单 · RPC + NF 首域 + 设置键报告（ALL-01 第 3 步）
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
-> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 首域 37 个动作。
-> 本报告覆盖 RPC 面与 NF 首域（笔记本/笔记/任务/画布/邮件草稿）；设置键、GenOffice、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。
+> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 首域 37 个动作 · 设置键 23 个。
+> 本报告覆盖 RPC 面、NF 首域（笔记本/笔记/任务/画布/邮件草稿）与 23 个可见设置键；GenOffice、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。
 
 ## 1. 覆盖概览
 
 | 指标 | 数值 | 说明 |
 | --- | --- | --- |
-| 清单总行 | 229 | 含退役通道 |
-| U 分母候选 | 190 | 排除内部 I 与退役通道 |
+| 清单总行 | 298 | 含退役通道 |
+| U 分母候选 | 259 | 排除内部 I 与退役通道 |
 | 已登记工具（preview） | 29 | registry.ts 当前 29 个工具中已映射的动作 |
-| 计划工具 | 147 | 有拟 toolId，尚未登记 |
+| 计划工具 | 216 | 有拟 toolId，尚未登记 |
 | 无工具（含交接/受控分支） | 14 | 需领域适配或人工接管 |
 | 已验收 V | 0 | 尚无逐动作验收，不发布覆盖率比例 |
 | 仅人工交接 H | 6 | 不计入自动覆盖 |
@@ -21,10 +21,10 @@
 
 | 维度 | 分布 |
 | --- | --- |
-| 策略 | H:43 · N:24 · R:42 · W:81 |
-| 阶段 | A:5 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:107 · F:22 · G:6 |
-| 能力状态 | deprecated:12 · implemented:206 · planned:11 |
-| 工具状态 | none:14 · planned:147 · preview:29 |
+| 策略 | H:51 · N:24 · R:65 · W:119 |
+| 阶段 | A:5 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:173 · F:25 · G:6 |
+| 能力状态 | deprecated:12 · implemented:275 · planned:11 |
+| 工具状态 | none:14 · planned:216 · preview:29 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
 
@@ -109,21 +109,50 @@
 | NF-TASK/setDone | setDone | W | implemented | task.complete | B/E |
 | NF-TASK/update | update | W | implemented | task.update | B/E |
 
-## 5. 待展开面（不计入本报告分母）
+## 5. 可见设置键动作（2026-12-05，第 3 步）
 
-- NF 其余领域（NOTE-UI / SETTINGS / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）
-- 23 个可见设置键的 read/update/reset 子动作
+每个键派生 read/update/reset 三个动作，共 69 个；reset 使用当前版本默认值并保持其他键不变，禁止表外任意 key。
+
+| 设置键 | 字段来源 | read | update/reset | 阶段 |
+| --- | --- | --- | --- | --- |
+| language | GeneralSection | R | W | E |
+| searchEngine | GeneralSection | R | W | E |
+| links.openInNewTab | GeneralSection | R | W | E |
+| startup.restoreTabs | GeneralSection | R | W | E |
+| ui.minimizeToTray | GeneralSection | R | W | E |
+| translate.targetLang | GeneralSection | R | W | E |
+| translate.engine | GeneralSection | R | W | E |
+| translate.autoTranslate | GeneralSection | R | W | E |
+| blockTrackers | PrivacySection | R | H | E |
+| doNotTrack | PrivacySection | R | H | E |
+| blockAds | PrivacySection | R | H | E |
+| data.directory | DataSection | R | H | F |
+| downloadsPath | DataSection | R | W | E |
+| clipper.saveDir | DataSection | R | W | E |
+| clipper.defaultFormat | ClipperSection | R | W | E |
+| clipper.cleanSnapshot | ClipperSection | R | W | E |
+| clipper.selectionPriority | ClipperSection | R | W | E |
+| clipper.loadLazyContent | ClipperSection | R | W | E |
+| clipper.trimBoilerplate | ClipperSection | R | W | E |
+| clipper.localizeImages | ClipperSection | R | W | E |
+| clipper.noteNameFormat | ClipperSection | R | W | E |
+| clipper.properties | ClipperSection | R | W | E |
+| clipper.content | ClipperSection | R | W | E |
+
+## 6. 待展开面（不计入本报告分母）
+
+- NF 其余领域（NOTE-UI / NF-SETTINGS 界面语义命令 / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）
 - GenOffice Home 91 个方法
 - GenOffice Editor 能力矩阵
 - Pi / DSH 工作台任务协议
 
-## 6. 已登记工具映射缺口
+## 7. 已登记工具映射缺口
 
 registry.ts 当前 29 个工具中，未映射 actionId 的数量：0。
 
 （无）
 
-## 7. 当前限制（不能宣称 ALL-01 完成）
+## 8. 当前限制（不能宣称 ALL-01 完成）
 
 - 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。
 - RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。

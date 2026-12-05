@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST = 'docs/erya(二丫)/assets/action-manifest.json';
+const DESIGN_DOC = 'docs/erya(二丫)/13-二丫全能力接入设计.md';
 const IPC_SCHEMA = 'packages/ipc-contract/src/schemas/ipc-schema.ts';
 const CALENDAR_SCHEMA = 'packages/ipc-contract/src/schemas/calendar.ts';
 
@@ -38,7 +39,13 @@ const CAPABILITY_STATUS = new Set([
 const TOOL_STATUS = new Set(['none', 'planned', 'preview', 'registered', 'verified']);
 const COVERAGE = new Set(['included', 'excluded']);
 const SOURCE_KIND = new Set(['rpc', 'rpc-contract', 'rpc-retired', 'non-rpc']);
-const ORIGIN = new Set(['design-baseline', 'new-2026-12-05', 'retired', 'design-nf']);
+const ORIGIN = new Set([
+  'design-baseline',
+  'new-2026-12-05',
+  'retired',
+  'design-nf',
+  'design-settings',
+]);
 const RESOURCE_SCOPE = new Set(['profile', 'workspace', 'window', 'tab', 'unknown']);
 
 const failures = [];
@@ -52,6 +59,17 @@ function read(rel) {
 
 function parseChannels(source) {
   return [...source.matchAll(/^ {2}'([^']+)': \{/gm)].map((match) => match[1]);
+}
+
+function parseSettingsRows(source) {
+  return [
+    ...source.matchAll(/^\| NF-SETTINGS\/([a-zA-Z0-9.]+)\s*\| ([^|]+)\| ([^|]+)\| ([^|]+)\|/gm),
+  ].map((match) => ({
+    key: match[1].trim(),
+    source: match[2].trim(),
+    policy: match[3].trim().split('；')[0].trim(),
+    phase: match[4].trim(),
+  }));
 }
 
 function requireString(action, field, index) {
@@ -213,6 +231,43 @@ function main() {
     if (!coveredCalendar.has(channel)) fail(`日历合同通道未登记接入决定: ${channel}`);
   }
 
+  // 可见设置键：23 个键 × read/update/reset，禁止表外 key。
+  const settingsRows = parseSettingsRows(read(DESIGN_DOC));
+  if (settingsRows.length !== 23) {
+    fail(`设计文档 §2.4 可见设置键应为 23，实际 ${settingsRows.length}`);
+  }
+  const allowedSettingsIds = new Set();
+  for (const row of settingsRows) {
+    for (const operation of ['read', 'update', 'reset']) {
+      const id = `NF-SETTINGS/${row.key}/${operation}`;
+      allowedSettingsIds.add(id);
+      const action = manifest.actions.find((item) => item.actionId === id);
+      if (!action) {
+        fail(`设置键 ${row.key} 缺少 ${operation} 动作`);
+        continue;
+      }
+      const expectedPolicy = operation === 'read' ? 'R' : row.policy;
+      if (action.policy !== expectedPolicy) {
+        fail(`${id}: policy 应为 ${expectedPolicy}，实际 ${action.policy}`);
+      }
+      if (action.verificationTemplate !== 'V-S') {
+        fail(`${id}: 核验模板应为 V-S，实际 ${action.verificationTemplate}`);
+      }
+      if (action.phase !== row.phase) {
+        fail(`${id}: phase 应为 ${row.phase}，实际 ${action.phase}`);
+      }
+      if (action.sourceKind !== 'non-rpc') fail(`${id}: 设置键动作必须为 non-rpc`);
+      if (!action.toolId) fail(`${id}: 设置键动作必须登记拟 toolId`);
+    }
+  }
+  for (const action of manifest.actions.filter((item) =>
+    item.actionId.startsWith('NF-SETTINGS/'),
+  )) {
+    if (!allowedSettingsIds.has(action.actionId)) {
+      fail(`设置动作不在设计表 §2.4 已登记键内: ${action.actionId}`);
+    }
+  }
+
   // 覆盖率统计必须与清单一致，防止手工修改后漂移。
   const included = manifest.actions.filter((action) => action.coverage === 'included');
   const computed = {
@@ -257,6 +312,7 @@ function main() {
   const summary =
     `[erya-actions-check] 清单 ${computed.totalRows} 行；` +
     `主 IPC ${coveredMain.size}/${mainChannels.size}；日历 ${coveredCalendar.size}/${calendarChannels.size}；` +
+    `设置键 ${settingsRows.length}（动作 ${settingsRows.length * 3}）；` +
     `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 
   for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);

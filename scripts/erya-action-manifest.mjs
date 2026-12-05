@@ -300,12 +300,20 @@ const REGISTERED_TOOL_ALIASES = {
 };
 
 const PENDING_SURFACES = [
-  'NF 其余领域（NOTE-UI / SETTINGS / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）',
-  '23 个可见设置键的 read/update/reset 子动作',
+  'NF 其余领域（NOTE-UI / NF-SETTINGS 界面语义命令 / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）',
   'GenOffice Home 91 个方法',
   'GenOffice Editor 能力矩阵',
   'Pi / DSH 工作台任务协议',
 ];
+
+const SETTINGS_SECTION_FILES = {
+  GeneralSection: 'apps/desktop/src/renderer/settings/sections/GeneralSection.tsx',
+  PrivacySection: 'apps/desktop/src/renderer/settings/sections/PrivacySection.tsx',
+  DataSection: 'apps/desktop/src/renderer/settings/sections/DataSection.tsx',
+  ClipperSection: 'apps/desktop/src/renderer/settings/sections/ClipperSection.tsx',
+};
+
+const SETTINGS_CONTRACT = 'apps/desktop/src/main/settings/settings-manager.ts';
 
 /** NF 首域（2026-12-05，ALL-01 第 2 步）：笔记本/笔记/任务/画布便签/邮件草稿。 */
 const NF_ACTIONS = [
@@ -854,6 +862,18 @@ function parseDesignRows(source) {
   }));
 }
 
+/** 设计文档 §2.4 可见设置键表：23 行。 */
+function parseSettingsRows(source) {
+  return [
+    ...source.matchAll(/^\| NF-SETTINGS\/([a-zA-Z0-9.]+)\s*\| ([^|]+)\| ([^|]+)\| ([^|]+)\|/gm),
+  ].map((match) => ({
+    key: match[1].trim(),
+    source: match[2].trim(),
+    policy: match[3].trim().split('；')[0].trim(),
+    phase: match[4].trim(),
+  }));
+}
+
 /** registry.ts 的工具 ID：字面量 + `...([...] as const)` 数组。 */
 function parseRegisteredTools(source) {
   const tools = new Set();
@@ -886,7 +906,13 @@ function domainOf(channel) {
   return channel.split('.')[0];
 }
 
-function buildActions({ mainChannels, calendarChannels, designRows, registeredTools }) {
+function buildActions({
+  mainChannels,
+  calendarChannels,
+  designRows,
+  settingsRows,
+  registeredTools,
+}) {
   const mainSet = new Set(mainChannels);
   const calendarSet = new Set(calendarChannels);
   const actions = [];
@@ -1006,6 +1032,51 @@ function buildActions({ mainChannels, calendarChannels, designRows, registeredTo
     );
   }
 
+  for (const row of settingsRows) {
+    const variants = [
+      {
+        suffix: 'read',
+        policy: 'R',
+        toolId: 'browser.settings.readAllowed',
+        notes: '只读已登记键',
+      },
+      {
+        suffix: 'update',
+        policy: row.policy,
+        toolId: 'browser.settings.updateAllowed',
+        notes: '仅接受已登记键、类型与值域',
+      },
+      {
+        suffix: 'reset',
+        policy: row.policy,
+        toolId: 'browser.settings.resetAllowed',
+        notes: '恢复当前版本默认值并保持其他键不变',
+      },
+    ];
+    for (const variant of variants) {
+      actions.push(
+        makeAction({
+          actionId: `NF-SETTINGS/${row.key}/${variant.suffix}`,
+          channel: null,
+          operation: `${row.key}.${variant.suffix}`,
+          domain: 'settings',
+          decision: variant.toolId,
+          policy: variant.policy,
+          verificationTemplate: 'V-S',
+          phase: row.phase,
+          sourceKind: 'non-rpc',
+          contract: SETTINGS_CONTRACT,
+          evidence: SETTINGS_SECTION_FILES[row.source] ?? SETTINGS_CONTRACT,
+          notes: `${row.key}；字段来源 ${row.source}；${variant.notes}；禁止表外任意 key`,
+          origin: 'design-settings',
+          toolId: variant.toolId,
+          currentToolId: null,
+          status: 'implemented',
+        }),
+      );
+    }
+  }
+
   // 稳定输出：actionId 排序
   actions.sort((a, b) => a.actionId.localeCompare(b.actionId));
   return { actions, coveredMain, coveredCalendar };
@@ -1118,21 +1189,39 @@ function renderNfTable(rows) {
   );
 }
 
+function renderSettingsTable(rows) {
+  if (rows.length === 0) return '（无）\n';
+  const header =
+    '| 设置键 | 字段来源 | read | update/reset | 阶段 |\n| --- | --- | --- | --- | --- |\n';
+  return (
+    header +
+    rows
+      .map((row) => `| ${row.key} | ${row.source} | R | ${row.policy} | ${row.phase} |`)
+      .join('\n') +
+    '\n'
+  );
+}
+
 function main() {
   const mainChannels = parseChannels(read(IPC_SCHEMA));
   const calendarChannels = parseChannels(read(CALENDAR_SCHEMA));
   const designRows = parseDesignRows(read(DESIGN_DOC));
+  const settingsRows = parseSettingsRows(read(DESIGN_DOC));
   const registeredTools = parseRegisteredTools(read(REGISTRY));
   const appVersion = parseAppVersion(read(CHANGELOG));
 
   if (designRows.length !== 160) {
     throw new Error(`设计文档 §2.2 基线行应为 160，实际 ${designRows.length}`);
   }
+  if (settingsRows.length !== 23) {
+    throw new Error(`设计文档 §2.4 可见设置键应为 23，实际 ${settingsRows.length}`);
+  }
 
   const { actions } = buildActions({
     mainChannels,
     calendarChannels,
     designRows,
+    settingsRows,
     registeredTools,
   });
 
@@ -1150,6 +1239,7 @@ function main() {
   const included = actions.filter((action) => action.coverage === 'included');
   const newChannelRows = actions.filter((action) => action.origin === 'new-2026-12-05');
   const nfRows = actions.filter((action) => action.origin === 'design-nf');
+  const settingsActions = actions.filter((action) => action.origin === 'design-settings');
   const unmappedTools = [...registeredTools]
     .filter((toolId) => !actions.some((action) => action.currentToolId === toolId))
     .sort();
@@ -1167,9 +1257,11 @@ function main() {
       designBaselineRows: designRows.length,
       designBaselineCommit: 'b9907202a68b4fb548169352aceb18ce25c79f9e',
       nfDomainActions: NF_ACTIONS.length,
+      settingsKeys: settingsRows.length,
+      settingsActions: settingsActions.length,
     },
     scope: {
-      covered: ['rpc', 'rpc-contract', 'rpc-retired', 'non-rpc'],
+      covered: ['rpc', 'rpc-contract', 'rpc-retired', 'non-rpc', 'settings'],
       pending: PENDING_SURFACES,
       unmappedRegisteredTools: unmappedTools,
     },
@@ -1202,11 +1294,11 @@ function main() {
   const toolStatusCounts = toSortedEntries(countBy(included, 'toolStatus'));
 
   const report = [
-    '# 二丫原子动作清单 · RPC 基线 + NF 首域报告（ALL-01 第 2 步）',
+    '# 二丫原子动作清单 · RPC + NF 首域 + 设置键报告（ALL-01 第 3 步）',
     '',
     '> 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。',
-    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 首域 ${NF_ACTIONS.length} 个动作。`,
-    '> 本报告覆盖 RPC 面与 NF 首域（笔记本/笔记/任务/画布/邮件草稿）；设置键、GenOffice、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。',
+    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 首域 ${NF_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个。`,
+    '> 本报告覆盖 RPC 面、NF 首域（笔记本/笔记/任务/画布/邮件草稿）与 23 个可见设置键；GenOffice、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。',
     '',
     '## 1. 覆盖概览',
     '',
@@ -1240,17 +1332,22 @@ function main() {
     '覆盖笔记本/笔记/任务/画布便签/邮件草稿；其中画布 resize/媒体/视口类动作按完整画布 E 批登记为 planned。',
     '',
     renderNfTable(nfRows),
-    '## 5. 待展开面（不计入本报告分母）',
+    '## 5. 可见设置键动作（2026-12-05，第 3 步）',
+    '',
+    `每个键派生 read/update/reset 三个动作，共 ${settingsActions.length} 个；reset 使用当前版本默认值并保持其他键不变，禁止表外任意 key。`,
+    '',
+    renderSettingsTable(settingsRows),
+    '## 6. 待展开面（不计入本报告分母）',
     '',
     ...PENDING_SURFACES.map((item) => `- ${item}`),
     '',
-    '## 6. 已登记工具映射缺口',
+    '## 7. 已登记工具映射缺口',
     '',
     `registry.ts 当前 ${registeredTools.size} 个工具中，未映射 actionId 的数量：${unmappedTools.length}。`,
     '',
     ...(unmappedTools.length > 0 ? unmappedTools.map((tool) => `- ${tool}`) : ['（无）']),
     '',
-    '## 7. 当前限制（不能宣称 ALL-01 完成）',
+    '## 8. 当前限制（不能宣称 ALL-01 完成）',
     '',
     '- 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。',
     '- RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。',
@@ -1262,7 +1359,7 @@ function main() {
   writeFileSync(resolve(repoRoot, REPORT), report);
 
   console.log(
-    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF首域=${nfRows.length}）`,
+    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF首域=${nfRows.length}，设置键动作=${settingsActions.length}）`,
   );
   console.log(`[erya-actions] 输出 ${MANIFEST}`);
   console.log(`[erya-actions] 输出 ${REPORT}`);

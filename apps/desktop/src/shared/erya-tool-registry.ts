@@ -149,6 +149,7 @@ const VERIFIED_TOOLS = new Set<EryaToolId>([
   'web.observe',
   'web.locate',
   'web.waitFor',
+  'web.click',
 ]);
 
 const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =>

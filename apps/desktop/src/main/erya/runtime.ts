@@ -10,6 +10,7 @@ import {
   taskCreateSchema,
   resourceRefSchema,
   isEryaWriteTool,
+  webClickResultSchema,
   webLocateResultSchema,
   webObserveResultSchema,
   webWaitForResultSchema,
@@ -66,6 +67,21 @@ const isCalendarWrite = (p: EryaProposal): p is CalendarWrite =>
 type NotebookWrite = Extract<EryaProposal, { toolId: 'notebook.create' | 'notebook.rename' }>;
 const isNotebookWrite = (p: EryaProposal): p is NotebookWrite =>
   p.toolId === 'notebook.create' || p.toolId === 'notebook.rename';
+export type WebWriteProposal = Extract<
+  EryaProposal,
+  {
+    toolId:
+      | 'web.click'
+      | 'web.fill'
+      | 'web.select'
+      | 'web.handleDialog'
+      | 'web.upload'
+      | 'web.expectDownload'
+      | 'web.submitApproved';
+  }
+>;
+const isWebWrite = (p: EryaProposal): p is WebWriteProposal =>
+  p.toolId.startsWith('web.') && isEryaWriteTool(p.toolId);
 export interface EryaPrototypeDomains {
   readMail?(proposal: MailProposal, signal: AbortSignal): Promise<unknown>;
   writeMail?(
@@ -187,6 +203,15 @@ export interface EryaPrototypeDomains {
       deadline: number | null;
     },
   ): Promise<unknown>;
+  writeWeb?(
+    proposal: WebWriteProposal,
+    operationId: string,
+    signal: AbortSignal,
+    authorize: () => void,
+    context: { taskId: string; workspaceId: string; deadline: number | null },
+  ): Promise<unknown>;
+  findWebReceipt?(operationId: string): Promise<unknown>;
+  verifyWeb?(receipt: EryaReceipt, proposal: WebWriteProposal): Promise<boolean>;
   /** 适配器必须在同一临界区执行CAS、业务写入及operationId回执。 */
   createBookmark(
     args: Extract<EryaProposal, { toolId: 'bookmark.create' }>['arguments'],
@@ -871,6 +896,7 @@ export class EryaPrototypeRuntime {
     step.operationId = randomUUID();
     task.controller = new AbortController();
     this.event(task, 'step.started', step);
+    let effectStarted = false;
     try {
       if (this.deps.beforeEffect) await this.deps.beforeEffect();
       this.task(handle, id);
@@ -967,6 +993,7 @@ export class EryaPrototypeRuntime {
           if (step.approval?.binding !== this.binding(task, step, grant)) fail('REVISION_CONFLICT');
           this.resource(task.owner, step.proposal.arguments.resource);
           for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
+          effectStarted = true;
         };
         const raw = isMailWrite(step.proposal)
           ? await this.deps.domains.writeMail?.(
@@ -997,32 +1024,47 @@ export class EryaPrototypeRuntime {
                     task.controller.signal,
                     authorize,
                   )
-                : step.proposal.toolId === 'bookmark.create'
-                  ? await this.deps.domains.createBookmark(
-                      copy(step.proposal.arguments),
+                : isWebWrite(step.proposal)
+                  ? await this.deps.domains.writeWeb?.(
+                      copy(step.proposal),
                       step.operationId,
                       task.controller.signal,
                       authorize,
+                      {
+                        taskId: task.id,
+                        workspaceId: task.owner.workspaceId,
+                        deadline: grant.expiresAt,
+                      },
                     )
-                  : step.proposal.toolId === 'task.create' ||
-                      step.proposal.toolId === 'task.update' ||
-                      step.proposal.toolId === 'task.complete'
-                    ? await this.deps.domains.createTaskItem?.(
+                  : step.proposal.toolId === 'bookmark.create'
+                    ? await this.deps.domains.createBookmark(
                         copy(step.proposal.arguments),
                         step.operationId,
                         task.controller.signal,
                         authorize,
                       )
-                    : step.proposal.toolId === 'note.create' ||
-                        step.proposal.toolId === 'note.update'
-                      ? await this.deps.domains.createNote?.(
+                    : step.proposal.toolId === 'task.create' ||
+                        step.proposal.toolId === 'task.update' ||
+                        step.proposal.toolId === 'task.complete'
+                      ? await this.deps.domains.createTaskItem?.(
                           copy(step.proposal.arguments),
                           step.operationId,
                           task.controller.signal,
                           authorize,
                         )
-                      : fail('PERMISSION_DENIED');
-        step.receipt = this.receipt(raw, step);
+                      : step.proposal.toolId === 'note.create' ||
+                          step.proposal.toolId === 'note.update'
+                        ? await this.deps.domains.createNote?.(
+                            copy(step.proposal.arguments),
+                            step.operationId,
+                            task.controller.signal,
+                            authorize,
+                          )
+                        : fail('PERMISSION_DENIED');
+        step.receipt = this.receipt(
+          isWebWrite(step.proposal) ? this.webReceipt(raw, step) : raw,
+          step,
+        );
         task.state = 'verifying';
         step.state = 'verifying';
         this.event(task, 'task.state_changed', step);
@@ -1037,9 +1079,20 @@ export class EryaPrototypeRuntime {
       this.event(task, 'step.verified', step);
     } catch (error) {
       if (isEryaWriteTool(step.proposal.toolId)) {
-        step.state = 'outcome_unknown';
-        task.state = 'paused';
-        this.event(task, 'step.outcome_unknown', step, 'OUTCOME_UNKNOWN');
+        if (step.proposal.toolId.startsWith('web.') && !effectStarted) {
+          step.state = task.cancelled ? 'cancelled' : 'failed';
+          task.state = task.cancelled ? 'cancelled' : 'paused';
+          this.event(
+            task,
+            'task.state_changed',
+            step,
+            error instanceof EryaFault ? error.code : 'TOOL_FAILED',
+          );
+        } else {
+          step.state = 'outcome_unknown';
+          task.state = 'paused';
+          this.event(task, 'step.outcome_unknown', step, 'OUTCOME_UNKNOWN');
+        }
       } else {
         step.state = task.cancelled ? 'cancelled' : 'failed';
         task.state = task.cancelled ? 'cancelled' : 'paused';
@@ -1077,7 +1130,17 @@ export class EryaPrototypeRuntime {
       fail('OUTCOME_UNKNOWN');
     return parsed.data;
   }
+  private webReceipt(raw: unknown, step: Step) {
+    if (step.proposal.toolId === 'web.click') {
+      const parsed = webClickResultSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
+      return parsed.data.receipt;
+    }
+    fail('TOOL_FAILED');
+  }
   private verifyWrite(step: Step, receipt: EryaReceipt) {
+    if (isWebWrite(step.proposal))
+      return this.deps.domains.verifyWeb?.(receipt, copy(step.proposal)) ?? Promise.resolve(false);
     if (isMailWrite(step.proposal))
       return this.deps.domains.verifyMail?.(receipt, copy(step.proposal)) ?? Promise.resolve(false);
     if (isCalendarWrite(step.proposal))
@@ -1166,21 +1229,24 @@ export class EryaPrototypeRuntime {
                   step.operationId!,
                   copy(step.proposal.arguments),
                 )
-              : step.proposal.toolId === 'bookmark.create'
-                ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
-                : step.proposal.toolId === 'task.create' ||
-                    step.proposal.toolId === 'task.update' ||
-                    step.proposal.toolId === 'task.complete'
-                  ? await this.deps.domains.findTaskItemReceipt?.(
-                      step.operationId!,
-                      copy(step.proposal.arguments),
-                    )
-                  : step.proposal.toolId === 'note.create' || step.proposal.toolId === 'note.update'
-                    ? await this.deps.domains.findNoteReceipt?.(
+              : isWebWrite(step.proposal)
+                ? await this.deps.domains.findWebReceipt?.(step.operationId!)
+                : step.proposal.toolId === 'bookmark.create'
+                  ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
+                  : step.proposal.toolId === 'task.create' ||
+                      step.proposal.toolId === 'task.update' ||
+                      step.proposal.toolId === 'task.complete'
+                    ? await this.deps.domains.findTaskItemReceipt?.(
                         step.operationId!,
                         copy(step.proposal.arguments),
                       )
-                    : fail('PERMISSION_DENIED');
+                    : step.proposal.toolId === 'note.create' ||
+                        step.proposal.toolId === 'note.update'
+                      ? await this.deps.domains.findNoteReceipt?.(
+                          step.operationId!,
+                          copy(step.proposal.arguments),
+                        )
+                      : fail('PERMISSION_DENIED');
       this.task(handle, id);
       const receipt = this.receipt(raw, step);
       if ((await this.verifyWrite(step, receipt)) !== true) fail('OUTCOME_UNKNOWN');

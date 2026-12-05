@@ -9,17 +9,20 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
+  webBlockedReasonSchema,
   webGapKindSchema,
   webRoleSchema,
   type EryaResourceRef,
   type EryaWebLocateArgs,
   type EryaWebLocateResult,
+  type EryaWebClickArgs,
+  type EryaWebClickResult,
   type EryaWebObserveArgs,
   type EryaWebObserveResult,
   type EryaWebWaitForArgs,
   type EryaWebWaitForResult,
 } from '../../shared/erya-contract';
-import { EryaFault } from './runtime';
+import { EryaFault, type EryaReceipt } from './runtime';
 
 export const WEB_FRAME_REF = 'main' as const;
 
@@ -43,6 +46,11 @@ const WEB_OBSERVE_TIMEOUT_MS = 5000;
 const WEB_ISOLATED_WORLD_ID = 1001;
 const WEB_MAX_PATH_LENGTH = 4000;
 export const WEB_LOCATE_MAX_MATCHES = 50;
+/** 单次点击脚本与点击后效果观察的上限。 */
+export const WEB_CLICK_SCRIPT_TIMEOUT_MS = 5000;
+export const WEB_CLICK_SETTLE_MAX_MS = 1000;
+const WEB_CLICK_POLL_MS = 50;
+const WEB_JOURNAL_MAX = 256;
 
 export type WebObservedRole = z.infer<typeof webRoleSchema>;
 
@@ -70,10 +78,17 @@ export interface WebTargetSnapshot extends WebPageTarget {
   readonly webContents: WebAutomationContents;
 }
 
+export interface WebTabSummary {
+  readonly tabId: string;
+  readonly origin: string;
+}
+
 export interface WebAutomationHost {
   profileId(): string;
   /** 返回 null 表示目标不存在、不是普通网页或协议不受支持。 */
   targetFor(tabId: string): WebTargetSnapshot | null;
+  /** 同一窗口的普通网页标签，仅用于点击后关联新标签，不参与授权。 */
+  tabsInWindow?(windowId: string): readonly WebTabSummary[];
 }
 
 /** 不透明元素引用的宿主侧记录；path 与 fingerprint 永不返回模型。 */
@@ -108,6 +123,21 @@ export interface WebObserveContext {
   readonly signal: AbortSignal;
   /** 任务总 deadline（通常取 grant 到期时间）；null 表示只受单次上限约束。 */
   readonly deadline: number | null;
+}
+
+export interface WebWriteContext extends WebObserveContext {
+  readonly operationId: string;
+  /** 复检通过、即将产生效果前由 runtime 注入；用于区分「未执行」与 outcome_unknown。 */
+  readonly authorize: () => void;
+}
+
+interface WebClickJournalEntry {
+  readonly receipt: EryaReceipt;
+  readonly result: EryaWebClickResult;
+  readonly record: WebElementRecord;
+  readonly taskId: string;
+  readonly workspaceId: string;
+  readonly createdAt: number;
 }
 
 const rawDomNodeSchema = z
@@ -165,6 +195,48 @@ const rawWaitProbeSchema = z
   })
   .strict();
 type RawWaitProbe = z.infer<typeof rawWaitProbeSchema>;
+
+const rawClickCheckedSchema = z.enum(['true', 'false', 'mixed']).nullable().optional();
+const rawClickPreflightSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    checked: rawClickCheckedSchema,
+    expanded: z.boolean().nullable().optional(),
+    disabled: z.boolean().optional(),
+  })
+  .strict();
+const rawClickSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    failed: z.boolean().optional(),
+    ok: z.boolean().optional(),
+    connected: z.boolean().optional(),
+    before: z
+      .object({ checked: rawClickCheckedSchema, expanded: z.boolean().nullable().optional() })
+      .strict()
+      .optional(),
+    after: z
+      .object({ checked: rawClickCheckedSchema, expanded: z.boolean().nullable().optional() })
+      .strict()
+      .optional(),
+    role: webRoleSchema.optional(),
+    name: z.string().max(WEB_NAME_MAX_LENGTH).optional(),
+    tag: z
+      .string()
+      .regex(/^[a-z][a-z0-9-]{0,31}$/)
+      .optional(),
+    checked: rawClickCheckedSchema,
+    expanded: z.boolean().nullable().optional(),
+    disabled: z.boolean().optional(),
+    url: z.string().max(2048).optional(),
+    readyState: z.enum(['loading', 'interactive', 'complete']).optional(),
+  })
+  .strict();
 
 /** observe 与 locate 共用的固定 DOM 语义助手，保证 role/name 判定一致。 */
 function webDomPrelude(): string {
@@ -339,6 +411,90 @@ function webDomPrelude(): string {
     }
     return out;
   };`;
+}
+
+export interface WebClickTargetArgs {
+  readonly refPath: string;
+  readonly role: string;
+  readonly name: string;
+  readonly tag: string;
+}
+
+/** 点击前复检：路径、指纹、可见与可用；不产生任何效果。 */
+export function buildWebClickPreflightScript(args: WebClickTargetArgs): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  if (!isVisible(el)) return { blocked: 'unsupported-control' };
+  const disabled = el.disabled === true || el.getAttribute('aria-disabled') === 'true';
+  if (disabled) return { blocked: 'unsupported-control' };
+  const checked = checkedOf(el, role);
+  const expanded = expandedOf(el);
+  return {
+    ok: true,
+    checked: checked === undefined ? null : checked,
+    expanded: expanded === undefined ? null : expanded,
+    disabled: false,
+  };
+})()`;
+}
+
+/** 单步点击：再次复检后执行 DOM 激活，返回点击前后的可核状态。 */
+export function buildWebClickScript(args: WebClickTargetArgs): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  if (!isVisible(el)) return { blocked: 'unsupported-control' };
+  if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') {
+    return { blocked: 'unsupported-control' };
+  }
+  const checkedBefore = checkedOf(el, role);
+  const expandedBefore = expandedOf(el);
+  try {
+    if (typeof el.click === 'function') el.click();
+    else {
+      const win = document.defaultView || null;
+      const Mouse = (win && win.MouseEvent) || MouseEvent;
+      el.dispatchEvent(new Mouse('click', { bubbles: true, cancelable: true, view: win }));
+    }
+  } catch (error) {
+    return { failed: true };
+  }
+  const checked = checkedOf(el, role);
+  const expanded = expandedOf(el);
+  return {
+    ok: true,
+    connected: el.isConnected,
+    before: {
+      checked: checkedBefore === undefined ? null : checkedBefore,
+      expanded: expandedBefore === undefined ? null : expandedBefore,
+    },
+    after: {
+      checked: checked === undefined ? null : checked,
+      expanded: expanded === undefined ? null : expanded,
+    },
+    role: role,
+    name: name,
+    tag: tag,
+    checked: checked === undefined ? null : checked,
+    expanded: expanded === undefined ? null : expanded,
+    disabled: el.disabled === true || el.getAttribute('aria-disabled') === 'true',
+    url: String(location.href).slice(0, 2048),
+    readyState: document.readyState,
+  };
+})()`;
 }
 
 /**
@@ -525,6 +681,8 @@ const fingerprintOf = (role: string, name: string, tag: string) =>
 
 export class WebAutomationService {
   private readonly captures = new Map<string, WebCaptureLease>();
+  private readonly journal = new Map<string, WebClickJournalEntry>();
+  private readonly effectRevisions = new Map<string, number>();
 
   constructor(
     private readonly host: WebAutomationHost,
@@ -760,6 +918,313 @@ export class WebAutomationService {
     };
   }
 
+  async click(args: EryaWebClickArgs, context: WebWriteContext): Promise<EryaWebClickResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const record = lease.elements.get(args.ref);
+    if (!record) throw new EryaFault('REVISION_CONFLICT');
+    if (!record.interactive) throw new EryaFault('STATE');
+
+    const targetArgs = {
+      refPath: record.path,
+      role: record.role,
+      name: record.name,
+      tag: record.tag,
+    };
+    const scriptTimeout = Math.min(args.timeoutMs, WEB_CLICK_SCRIPT_TIMEOUT_MS);
+    const preflight = rawClickPreflightSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebClickPreflightScript(targetArgs),
+        context,
+        scriptTimeout,
+      ),
+    );
+    if (!preflight.success) throw new EryaFault('TOOL_FAILED');
+    if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.blocked) throw new EryaFault('STATE');
+    if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
+    this.ensureCurrent(target);
+
+    const tabsBefore = new Set(
+      (this.host.tabsInWindow?.(target.windowId) ?? []).map((tab) => tab.tabId),
+    );
+    context.authorize();
+
+    let raw: unknown;
+    let scriptFailed = false;
+    try {
+      raw = await this.execute(
+        target.webContents,
+        buildWebClickScript(targetArgs),
+        context,
+        scriptTimeout,
+      );
+    } catch {
+      scriptFailed = true;
+    }
+
+    const parsedRaw = scriptFailed ? null : rawClickSchema.safeParse(raw);
+    const stateChanged =
+      !!parsedRaw?.success &&
+      !!parsedRaw.data.connected &&
+      (parsedRaw.data.before?.checked !== parsedRaw.data.after?.checked ||
+        parsedRaw.data.before?.expanded !== parsedRaw.data.after?.expanded);
+    const effect = await this.waitForClickEffect(
+      target,
+      tabsBefore,
+      stateChanged ? 150 : Math.min(args.timeoutMs, WEB_CLICK_SETTLE_MAX_MS),
+      context,
+    );
+    if (effect.navigated) {
+      this.captures.delete(lease.captureId);
+      const receipt = this.writeReceipt(
+        context.operationId,
+        target,
+        effect.navigated.documentRevision,
+      );
+      const result: EryaWebClickResult = {
+        resource: args.resource,
+        document: this.documentIdentity(target, lease),
+        documentAfter: {
+          tabId: effect.navigated.tabId,
+          origin: effect.navigated.origin,
+          frameRef: WEB_FRAME_REF,
+          documentRevision: effect.navigated.documentRevision,
+        },
+        status: 'navigated',
+        receipt,
+        observedAt: this.now(),
+        ...(effect.openedTab ? { openedTab: effect.openedTab } : {}),
+      };
+      this.recordJournal({
+        receipt,
+        result,
+        record,
+        taskId: context.taskId,
+        workspaceId: context.workspaceId,
+        createdAt: this.now(),
+      });
+      return result;
+    }
+    if (effect.openedTab) {
+      const receipt = this.writeReceipt(
+        context.operationId,
+        target,
+        this.nextEffectRevision(target),
+      );
+      const result: EryaWebClickResult = {
+        resource: args.resource,
+        document: this.documentIdentity(target, lease),
+        status: 'opened_tab',
+        openedTab: effect.openedTab,
+        receipt,
+        observedAt: this.now(),
+      };
+      this.recordJournal({
+        receipt,
+        result,
+        record,
+        taskId: context.taskId,
+        workspaceId: context.workspaceId,
+        createdAt: this.now(),
+      });
+      lease.lastUsedAt = this.now();
+      return result;
+    }
+    if (!parsedRaw?.success) throw new EryaFault('TOOL_FAILED');
+    const data = parsedRaw.data;
+    if (data.missing || data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (data.blocked) throw new EryaFault('STATE');
+    if (data.failed || data.ok !== true) throw new EryaFault('TOOL_FAILED');
+
+    if (
+      data.connected === true &&
+      data.role === record.role &&
+      data.name === record.name &&
+      data.tag === record.tag
+    ) {
+      lease.elements.set(args.ref, {
+        ...record,
+        ...(data.checked === null || data.checked === undefined ? {} : { checked: data.checked }),
+        ...(data.expanded === null || data.expanded === undefined
+          ? {}
+          : { expanded: data.expanded }),
+        ...(data.disabled === undefined ? {} : { disabled: data.disabled }),
+        interactive: record.interactive && data.disabled !== true,
+      });
+    } else {
+      this.discard(lease, args.ref);
+    }
+
+    const effectName: 'checked' | 'expanded' | 'disabled' | 'none' =
+      data.connected !== true
+        ? 'none'
+        : data.before?.checked !== data.after?.checked
+          ? 'checked'
+          : data.before?.expanded !== data.after?.expanded
+            ? 'expanded'
+            : data.disabled === true
+              ? 'disabled'
+              : 'none';
+    const receipt = this.writeReceipt(context.operationId, target, this.nextEffectRevision(target));
+    const result: EryaWebClickResult = {
+      resource: args.resource,
+      document: this.documentIdentity(target, lease),
+      status: 'applied',
+      effect: effectName,
+      receipt,
+      observedAt: this.now(),
+    };
+    this.recordJournal({
+      receipt,
+      result,
+      record,
+      taskId: context.taskId,
+      workspaceId: context.workspaceId,
+      createdAt: this.now(),
+    });
+    lease.lastUsedAt = this.now();
+    return result;
+  }
+
+  findReceipt(operationId: string): EryaReceipt | null {
+    const entry = this.journal.get(operationId);
+    return entry ? { ...entry.receipt } : null;
+  }
+
+  async verifyClick(receipt: EryaReceipt, args: EryaWebClickArgs): Promise<boolean> {
+    const entry = this.journal.get(receipt.operationId);
+    if (!entry || JSON.stringify(entry.receipt) !== JSON.stringify(receipt)) return false;
+    const target = this.host.targetFor(args.resource.resourceId);
+    if (!target) return false;
+    if (target.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
+      return false;
+    if (entry.result.status === 'navigated') {
+      return (
+        !!entry.result.documentAfter &&
+        target.documentRevision === entry.result.documentAfter.documentRevision
+      );
+    }
+    if (entry.result.status === 'opened_tab') {
+      if (!entry.result.openedTab || !this.host.tabsInWindow) return false;
+      return this.host
+        .tabsInWindow(target.windowId)
+        .some(
+          (tab) =>
+            tab.tabId === entry.result.openedTab!.tabId &&
+            tab.origin === entry.result.openedTab!.origin,
+        );
+    }
+    if (entry.result.status !== 'applied') return false;
+    if (
+      target.documentRevision !== entry.result.document.documentRevision ||
+      target.origin !== entry.result.document.origin
+    )
+      return false;
+    const parsed = rawClickPreflightSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebClickPreflightScript({
+          refPath: entry.record.path,
+          role: entry.record.role,
+          name: entry.record.name,
+          tag: entry.record.tag,
+        }),
+        {
+          taskId: entry.taskId,
+          workspaceId: entry.workspaceId,
+          signal: new AbortController().signal,
+          deadline: this.now() + WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        },
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success) return false;
+    return parsed.data.missing === true || parsed.data.ok === true;
+  }
+
+  private documentIdentity(
+    target: WebPageTarget,
+    lease: WebCaptureLease,
+  ): EryaWebClickResult['document'] {
+    return {
+      tabId: target.tabId,
+      origin: target.origin,
+      frameRef: WEB_FRAME_REF,
+      documentRevision: target.documentRevision,
+      captureId: lease.captureId,
+    };
+  }
+
+  private writeReceipt(
+    operationId: string,
+    target: WebPageTarget,
+    afterRevision: string,
+  ): EryaReceipt {
+    return {
+      operationId,
+      resourceId: target.tabId,
+      beforeRevision: target.documentRevision,
+      afterRevision,
+    };
+  }
+
+  private nextEffectRevision(target: WebPageTarget): string {
+    const key = target.tabId + ':' + target.documentRevision;
+    const next = (this.effectRevisions.get(key) ?? 0) + 1;
+    this.effectRevisions.set(key, next);
+    while (this.effectRevisions.size > WEB_JOURNAL_MAX * 2) {
+      const first = this.effectRevisions.keys().next().value;
+      if (!first) break;
+      this.effectRevisions.delete(first);
+    }
+    return `w${next}-${randomBytes(4).toString('hex')}`;
+  }
+
+  private recordJournal(entry: WebClickJournalEntry) {
+    this.journal.set(entry.receipt.operationId, entry);
+    while (this.journal.size > WEB_JOURNAL_MAX) {
+      const first = this.journal.keys().next().value;
+      if (!first) break;
+      this.journal.delete(first);
+    }
+  }
+
+  private async waitForClickEffect(
+    target: WebTargetSnapshot,
+    tabsBefore: ReadonlySet<string>,
+    timeoutMs: number,
+    context: WebWriteContext,
+  ): Promise<{ navigated?: WebTargetSnapshot; openedTab?: WebTabSummary }> {
+    const started = this.now();
+    const limit = Math.min(timeoutMs, WEB_CLICK_SETTLE_MAX_MS);
+    const deadline =
+      context.deadline === null ? started + limit : Math.min(started + limit, context.deadline);
+    for (;;) {
+      if (context.signal.aborted) throw new EryaFault('CANCELLED');
+      const current = this.host.targetFor(target.tabId);
+      const openedTab = this.openedTab(target, tabsBefore);
+      if (current && current.documentRevision !== target.documentRevision) {
+        return { navigated: current, ...(openedTab ? { openedTab } : {}) };
+      }
+      if (openedTab) return { openedTab };
+      if (this.now() >= deadline) {
+        // 导航提交期间 targetFor 可能短暂为 null；到上限仍不可解析才视为失败。
+        if (!this.host.targetFor(target.tabId)) throw new EryaFault('TOOL_FAILED');
+        return {};
+      }
+      await this.sleep(
+        Math.min(WEB_CLICK_POLL_MS, Math.max(1, deadline - this.now())),
+        context.signal,
+      );
+    }
+  }
+
+  private openedTab(target: WebPageTarget, before: ReadonlySet<string>): WebTabSummary | undefined {
+    return this.host.tabsInWindow?.(target.windowId).find((tab) => !before.has(tab.tabId));
+  }
+
   private waitSatisfied(kind: EryaWebWaitForArgs['condition']['kind'], probe: RawWaitProbe) {
     if (kind === 'document-ready') return probe.readyState === 'complete';
     if (kind === 'element-present') return probe.matchCount >= 1;
@@ -940,6 +1405,7 @@ export class WebAutomationService {
     contents: WebAutomationContents,
     script: string,
     context: WebObserveContext,
+    timeoutMs = WEB_OBSERVE_TIMEOUT_MS,
   ): Promise<unknown> {
     if (context.signal.aborted) throw new EryaFault('CANCELLED');
     const remaining =
@@ -958,7 +1424,7 @@ export class WebAutomationService {
       const abort = () => finish(new EryaFault('CANCELLED'));
       const timer = setTimeout(
         () => finish(new EryaFault('TOOL_FAILED')),
-        Math.min(WEB_OBSERVE_TIMEOUT_MS, remaining),
+        Math.min(timeoutMs, remaining),
       );
       context.signal.addEventListener('abort', abort, { once: true });
       contents.executeJavaScriptInIsolatedWorld(WEB_ISOLATED_WORLD_ID, [{ code: script }]).then(

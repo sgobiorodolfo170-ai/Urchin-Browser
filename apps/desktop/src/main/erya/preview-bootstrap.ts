@@ -308,6 +308,20 @@ export function installEryaPreview(
   const webAutomation = new WebAutomationService({
     profileId: profile,
     targetFor: (tabId) => pages.document(tabId),
+    tabsInWindow: (windowId) =>
+      ctx.tabManager
+        .query({ windowId: Number(windowId) })
+        .filter((tab) => tab.viewKind === 'browser' && tab.url)
+        .flatMap((tab) => {
+          try {
+            const url = new URL(tab.url);
+            return ['http:', 'https:'].includes(url.protocol)
+              ? [{ tabId: String(tab.id), origin: url.origin }]
+              : [];
+          } catch {
+            return [];
+          }
+        }),
   });
   const persistence = new SqliteBookmarkPersistence(ctx.storageLayer!.mainStore);
   const notebookService = ctx.settingsManager ? new NotebookDomain(ctx.settingsManager) : null;
@@ -559,6 +573,22 @@ export function installEryaPreview(
           observeWeb: (args, context) => webAutomation.observe(args, context),
           locateWeb: (args, context) => webAutomation.locate(args, context),
           waitWeb: (args, context) => webAutomation.waitFor(args, context),
+          writeWeb: (proposal, operationId, signal, authorize, context) => {
+            if (proposal.toolId !== 'web.click') return Promise.reject(Error('PERMISSION_DENIED'));
+            return webAutomation.click(proposal.arguments, {
+              taskId: context.taskId,
+              workspaceId: context.workspaceId,
+              signal,
+              deadline: context.deadline,
+              operationId,
+              authorize,
+            });
+          },
+          findWebReceipt: (operationId) => Promise.resolve(webAutomation.findReceipt(operationId)),
+          verifyWeb: (receipt, proposal) => {
+            if (proposal.toolId !== 'web.click') return Promise.resolve(false);
+            return webAutomation.verifyClick(receipt, proposal.arguments);
+          },
         },
         policy: {
           revision: () => b.group.policy.revision(),

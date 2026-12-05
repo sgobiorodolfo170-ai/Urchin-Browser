@@ -43,7 +43,7 @@ const container = 'el-abcdef1234567890';
 const webTools = ['web.observe', 'web.locate', 'web.waitFor'] as const;
 
 describe('WEB-01 工具登记与只读边界', () => {
-  it('三个工具均登记为只读（R），不进入写工具分支', () => {
+  it('三个工具均保持只读（R）；WEB-02 写工具由独立登记用例覆盖', () => {
     expect(toolIdSchema.options).toEqual(expect.arrayContaining([...webTools]));
     for (const toolId of webTools) {
       const entry = ERYA_TOOL_REGISTRY.find((item) => item.toolId === toolId);
@@ -59,8 +59,6 @@ describe('WEB-01 工具登记与只读边界', () => {
       expect(isEryaWriteTool(toolId), toolId).toBe(false);
       expect(entry?.schemaReady, toolId).toBe(true);
     }
-    for (const forbidden of ['web.click', 'web.fill', 'web.submit', 'web.upload', 'web.download'])
-      expect(toolIdSchema.options).not.toContain(forbidden);
   });
 
   it('能力查询：未通过运行验收的工具不标记可用，且原因机器可读', () => {
@@ -406,7 +404,14 @@ describe('ElementRef 与工具提案', () => {
       proposalSchema.safeParse({
         toolId: 'web.click',
         toolVersion: 1,
-        arguments: { resource: tabRef },
+        arguments: { resource: tabRef, captureId, ref: container },
+      }).success,
+    ).toBe(true);
+    expect(
+      proposalSchema.safeParse({
+        toolId: 'web.click',
+        toolVersion: 1,
+        arguments: { resource: tabRef, captureId, ref: container, selector: '#submit' },
       }).success,
     ).toBe(false);
     expect(

@@ -34,6 +34,19 @@ const manifest = JSON.parse(readFileSync(resolve(repoRoot, MANIFEST_REL), 'utf8'
 
 const actionsById = new Map(manifest.actions.map((action) => [action.actionId, action]));
 
+/** F004 第 2 步登记但尚未运行验收；第 7 步收口时移除此例外。 */
+const WEB_02_PENDING = new Set([
+  'web.click',
+  'web.fill',
+  'web.select',
+  'web.scroll',
+  'web.handleDialog',
+  'web.upload',
+  'web.expectDownload',
+  'web.submitApproved',
+  'web.verify',
+]);
+
 describe('二丫工具登记（ALL-02 第 1 步）', () => {
   it('覆盖 toolIdSchema 的全部工具且不重复', () => {
     const registered = ERYA_TOOL_REGISTRY.map((item) => item.toolId).sort();
@@ -70,9 +83,15 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       const entry = ERYA_TOOL_REGISTRY.find((item) => item.toolId === capability.toolId)!;
       expect(entry).toBeDefined();
       expect(capability.capabilityStatus).toBe('preview');
-      expect(capability.available).toBe(true);
-      expect(capability.unavailableReason).toBeNull();
-      expect(capability.verificationStatus).toBe('verified');
+      if (WEB_02_PENDING.has(capability.toolId)) {
+        expect(capability.available).toBe(false);
+        expect(capability.unavailableReason).toBe('not-verified');
+        expect(capability.verificationStatus).toBe('schema-verified');
+      } else {
+        expect(capability.available).toBe(true);
+        expect(capability.unavailableReason).toBeNull();
+        expect(capability.verificationStatus).toBe('verified');
+      }
       expect(capability.actionIds.length).toBeGreaterThan(0);
       expect(capability.schemaVersion).toBe(1);
       expect(capability.adapterVersion).toBe(1);
@@ -107,8 +126,14 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
             : 'reviewer',
       );
       if (item.permissionPolicy === 'H') expect(item.riskReview, item.toolId).toBe('reviewer');
-      expect(item.verificationStatus).toBe('verified');
-      expect(item.available).toBe(true);
+      if (WEB_02_PENDING.has(item.toolId)) {
+        expect(item.verificationStatus).toBe('schema-verified');
+        expect(item.available).toBe(false);
+        expect(item.unavailableReason).toBe('not-verified');
+      } else {
+        expect(item.verificationStatus).toBe('verified');
+        expect(item.available).toBe(true);
+      }
       expect(item.testRefs.length).toBeGreaterThan(0);
     }
     for (const toolId of ERYA_ROUTINE_TOOL_IDS) {

@@ -695,40 +695,57 @@ function main() {
     fail('baseline.eryaDataActions 与数据动作数不一致');
   }
 
-  // WEB-01 只读观察：只有 observe/locate/waitFor，全部 R，不得登记写工具。
+  // WEB-01 只读观察 + WEB-02 写操作：动作集合、权限与回执必须与 F004 一致。
   const WEB_EXPECTED = {
-    observe: 'web.observe',
-    locate: 'web.locate',
-    waitFor: 'web.waitFor',
+    observe: { toolId: 'web.observe', policy: 'R' },
+    locate: { toolId: 'web.locate', policy: 'R' },
+    waitFor: { toolId: 'web.waitFor', policy: 'R' },
+    click: { toolId: 'web.click', policy: 'W' },
+    fill: { toolId: 'web.fill', policy: 'W' },
+    select: { toolId: 'web.select', policy: 'W' },
+    scroll: { toolId: 'web.scroll', policy: 'N' },
+    handleDialog: { toolId: 'web.handleDialog', policy: 'W' },
+    upload: { toolId: 'web.upload', policy: 'H' },
+    expectDownload: { toolId: 'web.expectDownload', policy: 'W' },
+    submitApproved: { toolId: 'web.submitApproved', policy: 'H' },
+    verify: { toolId: 'web.verify', policy: 'R' },
   };
   const allowedWebIds = new Set(
     Object.keys(WEB_EXPECTED).map((operation) => `NF-WEB/${operation}`),
   );
-  for (const [operation, toolId] of Object.entries(WEB_EXPECTED)) {
+  for (const [operation, expected] of Object.entries(WEB_EXPECTED)) {
     const id = `NF-WEB/${operation}`;
     const action = manifest.actions.find((item) => item.actionId === id);
     if (!action) {
-      fail(`WEB-01 缺少动作: ${id}`);
+      fail(`WEB 缺少动作: ${id}`);
       continue;
     }
     if (action.sourceKind !== 'non-rpc') fail(`${id}: WEB 动作必须为 non-rpc`);
-    if (action.policy !== 'R') fail(`${id}: WEB 只读动作 policy 必须为 R`);
-    if (action.callMode !== 'auto') fail(`${id}: WEB 只读动作 callMode 必须为 auto`);
+    if (action.policy !== expected.policy) fail(`${id}: policy 应为 ${expected.policy}`);
+    const expectedCallMode = ['W', 'H'].includes(expected.policy) ? 'approval' : 'auto';
+    if (action.callMode !== expectedCallMode) fail(`${id}: callMode 应为 ${expectedCallMode}`);
     if (action.phase !== 'W') fail(`${id}: WEB 动作 phase 应为 W`);
-    if (action.toolId !== toolId) fail(`${id}: toolId 应为 ${toolId}`);
+    if (action.toolId !== expected.toolId) fail(`${id}: toolId 应为 ${expected.toolId}`);
     if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
     if (action.verificationTemplate !== 'V-T') {
       fail(`${id}: 核验模板应为 V-T（文档 revision 复核由 WEB 专用前置/后置补充）`);
+    }
+    const write = ['W', 'H'].includes(expected.policy);
+    if (action.receiptLookup !== write) {
+      fail(`${id}: 写动作必须可查回执，读动作不得声称回执`);
+    }
+    if (write && action.cancelMode !== 'cooperative') {
+      fail(`${id}: 写动作 cancelMode 应为 cooperative`);
     }
   }
   for (const action of manifest.actions) {
     if (!action.actionId.startsWith('NF-WEB/')) continue;
     if (!allowedWebIds.has(action.actionId)) {
-      fail(`WEB 动作不在 WEB-01 集合内: ${action.actionId}`);
+      fail(`WEB 动作不在 WEB-01/WEB-02 集合内: ${action.actionId}`);
     }
   }
   if (manifest.baseline?.webActions !== Object.keys(WEB_EXPECTED).length) {
-    fail('baseline.webActions 与 WEB-01 动作数不一致');
+    fail('baseline.webActions 与 WEB 动作数不一致');
   }
 
   // 覆盖率统计必须与清单一致，防止手工修改后漂移。

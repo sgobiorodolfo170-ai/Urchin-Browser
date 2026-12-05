@@ -1545,40 +1545,8 @@ const ERYA_DATA_ACTIONS = ERYA_DATA_OPERATIONS.map((spec) => ({
   notes: spec.notes,
 }));
 
-/** WEB-01 只读观察（F003）：observe/locate/waitFor，不开放任何写工具。 */
-const WEB_ACTIONS = [
-  {
-    actionId: 'NF-WEB/observe',
-    operation: 'observe',
-    toolId: 'web.observe',
-    notes: '限量语义树与元素引用；不含秘密；截断与能力缺口显式标注',
-  },
-  {
-    actionId: 'NF-WEB/locate',
-    operation: 'locate',
-    toolId: 'web.locate',
-    notes: '唯一才返回 ElementRef；多义返回 AMBIGUOUS，不默认取第一个',
-  },
-  {
-    actionId: 'NF-WEB/waitFor',
-    operation: 'waitFor',
-    toolId: 'web.waitFor',
-    notes: '条件白名单 + timeoutMs + 任务 deadline；超时返回 timed_out 与证据',
-  },
-].map((spec) => ({
-  ...spec,
-  domain: 'web',
-  policy: 'R',
-  verificationTemplate: 'V-T',
-  phase: 'W',
-  capabilityStatus: 'planned',
-  currentToolId: spec.toolId,
-  contract: 'apps/desktop/src/main/erya/web-automation.ts',
-  evidence: 'docs/erya(二丫)/13-二丫全能力接入设计.md',
-}));
-
-/** WEB 行专用前置/后置：在 V-T 之上补文档 revision 与输出契约复核。 */
-const WEB_DETAILS = {
+/** WEB-01 只读观察（F003）与 WEB-02 写操作（F004）。 */
+const WEB_READ_DETAILS = {
   preconditions: [
     '目标网页存在且 profile/workspace/window/tab 可解析',
     '主 frame 文档 revision 与观察租约有效',
@@ -1588,6 +1556,151 @@ const WEB_DETAILS = {
   compensation: 'none',
   receiptLookup: false,
 };
+const WEB_SCROLL_DETAILS = {
+  preconditions: [
+    '目标网页存在且 profile/workspace/window/tab 可解析',
+    '主 frame 文档 revision 与观察租约有效',
+    '可选容器引用可解析且属于当前文档',
+  ],
+  postconditions: ['只回读滚动位置与边界，不点击、不提交、不导航', '文档 revision 未变化'],
+  cancelMode: 'none',
+  compensation: 'none',
+  receiptLookup: false,
+};
+const WEB_WRITE_DETAILS = {
+  preconditions: [
+    '目标网页存在且 profile/workspace/window/tab 可解析',
+    '主 frame 文档 revision、capture 与 ElementRef 有效',
+    '已取得 L2 grant，且审批绑定目标/参数摘要',
+    '执行前复检元素可见/可用且未被页面替换',
+  ],
+  postconditions: [
+    '返回 applied/navigated/opened_tab/dialog_open/download_started/blocked/unknown',
+    'operationId 回执写入宿主 journal，可按 operationId 查询',
+    '导航/新标签/弹窗后旧 capture 与 ElementRef 明确失效',
+    '未产生效果的 blocked 不记为 outcome_unknown；已产生效果但无法证明才记 unknown',
+  ],
+  cancelMode: 'cooperative',
+  compensation: 'none',
+  receiptLookup: true,
+};
+const WEB_WRITE_TEST = 'apps/desktop/tests/unit/erya-web-write-tools.test.ts';
+const WEB_ACTIONS = [
+  {
+    actionId: 'NF-WEB/observe',
+    operation: 'observe',
+    toolId: 'web.observe',
+    policy: 'R',
+    notes: '限量语义树与元素引用；不含秘密；截断与能力缺口显式标注',
+    details: WEB_READ_DETAILS,
+  },
+  {
+    actionId: 'NF-WEB/locate',
+    operation: 'locate',
+    toolId: 'web.locate',
+    policy: 'R',
+    notes: '唯一才返回 ElementRef；多义返回 AMBIGUOUS，不默认取第一个',
+    details: WEB_READ_DETAILS,
+  },
+  {
+    actionId: 'NF-WEB/waitFor',
+    operation: 'waitFor',
+    toolId: 'web.waitFor',
+    policy: 'R',
+    notes: '条件白名单 + timeoutMs + 任务 deadline；超时返回 timed_out 与证据',
+    details: WEB_READ_DETAILS,
+  },
+  {
+    actionId: 'NF-WEB/click',
+    operation: 'click',
+    toolId: 'web.click',
+    policy: 'W',
+    notes: 'ElementRef 复检后单步点击；提交/支付/删除语义升 H，不自动追随新标签',
+    details: WEB_WRITE_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+  {
+    actionId: 'NF-WEB/fill',
+    operation: 'fill',
+    toolId: 'web.fill',
+    policy: 'W',
+    notes: '仅 replace 文本；宿主回读比对，敏感字段拒绝并交用户',
+    details: WEB_WRITE_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+  {
+    actionId: 'NF-WEB/select',
+    operation: 'select',
+    toolId: 'web.select',
+    policy: 'W',
+    notes: '单选 select 按 value/label 选择；回读当前选中项',
+    details: WEB_WRITE_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+  {
+    actionId: 'NF-WEB/scroll',
+    operation: 'scroll',
+    toolId: 'web.scroll',
+    policy: 'N',
+    notes: '有界滚动；不点击、不提交、不导航；不要求写审批',
+    details: WEB_SCROLL_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+  {
+    actionId: 'NF-WEB/handleDialog',
+    operation: 'handleDialog',
+    toolId: 'web.handleDialog',
+    policy: 'W',
+    notes: '只处理宿主签发的当前弹窗；prompt/系统权限弹窗交用户',
+    details: WEB_WRITE_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+  {
+    actionId: 'NF-WEB/upload',
+    operation: 'upload',
+    toolId: 'web.upload',
+    policy: 'H',
+    notes: '用户在原生选择器选文件；不上传路径、不自动提交',
+    details: WEB_WRITE_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+  {
+    actionId: 'NF-WEB/expectDownload',
+    operation: 'expectDownload',
+    toolId: 'web.expectDownload',
+    policy: 'W',
+    notes: '明确触发后由 DownloadManager 核实际记录；不执行下载内容',
+    details: WEB_WRITE_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+  {
+    actionId: 'NF-WEB/submitApproved',
+    operation: 'submitApproved',
+    toolId: 'web.submitApproved',
+    policy: 'H',
+    notes: 'form digest + H 人工确认；超时 outcome_unknown，禁止自动重试',
+    details: WEB_WRITE_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+  {
+    actionId: 'NF-WEB/verify',
+    operation: 'verify',
+    toolId: 'web.verify',
+    policy: 'R',
+    notes: 'URL/element/text 三类声明式判据；网络响应不单独证明业务完成',
+    details: WEB_READ_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
+].map((spec) => ({
+  ...spec,
+  domain: 'web',
+  verificationTemplate: 'V-T',
+  phase: 'W',
+  capabilityStatus: 'planned',
+  currentToolId: spec.toolId,
+  contract: 'apps/desktop/src/main/erya/web-automation.ts',
+  evidence: 'docs/erya(二丫)/13-二丫全能力接入设计.md',
+}));
 
 const RESOURCE_SCOPE = {
   tab: 'workspace',
@@ -1797,7 +1910,10 @@ function parseRegisteredTools(source) {
   const tools = new Set();
   for (const match of source.matchAll(/toolId:\s*'([^']+)'/g)) tools.add(match[1]);
   for (const match of source.matchAll(/\.\.\.\(\s*\[([\s\S]*?)\]\s*as const\s*\)/g)) {
-    for (const item of match[1].matchAll(/'([^']+)'/g)) tools.add(item[1]);
+    for (const item of match[1].matchAll(/'([^']+)'/g)) {
+      // 同一数组可能同时含工具 ID 与 access 值（read/write）；只收工具 ID 形状。
+      if (/^[a-z][a-zA-Z0-9]*(?:[._][a-zA-Z0-9]+)+$/.test(item[1])) tools.add(item[1]);
+    }
   }
   return tools;
 }
@@ -2001,7 +2117,8 @@ function buildActions({
         toolId: spec.toolId,
         currentToolId: spec.currentToolId,
         status: spec.capabilityStatus,
-        detailsOverride: WEB_DETAILS,
+        detailsOverride: spec.details,
+        testFileOverride: spec.testFile,
       }),
     );
   }
@@ -2208,6 +2325,7 @@ function makeAction({
   callModeOverride,
   exclusionReasonOverride,
   detailsOverride,
+  testFileOverride,
 }) {
   const callMode = callModeOverride ?? callModeFor(policy, decision, status);
   const excluded = status === 'deprecated' || policy === 'I';
@@ -2224,7 +2342,7 @@ function makeAction({
     detailsOverride ??
     DETAILS_BY_VERIFICATION[verificationTemplate] ??
     DETAILS_BY_VERIFICATION['V-U'];
-  const testFile = testFileFor(actionDomain, operation);
+  const testFile = testFileOverride ?? testFileFor(actionDomain, operation);
   return {
     actionId,
     name: channel ?? operation,
@@ -2664,9 +2782,9 @@ function main() {
     '### 9.2 数据管理',
     '',
     renderEryaDataTable(eryaDataActions),
-    '## 10. 网页只读观察（WEB-01，F003 收口）',
+    '## 10. 网页观察与写操作（WEB-01/WEB-02，F003/F004）',
     '',
-    `observe/locate/waitFor 共 ${webActions.length} 个只读动作；权限 R、调用模式 auto，不开放写工具。当前已验收 ${webVerifiedCount}/${webActions.length}。`,
+    `observe/locate/waitFor + click/fill/select/scroll/handleDialog/upload/expectDownload/submitApproved/verify 共 ${webActions.length} 个动作；只读 R、滚动 N、写操作 W/H。当前已验收 ${webVerifiedCount}/${webActions.length}。`,
     '',
     renderNfTable(webActions),
     '## 11. 待展开面（不计入本报告分母）',

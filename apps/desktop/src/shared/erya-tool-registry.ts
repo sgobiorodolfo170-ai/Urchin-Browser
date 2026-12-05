@@ -104,6 +104,15 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'web.observe',
   'web.locate',
   'web.waitFor',
+  'web.click',
+  'web.fill',
+  'web.select',
+  'web.scroll',
+  'web.handleDialog',
+  'web.upload',
+  'web.expectDownload',
+  'web.submitApproved',
+  'web.verify',
 ]);
 
 /** 运行验收通过：正常执行、拒绝/撤权、资源版本变化、未知回执与取消均有用例证据。 */
@@ -168,6 +177,12 @@ export const ERYA_ROUTINE_TOOL_IDS: ReadonlySet<EryaToolId> = new Set<EryaToolId
   'calendar_update_event',
 ]);
 
+/** H 级网页写工具必须由用户逐次确认；独立审核只能给意见，不能替代确认。 */
+export const ERYA_MANUAL_APPROVAL_TOOL_IDS: ReadonlySet<EryaToolId> = new Set<EryaToolId>([
+  'web.upload',
+  'web.submitApproved',
+]);
+
 const riskReviewFor = (toolId: EryaToolId, access: 'read' | 'write'): EryaToolRiskReview =>
   access === 'read' ? 'none' : ERYA_ROUTINE_TOOL_IDS.has(toolId) ? 'routine' : 'reviewer';
 
@@ -197,6 +212,7 @@ const CANVAS_TEST = 'apps/desktop/tests/unit/sticky-canvas.test.tsx';
 const NOTE_TEST = 'apps/desktop/tests/unit/note-editor.test.tsx';
 const PAGE_TEST = 'apps/desktop/tests/unit/page-context-ipc-handlers.test.ts';
 const WEB_TEST = 'apps/desktop/tests/unit/erya-web-tools.test.ts';
+const WEB_WRITE_TEST = 'apps/desktop/tests/unit/erya-web-write-tools.test.ts';
 const BOOKMARK_TEST = 'apps/desktop/tests/unit/bookmark-register-handlers.test.ts';
 
 const entry = (
@@ -326,6 +342,55 @@ export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freez
   entry('web.observe', 'read', 'workspace', ['NF-WEB/observe'], 'R', [WEB_TEST]),
   entry('web.locate', 'read', 'workspace', ['NF-WEB/locate'], 'R', [WEB_TEST]),
   entry('web.waitFor', 'read', 'workspace', ['NF-WEB/waitFor'], 'R', [WEB_TEST]),
+  entry('web.click', 'write', 'workspace', ['NF-WEB/click'], 'W', [WEB_WRITE_TEST], 'on-obstacle'),
+  entry('web.fill', 'write', 'workspace', ['NF-WEB/fill'], 'W', [WEB_WRITE_TEST], 'on-obstacle'),
+  entry(
+    'web.select',
+    'write',
+    'workspace',
+    ['NF-WEB/select'],
+    'W',
+    [WEB_WRITE_TEST],
+    'on-obstacle',
+  ),
+  entry('web.scroll', 'read', 'workspace', ['NF-WEB/scroll'], 'N', [WEB_WRITE_TEST]),
+  entry(
+    'web.handleDialog',
+    'write',
+    'workspace',
+    ['NF-WEB/handleDialog'],
+    'W',
+    [WEB_WRITE_TEST],
+    'on-obstacle',
+  ),
+  entry(
+    'web.upload',
+    'write',
+    'workspace',
+    ['NF-WEB/upload'],
+    'H',
+    [WEB_WRITE_TEST],
+    'on-obstacle',
+  ),
+  entry(
+    'web.expectDownload',
+    'write',
+    'workspace',
+    ['NF-WEB/expectDownload'],
+    'W',
+    [WEB_WRITE_TEST],
+    'on-obstacle',
+  ),
+  entry(
+    'web.submitApproved',
+    'write',
+    'workspace',
+    ['NF-WEB/submitApproved'],
+    'H',
+    [WEB_WRITE_TEST],
+    'on-obstacle',
+  ),
+  entry('web.verify', 'read', 'workspace', ['NF-WEB/verify'], 'R', [WEB_WRITE_TEST]),
   entry('bookmark.create', 'write', 'profile', ['N-bookmark.create'], 'W', [
     BOOKMARK_TEST,
     CANVAS_WRITE_RUNTIME_TEST,

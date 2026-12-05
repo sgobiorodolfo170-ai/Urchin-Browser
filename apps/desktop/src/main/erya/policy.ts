@@ -8,7 +8,10 @@ import {
   type EryaPolicyCatalog,
 } from '../../shared/erya-policy';
 import type { EryaResourceRef, EryaProposal } from '../../shared/erya-contract';
-import { ERYA_ROUTINE_TOOL_IDS } from '../../shared/erya-tool-registry';
+import {
+  ERYA_MANUAL_APPROVAL_TOOL_IDS,
+  ERYA_ROUTINE_TOOL_IDS,
+} from '../../shared/erya-tool-registry';
 import { ERYA_PROTOTYPE_MANIFEST, toolDefinition } from './registry';
 export function policyHash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -126,6 +129,7 @@ export class EryaPolicy {
     ) => Promise<{ decision: 'approve' | 'ask' | 'deny'; reason: string }>,
   ) {
     this.tool(proposal, [proposal.arguments.resource]);
+    if (ERYA_MANUAL_APPROVAL_TOOL_IDS.has(proposal.toolId)) return false;
     const revision = this.revision(),
       hash = policyHash({ proposal, revision });
     const recurring =

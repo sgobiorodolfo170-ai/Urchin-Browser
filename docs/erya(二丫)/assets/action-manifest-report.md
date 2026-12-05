@@ -1,20 +1,20 @@
 # 二丫原子动作清单 · 全登记面报告（ALL-01/ALL-02 收口）
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
-> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 设置 33 / 数据 6 / 工作台 12 / WEB 3。
+> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 设置 33 / 数据 6 / 工作台 12 / WEB 12。
 > 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，32 个已登记工具完成运行验收并按 verified 公布。
 
 ## 1. 覆盖概览
 
 | 指标 | 数值 | 说明 |
 | --- | --- | --- |
-| 清单总行 | 533 | 含退役通道 |
-| U 分母候选 | 444 | 排除内部 I 与退役通道 |
-| 已登记工具 | 32 | registry.ts 当前 32 个工具；其中已验收 32、preview 0 |
+| 清单总行 | 542 | 含退役通道 |
+| U 分母候选 | 453 | 排除内部 I 与退役通道 |
+| 已登记工具 | 41 | registry.ts 当前 41 个工具；其中已验收 32、preview 9 |
 | 计划工具 | 398 | 有拟 toolId，尚未登记 |
 | 无工具（含交接/受控分支） | 14 | 需领域适配或人工接管 |
 | 已验收 V | 32 | 已按逐动作运行验收通过；未验收工具不得公布可用 |
-| 测试引用（现有/计划） | 444 / 0 | 现有测试文件映射；未覆盖的标 planned |
+| 测试引用（现有/计划） | 453 / 0 | 现有测试文件映射；未覆盖的标 planned |
 | 仅人工交接 H | 11 | 不计入自动覆盖 |
 | unknown | 0 | 当前清单已清零；字段级细节见下方限制 |
 
@@ -22,10 +22,10 @@
 
 | 维度 | 分布 |
 | --- | --- |
-| 策略 | H:68 · N:62 · R:111 · W:203 |
-| 阶段 | A:62 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:205 · F:35 · G:89 · W:3 |
-| 能力状态 | deprecated:12 · implemented:351 · planned:88 · unsupported:50 · verified:32 |
-| 工具状态 | none:14 · planned:398 · verified:32 |
+| 策略 | H:70 · N:63 · R:112 · W:208 |
+| 阶段 | A:62 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:205 · F:35 · G:89 · W:12 |
+| 能力状态 | deprecated:12 · implemented:351 · planned:97 · unsupported:50 · verified:32 |
+| 工具状态 | none:14 · planned:398 · preview:9 · verified:32 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
 
@@ -334,14 +334,23 @@
 | NF-ERYA-DATA/restore | H | V-D | erya.data.restore |
 | NF-ERYA-DATA/usage | R | V-F | erya.data.usage |
 
-## 10. 网页只读观察（WEB-01，F003 收口）
+## 10. 网页观察与写操作（WEB-01/WEB-02，F003/F004）
 
-observe/locate/waitFor 共 3 个只读动作；权限 R、调用模式 auto，不开放写工具。当前已验收 3/3。
+observe/locate/waitFor + click/fill/select/scroll/handleDialog/upload/expectDownload/submitApproved/verify 共 12 个动作；只读 R、滚动 N、写操作 W/H。当前已验收 3/12。
 
 | actionId | 操作 | 策略 | 能力状态 | toolId | 阶段 |
 | --- | --- | --- | --- | --- | --- |
+| NF-WEB/click | click | W | planned | web.click | W |
+| NF-WEB/expectDownload | expectDownload | W | planned | web.expectDownload | W |
+| NF-WEB/fill | fill | W | planned | web.fill | W |
+| NF-WEB/handleDialog | handleDialog | W | planned | web.handleDialog | W |
 | NF-WEB/locate | locate | R | verified | web.locate | W |
 | NF-WEB/observe | observe | R | verified | web.observe | W |
+| NF-WEB/scroll | scroll | N | planned | web.scroll | W |
+| NF-WEB/select | select | W | planned | web.select | W |
+| NF-WEB/submitApproved | submitApproved | H | planned | web.submitApproved | W |
+| NF-WEB/upload | upload | H | planned | web.upload | W |
+| NF-WEB/verify | verify | R | planned | web.verify | W |
 | NF-WEB/waitFor | waitFor | R | verified | web.waitFor | W |
 
 ## 11. 待展开面（不计入本报告分母）
@@ -350,14 +359,14 @@ observe/locate/waitFor 共 3 个只读动作；权限 R、调用模式 auto，�
 
 ## 12. 已登记工具映射缺口
 
-registry.ts 当前 32 个工具中，未映射 actionId 的数量：0。
+registry.ts 当前 41 个工具中，未映射 actionId 的数量：0。
 
 （无）
 
 ## 13. 当前限制（不能宣称 ALL-01 完成）
 
 - 前置/后置条件、取消/补偿与回执已按核验模板模板化补齐；逐动作定制仍需在实现验收时确认。
-- testId 已映射现有单测/E2E 444 个；其余 0 个为 planned 引用，需在能力实现时补真实用例。
+- testId 已映射现有单测/E2E 453 个；其余 0 个为 planned 引用，需在能力实现时补真实用例。
 - RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。
 - 资源归属按领域默认值推导，需逐动作核验（尤其跨工作区/无痕边界）。
 - 检查脚本尚未接入 `pnpm verify` 硬门禁；本报告不提供 0/100 等猜测覆盖率。

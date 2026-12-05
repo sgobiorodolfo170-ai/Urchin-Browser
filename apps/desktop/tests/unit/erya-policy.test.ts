@@ -168,6 +168,28 @@ describe('二丫权限程序边界', () => {
       policy.tool({ ...bookmark, toolId: 'shell.run' } as unknown as EryaProposal, [ref]),
     ).toThrow('PERMISSION_DENIED');
   });
+  it('never auto-approves H web writes and does not call the reviewer', async () => {
+    const policy = new EryaPolicy(null);
+    const page = { ...ref, resourceType: 'tab' as const, scope: 'workspace' as const };
+    policy.update(
+      { ...policy.snapshot().config, mode: 'full', resources: [page] },
+      policy.revision(),
+      [{ category: 'tab', label: 'Page', resource: page }],
+      null,
+    );
+    const proposal: EryaProposal = {
+      toolId: 'web.upload',
+      toolVersion: 1,
+      arguments: {
+        resource: page,
+        captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+        ref: 'el-abcdefgh',
+      },
+    };
+    const reviewer = vi.fn();
+    expect(await policy.automatic(proposal, reviewer)).toBe(false);
+    expect(reviewer).not.toHaveBeenCalled();
+  });
   it.each(['ask', 'deny', 'unavailable', 'revoked'] as const)(
     'fails closed on risk review: %s',
     async (kind) => {

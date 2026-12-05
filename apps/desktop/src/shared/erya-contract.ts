@@ -79,6 +79,15 @@ export const toolIdSchema = z.enum([
   'web.observe',
   'web.locate',
   'web.waitFor',
+  'web.click',
+  'web.fill',
+  'web.select',
+  'web.scroll',
+  'web.handleDialog',
+  'web.upload',
+  'web.expectDownload',
+  'web.submitApproved',
+  'web.verify',
 ]);
 export const isEryaWriteTool = (id: string) =>
   ![
@@ -91,6 +100,8 @@ export const isEryaWriteTool = (id: string) =>
     'web.observe',
     'web.locate',
     'web.waitFor',
+    'web.scroll',
+    'web.verify',
     'calendar_list_calendars',
     'calendar_list_events',
     'calendar_get_event',
@@ -617,6 +628,386 @@ export type EryaWebLocateArgs = z.infer<typeof webLocateArgsSchema>;
 export type EryaWebLocateResult = z.infer<typeof webLocateResultSchema>;
 export type EryaWebWaitForArgs = z.infer<typeof webWaitForArgsSchema>;
 export type EryaWebWaitForResult = z.infer<typeof webWaitForResultSchema>;
+
+/** 写工具统一操作回执：适配器原子提交业务写入与回执，核验据此对账。 */
+export const eryaOperationReceiptSchema = z
+  .object({
+    operationId: z.string().uuid(),
+    resourceId: z.string().min(1).max(80),
+    beforeRevision: z.string().min(1).max(80),
+    afterRevision: z.string().min(1).max(80),
+  })
+  .strict();
+
+/** WEB-02 网页写操作：只接受宿主签发的 ElementRef 与 captureId。 */
+export const webDialogRefSchema = z.string().regex(/^dlg-[a-z0-9]{8,40}$/);
+export const webBlockedReasonSchema = z.enum([
+  'stale-target',
+  'sensitive-field',
+  'unsupported-control',
+  'pending-dialog',
+  'cross-origin',
+  'user-cancelled',
+  'debugger-busy',
+  'not-unique',
+  'limit-exceeded',
+]);
+export const webDocumentSnapshotSchema = z
+  .object({
+    tabId: id,
+    origin: webOriginSchema,
+    frameRef: z.literal('main'),
+    documentRevision: id,
+  })
+  .strict();
+export const webDialogSnapshotSchema = z
+  .object({
+    dialogRef: webDialogRefSchema,
+    type: z.enum(['alert', 'confirm', 'prompt', 'beforeunload']),
+    message: z.string().max(400),
+  })
+  .strict();
+export const webOpenedTabSchema = z.object({ tabId: id, origin: webOriginSchema }).strict();
+export const webClickEffectSchema = z.enum(['none', 'navigation', 'toggle', 'submit', 'unknown']);
+export const webClickArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid(),
+    ref: elementRefSchema,
+    expectedEffect: webClickEffectSchema.default('unknown'),
+    timeoutMs: z.number().int().min(100).max(10000).default(3000),
+  })
+  .strict();
+export const webClickResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentIdentitySchema,
+    documentAfter: webDocumentSnapshotSchema.optional(),
+    status: z.enum(['applied', 'navigated', 'opened_tab', 'dialog_open', 'blocked']),
+    effect: z.enum(['checked', 'expanded', 'disabled', 'none']).optional(),
+    openedTab: webOpenedTabSchema.optional(),
+    dialog: webDialogSnapshotSchema.optional(),
+    blockedReason: webBlockedReasonSchema.optional(),
+    receipt: eryaOperationReceiptSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine((result) => result.status !== 'dialog_open' || !!result.dialog)
+  .refine((result) => result.status !== 'opened_tab' || !!result.openedTab)
+  .refine((result) => result.status !== 'navigated' || !!result.documentAfter)
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
+  .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
+export const webFillArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid(),
+    ref: elementRefSchema,
+    text: z
+      .string()
+      .max(2000)
+      .refine((value) => !value.includes('\0')),
+    mode: z.literal('replace').default('replace'),
+  })
+  .strict();
+export const webFillResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentIdentitySchema,
+    status: z.enum(['filled', 'blocked']),
+    valueLength: z.number().int().min(0).max(2000).optional(),
+    matched: z.boolean().optional(),
+    blockedReason: webBlockedReasonSchema.optional(),
+    receipt: eryaOperationReceiptSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine(
+    (result) =>
+      result.status !== 'filled' || (result.valueLength !== undefined && result.matched === true),
+  )
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
+  .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
+export const webSelectOptionSchema = z.union([
+  z.object({ kind: z.literal('value'), value: z.string().min(1).max(200) }).strict(),
+  z.object({ kind: z.literal('label'), label: z.string().trim().min(1).max(200) }).strict(),
+]);
+export const webSelectArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid(),
+    ref: elementRefSchema,
+    option: webSelectOptionSchema,
+  })
+  .strict();
+export const webSelectResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentIdentitySchema,
+    status: z.enum(['selected', 'blocked']),
+    selectedValue: z.string().max(200).optional(),
+    selectedLabel: z.string().max(200).optional(),
+    optionCount: z.number().int().min(0).max(10000),
+    blockedReason: webBlockedReasonSchema.optional(),
+    receipt: eryaOperationReceiptSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine((result) => result.status !== 'selected' || result.selectedValue !== undefined)
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
+  .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
+export const webScrollArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid().optional(),
+    ref: elementRefSchema.optional(),
+    direction: z.enum(['up', 'down', 'left', 'right']),
+    distance: z.number().int().min(1).max(2000),
+  })
+  .strict()
+  .refine((args) => !args.ref || !!args.captureId);
+export const webScrollResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentSnapshotSchema,
+    status: z.enum(['scrolled', 'blocked']),
+    scrollTop: z.number().int().min(0).max(10000000).optional(),
+    scrollLeft: z.number().int().min(0).max(10000000).optional(),
+    scrollHeight: z.number().int().min(0).max(10000000).optional(),
+    scrollWidth: z.number().int().min(0).max(10000000).optional(),
+    clientHeight: z.number().int().min(0).max(10000000).optional(),
+    clientWidth: z.number().int().min(0).max(10000000).optional(),
+    atTop: z.boolean().optional(),
+    atBottom: z.boolean().optional(),
+    atLeft: z.boolean().optional(),
+    atRight: z.boolean().optional(),
+    blockedReason: webBlockedReasonSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine(
+    (result) =>
+      result.status !== 'scrolled' ||
+      ([
+        result.scrollTop,
+        result.scrollLeft,
+        result.scrollHeight,
+        result.scrollWidth,
+        result.clientHeight,
+        result.clientWidth,
+      ].every((value) => value !== undefined) &&
+        result.atTop !== undefined &&
+        result.atBottom !== undefined &&
+        result.atLeft !== undefined &&
+        result.atRight !== undefined),
+  )
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason);
+export const webHandleDialogArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid(),
+    dialogRef: webDialogRefSchema,
+    decision: z.enum(['accept', 'dismiss']),
+  })
+  .strict();
+export const webHandleDialogResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentIdentitySchema,
+    status: z.enum(['closed', 'blocked']),
+    dialogType: z.enum(['alert', 'confirm', 'prompt', 'beforeunload']).optional(),
+    accepted: z.boolean().optional(),
+    documentAfter: webDocumentSnapshotSchema.optional(),
+    blockedReason: webBlockedReasonSchema.optional(),
+    receipt: eryaOperationReceiptSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
+  .refine(
+    (result) =>
+      result.status !== 'closed' ||
+      (result.dialogType !== undefined && result.accepted !== undefined),
+  )
+  .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
+export const webUploadFileSchema = z
+  .object({
+    name: z.string().min(1).max(255),
+    size: z.number().int().min(0).max(1_000_000_000),
+  })
+  .strict();
+export const webUploadArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid(),
+    ref: elementRefSchema,
+  })
+  .strict();
+export const webUploadResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentIdentitySchema,
+    status: z.enum(['attached', 'blocked']),
+    files: z.array(webUploadFileSchema).max(10).optional(),
+    fileCount: z.number().int().min(0).max(10),
+    blockedReason: webBlockedReasonSchema.optional(),
+    receipt: eryaOperationReceiptSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine(
+    (result) =>
+      result.status !== 'attached' ||
+      (!!result.files && result.files.length === result.fileCount && result.fileCount > 0),
+  )
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
+  .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
+export const webDownloadSnapshotSchema = z
+  .object({
+    downloadId: id,
+    filename: z.string().min(1).max(255),
+    state: z.enum(['progressing', 'completed', 'cancelled', 'interrupted']),
+    receivedBytes: z.number().int().min(0).max(1_000_000_000),
+    totalBytes: z.number().int().min(0).max(1_000_000_000),
+  })
+  .strict();
+export const webExpectDownloadArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid(),
+    ref: elementRefSchema,
+    timeoutMs: z.number().int().min(1000).max(30000).default(10000),
+  })
+  .strict();
+export const webExpectDownloadResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentIdentitySchema,
+    status: z.enum(['started', 'blocked']),
+    download: webDownloadSnapshotSchema.optional(),
+    blockedReason: webBlockedReasonSchema.optional(),
+    receipt: eryaOperationReceiptSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine((result) => result.status !== 'started' || !!result.download)
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
+  .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
+export const webSubmitArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid(),
+    formRef: elementRefSchema,
+    submitterRef: elementRefSchema.optional(),
+  })
+  .strict();
+export const webSubmitResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentIdentitySchema,
+    documentAfter: webDocumentSnapshotSchema.optional(),
+    status: z.enum(['submitted', 'dialog_open', 'no_effect', 'blocked']),
+    navigated: z.boolean(),
+    dialog: webDialogSnapshotSchema.optional(),
+    blockedReason: webBlockedReasonSchema.optional(),
+    receipt: eryaOperationReceiptSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine((result) => result.status !== 'dialog_open' || !!result.dialog)
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
+  .refine((result) => !result.navigated || !!result.documentAfter)
+  .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
+const webHttpUrlSchema = z
+  .string()
+  .max(2048)
+  .refine((value) => {
+    try {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+    } catch {
+      return false;
+    }
+  });
+export const webVerifyConditionSchema = z.discriminatedUnion('kind', [
+  z
+    .object({
+      kind: z.literal('url'),
+      mode: z.enum(['exact', 'prefix']),
+      value: webHttpUrlSchema,
+    })
+    .strict(),
+  z.object({ kind: z.literal('element'), locator: webLocatorSchema }).strict(),
+  z.object({ kind: z.literal('text'), text: z.string().trim().min(1).max(256) }).strict(),
+]);
+export const webVerifyArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid().optional(),
+    condition: webVerifyConditionSchema,
+  })
+  .strict();
+export const webVerifyEvidenceSchema = z
+  .object({
+    urlOrigin: webOriginSchema.optional(),
+    urlPath: z.string().max(1024).optional(),
+    matchCount: z.number().int().min(0).max(50),
+    element: webObservedNodeSchema.optional(),
+    textLength: z.number().int().min(0).max(256).optional(),
+  })
+  .strict();
+export const webVerifyResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentSnapshotSchema,
+    status: z.enum(['passed', 'failed', 'unknown']),
+    condition: z.enum(['url', 'element', 'text']),
+    evidence: webVerifyEvidenceSchema,
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine((result) => result.status !== 'passed' || result.evidence.matchCount > 0)
+  .refine(
+    (result) =>
+      result.condition !== 'element' || result.status !== 'passed' || !!result.evidence.element,
+  )
+  .refine(
+    (result) =>
+      result.condition !== 'url' || result.status !== 'passed' || !!result.evidence.urlOrigin,
+  )
+  .refine(
+    (result) =>
+      result.condition !== 'text' ||
+      result.status !== 'passed' ||
+      (result.evidence.textLength !== undefined && result.evidence.textLength > 0),
+  );
+export type EryaWebClickArgs = z.infer<typeof webClickArgsSchema>;
+export type EryaWebClickResult = z.infer<typeof webClickResultSchema>;
+export type EryaWebFillArgs = z.infer<typeof webFillArgsSchema>;
+export type EryaWebFillResult = z.infer<typeof webFillResultSchema>;
+export type EryaWebSelectArgs = z.infer<typeof webSelectArgsSchema>;
+export type EryaWebSelectResult = z.infer<typeof webSelectResultSchema>;
+export type EryaWebScrollArgs = z.infer<typeof webScrollArgsSchema>;
+export type EryaWebScrollResult = z.infer<typeof webScrollResultSchema>;
+export type EryaWebHandleDialogArgs = z.infer<typeof webHandleDialogArgsSchema>;
+export type EryaWebHandleDialogResult = z.infer<typeof webHandleDialogResultSchema>;
+export type EryaWebUploadArgs = z.infer<typeof webUploadArgsSchema>;
+export type EryaWebUploadResult = z.infer<typeof webUploadResultSchema>;
+export type EryaWebExpectDownloadArgs = z.infer<typeof webExpectDownloadArgsSchema>;
+export type EryaWebExpectDownloadResult = z.infer<typeof webExpectDownloadResultSchema>;
+export type EryaWebSubmitArgs = z.infer<typeof webSubmitArgsSchema>;
+export type EryaWebSubmitResult = z.infer<typeof webSubmitResultSchema>;
+export type EryaWebVerifyArgs = z.infer<typeof webVerifyArgsSchema>;
+export type EryaWebVerifyResult = z.infer<typeof webVerifyResultSchema>;
+
 export const proposalSchema = z.discriminatedUnion('toolId', [
   z
     .object({
@@ -862,6 +1253,69 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
     .strict(),
   z
     .object({
+      toolId: z.literal('web.click'),
+      toolVersion: z.literal(1),
+      arguments: webClickArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('web.fill'),
+      toolVersion: z.literal(1),
+      arguments: webFillArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('web.select'),
+      toolVersion: z.literal(1),
+      arguments: webSelectArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('web.scroll'),
+      toolVersion: z.literal(1),
+      arguments: webScrollArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('web.handleDialog'),
+      toolVersion: z.literal(1),
+      arguments: webHandleDialogArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('web.upload'),
+      toolVersion: z.literal(1),
+      arguments: webUploadArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('web.expectDownload'),
+      toolVersion: z.literal(1),
+      arguments: webExpectDownloadArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('web.submitApproved'),
+      toolVersion: z.literal(1),
+      arguments: webSubmitArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
+      toolId: z.literal('web.verify'),
+      toolVersion: z.literal(1),
+      arguments: webVerifyArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
       toolId: z.literal('bookmark.create'),
       toolVersion: z.literal(1),
       arguments: bookmarkCreateArgsSchema,
@@ -967,15 +1421,6 @@ export function eryaRequestSchema<T extends z.ZodTypeAny>(payload: T) {
     .object({ schemaVersion: z.literal(1), requestId: id, workspaceId: id, payload })
     .strict();
 }
-/** 写工具统一操作回执：适配器原子提交业务写入与回执，核验据此对账。 */
-export const eryaOperationReceiptSchema = z
-  .object({
-    operationId: z.string().uuid(),
-    resourceId: z.string().min(1).max(80),
-    beforeRevision: z.string().min(1).max(80),
-    afterRevision: z.string().min(1).max(80),
-  })
-  .strict();
 export const approvalDecisionSchema = z
   .object({
     approvalId: id,

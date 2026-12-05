@@ -588,6 +588,7 @@ export function installEryaPreview(
           locateWeb: (args, context) => webAutomation.locate(args, context),
           waitWeb: (args, context) => webAutomation.waitFor(args, context),
           scrollWeb: (args, context) => webAutomation.scroll(args, context),
+          verifyWebPage: (args, context) => webAutomation.verifyPage(args, context),
           writeWeb: (proposal, operationId, signal, authorize, context) => {
             const writeContext = {
               taskId: context.taskId,
@@ -609,6 +610,8 @@ export function installEryaPreview(
               return webAutomation.upload(proposal.arguments, writeContext);
             if (proposal.toolId === 'web.expectDownload')
               return webAutomation.expectDownload(proposal.arguments, writeContext);
+            if (proposal.toolId === 'web.submitApproved')
+              return webAutomation.submit(proposal.arguments, writeContext);
             return Promise.reject(Error('PERMISSION_DENIED'));
           },
           findWebReceipt: (operationId) => Promise.resolve(webAutomation.findReceipt(operationId)),
@@ -625,6 +628,8 @@ export function installEryaPreview(
               return webAutomation.verifyUpload(receipt, proposal.arguments);
             if (proposal.toolId === 'web.expectDownload')
               return webAutomation.verifyDownload(receipt, proposal.arguments);
+            if (proposal.toolId === 'web.submitApproved')
+              return webAutomation.verifySubmit(receipt, proposal.arguments);
             return Promise.resolve(false);
           },
         },

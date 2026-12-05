@@ -38,6 +38,9 @@ import {
   buildWebSelectPreflightScript,
   buildWebSelectScript,
   buildWebSelectStateScript,
+  buildWebSubmitPreflightScript,
+  buildWebSubmitScript,
+  buildWebSubmitStateScript,
   buildWebUploadMarkScript,
   buildWebUploadPreflightScript,
   buildWebUploadStateScript,
@@ -199,6 +202,8 @@ describe('WEB-02 工具登记与写边界', () => {
         'web.handleDialog',
         'web.upload',
         'web.expectDownload',
+        'web.submitApproved',
+        'web.verify',
       ].includes(item.toolId);
       expect(entry!.verificationStatus, item.toolId).toBe(
         verified ? 'verified' : 'schema-verified',
@@ -222,6 +227,8 @@ describe('WEB-02 工具登记与写边界', () => {
         'web.handleDialog',
         'web.upload',
         'web.expectDownload',
+        'web.submitApproved',
+        'web.verify',
       ].includes(capability.toolId);
       expect(capability.available, capability.toolId).toBe(verified);
       expect(capability.unavailableReason, capability.toolId).toBe(
@@ -923,9 +930,9 @@ interface ClickHost {
   scripts: string[];
   queueRaw: (...values: unknown[]) => void;
   queueFirst: (...values: unknown[]) => void;
-  navigateOnExecute: () => void;
+  navigateOnExecute: (at?: number) => void;
   openTabOnExecute: () => void;
-  hangOnExecute: () => void;
+  hangOnExecute: (at?: number) => void;
   bump: () => void;
   tabs: () => readonly WebTabSummary[];
 }
@@ -933,9 +940,9 @@ interface ClickHost {
 function createClickHost(): ClickHost {
   let revision = 'rev-1';
   let tabs: WebTabSummary[] = [{ tabId: 'tab-1', origin: 'https://example.invalid' }];
-  let navigate = false;
-  let openTab = false;
-  let hang = false;
+  let navigateAt = 0;
+  let openTabAt = 0;
+  let hangAt = 0;
   let calls = 0;
   const scripts: string[] = [];
   const queue: unknown[] = [];
@@ -944,11 +951,10 @@ function createClickHost(): ClickHost {
       async (_worldId: number, list: readonly { code: string }[]) => {
         scripts.push(list[0]!.code);
         calls += 1;
-        if (calls === 3) {
-          if (navigate) revision = 'rev-2';
-          if (openTab) tabs = [...tabs, { tabId: 'tab-2', origin: 'https://other.invalid' }];
-          if (hang) return new Promise(() => undefined);
-        }
+        if (calls === navigateAt) revision = 'rev-2';
+        if (calls === openTabAt)
+          tabs = [...tabs, { tabId: 'tab-2', origin: 'https://other.invalid' }];
+        if (calls === hangAt) return new Promise(() => undefined);
         return queue.shift() ?? clickPreflightOk;
       },
     ),
@@ -976,14 +982,14 @@ function createClickHost(): ClickHost {
     scripts,
     queueRaw: (...values: unknown[]) => queue.push(...values),
     queueFirst: (...values: unknown[]) => queue.unshift(...values),
-    navigateOnExecute: () => {
-      navigate = true;
+    navigateOnExecute: (at = 3) => {
+      navigateAt = at;
     },
     openTabOnExecute: () => {
-      openTab = true;
+      openTabAt = 3;
     },
-    hangOnExecute: () => {
-      hang = true;
+    hangOnExecute: (at = 3) => {
+      hangAt = at;
     },
     bump: () => {
       revision = 'rev-2';
@@ -1573,6 +1579,15 @@ function createWebReadWriteRuntime(script: unknown, behavior: 'ok' | 'pre-effect
           receipt,
           observedAt: 1,
         });
+      if (proposal.toolId === 'web.submitApproved')
+        return Promise.resolve({
+          resource: proposal.arguments.resource,
+          document,
+          status: 'submitted',
+          navigated: false,
+          receipt,
+          observedAt: 1,
+        });
       return Promise.reject(Error('unexpected write'));
     },
     findWebReceipt: () => Promise.resolve(null),
@@ -1600,6 +1615,24 @@ function createWebReadWriteRuntime(script: unknown, behavior: 'ok' | 'pre-effect
         atBottom: false,
         atLeft: true,
         atRight: true,
+        observedAt: 1,
+      }),
+    verifyWebPage: (args) =>
+      Promise.resolve({
+        resource: args.resource,
+        document: {
+          tabId: 'tab-1',
+          origin: 'https://example.invalid',
+          frameRef: 'main',
+          documentRevision: 'rev-1',
+        },
+        status: 'passed',
+        condition: 'url',
+        evidence: {
+          urlOrigin: 'https://example.invalid',
+          urlPath: '/',
+          matchCount: 1,
+        },
         observedAt: 1,
       }),
   };
@@ -2262,5 +2295,397 @@ describe('web.handleDialog / web.upload / web.expectDownload 运行时路径', (
     expect(done.steps[0]!.state).toBe('succeeded');
     expect(fixture.writes()).toEqual([toolId]);
     expect(fixture.verifyCalls()).toEqual([toolId]);
+  });
+});
+
+const formNode = {
+  path: 'html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1)',
+  role: 'form',
+  name: '',
+  tag: 'form',
+  interactive: false,
+};
+const submitterNode = {
+  path: 'html:nth-of-type(1) > body:nth-of-type(1) > form:nth-of-type(1) > button:nth-of-type(1)',
+  role: 'button',
+  name: '提交',
+  tag: 'button',
+  interactive: true,
+};
+const submitProbeOk = {
+  ok: true,
+  action: 'https://example.invalid/submit',
+  method: 'post',
+  enctype: 'application/x-www-form-urlencoded',
+  fieldCount: 1,
+  fields: [{ name: 'title', type: 'text', valueHash: 'deadbeef' }],
+  signature: 'deadbeef',
+  submitter: true,
+};
+const submitExecuteOk = { ok: true, connected: true, changed: false };
+
+async function prepareNodes(
+  service: WebAutomationService,
+  fake: ClickHost,
+  nodes: Record<string, unknown>[],
+) {
+  fake.queueFirst({ nodes, truncated: false, gaps: [] });
+  const observed = await service.observe(webObserveArgsSchema.parse({ resource: tabRef }), {
+    taskId: 'task-1',
+    workspaceId: 'workspace',
+    signal: new AbortController().signal,
+    deadline: null,
+  });
+  return { refs: observed.nodes.map((node) => node.ref), captureId: observed.document.captureId };
+}
+
+describe('web.submitApproved 固定窄脚本', () => {
+  it('摘要稳定；字段变化即签名变化；敏感字段被拒绝', () => {
+    document.body.innerHTML =
+      '<form action="https://example.invalid/submit" method="post"><input name="title" value="a"><input type="password" name="pwd" aria-label="密码"><button type="submit">提交</button></form>';
+    const form = document.querySelector('form')!;
+    const button = document.querySelector('button')!;
+    const formArgs = { refPath: elementPath(form), role: 'form', name: '', tag: 'form' };
+    const submitterArgs = {
+      refPath: elementPath(button),
+      role: 'button',
+      name: '提交',
+      tag: 'button',
+    };
+    const args = { form: formArgs, submitter: submitterArgs };
+    expect(window.eval(buildWebSubmitPreflightScript(args))).toMatchObject({
+      blocked: 'sensitive-field',
+    });
+
+    document.querySelector('input[type=password]')!.remove();
+    const first = window.eval(buildWebSubmitPreflightScript(args)) as Record<string, unknown>;
+    expect(first).toMatchObject({ ok: true, method: 'post', fieldCount: 1 });
+    expect(first.signature).toMatch(/^[0-9a-f]{8}$/);
+    const signature = first.signature as string;
+    document.querySelector<HTMLInputElement>('input[name=title]')!.value = 'changed';
+    const second = window.eval(buildWebSubmitPreflightScript(args)) as Record<string, unknown>;
+    expect(second.signature).not.toBe(signature);
+    expect(window.eval(buildWebSubmitStateScript(args))).toMatchObject({
+      ok: true,
+      disabled: false,
+    });
+
+    const crossForm = document.querySelector('form')!;
+    crossForm.setAttribute('role', 'generic');
+    expect(window.eval(buildWebSubmitPreflightScript(args))).toMatchObject({ stale: true });
+  });
+
+  it('提交脚本只在摘要一致时调用 requestSubmit；摘要变化不产生效果', () => {
+    document.body.innerHTML =
+      '<form action="https://example.invalid/submit"><input name="title" value="a"><button type="submit">提交</button></form>';
+    const form = document.querySelector<HTMLFormElement>('form')!;
+    const button = document.querySelector<HTMLButtonElement>('button')!;
+    const args = {
+      form: { refPath: elementPath(form), role: 'form', name: '', tag: 'form' },
+      submitter: {
+        refPath: elementPath(button),
+        role: 'button',
+        name: '提交',
+        tag: 'button',
+      },
+    };
+    const probe = window.eval(buildWebSubmitPreflightScript(args)) as { signature: string };
+    let submitted = 0;
+    form.requestSubmit = () => {
+      submitted += 1;
+    };
+    expect(
+      window.eval(buildWebSubmitScript({ ...args, expectedSignature: probe.signature })),
+    ).toMatchObject({ ok: true, connected: true, changed: false });
+    expect(submitted).toBe(1);
+    expect(
+      window.eval(buildWebSubmitScript({ ...args, expectedSignature: '00000000' })),
+    ).toMatchObject({ changed: true });
+    expect(submitted).toBe(1);
+  });
+});
+
+describe('WebAutomationService.submit', () => {
+  it('审批后提交同文档表单，回执可核验', async () => {
+    const fake = createClickHost();
+    const service = new WebAutomationService(fake.host);
+    const { refs, captureId } = await prepareNodes(service, fake, [formNode, submitterNode]);
+    fake.queueRaw(submitProbeOk, submitProbeOk, submitExecuteOk, { missing: true });
+    const context = clickContext();
+    const args = webSubmitArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      formRef: refs[0],
+      submitterRef: refs[1],
+    });
+    const result = await service.submit(args, context);
+    expect(result).toMatchObject({ status: 'submitted', navigated: false });
+    expect(context.authorize).toHaveBeenCalledTimes(1);
+    expect(webSubmitResultSchema.safeParse(result).success).toBe(true);
+    expect(service.findReceipt(context.operationId)).toEqual(result.receipt);
+    fake.queueRaw({ missing: true });
+    expect(await service.verifySubmit(result.receipt!, args)).toBe(true);
+  });
+
+  it('提交导致导航时返回 navigated 与新文档 revision', async () => {
+    const fake = createClickHost();
+    fake.navigateOnExecute(4);
+    const service = new WebAutomationService(fake.host);
+    const { refs, captureId } = await prepareNodes(service, fake, [formNode, submitterNode]);
+    fake.queueRaw(submitProbeOk, submitProbeOk, submitExecuteOk);
+    const context = clickContext();
+    const args = webSubmitArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      formRef: refs[0],
+      submitterRef: refs[1],
+    });
+    const result = await service.submit(args, context);
+    expect(result.status).toBe('submitted');
+    expect(result.navigated).toBe(true);
+    expect(result.documentAfter?.documentRevision).toBe('rev-2');
+    expect(webSubmitResultSchema.safeParse(result).success).toBe(true);
+    expect(await service.verifySubmit(result.receipt!, args)).toBe(true);
+  });
+
+  it('跨源 action 与审批后摘要变化都在授权前/效果前拒绝', async () => {
+    const cross = createClickHost();
+    const crossService = new WebAutomationService(cross.host);
+    const crossNodes = await prepareNodes(crossService, cross, [formNode, submitterNode]);
+    cross.queueRaw({ ...submitProbeOk, action: 'https://other.invalid/submit' });
+    const crossContext = clickContext();
+    await expect(
+      crossService.submit(
+        webSubmitArgsSchema.parse({
+          resource: tabRef,
+          captureId: crossNodes.captureId,
+          formRef: crossNodes.refs[0],
+          submitterRef: crossNodes.refs[1],
+        }),
+        crossContext,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    expect(crossContext.authorize).not.toHaveBeenCalled();
+    expect(cross.scripts).toHaveLength(2);
+
+    const changed = createClickHost();
+    const changedService = new WebAutomationService(changed.host);
+    const changedNodes = await prepareNodes(changedService, changed, [formNode, submitterNode]);
+    changed.queueRaw(submitProbeOk, { ...submitProbeOk, signature: 'cafebabe' });
+    const changedContext = clickContext();
+    await expect(
+      changedService.submit(
+        webSubmitArgsSchema.parse({
+          resource: tabRef,
+          captureId: changedNodes.captureId,
+          formRef: changedNodes.refs[0],
+          submitterRef: changedNodes.refs[1],
+        }),
+        changedContext,
+      ),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(changedContext.authorize).not.toHaveBeenCalled();
+    expect(changed.scripts).toHaveLength(3);
+  });
+
+  it('表单出现弹窗时返回 dialog_open，不自动处理', async () => {
+    const fake = createClickHost();
+    fake.hangOnExecute(4);
+    let pendingDialog: typeof dialogSnapshot | null = null;
+    let resolveDialog: (value: typeof dialogSnapshot | null) => void = () => undefined;
+    const event = new Promise<typeof dialogSnapshot | null>((resolve) => {
+      resolveDialog = resolve;
+    });
+    const host: WebAutomationHost = {
+      ...fake.host,
+      dialog: {
+        watch: () => ({
+          event,
+          ready: Promise.resolve(true),
+          cancel: () => resolveDialog(null),
+        }),
+        pending: () => pendingDialog,
+        handle: vi.fn(() => Promise.resolve(true)),
+      },
+    };
+    const service = new WebAutomationService(host);
+    const { refs, captureId } = await prepareNodes(service, fake, [formNode, submitterNode]);
+    fake.queueRaw(submitProbeOk, submitProbeOk);
+    const context = clickContext();
+    const args = webSubmitArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      formRef: refs[0],
+      submitterRef: refs[1],
+    });
+    const pending = service.submit(args, context);
+    await vi.waitFor(() => expect(fake.scripts).toHaveLength(4));
+    pendingDialog = { ...dialogSnapshot };
+    resolveDialog(dialogSnapshot);
+    const result = await pending;
+    expect(result).toMatchObject({
+      status: 'dialog_open',
+      navigated: false,
+      dialog: dialogSnapshot,
+    });
+    expect(webSubmitResultSchema.safeParse(result).success).toBe(true);
+    expect(await service.verifySubmit(result.receipt!, args)).toBe(true);
+  });
+
+  it('无可观察效果时返回 no_effect，核验不伪造成功', async () => {
+    const fake = createClickHost();
+    const service = new WebAutomationService(fake.host);
+    const { refs, captureId } = await prepareNodes(service, fake, [formNode, submitterNode]);
+    fake.queueRaw(submitProbeOk, submitProbeOk, submitExecuteOk);
+    const context = { ...clickContext(), deadline: Date.now() + 150 };
+    const args = webSubmitArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      formRef: refs[0],
+      submitterRef: refs[1],
+    });
+    const result = await service.submit(args, context);
+    expect(result).toMatchObject({ status: 'no_effect', navigated: false });
+    expect(result.receipt).toBeDefined();
+    expect(await service.verifySubmit(result.receipt!, args)).toBe(false);
+  });
+});
+
+describe('WebAutomationService.verifyPage', () => {
+  const verifyContext = () => ({
+    taskId: 'task-1',
+    workspaceId: 'workspace',
+    signal: new AbortController().signal,
+    deadline: null,
+  });
+
+  it('URL 前缀/精确匹配返回证据；不匹配返回 failed', async () => {
+    const { fake, service } = adapterHost({});
+    const prefixArgs = webVerifyArgsSchema.parse({
+      resource: tabRef,
+      condition: { kind: 'url', mode: 'prefix', value: 'https://example.invalid/done' },
+    });
+    fake.queueRaw({ url: 'https://example.invalid/done?x=1', readyState: 'complete' });
+    const passed = await service.verifyPage(prefixArgs, verifyContext());
+    expect(passed).toMatchObject({
+      status: 'passed',
+      condition: 'url',
+      evidence: { urlOrigin: 'https://example.invalid', urlPath: '/done', matchCount: 1 },
+    });
+    expect(webVerifyResultSchema.safeParse(passed).success).toBe(true);
+
+    fake.queueRaw({ url: 'https://example.invalid/other', readyState: 'complete' });
+    const exactArgs = webVerifyArgsSchema.parse({
+      resource: tabRef,
+      condition: { kind: 'url', mode: 'exact', value: 'https://example.invalid/done?x=1' },
+    });
+    const failed = await service.verifyPage(exactArgs, verifyContext());
+    expect(failed.status).toBe('failed');
+    expect(webVerifyResultSchema.safeParse(failed).success).toBe(true);
+  });
+
+  it('元素判据返回可复用 ElementRef；未找到按就绪状态区分 failed/unknown', async () => {
+    const { fake, service } = adapterHost({});
+    const args = webVerifyArgsSchema.parse({
+      resource: tabRef,
+      condition: {
+        kind: 'element',
+        locator: { kind: 'role-name', role: 'button', name: '保存' },
+      },
+    });
+    fake.queueRaw(
+      { readyState: 'complete' },
+      { matchCount: 1, capped: false, matches: [clickNode] },
+    );
+    const passed = await service.verifyPage(args, verifyContext());
+    expect(passed.status).toBe('passed');
+    expect(passed.evidence.matchCount).toBe(1);
+    expect(passed.evidence.element?.ref).toMatch(/^el-/);
+    expect(webVerifyResultSchema.safeParse(passed).success).toBe(true);
+
+    fake.queueRaw({ readyState: 'complete' }, { matchCount: 0, capped: false, matches: [] });
+    expect((await service.verifyPage(args, verifyContext())).status).toBe('failed');
+    fake.queueRaw({ readyState: 'loading' }, { matchCount: 0, capped: false, matches: [] });
+    expect((await service.verifyPage(args, verifyContext())).status).toBe('unknown');
+  });
+
+  it('文本判据只按可见文本包含判断，未就绪返回 unknown', async () => {
+    const { fake, service } = adapterHost({});
+    const args = webVerifyArgsSchema.parse({
+      resource: tabRef,
+      condition: { kind: 'text', text: '提交成功' },
+    });
+    fake.queueRaw({ readyState: 'complete' }, { found: true, readyState: 'complete' });
+    const passed = await service.verifyPage(args, verifyContext());
+    expect(passed).toMatchObject({ status: 'passed', evidence: { matchCount: 1, textLength: 4 } });
+    fake.queueRaw({ readyState: 'complete' }, { found: false, readyState: 'complete' });
+    expect((await service.verifyPage(args, verifyContext())).status).toBe('failed');
+    fake.queueRaw({ readyState: 'loading' }, { found: false, readyState: 'loading' });
+    expect((await service.verifyPage(args, verifyContext())).status).toBe('unknown');
+  });
+});
+
+const submitProposal = {
+  toolId: 'web.submitApproved' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: {
+      resourceType: 'tab' as const,
+      resourceId: 'tab-1',
+      resourceRevision: 'rev-1',
+      scope: 'workspace' as const,
+    },
+    captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+    formRef: 'el-abcdefgh',
+    submitterRef: 'el-ijklmnop',
+  },
+};
+const verifyProposal = {
+  toolId: 'web.verify' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: {
+      resourceType: 'tab' as const,
+      resourceId: 'tab-1',
+      resourceRevision: 'rev-1',
+      scope: 'workspace' as const,
+    },
+    condition: { kind: 'url' as const, mode: 'prefix' as const, value: 'https://example.invalid/' },
+  },
+};
+
+describe('web.submitApproved / web.verify 运行时路径', () => {
+  it('submitApproved 审批后执行并核验通过', async () => {
+    const fixture = createWebReadWriteRuntime({
+      schemaVersion: 1 as const,
+      steps: [submitProposal],
+    });
+    const grant = fixture.grant('web.submitApproved');
+    let task = fixture.task(grant.grantId);
+    task = await fixture.runtime.plan(fixture.ui, task.id, task.revision);
+    task = await fixture.runtime.runNext(fixture.ui, task.id, task.revision);
+    expect(task.state).toBe('awaiting_approval');
+    const approved = fixture.approve(task.steps[0]!.approval!);
+    const done = await fixture.runtime.runNext(fixture.ui, task.id, approved.revision);
+    expect(done.state).toBe('completed');
+    expect(done.steps[0]!.state).toBe('succeeded');
+    expect(fixture.writes()).toEqual(['web.submitApproved']);
+    expect(fixture.verifyCalls()).toEqual(['web.submitApproved']);
+  });
+
+  it('web.verify 走只读分支，不要求审批也不写回执', async () => {
+    const fixture = createWebReadWriteRuntime({
+      schemaVersion: 1 as const,
+      steps: [verifyProposal],
+    });
+    const grant = fixture.grant('web.verify');
+    let task = fixture.task(grant.grantId);
+    task = await fixture.runtime.plan(fixture.ui, task.id, task.revision);
+    expect(task.steps[0]!.approval).toBeUndefined();
+    task = await fixture.runtime.runNext(fixture.ui, task.id, task.revision);
+    expect(task.state).toBe('completed');
+    expect(task.steps[0]!.state).toBe('succeeded');
+    expect(task.steps[0]!.receipt).toBeUndefined();
+    expect(fixture.writes()).toEqual([]);
   });
 });

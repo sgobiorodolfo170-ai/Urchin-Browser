@@ -2,7 +2,7 @@
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
 > 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 设置 33 / 数据 6 / 工作台 12 / WEB 12。
-> 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，39 个已登记工具完成运行验收并按 verified 公布。
+> 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，41 个已登记工具完成运行验收并按 verified 公布。
 
 ## 1. 覆盖概览
 
@@ -10,10 +10,10 @@
 | --- | --- | --- |
 | 清单总行 | 542 | 含退役通道 |
 | U 分母候选 | 453 | 排除内部 I 与退役通道 |
-| 已登记工具 | 41 | registry.ts 当前 41 个工具；其中已验收 39、preview 2 |
+| 已登记工具 | 41 | registry.ts 当前 41 个工具；其中已验收 41、preview 0 |
 | 计划工具 | 398 | 有拟 toolId，尚未登记 |
 | 无工具（含交接/受控分支） | 14 | 需领域适配或人工接管 |
-| 已验收 V | 39 | 已按逐动作运行验收通过；未验收工具不得公布可用 |
+| 已验收 V | 41 | 已按逐动作运行验收通过；未验收工具不得公布可用 |
 | 测试引用（现有/计划） | 453 / 0 | 现有测试文件映射；未覆盖的标 planned |
 | 仅人工交接 H | 11 | 不计入自动覆盖 |
 | unknown | 0 | 当前清单已清零；字段级细节见下方限制 |
@@ -24,8 +24,8 @@
 | --- | --- |
 | 策略 | H:70 · N:63 · R:112 · W:208 |
 | 阶段 | A:62 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:205 · F:35 · G:89 · W:12 |
-| 能力状态 | deprecated:12 · implemented:351 · planned:90 · unsupported:50 · verified:39 |
-| 工具状态 | none:14 · planned:398 · preview:2 · verified:39 |
+| 能力状态 | deprecated:12 · implemented:351 · planned:88 · unsupported:50 · verified:41 |
+| 工具状态 | none:14 · planned:398 · verified:41 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
 
@@ -336,7 +336,7 @@
 
 ## 10. 网页观察与写操作（WEB-01/WEB-02，F003/F004）
 
-observe/locate/waitFor + click/fill/select/scroll/handleDialog/upload/expectDownload/submitApproved/verify 共 12 个动作；只读 R、滚动 N、写操作 W/H。当前已验收 10/12。
+observe/locate/waitFor + click/fill/select/scroll/handleDialog/upload/expectDownload/submitApproved/verify 共 12 个动作；只读 R、滚动 N、写操作 W/H。当前已验收 12/12。
 
 | actionId | 操作 | 策略 | 能力状态 | toolId | 阶段 |
 | --- | --- | --- | --- | --- | --- |
@@ -348,9 +348,9 @@ observe/locate/waitFor + click/fill/select/scroll/handleDialog/upload/expectDown
 | NF-WEB/observe | observe | R | verified | web.observe | W |
 | NF-WEB/scroll | scroll | N | verified | web.scroll | W |
 | NF-WEB/select | select | W | verified | web.select | W |
-| NF-WEB/submitApproved | submitApproved | H | planned | web.submitApproved | W |
+| NF-WEB/submitApproved | submitApproved | H | verified | web.submitApproved | W |
 | NF-WEB/upload | upload | H | verified | web.upload | W |
-| NF-WEB/verify | verify | R | planned | web.verify | W |
+| NF-WEB/verify | verify | R | verified | web.verify | W |
 | NF-WEB/waitFor | waitFor | R | verified | web.waitFor | W |
 
 ## 11. 待展开面（不计入本报告分母）

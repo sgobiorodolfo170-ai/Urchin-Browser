@@ -389,20 +389,13 @@ describe('首批只读工具验收矩阵', () => {
     });
   }
 
-  it('已验收工具可用；WEB-02 新登记工具在收口前保持不可用', () => {
-    const pending = new Set(['web.submitApproved', 'web.verify']);
+  it('全部登记工具均已通过运行验收并标记可用', () => {
     const capabilities = getEryaCapabilities();
     expect(capabilities.length).toBeGreaterThan(0);
     for (const capability of capabilities) {
-      if (pending.has(capability.toolId)) {
-        expect(capability.verificationStatus, capability.toolId).toBe('schema-verified');
-        expect(capability.available, capability.toolId).toBe(false);
-        expect(capability.unavailableReason, capability.toolId).toBe('not-verified');
-        continue;
-      }
-      expect(capability.verificationStatus).toBe('verified');
-      expect(capability.available).toBe(true);
-      expect(capability.unavailableReason).toBeNull();
+      expect(capability.verificationStatus, capability.toolId).toBe('verified');
+      expect(capability.available, capability.toolId).toBe(true);
+      expect(capability.unavailableReason, capability.toolId).toBeNull();
     }
   });
 });

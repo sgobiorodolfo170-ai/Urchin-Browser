@@ -19,6 +19,8 @@ import {
   webScrollResultSchema,
   webSelectResultSchema,
   webUploadResultSchema,
+  webSubmitResultSchema,
+  webVerifyResultSchema,
   webWaitForResultSchema,
   type EryaResourceRef,
   type EryaProposal,
@@ -211,6 +213,15 @@ export interface EryaPrototypeDomains {
   ): Promise<unknown>;
   scrollWeb?(
     args: Extract<EryaProposal, { toolId: 'web.scroll' }>['arguments'],
+    context: {
+      taskId: string;
+      workspaceId: string;
+      signal: AbortSignal;
+      deadline: number | null;
+    },
+  ): Promise<unknown>;
+  verifyWebPage?(
+    args: Extract<EryaProposal, { toolId: 'web.verify' }>['arguments'],
     context: {
       taskId: string;
       workspaceId: string;
@@ -929,7 +940,8 @@ export class EryaPrototypeRuntime {
         step.proposal.toolId === 'web.observe' ||
         step.proposal.toolId === 'web.locate' ||
         step.proposal.toolId === 'web.waitFor' ||
-        step.proposal.toolId === 'web.scroll'
+        step.proposal.toolId === 'web.scroll' ||
+        step.proposal.toolId === 'web.verify'
       ) {
         const raw = isMail(step.proposal)
           ? await this.deps.domains.readMail?.(copy(step.proposal), task.controller.signal)
@@ -982,10 +994,20 @@ export class EryaPrototypeRuntime {
                               signal: task.controller.signal,
                               deadline: grant.expiresAt,
                             })
-                          : await this.deps.domains.readNote?.(
-                              copy(step.proposal.arguments),
-                              task.controller.signal,
-                            );
+                          : step.proposal.toolId === 'web.verify'
+                            ? await this.deps.domains.verifyWebPage?.(
+                                copy(step.proposal.arguments),
+                                {
+                                  taskId: task.id,
+                                  workspaceId: task.owner.workspaceId,
+                                  signal: task.controller.signal,
+                                  deadline: grant.expiresAt,
+                                },
+                              )
+                            : await this.deps.domains.readNote?.(
+                                copy(step.proposal.arguments),
+                                task.controller.signal,
+                              );
         if (task.cancelled) fail('CANCELLED');
         this.task(handle, id);
         this.resource(task.owner, step.proposal.arguments.resource);
@@ -1000,10 +1022,12 @@ export class EryaPrototypeRuntime {
                 ? webWaitForResultSchema.safeParse(raw)
                 : step.proposal.toolId === 'web.scroll'
                   ? webScrollResultSchema.safeParse(raw)
-                  : z
-                      .object({ resource: resourceRefSchema, text: z.string().max(16000) })
-                      .strict()
-                      .safeParse(raw);
+                  : step.proposal.toolId === 'web.verify'
+                    ? webVerifyResultSchema.safeParse(raw)
+                    : z
+                        .object({ resource: resourceRefSchema, text: z.string().max(16000) })
+                        .strict()
+                        .safeParse(raw);
         if (
           !result.success ||
           hash(result.data.resource) !== hash(step.proposal.arguments.resource)
@@ -1183,6 +1207,11 @@ export class EryaPrototypeRuntime {
     }
     if (step.proposal.toolId === 'web.expectDownload') {
       const parsed = webExpectDownloadResultSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
+      return parsed.data.receipt;
+    }
+    if (step.proposal.toolId === 'web.submitApproved') {
+      const parsed = webSubmitResultSchema.safeParse(raw);
       if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
       return parsed.data.receipt;
     }

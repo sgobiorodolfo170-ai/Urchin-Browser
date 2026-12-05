@@ -32,8 +32,12 @@ import {
   type EryaWebScrollResult,
   type EryaWebSelectArgs,
   type EryaWebSelectResult,
+  type EryaWebSubmitArgs,
+  type EryaWebSubmitResult,
   type EryaWebUploadArgs,
   type EryaWebUploadResult,
+  type EryaWebVerifyArgs,
+  type EryaWebVerifyResult,
   type EryaWebWaitForArgs,
   type EryaWebWaitForResult,
 } from '../../shared/erya-contract';
@@ -73,6 +77,11 @@ export const WEB_DIALOG_SETTLE_MAX_MS = 1000;
 export const WEB_UPLOAD_MAX_FILES = 10;
 const WEB_UPLOAD_MARKER_PREFIX = 'u-';
 const WEB_DOWNLOAD_POLL_MS = 100;
+/** 提交：表单字段/字节上限、有界等待与轮询步长。 */
+export const WEB_SUBMIT_MAX_FIELDS = 50;
+export const WEB_SUBMIT_MAX_BYTES = 16384;
+export const WEB_SUBMIT_SETTLE_MAX_MS = 10000;
+const WEB_SUBMIT_POLL_MS = 100;
 
 export type WebObservedRole = z.infer<typeof webRoleSchema>;
 
@@ -237,13 +246,22 @@ interface WebDownloadJournalEntry extends WebElementJournalBase {
   readonly result: EryaWebExpectDownloadResult;
   readonly download: WebDownloadSnapshot;
 }
+interface WebSubmitJournalEntry extends WebElementJournalBase {
+  readonly toolId: 'web.submitApproved';
+  readonly result: EryaWebSubmitResult;
+  /** 只存摘要，不存字段值。 */
+  readonly formDigest: string;
+  readonly signature: string;
+  readonly submitter?: WebElementRecord;
+}
 type WebWriteJournalEntry =
   | WebClickJournalEntry
   | WebFillJournalEntry
   | WebSelectJournalEntry
   | WebDialogJournalEntry
   | WebUploadJournalEntry
-  | WebDownloadJournalEntry;
+  | WebDownloadJournalEntry
+  | WebSubmitJournalEntry;
 
 const rawDomNodeSchema = z
   .object({
@@ -465,6 +483,72 @@ const rawUploadStateSchema = z
     ok: z.boolean().optional(),
     connected: z.boolean().optional(),
     files: z.array(webUploadFileSchema).max(WEB_UPLOAD_MAX_FILES).optional(),
+  })
+  .strict();
+
+const rawSubmitFieldSchema = z
+  .object({
+    name: z.string().min(1).max(120),
+    type: z.string().min(1).max(32),
+    valueHash: z.string().regex(/^[0-9a-f]{8}$/),
+  })
+  .strict();
+const rawSubmitProbeSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    action: z.string().max(2048).optional(),
+    method: z.string().max(16).optional(),
+    enctype: z.string().max(64).optional(),
+    fieldCount: z.number().int().min(0).max(WEB_SUBMIT_MAX_FIELDS).optional(),
+    fields: z.array(rawSubmitFieldSchema).max(WEB_SUBMIT_MAX_FIELDS).optional(),
+    signature: z
+      .string()
+      .regex(/^[0-9a-f]{8}$/)
+      .optional(),
+    submitter: z.boolean().optional(),
+  })
+  .strict();
+const rawSubmitExecuteSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    changed: z.boolean().optional(),
+    failed: z.boolean().optional(),
+    connected: z.boolean().optional(),
+  })
+  .strict();
+const rawSubmitStateSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    connected: z.boolean().optional(),
+    disabled: z.boolean().optional(),
+    signature: z
+      .string()
+      .regex(/^[0-9a-f]{8}$/)
+      .optional(),
+  })
+  .strict();
+const rawVerifyReadySchema = z
+  .object({ readyState: z.enum(['loading', 'interactive', 'complete']) })
+  .strict();
+const rawVerifyUrlSchema = z
+  .object({
+    url: z.string().max(2048),
+    readyState: z.enum(['loading', 'interactive', 'complete']),
+  })
+  .strict();
+const rawVerifyTextSchema = z
+  .object({
+    found: z.boolean(),
+    readyState: z.enum(['loading', 'interactive', 'complete']),
   })
   .strict();
 
@@ -833,6 +917,193 @@ function buildWebUploadCleanupScript(marker: string): string {
   try { marked = document.querySelector('[data-urchin-upload="' + marker + '"]'); } catch (error) { marked = null; }
   if (marked && marked.getAttribute('data-urchin-upload') === marker) marked.removeAttribute('data-urchin-upload');
   return { ok: true };
+})()`;
+}
+
+export interface WebSubmitScriptArgs {
+  readonly form: WebClickTargetArgs;
+  readonly submitter: WebClickTargetArgs | null;
+}
+
+/** submit 三个脚本共用的表单身份、字段摘要与敏感字段判定；值只进哈希。 */
+function webSubmitPrelude(): string {
+  return `${webDomPrelude()}
+  const SUBMIT_MAX_FIELDS = ${WEB_SUBMIT_MAX_FIELDS};
+  const SUBMIT_MAX_BYTES = ${WEB_SUBMIT_MAX_BYTES};
+  const FNV = (value) => {
+    let hash = 0x811c9dc5;
+    for (let index = 0; index < value.length; index += 1) {
+      hash ^= value.charCodeAt(index);
+      hash = Math.imul(hash, 0x01000193) >>> 0;
+    }
+    return hash.toString(16).padStart(8, '0');
+  };
+  const sensitiveField = (type, auto, hint) =>
+    type === 'password' ||
+    /(^|\\s)(current-password|new-password|one-time-code|cc-number|cc-csc)(\\s|$)/.test(auto) ||
+    /(pass(word)?|pwd|otp|one.?time|cvv|cvc|card.?number)/i.test(hint);
+  const targetOf = (spec) => {
+    const el = spec && spec.refPath ? resolvePath(spec.refPath) : null;
+    if (!el || !el.isConnected) return { missing: true };
+    const role = roleOf(el);
+    const name = role ? nameOf(el, role) : '';
+    const tag = el.tagName.toLowerCase();
+    if (!spec || role !== spec.role || name !== spec.name || tag !== spec.tag) return { stale: true };
+    return { el: el, role: role, name: name, tag: tag };
+  };
+  const submitterOf = (form, spec) => {
+    if (!spec) return { ok: true };
+    const found = targetOf(spec);
+    if (found.missing || found.stale) return found;
+    const el = found.el;
+    const tag = found.tag;
+    const type = tag === 'input'
+      ? String(el.getAttribute('type') || 'text').toLowerCase()
+      : String(el.type || '').toLowerCase();
+    if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') return { blocked: 'unsupported-control' };
+    if (el.form !== form && !form.contains(el)) return { blocked: 'unsupported-control' };
+    const isSubmit = (tag === 'button' && type === 'submit') || (tag === 'input' && (type === 'submit' || type === 'image'));
+    if (!isSubmit) return { blocked: 'unsupported-control' };
+    return { ok: true };
+  };
+  const formOf = (args) => {
+    const found = targetOf(args.form);
+    if (found.missing || found.stale) return found;
+    if (found.tag !== 'form') return { blocked: 'unsupported-control' };
+    const check = submitterOf(found.el, args.submitter);
+    if (check.blocked) return check;
+    return { form: found.el };
+  };
+  const signatureOf = (form) => {
+    const fields = [];
+    const controls = form.elements;
+    for (let index = 0; index < controls.length && fields.length <= SUBMIT_MAX_FIELDS; index += 1) {
+      const el = controls[index];
+      const tag = el.tagName.toLowerCase();
+      if (tag !== 'input' && tag !== 'select' && tag !== 'textarea') continue;
+      const name = String(el.name || '').slice(0, 120);
+      if (!name) continue;
+      if (el.disabled === true) continue;
+      const rawType = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : tag;
+      if (rawType === 'submit' || rawType === 'button' || rawType === 'reset' || rawType === 'image') continue;
+      const auto = String(el.getAttribute('autocomplete') || '').toLowerCase();
+      const hint = [el.getAttribute('name'), el.id, el.getAttribute('aria-label')].filter(Boolean).join(' ');
+      if (sensitiveField(rawType, auto, hint)) return { blocked: 'sensitive-field' };
+      let value = '';
+      if (rawType === 'checkbox' || rawType === 'radio') value = el.checked === true ? String(el.value || 'on') : '';
+      else if (rawType === 'file') value = 'files:' + String(el.files ? el.files.length : 0);
+      else value = String(el.value || '');
+      fields.push({ name: name, type: rawType.slice(0, 32), valueHash: FNV(value.slice(0, 2000)) });
+    }
+    if (fields.length > SUBMIT_MAX_FIELDS) return { blocked: 'limit-exceeded' };
+    fields.sort((a, b) => {
+      if (a.name === b.name) return a.type < b.type ? -1 : a.type > b.type ? 1 : 0;
+      return a.name < b.name ? -1 : 1;
+    });
+    const action = String(form.action || location.href).slice(0, 2048);
+    const method = String(form.method || 'get').toLowerCase().slice(0, 16);
+    const enctype = String(form.enctype || 'application/x-www-form-urlencoded').slice(0, 64);
+    const canonical = JSON.stringify({
+      a: action,
+      m: method,
+      e: enctype,
+      f: fields.map((item) => [item.name, item.type, item.valueHash]),
+    });
+    if (canonical.length > SUBMIT_MAX_BYTES) return { blocked: 'limit-exceeded' };
+    return {
+      ok: true,
+      action: action,
+      method: method,
+      enctype: enctype,
+      fieldCount: fields.length,
+      fields: fields,
+      signature: FNV(canonical),
+    };
+  };`;
+}
+
+export function buildWebSubmitPreflightScript(args: WebSubmitScriptArgs): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webSubmitPrelude()}
+  const found = formOf(ARGS);
+  if (found.missing) return { missing: true };
+  if (found.stale) return { stale: true };
+  if (found.blocked) return { blocked: found.blocked };
+  const info = signatureOf(found.form);
+  if (info.blocked) return { blocked: info.blocked };
+  return Object.assign({}, info, { submitter: !!ARGS.submitter });
+})()`;
+}
+
+/** 提交前原子复算摘要；与宿主预期不一致时不产生任何效果。 */
+export function buildWebSubmitScript(
+  args: WebSubmitScriptArgs & { expectedSignature: string },
+): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webSubmitPrelude()}
+  const found = formOf(ARGS);
+  if (found.missing) return { missing: true };
+  if (found.stale) return { stale: true };
+  if (found.blocked) return { blocked: found.blocked };
+  const info = signatureOf(found.form);
+  if (info.blocked) return { blocked: info.blocked };
+  if (info.signature !== ARGS.expectedSignature) return { changed: true };
+  try {
+    const form = found.form;
+    const submitter = ARGS.submitter ? resolvePath(ARGS.submitter.refPath) : null;
+    if (typeof form.requestSubmit === 'function') {
+      if (submitter) form.requestSubmit(submitter);
+      else form.requestSubmit();
+    } else if (submitter && typeof submitter.click === 'function') {
+      submitter.click();
+    } else {
+      return { failed: true };
+    }
+  } catch (error) {
+    return { failed: true };
+  }
+  return { ok: true, connected: found.form.isConnected, changed: false };
+})()`;
+}
+
+/** 提交后回读表单是否仍存在、被禁用或字段摘要已变化。 */
+export function buildWebSubmitStateScript(args: WebSubmitScriptArgs): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webSubmitPrelude()}
+  const found = targetOf(ARGS.form);
+  if (found.missing) return { missing: true };
+  if (found.stale) return { stale: true };
+  if (found.tag !== 'form') return { blocked: 'unsupported-control' };
+  const info = signatureOf(found.el);
+  if (info.blocked) return { blocked: info.blocked };
+  let disabled = false;
+  if (ARGS.submitter) {
+    const submitter = targetOf(ARGS.submitter);
+    if (submitter.missing || submitter.stale) disabled = true;
+    else if (submitter.el.disabled === true || submitter.el.getAttribute('aria-disabled') === 'true') disabled = true;
+  }
+  return { ok: true, connected: found.el.isConnected, disabled: disabled, signature: info.signature };
+})()`;
+}
+
+/** web.verify 的只读判据：URL / 可见文本；元素判据复用 locate 脚本。 */
+export function buildWebVerifyReadyScript(): string {
+  return `(() => ({ readyState: document.readyState }))()`;
+}
+
+export function buildWebVerifyUrlScript(): string {
+  return `(() => ({ url: String(location.href).slice(0, 2048), readyState: document.readyState }))()`;
+}
+
+export function buildWebVerifyTextScript(args: { text: string }): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+  const body = document.body;
+  const raw = body ? String(body.innerText || body.textContent || '').slice(0, 200000) : '';
+  return { found: raw.indexOf(ARGS.text) !== -1, readyState: document.readyState };
 })()`;
 }
 
@@ -2370,6 +2641,456 @@ export class WebAutomationService {
     });
     lease.lastUsedAt = this.now();
     return result;
+  }
+
+  /** 提交已填写表单：form digest 绑定、有界等待、弹窗不自动处理。 */
+  async submit(args: EryaWebSubmitArgs, context: WebWriteContext): Promise<EryaWebSubmitResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const formRecord = lease.elements.get(args.formRef);
+    if (!formRecord) throw new EryaFault('REVISION_CONFLICT');
+    if (formRecord.tag !== 'form') throw new EryaFault('STATE');
+    const submitterRecord = args.submitterRef ? lease.elements.get(args.submitterRef) : undefined;
+    if (args.submitterRef && !submitterRecord) throw new EryaFault('REVISION_CONFLICT');
+    this.assertNoDialog(target.tabId);
+
+    const scriptArgs: WebSubmitScriptArgs = {
+      form: this.elementArgs(formRecord),
+      submitter: submitterRecord ? this.elementArgs(submitterRecord) : null,
+    };
+    const probe = await this.probeSubmit(target, scriptArgs, context);
+    let action: URL;
+    try {
+      action = new URL(probe.action);
+    } catch {
+      throw new EryaFault('TOOL_FAILED');
+    }
+    // 跨源 action 与非 GET/POST 方法交用户，不在授权后猜测。
+    if (!['http:', 'https:'].includes(action.protocol) || action.origin !== target.origin)
+      throw new EryaFault('STATE');
+    if (!['get', 'post'].includes(probe.method)) throw new EryaFault('STATE');
+    this.ensureCurrent(target);
+
+    // 审批前再算一次摘要，参数在审批窗口内变化即拒绝。
+    const recheck = await this.probeSubmit(target, scriptArgs, context);
+    if (recheck.signature !== probe.signature) throw new EryaFault('REVISION_CONFLICT');
+    this.ensureCurrent(target);
+
+    const watch = this.beginDialogWatch(target.tabId);
+    try {
+      if (watch && !(await watch.ready)) throw new EryaFault('STATE');
+      context.authorize();
+      let raw: unknown;
+      let dialog: WebDialogSnapshot | null = null;
+      if (watch) {
+        const scriptOutcome = this.execute(
+          target.webContents,
+          buildWebSubmitScript({ ...scriptArgs, expectedSignature: probe.signature }),
+          context,
+          WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        ).then(
+          (value) => ({ kind: 'script' as const, value }),
+          () => ({ kind: 'script' as const, value: undefined }),
+        );
+        const dialogOutcome = watch.event.then((event) =>
+          event
+            ? Promise.resolve({ kind: 'dialog' as const, event })
+            : new Promise<never>(() => undefined),
+        );
+        const outcome = await Promise.race([scriptOutcome, dialogOutcome]);
+        if (outcome.kind === 'dialog') dialog = outcome.event;
+        else raw = outcome.value;
+      } else {
+        try {
+          raw = await this.execute(
+            target.webContents,
+            buildWebSubmitScript({ ...scriptArgs, expectedSignature: probe.signature }),
+            context,
+            WEB_CLICK_SCRIPT_TIMEOUT_MS,
+          );
+        } catch {
+          raw = undefined;
+        }
+      }
+      if (dialog)
+        return this.finishSubmit(args, target, lease, formRecord, submitterRecord, context, probe, {
+          status: 'dialog_open',
+          dialog,
+        });
+      const parsed = rawSubmitExecuteSchema.safeParse(raw);
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      const data = parsed.data;
+      if (data.missing || data.stale) throw new EryaFault('REVISION_CONFLICT');
+      if (data.blocked) throw new EryaFault('STATE');
+      if (data.changed) throw new EryaFault('REVISION_CONFLICT');
+      if (data.failed || data.ok !== true) throw new EryaFault('TOOL_FAILED');
+
+      const effect = await this.waitForSubmitEffect(
+        target,
+        scriptArgs,
+        probe.signature,
+        watch,
+        context,
+      );
+      if (effect.dialog)
+        return this.finishSubmit(args, target, lease, formRecord, submitterRecord, context, probe, {
+          status: 'dialog_open',
+          dialog: effect.dialog,
+        });
+      if (effect.navigated)
+        return this.finishSubmit(args, target, lease, formRecord, submitterRecord, context, probe, {
+          status: 'submitted',
+          navigated: effect.navigated,
+        });
+      return this.finishSubmit(args, target, lease, formRecord, submitterRecord, context, probe, {
+        status: effect.observed ? 'submitted' : 'no_effect',
+      });
+    } finally {
+      watch?.cancel();
+    }
+  }
+
+  /** 只读声明式核验：URL / 元素 / 可见文本；不点击、不提交。 */
+  async verifyPage(
+    args: EryaWebVerifyArgs,
+    context: WebObserveContext,
+  ): Promise<EryaWebVerifyResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease =
+      args.captureId || args.condition.kind === 'element'
+        ? this.leaseFor(target, context.taskId, args.captureId)
+        : null;
+    const document = {
+      tabId: target.tabId,
+      origin: target.origin,
+      frameRef: WEB_FRAME_REF,
+      documentRevision: target.documentRevision,
+    };
+    if (args.condition.kind === 'url') {
+      const parsed = rawVerifyUrlSchema.safeParse(
+        await this.execute(target.webContents, buildWebVerifyUrlScript(), context),
+      );
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      this.ensureCurrent(target);
+      let url: URL;
+      try {
+        url = new URL(parsed.data.url);
+      } catch {
+        throw new EryaFault('TOOL_FAILED');
+      }
+      if (!['http:', 'https:'].includes(url.protocol)) throw new EryaFault('TOOL_FAILED');
+      const matched =
+        args.condition.mode === 'exact'
+          ? url.href === args.condition.value
+          : url.href.startsWith(args.condition.value);
+      return {
+        resource: args.resource,
+        document,
+        status: matched ? 'passed' : 'failed',
+        condition: 'url',
+        evidence: {
+          urlOrigin: url.origin,
+          urlPath: url.pathname.slice(0, 1024),
+          matchCount: matched ? 1 : 0,
+        },
+        observedAt: this.now(),
+      };
+    }
+
+    const ready = rawVerifyReadySchema.safeParse(
+      await this.execute(target.webContents, buildWebVerifyReadyScript(), context),
+    );
+    if (!ready.success) throw new EryaFault('TOOL_FAILED');
+    const complete = ready.data.readyState === 'complete';
+
+    if (args.condition.kind === 'element') {
+      const parsed = rawLocateSchema.safeParse(
+        await this.execute(
+          target.webContents,
+          buildWebLocateScript({
+            maxMatches: WEB_LOCATE_MAX_MATCHES,
+            containerPath: null,
+            locator: args.condition.locator,
+          }),
+          context,
+        ),
+      );
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      this.ensureCurrent(target);
+      const activeLease = lease!;
+      if (parsed.data.matchCount === 0)
+        return {
+          resource: args.resource,
+          document,
+          status: complete ? 'failed' : 'unknown',
+          condition: 'element',
+          evidence: { matchCount: 0 },
+          observedAt: this.now(),
+        };
+      const materialized = this.materialize(activeLease, parsed.data.matches[0]!);
+      if (!materialized.node) throw new EryaFault('TOOL_FAILED');
+      activeLease.lastUsedAt = this.now();
+      return {
+        resource: args.resource,
+        document,
+        status: 'passed',
+        condition: 'element',
+        evidence: { matchCount: 1, element: materialized.node },
+        observedAt: this.now(),
+      };
+    }
+
+    const parsed = rawVerifyTextSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebVerifyTextScript({ text: args.condition.text }),
+        context,
+      ),
+    );
+    if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+    this.ensureCurrent(target);
+    return {
+      resource: args.resource,
+      document,
+      status: parsed.data.found ? 'passed' : complete ? 'failed' : 'unknown',
+      condition: 'text',
+      evidence: {
+        matchCount: parsed.data.found ? 1 : 0,
+        textLength: args.condition.text.length,
+      },
+      observedAt: this.now(),
+    };
+  }
+
+  private async probeSubmit(
+    target: WebTargetSnapshot,
+    scriptArgs: WebSubmitScriptArgs,
+    context: WebWriteContext,
+  ): Promise<{
+    readonly signature: string;
+    readonly action: string;
+    readonly method: string;
+    readonly enctype: string;
+    readonly fieldCount: number;
+    readonly digest: string;
+  }> {
+    const parsed = rawSubmitProbeSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebSubmitPreflightScript(scriptArgs),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+    const data = parsed.data;
+    if (data.missing || data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (data.blocked) throw new EryaFault('STATE');
+    if (
+      data.ok !== true ||
+      !data.action ||
+      !data.method ||
+      !data.enctype ||
+      !data.fields ||
+      !data.signature ||
+      data.fieldCount === undefined
+    )
+      throw new EryaFault('TOOL_FAILED');
+    if (data.fields.length !== data.fieldCount) throw new EryaFault('TOOL_FAILED');
+    if (JSON.stringify(data.fields).length > WEB_SUBMIT_MAX_BYTES) throw new EryaFault('STATE');
+    const digest = createHash('sha256')
+      .update(
+        JSON.stringify({
+          action: data.action,
+          method: data.method,
+          enctype: data.enctype,
+          fields: data.fields,
+        }),
+      )
+      .digest('hex');
+    return {
+      signature: data.signature,
+      action: data.action,
+      method: data.method,
+      enctype: data.enctype,
+      fieldCount: data.fieldCount,
+      digest,
+    };
+  }
+
+  private finishSubmit(
+    args: EryaWebSubmitArgs,
+    target: WebTargetSnapshot,
+    lease: WebCaptureLease,
+    formRecord: WebElementRecord,
+    submitterRecord: WebElementRecord | undefined,
+    context: WebWriteContext,
+    probe: { readonly signature: string; readonly digest: string },
+    outcome: {
+      readonly status: EryaWebSubmitResult['status'];
+      readonly navigated?: WebTargetSnapshot;
+      readonly dialog?: WebDialogSnapshot;
+    },
+  ): EryaWebSubmitResult {
+    if (outcome.navigated) this.captures.delete(lease.captureId);
+    const receipt = this.writeReceipt(
+      context.operationId,
+      target,
+      outcome.navigated ? outcome.navigated.documentRevision : this.nextEffectRevision(target),
+    );
+    const result: EryaWebSubmitResult = {
+      resource: args.resource,
+      document: this.documentIdentity(target, lease),
+      status: outcome.status,
+      navigated: !!outcome.navigated,
+      ...(outcome.navigated
+        ? {
+            documentAfter: {
+              tabId: outcome.navigated.tabId,
+              origin: outcome.navigated.origin,
+              frameRef: WEB_FRAME_REF,
+              documentRevision: outcome.navigated.documentRevision,
+            },
+          }
+        : {}),
+      ...(outcome.dialog ? { dialog: outcome.dialog } : {}),
+      receipt,
+      observedAt: this.now(),
+    };
+    this.recordJournal({
+      toolId: 'web.submitApproved',
+      receipt,
+      result,
+      record: formRecord,
+      formDigest: probe.digest,
+      signature: probe.signature,
+      ...(submitterRecord ? { submitter: submitterRecord } : {}),
+      taskId: context.taskId,
+      workspaceId: context.workspaceId,
+      createdAt: this.now(),
+    });
+    return result;
+  }
+
+  private async waitForSubmitEffect(
+    target: WebTargetSnapshot,
+    scriptArgs: WebSubmitScriptArgs,
+    signature: string,
+    watch: { event: Promise<WebDialogSnapshot | null> } | null,
+    context: WebWriteContext,
+  ): Promise<{ navigated?: WebTargetSnapshot; dialog?: WebDialogSnapshot; observed: boolean }> {
+    const started = this.now();
+    const limit =
+      context.deadline === null
+        ? WEB_SUBMIT_SETTLE_MAX_MS
+        : Math.min(WEB_SUBMIT_SETTLE_MAX_MS, context.deadline - started);
+    const deadline = started + Math.max(0, limit);
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    context.signal.addEventListener('abort', abort, { once: true });
+    const poll = (async () => {
+      for (;;) {
+        if (context.signal.aborted) throw new EryaFault('CANCELLED');
+        if (controller.signal.aborted) return { observed: false };
+        const current = this.host.targetFor(target.tabId);
+        if (current && current.documentRevision !== target.documentRevision)
+          return { navigated: current, observed: true };
+        let state: z.infer<typeof rawSubmitStateSchema> | null = null;
+        try {
+          const parsed = rawSubmitStateSchema.safeParse(
+            await this.execute(
+              target.webContents,
+              buildWebSubmitStateScript(scriptArgs),
+              { ...context, signal: controller.signal },
+              WEB_CLICK_SCRIPT_TIMEOUT_MS,
+            ),
+          );
+          state = parsed.success ? parsed.data : null;
+        } catch {
+          state = null;
+        }
+        if (
+          state?.missing ||
+          state?.stale ||
+          state?.disabled === true ||
+          (state?.signature !== undefined && state.signature !== signature)
+        )
+          return { observed: true };
+        if (this.now() >= deadline) return { observed: false };
+        await this.sleep(
+          Math.min(WEB_SUBMIT_POLL_MS, Math.max(1, deadline - this.now())),
+          controller.signal,
+        );
+      }
+    })();
+    // 弹窗分支先返回时，轮询会因 abort 停止；单独 catch 防止未处理拒绝。
+    poll.catch(() => undefined);
+    const dialogOutcome = watch
+      ? watch.event.then((event) =>
+          event ? { kind: 'dialog' as const, event } : new Promise<never>(() => undefined),
+        )
+      : new Promise<never>(() => undefined);
+    let outcome:
+      { kind: 'poll'; value: Awaited<typeof poll> } | { kind: 'dialog'; event: WebDialogSnapshot };
+    try {
+      outcome = await Promise.race([
+        poll.then((value) => ({ kind: 'poll' as const, value })),
+        dialogOutcome,
+      ]);
+    } finally {
+      controller.abort();
+      context.signal.removeEventListener('abort', abort);
+    }
+    if (outcome.kind === 'dialog') return { observed: true, dialog: outcome.event };
+    return outcome.value;
+  }
+
+  async verifySubmit(receipt: EryaReceipt, args: EryaWebSubmitArgs): Promise<boolean> {
+    const entry = this.journal.get(receipt.operationId);
+    if (!entry) return false;
+    if (
+      entry.toolId !== 'web.submitApproved' ||
+      JSON.stringify(entry.receipt) !== JSON.stringify(receipt)
+    )
+      return false;
+    const target = this.host.targetFor(args.resource.resourceId);
+    if (!target) return false;
+    if (target.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
+      return false;
+    if (entry.result.navigated) {
+      return (
+        !!entry.result.documentAfter &&
+        target.documentRevision === entry.result.documentAfter.documentRevision
+      );
+    }
+    if (entry.result.status === 'dialog_open') {
+      if (!entry.result.dialog) return false;
+      if (target.documentRevision !== entry.result.document.documentRevision) return false;
+      const pending = this.host.dialog?.pending(target.tabId) ?? null;
+      return pending?.dialogRef === entry.result.dialog.dialogRef;
+    }
+    if (entry.result.status !== 'submitted') return false;
+    if (target.documentRevision !== entry.result.document.documentRevision) return false;
+    const parsed = rawSubmitStateSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebSubmitStateScript({
+          form: this.elementArgs(entry.record),
+          submitter: entry.submitter ? this.elementArgs(entry.submitter) : null,
+        }),
+        {
+          taskId: entry.taskId,
+          workspaceId: entry.workspaceId,
+          signal: new AbortController().signal,
+          deadline: this.now() + WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        },
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success) return false;
+    if (parsed.data.missing || parsed.data.stale || parsed.data.blocked) return true;
+    if (parsed.data.disabled === true) return true;
+    return parsed.data.signature !== undefined && parsed.data.signature !== entry.signature;
   }
 
   private elementArgs(record: WebElementRecord): WebClickTargetArgs {

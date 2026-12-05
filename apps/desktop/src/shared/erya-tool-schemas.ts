@@ -15,6 +15,10 @@ import {
   stickyReadArgsSchema,
   mailReadArgsSchema,
   mailDraftReadArgsSchema,
+  mailDraftCreateArgsSchema,
+  mailDraftUpdateArgsSchema,
+  mailSendArgsSchema,
+  eryaOperationReceiptSchema,
   type EryaResourceRef,
   type EryaToolId,
 } from './erya-contract';
@@ -36,6 +40,9 @@ const calendarRef = (ref: EryaResourceRef) =>
   ref.resourceType === 'calendar' && ref.scope === 'profile';
 const mailMessageRef = (ref: EryaResourceRef) =>
   ref.resourceType === 'mail-message' && ref.scope === 'profile';
+const mailSourceRef = (ref: EryaResourceRef) =>
+  (ref.resourceType === 'mail-message' || ref.resourceType === 'mail-account') &&
+  ref.scope === 'profile';
 const mailDraftRef = (ref: EryaResourceRef) =>
   ref.resourceType === 'mail-draft' && ref.scope === 'profile';
 
@@ -77,6 +84,24 @@ export const ERYA_TOOL_SCHEMAS: Partial<Record<EryaToolId, EryaToolSchemaDefinit
       input: mailDraftReadArgsSchema,
       output: openOutput,
       outputStatus: 'open',
+      resourceResolver: mailDraftRef,
+    },
+    'mail.draft.create': {
+      input: mailDraftCreateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: mailSourceRef,
+    },
+    'mail.draft.update': {
+      input: mailDraftUpdateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: mailDraftRef,
+    },
+    'mail.send': {
+      input: mailSendArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
       resourceResolver: mailDraftRef,
     },
     calendar_list_calendars: {

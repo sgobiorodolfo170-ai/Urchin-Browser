@@ -198,23 +198,23 @@ describe('二丫设置', () => {
         verificationStatus: 'verified',
       },
       {
-        toolId: 'mail.send',
+        toolId: 'calendar_create_event',
         toolVersion: 1,
         capabilityStatus: 'preview',
         available: false,
         unavailableReason: 'not-verified',
-        actionIds: ['N-mail.message.send'],
-        permissionPolicy: 'H',
+        actionIds: ['N-calendar.createEvent'],
+        permissionPolicy: 'W',
         schemaVersion: 1,
         supportedPlatforms: ['win32'],
         receiptLookup: true,
         cancelMode: 'cooperative',
         adapterVersion: 1,
         schemas: {
-          input: 'erya.tool.mail.send.args.v1',
-          output: 'erya.tool.mail.send.result.v1',
+          input: 'erya.tool.calendar_create_event.args.v1',
+          output: 'erya.tool.calendar_create_event.result.v1',
           resourceResolver: 'erya.resource.profile.v1',
-          receiptQuery: 'erya.tool.mail.send.receipt.v1',
+          receiptQuery: 'erya.tool.calendar_create_event.receipt.v1',
         },
         schemaReady: false,
         verificationStatus: 'pending',
@@ -227,7 +227,7 @@ describe('二丫设置', () => {
     expect(screen.getByText('N-page.extract')).toBeVisible();
     expect(screen.getByText('可用')).toBeVisible();
     expect(screen.getByText('运行验收通过')).toBeVisible();
-    expect(screen.getByText('mail.send')).toBeVisible();
+    expect(screen.getByText('calendar_create_event')).toBeVisible();
     expect(screen.getByText('不可用：not-verified')).toBeVisible();
   });
 });

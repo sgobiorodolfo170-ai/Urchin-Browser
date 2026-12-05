@@ -45,6 +45,11 @@ const mailDraftRef = {
   resourceRevision: 'rev-1',
   scope: 'profile' as const,
 };
+const draftInput = {
+  to: ['recipient@example.invalid'],
+  subject: '合成主题',
+  text: '合成正文',
+};
 
 describe('首批只读工具验收矩阵', () => {
   const domainCases = [
@@ -112,7 +117,41 @@ describe('首批只读工具验收矩阵', () => {
     });
   }
 
-  it('运行验收通过的只读工具标记可用，写工具保持 pending', () => {
+  const mailWriteCases = [
+    {
+      toolId: 'mail.draft.create' as const,
+      args: { resource: mailMessageRef, draft: draftInput },
+      ref: mailMessageRef,
+      wrong: mailDraftRef,
+    },
+    {
+      toolId: 'mail.draft.update' as const,
+      args: { resource: mailDraftRef, draft: draftInput },
+      ref: mailDraftRef,
+      wrong: mailMessageRef,
+    },
+    {
+      toolId: 'mail.send' as const,
+      args: { resource: mailDraftRef },
+      ref: mailDraftRef,
+      wrong: mailMessageRef,
+    },
+  ];
+
+  for (const item of mailWriteCases) {
+    it(`${item.toolId}：schema 接收合法参数、要求匹配资源且保持写边界`, () => {
+      const schema = getEryaToolSchemaDefinition(item.toolId);
+      expect(schema).not.toBeNull();
+      expect(schema!.input.safeParse(item.args).success).toBe(true);
+      expect(schema!.input.safeParse({}).success).toBe(false);
+      expect(schema!.resourceResolver(item.ref)).toBe(true);
+      expect(schema!.resourceResolver(item.wrong)).toBe(false);
+      expect(schema!.outputStatus).toBe('defined');
+      expect(isEryaWriteTool(item.toolId)).toBe(true);
+    });
+  }
+
+  it('运行验收通过的工具标记可用，未验收写工具保持 pending', () => {
     const capabilities = getEryaCapabilities();
     for (const toolId of [
       'page.read',
@@ -121,6 +160,9 @@ describe('首批只读工具验收矩阵', () => {
       'sticky.read',
       'mail.read',
       'mail.draft.get',
+      'mail.draft.create',
+      'mail.draft.update',
+      'mail.send',
       ...calendarCases,
     ]) {
       const capability = capabilities.find((item) => item.toolId === toolId);
@@ -128,9 +170,9 @@ describe('首批只读工具验收矩阵', () => {
       expect(capability?.available).toBe(true);
       expect(capability?.unavailableReason).toBeNull();
     }
-    const send = capabilities.find((item) => item.toolId === 'mail.send');
-    expect(send?.verificationStatus).toBe('pending');
-    expect(send?.available).toBe(false);
-    expect(send?.unavailableReason).toBe('not-verified');
+    const pending = capabilities.find((item) => item.toolId === 'calendar_create_event');
+    expect(pending?.verificationStatus).toBe('pending');
+    expect(pending?.available).toBe(false);
+    expect(pending?.unavailableReason).toBe('not-verified');
   });
 });

@@ -191,6 +191,14 @@ export const mailSourceRefSchema = resourceRefSchema.refine(
 /** 邮件只读参数：正文消息与草稿上下文都只接受精确资源引用。 */
 export const mailReadArgsSchema = z.object({ resource: mailSourceRefSchema }).strict();
 export const mailDraftReadArgsSchema = z.object({ resource: mailDraftResource }).strict();
+/** 邮件写参数：创建绑定来源消息/账户，更新与发送绑定已有草稿。 */
+export const mailDraftCreateArgsSchema = z
+  .object({ resource: mailSourceResource, draft: mailDraftInputSchema })
+  .strict();
+export const mailDraftUpdateArgsSchema = z
+  .object({ resource: mailDraftResource, draft: mailDraftInputSchema })
+  .strict();
+export const mailSendArgsSchema = z.object({ resource: mailDraftResource }).strict();
 export const noteCreateArgsSchema = z
   .object({
     resource: resourceRefSchema.refine(
@@ -369,21 +377,21 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
     .object({
       toolId: z.literal('mail.draft.create'),
       toolVersion: z.literal(1),
-      arguments: z.object({ resource: mailSourceResource, draft: mailDraftInputSchema }).strict(),
+      arguments: mailDraftCreateArgsSchema,
     })
     .strict(),
   z
     .object({
       toolId: z.literal('mail.draft.update'),
       toolVersion: z.literal(1),
-      arguments: z.object({ resource: mailDraftResource, draft: mailDraftInputSchema }).strict(),
+      arguments: mailDraftUpdateArgsSchema,
     })
     .strict(),
   z
     .object({
       toolId: z.literal('mail.send'),
       toolVersion: z.literal(1),
-      arguments: z.object({ resource: mailDraftResource }).strict(),
+      arguments: mailSendArgsSchema,
     })
     .strict(),
   z
@@ -694,6 +702,15 @@ export function eryaRequestSchema<T extends z.ZodTypeAny>(payload: T) {
     .object({ schemaVersion: z.literal(1), requestId: id, workspaceId: id, payload })
     .strict();
 }
+/** 写工具统一操作回执：适配器原子提交业务写入与回执，核验据此对账。 */
+export const eryaOperationReceiptSchema = z
+  .object({
+    operationId: z.string().uuid(),
+    resourceId: z.string().min(1).max(80),
+    beforeRevision: z.string().min(1).max(80),
+    afterRevision: z.string().min(1).max(80),
+  })
+  .strict();
 export const approvalDecisionSchema = z
   .object({
     approvalId: id,

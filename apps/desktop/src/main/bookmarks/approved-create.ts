@@ -1,6 +1,6 @@
 /** 可信宿主内部调用合同；不作为bookmark IPC暴露。 */
 import { z } from 'zod';
-import { bookmarkCreateArgsSchema } from '../../shared/erya-contract';
+import { bookmarkCreateArgsSchema, eryaOperationReceiptSchema } from '../../shared/erya-contract';
 export const approvedBookmarkSchema = z
   .object({
     operationId: z.string().uuid(),
@@ -10,12 +10,6 @@ export const approvedBookmarkSchema = z
   })
   .strict();
 export type ApprovedBookmarkCreate = z.infer<typeof approvedBookmarkSchema>;
-export const bookmarkReceiptSchema = z
-  .object({
-    operationId: z.string().uuid(),
-    resourceId: z.string().min(1).max(80),
-    beforeRevision: z.string().min(1).max(80),
-    afterRevision: z.string().min(1).max(80),
-  })
-  .strict();
+/** 回执形状由共享合同单一维护；书签域沿用历史导出名。 */
+export const bookmarkReceiptSchema = eryaOperationReceiptSchema;
 export type BookmarkOperationReceipt = z.infer<typeof bookmarkReceiptSchema>;

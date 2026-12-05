@@ -73,6 +73,9 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'sticky.read',
   'mail.read',
   'mail.draft.get',
+  'mail.draft.create',
+  'mail.draft.update',
+  'mail.send',
   'calendar_list_calendars',
   'calendar_list_events',
   'calendar_get_event',
@@ -80,7 +83,7 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'calendar_find_free_slots',
 ]);
 
-/** 运行验收通过：正常读取、未授权/撤权拒绝、资源版本变化均有用例证据。 */
+/** 运行验收通过：正常执行、拒绝/撤权、资源版本变化、未知回执与取消均有用例证据。 */
 const VERIFIED_TOOLS = new Set<EryaToolId>([
   'page.read',
   'note.read',
@@ -88,6 +91,9 @@ const VERIFIED_TOOLS = new Set<EryaToolId>([
   'sticky.read',
   'mail.read',
   'mail.draft.get',
+  'mail.draft.create',
+  'mail.draft.update',
+  'mail.send',
   'calendar_list_calendars',
   'calendar_list_events',
   'calendar_get_event',
@@ -115,6 +121,7 @@ const schemaRefsFor = (
   });
 
 const MAIL_TEST = 'apps/desktop/tests/unit/mail-manager.test.ts';
+const WRITE_RUNTIME_TEST = 'apps/desktop/tests/unit/erya-tool-write-runtime.test.ts';
 const CALENDAR_TEST = 'apps/desktop/tests/unit/calendar.test.ts';
 const NOTEBOOK_TEST = 'apps/desktop/tests/unit/notebook-domain.test.ts';
 const CANVAS_TEST = 'apps/desktop/tests/unit/sticky-canvas.test.tsx';
@@ -156,9 +163,23 @@ const entry = (
 export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freeze([
   entry('mail.read', 'read', 'profile', ['N-mail.message.fetch'], 'W', [MAIL_TEST]),
   entry('mail.draft.get', 'read', 'profile', ['NF-MAIL-DRAFT/get'], 'R', [MAIL_TEST]),
-  entry('mail.draft.create', 'write', 'profile', ['NF-MAIL-DRAFT/create'], 'W', [MAIL_TEST]),
-  entry('mail.draft.update', 'write', 'profile', ['NF-MAIL-DRAFT/update'], 'W', [MAIL_TEST]),
-  entry('mail.send', 'write', 'profile', ['N-mail.message.send'], 'H', [MAIL_TEST], 'on-obstacle'),
+  entry('mail.draft.create', 'write', 'profile', ['NF-MAIL-DRAFT/create'], 'W', [
+    MAIL_TEST,
+    WRITE_RUNTIME_TEST,
+  ]),
+  entry('mail.draft.update', 'write', 'profile', ['NF-MAIL-DRAFT/update'], 'W', [
+    MAIL_TEST,
+    WRITE_RUNTIME_TEST,
+  ]),
+  entry(
+    'mail.send',
+    'write',
+    'profile',
+    ['N-mail.message.send'],
+    'H',
+    [MAIL_TEST, WRITE_RUNTIME_TEST],
+    'on-obstacle',
+  ),
   entry('calendar_list_calendars', 'read', 'profile', ['N-calendar.listCalendars'], 'R', [
     CALENDAR_TEST,
   ]),

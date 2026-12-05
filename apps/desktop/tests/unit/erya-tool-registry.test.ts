@@ -67,6 +67,9 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       'sticky.read',
       'mail.read',
       'mail.draft.get',
+      'mail.draft.create',
+      'mail.draft.update',
+      'mail.send',
       'calendar_list_calendars',
       'calendar_list_events',
       'calendar_get_event',
@@ -80,6 +83,9 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       'sticky.read',
       'mail.read',
       'mail.draft.get',
+      'mail.draft.create',
+      'mail.draft.update',
+      'mail.send',
       'calendar_list_calendars',
       'calendar_list_events',
       'calendar_get_event',
@@ -155,6 +161,6 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
         scope: 'profile',
       }),
     ).toBe(false);
-    expect(getEryaToolSchemaDefinition('mail.send')).toBeNull();
+    expect(getEryaToolSchemaDefinition('calendar_create_event')).toBeNull();
   });
 });

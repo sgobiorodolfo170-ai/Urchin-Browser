@@ -300,13 +300,504 @@ const REGISTERED_TOOL_ALIASES = {
 };
 
 const PENDING_SURFACES = [
-  'NF 非 RPC 动作（笔记/任务/画布/查看器/系统/DevTools/扩展等）',
+  'NF 其余领域（NOTE-UI / SETTINGS / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）',
   '23 个可见设置键的 read/update/reset 子动作',
   'GenOffice Home 91 个方法',
   'GenOffice Editor 能力矩阵',
   'Pi / DSH 工作台任务协议',
-  'NF-ERYA-INPUT / BUBBLE / SETTINGS / DATA 增量',
 ];
+
+/** NF 首域（2026-12-05，ALL-01 第 2 步）：笔记本/笔记/任务/画布便签/邮件草稿。 */
+const NF_ACTIONS = [
+  // NF-NOTEBOOK
+  nf(
+    'NF-NOTEBOOK/list',
+    'notebook',
+    'list',
+    'R',
+    'V-D',
+    'A/B/E',
+    'notebook.list',
+    null,
+    'implemented',
+    '只读笔记本列表；档案级资源',
+  ),
+  nf(
+    'NF-NOTEBOOK/get',
+    'notebook',
+    'get',
+    'R',
+    'V-D',
+    'A/B/E',
+    'notebook.get',
+    null,
+    'implemented',
+    '读取单个笔记本对象',
+  ),
+  nf(
+    'NF-NOTEBOOK/create',
+    'notebook',
+    'create',
+    'W',
+    'V-D',
+    'A/B/E',
+    'notebook.create',
+    'notebook.create',
+    'implemented',
+    '创建笔记本；已有二丫工具',
+  ),
+  nf(
+    'NF-NOTEBOOK/rename',
+    'notebook',
+    'rename',
+    'W',
+    'V-D',
+    'A/B/E',
+    'notebook.rename',
+    'notebook.rename',
+    'implemented',
+    '重命名笔记本；已有二丫工具',
+  ),
+  nf(
+    'NF-NOTEBOOK/delete',
+    'notebook',
+    'delete',
+    'H',
+    'V-D',
+    'E',
+    'notebook.delete',
+    null,
+    'implemented',
+    '删除前预览所属全部对象并设计恢复',
+  ),
+  nf(
+    'NF-NOTEBOOK/select',
+    'notebook',
+    'select',
+    'N',
+    'V-U',
+    'A/B/E',
+    'native.notebook.select',
+    null,
+    'implemented',
+    '切换当前笔记本；界面语义命令待补',
+  ),
+  // NF-NOTE
+  nf(
+    'NF-NOTE/list',
+    'note',
+    'list',
+    'R',
+    'V-D',
+    'A/B/E',
+    'note.list',
+    null,
+    'implemented',
+    '只读笔记列表',
+  ),
+  nf(
+    'NF-NOTE/get',
+    'note',
+    'get',
+    'R',
+    'V-D',
+    'A/B/E',
+    'note.read',
+    'note.read',
+    'implemented',
+    '读取笔记；已有二丫工具',
+  ),
+  nf(
+    'NF-NOTE/create',
+    'note',
+    'create',
+    'W',
+    'V-D',
+    'A/B/E',
+    'note.create',
+    'note.create',
+    'implemented',
+    '创建笔记；已有二丫工具',
+  ),
+  nf(
+    'NF-NOTE/update',
+    'note',
+    'update',
+    'W',
+    'V-D',
+    'A/B/E',
+    'note.update',
+    'note.update',
+    'implemented',
+    '更新笔记并携带对象 revision；已有二丫工具',
+  ),
+  nf(
+    'NF-NOTE/delete',
+    'note',
+    'delete',
+    'H',
+    'V-D',
+    'E',
+    'note.delete',
+    null,
+    'implemented',
+    '删除笔记；不得覆盖整树',
+  ),
+  nf(
+    'NF-NOTE/open',
+    'note',
+    'open',
+    'N',
+    'V-U',
+    'E',
+    'native.note.open',
+    null,
+    'implemented',
+    '在编辑器中打开笔记',
+  ),
+  // NF-TASK
+  nf(
+    'NF-TASK/list',
+    'task',
+    'list',
+    'R',
+    'V-D',
+    'B/E',
+    'task.list',
+    null,
+    'implemented',
+    '只读任务列表',
+  ),
+  nf(
+    'NF-TASK/read',
+    'task',
+    'read',
+    'R',
+    'V-D',
+    'B/E',
+    'task.read',
+    'task.read',
+    'implemented',
+    '读取单个任务；已有二丫工具',
+  ),
+  nf(
+    'NF-TASK/create',
+    'task',
+    'create',
+    'W',
+    'V-D',
+    'B/E',
+    'task.create',
+    'task.create',
+    'implemented',
+    '创建任务；既有字段不含截止日/优先级，不得伪造',
+  ),
+  nf(
+    'NF-TASK/update',
+    'task',
+    'update',
+    'W',
+    'V-D',
+    'B/E',
+    'task.update',
+    'task.update',
+    'implemented',
+    '更新任务；已有二丫工具',
+  ),
+  nf(
+    'NF-TASK/setDone',
+    'task',
+    'setDone',
+    'W',
+    'V-D',
+    'B/E',
+    'task.complete',
+    'task.complete',
+    'implemented',
+    '标记任务完成；已有二丫工具',
+  ),
+  nf(
+    'NF-TASK/delete',
+    'task',
+    'delete',
+    'H',
+    'V-D',
+    'E',
+    'task.delete',
+    null,
+    'implemented',
+    '删除任务；需逐次确认',
+  ),
+  // NF-CANVAS：文字便签已接入，其余按 E 批完整画布登记
+  nf(
+    'NF-CANVAS/readSelection',
+    'canvas',
+    'readSelection',
+    'R',
+    'V-D',
+    'B',
+    'sticky.read',
+    'sticky.read',
+    'implemented',
+    '读取所选文字便签；已有二丫工具',
+  ),
+  nf(
+    'NF-CANVAS/createSticky',
+    'canvas',
+    'createSticky',
+    'W',
+    'V-D',
+    'B',
+    'sticky.create',
+    'sticky.create',
+    'implemented',
+    '创建文字便签；已有二丫工具',
+  ),
+  nf(
+    'NF-CANVAS/updateText',
+    'canvas',
+    'updateText',
+    'W',
+    'V-D',
+    'B',
+    'sticky.update',
+    'sticky.update',
+    'implemented',
+    '更新便签文字；已有二丫工具',
+  ),
+  nf(
+    'NF-CANVAS/move',
+    'canvas',
+    'move',
+    'W',
+    'V-D',
+    'B',
+    'sticky.move',
+    'sticky.move',
+    'implemented',
+    '移动便签；已有二丫工具',
+  ),
+  nf(
+    'NF-CANVAS/layoutStickies',
+    'canvas',
+    'layoutStickies',
+    'W',
+    'V-D',
+    'B',
+    'sticky.layout',
+    'sticky.layout',
+    'implemented',
+    '同画布 2–4 张便签原子批量布局；已有二丫工具',
+  ),
+  nf(
+    'NF-CANVAS/resize',
+    'canvas',
+    'resize',
+    'W',
+    'V-D',
+    'E',
+    'sticky.resize',
+    null,
+    'planned',
+    '完整画布 E 批；尺寸写入需版本化对象',
+  ),
+  nf(
+    'NF-CANVAS/setColor',
+    'canvas',
+    'setColor',
+    'W',
+    'V-D',
+    'E',
+    'sticky.setColor',
+    null,
+    'planned',
+    '完整画布 E 批',
+  ),
+  nf(
+    'NF-CANVAS/setFontSize',
+    'canvas',
+    'setFontSize',
+    'W',
+    'V-D',
+    'E',
+    'sticky.setFontSize',
+    null,
+    'planned',
+    '完整画布 E 批',
+  ),
+  nf(
+    'NF-CANVAS/delete',
+    'canvas',
+    'delete',
+    'H',
+    'V-D',
+    'E',
+    'sticky.delete',
+    null,
+    'planned',
+    '删除便签；需恢复设计',
+  ),
+  nf(
+    'NF-CANVAS/importMedia',
+    'canvas',
+    'importMedia',
+    'H',
+    'V-F',
+    'E',
+    'canvas.importMedia',
+    null,
+    'planned',
+    '媒体文件读取与画布写入分别授权',
+  ),
+  nf(
+    'NF-CANVAS/moveMedia',
+    'canvas',
+    'moveMedia',
+    'W',
+    'V-D',
+    'E',
+    'canvas.moveMedia',
+    null,
+    'planned',
+    '完整画布 E 批',
+  ),
+  nf(
+    'NF-CANVAS/resizeMedia',
+    'canvas',
+    'resizeMedia',
+    'W',
+    'V-D',
+    'E',
+    'canvas.resizeMedia',
+    null,
+    'planned',
+    '完整画布 E 批',
+  ),
+  nf(
+    'NF-CANVAS/deleteMedia',
+    'canvas',
+    'deleteMedia',
+    'H',
+    'V-D',
+    'E',
+    'canvas.deleteMedia',
+    null,
+    'planned',
+    '完整画布 E 批',
+  ),
+  nf(
+    'NF-CANVAS/pan',
+    'canvas',
+    'pan',
+    'N',
+    'V-U',
+    'E',
+    'canvas.pan',
+    null,
+    'planned',
+    '视口操作；不改业务对象',
+  ),
+  nf(
+    'NF-CANVAS/zoom',
+    'canvas',
+    'zoom',
+    'N',
+    'V-U',
+    'E',
+    'canvas.zoom',
+    null,
+    'planned',
+    '视口操作；不改业务对象',
+  ),
+  nf(
+    'NF-CANVAS/resetViewport',
+    'canvas',
+    'resetViewport',
+    'N',
+    'V-U',
+    'E',
+    'canvas.resetViewport',
+    null,
+    'planned',
+    '视口操作；不改业务对象',
+  ),
+  // NF-MAIL-DRAFT：设计表未列、registry 已登记的草稿工具
+  nf(
+    'NF-MAIL-DRAFT/get',
+    'mail',
+    'draft.get',
+    'R',
+    'V-M',
+    'C',
+    'mail.draft.get',
+    'mail.draft.get',
+    'implemented',
+    '读取本地邮件草稿；已有二丫工具',
+  ),
+  nf(
+    'NF-MAIL-DRAFT/create',
+    'mail',
+    'draft.create',
+    'W',
+    'V-M',
+    'C',
+    'mail.draft.create',
+    'mail.draft.create',
+    'implemented',
+    '创建本地草稿；已有二丫工具',
+  ),
+  nf(
+    'NF-MAIL-DRAFT/update',
+    'mail',
+    'draft.update',
+    'W',
+    'V-M',
+    'C',
+    'mail.draft.update',
+    'mail.draft.update',
+    'implemented',
+    '更新本地草稿；已有二丫工具',
+  ),
+];
+
+function nf(
+  actionId,
+  domain,
+  operation,
+  policy,
+  verificationTemplate,
+  phase,
+  toolId,
+  currentToolId,
+  capabilityStatus,
+  notes,
+) {
+  const contract = `apps/desktop/src/main/erya/${domain}-domain.ts`;
+  const evidence =
+    domain === 'canvas'
+      ? 'apps/desktop/src/renderer/notebook/StickyCanvas.tsx'
+      : domain === 'mail'
+        ? 'apps/desktop/src/main/erya/mail-domain.ts'
+        : domain === 'task'
+          ? 'apps/desktop/src/renderer/notebook/NotesTasksPane.tsx'
+          : domain === 'note'
+            ? 'apps/desktop/src/renderer/notebook/NoteEditor.tsx'
+            : 'apps/desktop/src/renderer/notebook/NotebookNav.tsx';
+  return {
+    actionId,
+    domain,
+    operation,
+    policy,
+    verificationTemplate,
+    phase,
+    toolId,
+    currentToolId,
+    capabilityStatus,
+    notes,
+    contract,
+    evidence,
+  };
+}
 
 const RESOURCE_SCOPE = {
   tab: 'workspace',
@@ -334,6 +825,10 @@ const RESOURCE_SCOPE = {
   runtime: 'profile',
   logs: 'profile',
   calendar: 'profile',
+  notebook: 'profile',
+  note: 'profile',
+  task: 'profile',
+  canvas: 'profile',
 };
 
 function read(rel) {
@@ -394,7 +889,6 @@ function domainOf(channel) {
 function buildActions({ mainChannels, calendarChannels, designRows, registeredTools }) {
   const mainSet = new Set(mainChannels);
   const calendarSet = new Set(calendarChannels);
-  const designByChannel = new Map(designRows.map((row) => [row.channel, row]));
   const actions = [];
   const coveredMain = new Set();
   const coveredCalendar = new Set();
@@ -489,6 +983,29 @@ function buildActions({ mainChannels, calendarChannels, designRows, registeredTo
     throw new Error(`日历通道缺少设计表接入决定: ${channel}`);
   }
 
+  for (const spec of NF_ACTIONS) {
+    actions.push(
+      makeAction({
+        actionId: spec.actionId,
+        channel: null,
+        operation: spec.operation,
+        domain: spec.domain,
+        decision: spec.toolId,
+        policy: spec.policy,
+        verificationTemplate: spec.verificationTemplate,
+        phase: spec.phase,
+        sourceKind: 'non-rpc',
+        contract: spec.contract,
+        evidence: spec.evidence,
+        notes: spec.notes,
+        origin: 'design-nf',
+        toolId: spec.toolId,
+        currentToolId: spec.currentToolId,
+        status: spec.capabilityStatus,
+      }),
+    );
+  }
+
   // 稳定输出：actionId 排序
   actions.sort((a, b) => a.actionId.localeCompare(b.actionId));
   return { actions, coveredMain, coveredCalendar };
@@ -497,6 +1014,8 @@ function buildActions({ mainChannels, calendarChannels, designRows, registeredTo
 function makeAction({
   actionId,
   channel,
+  operation,
+  domain,
   decision,
   policy,
   verificationTemplate,
@@ -518,13 +1037,15 @@ function makeAction({
       : policy === 'I'
         ? '内部协议/兼容入口，不注册模型工具'
         : null;
+  const actionDomain = channel ? domainOf(channel) : domain;
   return {
     actionId,
-    name: channel,
-    domain: domainOf(channel),
+    name: channel ?? operation,
+    domain: actionDomain,
     sourceKind,
     contract,
-    channel,
+    channel: channel ?? null,
+    operation: operation ?? null,
     evidence,
     decision,
     origin,
@@ -536,7 +1057,7 @@ function makeAction({
     toolId,
     currentToolId,
     toolStatus: currentToolId ? 'preview' : toolId ? 'planned' : 'none',
-    resourceScope: RESOURCE_SCOPE[domainOf(channel)] ?? 'unknown',
+    resourceScope: RESOURCE_SCOPE[actionDomain] ?? 'unknown',
     coverage: excluded ? 'excluded' : 'included',
     exclusionReason,
     detailStatus: 'template-only',
@@ -581,6 +1102,22 @@ function renderTable(rows) {
   );
 }
 
+function renderNfTable(rows) {
+  if (rows.length === 0) return '（无）\n';
+  const header =
+    '| actionId | 操作 | 策略 | 能力状态 | toolId | 阶段 |\n| --- | --- | --- | --- | --- | --- |\n';
+  return (
+    header +
+    rows
+      .map(
+        (row) =>
+          `| ${row.actionId} | ${row.operation} | ${row.policy} | ${row.capabilityStatus} | ${row.toolId ?? '—'} | ${row.phase} |`,
+      )
+      .join('\n') +
+    '\n'
+  );
+}
+
 function main() {
   const mainChannels = parseChannels(read(IPC_SCHEMA));
   const calendarChannels = parseChannels(read(CALENDAR_SCHEMA));
@@ -612,6 +1149,7 @@ function main() {
 
   const included = actions.filter((action) => action.coverage === 'included');
   const newChannelRows = actions.filter((action) => action.origin === 'new-2026-12-05');
+  const nfRows = actions.filter((action) => action.origin === 'design-nf');
   const unmappedTools = [...registeredTools]
     .filter((toolId) => !actions.some((action) => action.currentToolId === toolId))
     .sort();
@@ -628,9 +1166,10 @@ function main() {
       calendarChannels: calendarChannels.length,
       designBaselineRows: designRows.length,
       designBaselineCommit: 'b9907202a68b4fb548169352aceb18ce25c79f9e',
+      nfDomainActions: NF_ACTIONS.length,
     },
     scope: {
-      covered: ['rpc', 'rpc-contract', 'rpc-retired'],
+      covered: ['rpc', 'rpc-contract', 'rpc-retired', 'non-rpc'],
       pending: PENDING_SURFACES,
       unmappedRegisteredTools: unmappedTools,
     },
@@ -663,11 +1202,11 @@ function main() {
   const toolStatusCounts = toSortedEntries(countBy(included, 'toolStatus'));
 
   const report = [
-    '# 二丫原子动作清单 · RPC 基线报告（ALL-01 第 1 步）',
+    '# 二丫原子动作清单 · RPC 基线 + NF 首域报告（ALL-01 第 2 步）',
     '',
     '> 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。',
-    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行。`,
-    '> 本报告只覆盖 RPC 面；NF 非 RPC、设置键、GenOffice、工作台尚未展开，不能当作全量覆盖。',
+    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 首域 ${NF_ACTIONS.length} 个动作。`,
+    '> 本报告覆盖 RPC 面与 NF 首域（笔记本/笔记/任务/画布/邮件草稿）；设置键、GenOffice、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。',
     '',
     '## 1. 覆盖概览',
     '',
@@ -680,7 +1219,7 @@ function main() {
     `| 无工具（含交接/受控分支） | ${manifest.coverage.noTool} | 需领域适配或人工接管 |`,
     `| 已验收 V | ${manifest.coverage.verified} | 尚无逐动作验收，不发布覆盖率比例 |`,
     `| 仅人工交接 H | ${manifest.coverage.handoff} | 不计入自动覆盖 |`,
-    `| unknown | ${manifest.coverage.unknown} | RPC 面已清零；字段级细节见下方限制 |`,
+    `| unknown | ${manifest.coverage.unknown} | 当前清单已清零；字段级细节见下方限制 |`,
     '',
     '## 2. 分布',
     '',
@@ -696,20 +1235,25 @@ function main() {
     '以下通道不在设计文档 §2.2 的 160 行基线内，按当前源码补齐接入决定；均尚未登记为二丫工具。',
     '',
     renderTable(newChannelRows),
-    '## 4. 待展开面（不计入本报告分母）',
+    '## 4. NF 首域动作（2026-12-05，第 2 步）',
+    '',
+    '覆盖笔记本/笔记/任务/画布便签/邮件草稿；其中画布 resize/媒体/视口类动作按完整画布 E 批登记为 planned。',
+    '',
+    renderNfTable(nfRows),
+    '## 5. 待展开面（不计入本报告分母）',
     '',
     ...PENDING_SURFACES.map((item) => `- ${item}`),
     '',
-    '## 5. 已登记但尚未映射到 RPC 动作的工具',
+    '## 6. 已登记工具映射缺口',
     '',
-    '这些工具属于 NF 领域动作或设计表未列的新工具，需在 ALL-01 后续步骤补齐 actionId：',
+    `registry.ts 当前 ${registeredTools.size} 个工具中，未映射 actionId 的数量：${unmappedTools.length}。`,
     '',
     ...(unmappedTools.length > 0 ? unmappedTools.map((tool) => `- ${tool}`) : ['（无）']),
     '',
-    '## 6. 当前限制（不能宣称 ALL-01 完成）',
+    '## 7. 当前限制（不能宣称 ALL-01 完成）',
     '',
     '- 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。',
-    '- 动作名暂用通道名，尚未做业务语义命名与别名归并。',
+    '- RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。',
     '- 资源归属按领域默认值推导，需逐动作核验（尤其跨工作区/无痕边界）。',
     '- 检查脚本尚未接入 `pnpm verify` 硬门禁；本报告不提供 0/100 等猜测覆盖率。',
     '',
@@ -718,7 +1262,7 @@ function main() {
   writeFileSync(resolve(repoRoot, REPORT), report);
 
   console.log(
-    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}）`,
+    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF首域=${nfRows.length}）`,
   );
   console.log(`[erya-actions] 输出 ${MANIFEST}`);
   console.log(`[erya-actions] 输出 ${REPORT}`);

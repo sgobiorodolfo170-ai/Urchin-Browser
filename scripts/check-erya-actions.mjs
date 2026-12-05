@@ -37,8 +37,8 @@ const CAPABILITY_STATUS = new Set([
 ]);
 const TOOL_STATUS = new Set(['none', 'planned', 'preview', 'registered', 'verified']);
 const COVERAGE = new Set(['included', 'excluded']);
-const SOURCE_KIND = new Set(['rpc', 'rpc-contract', 'rpc-retired']);
-const ORIGIN = new Set(['design-baseline', 'new-2026-12-05', 'retired']);
+const SOURCE_KIND = new Set(['rpc', 'rpc-contract', 'rpc-retired', 'non-rpc']);
+const ORIGIN = new Set(['design-baseline', 'new-2026-12-05', 'retired', 'design-nf']);
 const RESOURCE_SCOPE = new Set(['profile', 'workspace', 'window', 'tab', 'unknown']);
 
 const failures = [];
@@ -104,7 +104,6 @@ function main() {
       'domain',
       'sourceKind',
       'contract',
-      'channel',
       'evidence',
       'decision',
       'policy',
@@ -122,6 +121,12 @@ function main() {
 
     if (!SOURCE_KIND.has(action.sourceKind))
       fail(`${actionId}: sourceKind 非法 ${action.sourceKind}`);
+    if (action.sourceKind === 'non-rpc') {
+      if (action.channel !== null) fail(`${actionId}: non-rpc 行 channel 必须为 null`);
+      requireString(action, 'operation', index);
+    } else {
+      requireString(action, 'channel', index);
+    }
     if (!ORIGIN.has(action.origin)) fail(`${actionId}: origin 非法 ${action.origin}`);
     if (!POLICY.has(action.policy)) fail(`${actionId}: policy 非法 ${action.policy}`);
     if (!CALL_MODE.has(action.callMode)) fail(`${actionId}: callMode 非法 ${action.callMode}`);
@@ -135,11 +140,15 @@ function main() {
       fail(`${actionId}: resourceScope 非法 ${action.resourceScope}`);
     }
 
-    const channelKey = `${action.contract}::${action.channel}`;
-    if (seenChannels.has(channelKey)) {
-      fail(`同一合同通道重复登记: ${channelKey}（${seenChannels.get(channelKey)} / ${actionId}）`);
+    if (action.channel !== null) {
+      const channelKey = `${action.contract}::${action.channel}`;
+      if (seenChannels.has(channelKey)) {
+        fail(
+          `同一合同通道重复登记: ${channelKey}（${seenChannels.get(channelKey)} / ${actionId}）`,
+        );
+      }
+      seenChannels.set(channelKey, actionId);
     }
-    seenChannels.set(channelKey, actionId);
 
     if (action.sourceKind === 'rpc') {
       if (!mainChannels.has(action.channel)) {

@@ -198,12 +198,12 @@ describe('二丫设置', () => {
         verificationStatus: 'verified',
       },
       {
-        toolId: 'notebook.create',
+        toolId: 'sticky.create',
         toolVersion: 1,
         capabilityStatus: 'preview',
         available: false,
         unavailableReason: 'not-verified',
-        actionIds: ['NF-NOTEBOOK/create'],
+        actionIds: ['NF-CANVAS/createSticky'],
         permissionPolicy: 'W',
         schemaVersion: 1,
         supportedPlatforms: ['win32'],
@@ -211,10 +211,10 @@ describe('二丫设置', () => {
         cancelMode: 'cooperative',
         adapterVersion: 1,
         schemas: {
-          input: 'erya.tool.notebook.create.args.v1',
-          output: 'erya.tool.notebook.create.result.v1',
+          input: 'erya.tool.sticky.create.args.v1',
+          output: 'erya.tool.sticky.create.result.v1',
           resourceResolver: 'erya.resource.profile.v1',
-          receiptQuery: 'erya.tool.notebook.create.receipt.v1',
+          receiptQuery: 'erya.tool.sticky.create.receipt.v1',
         },
         schemaReady: false,
         verificationStatus: 'pending',
@@ -227,7 +227,7 @@ describe('二丫设置', () => {
     expect(screen.getByText('N-page.extract')).toBeVisible();
     expect(screen.getByText('可用')).toBeVisible();
     expect(screen.getByText('运行验收通过')).toBeVisible();
-    expect(screen.getByText('notebook.create')).toBeVisible();
+    expect(screen.getByText('sticky.create')).toBeVisible();
     expect(screen.getByText('不可用：not-verified')).toBeVisible();
   });
 });

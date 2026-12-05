@@ -1,9 +1,8 @@
 /**
- * 二丫工具 schema 注册表（ALL-02 第 4 步）。
+ * 二丫工具 schema 注册表（ALL-02 第 4 步起持续扩展）。
  *
- * 首批只读 E 批工具：页面、笔记、任务、便签与日历只读。
  * - 输入/输出使用既有合同 schema，不另造宽泛参数；
- * - 输出未收敛的工具显式标记 open（z.unknown），不伪装成已定义结果；
+ * - 输出未收敛的只读工具显式标记 open（z.unknown），写工具输出为操作回执；
  * - resourceResolver 只做 schema 级类型/作用域校验，对象存在性由适配器解析。
  */
 import { z } from 'zod';
@@ -21,6 +20,13 @@ import {
   calendarCreateEventArgsSchema,
   calendarUpdateEventArgsSchema,
   calendarDeleteEventArgsSchema,
+  notebookCreateArgsSchema,
+  notebookRenameArgsSchema,
+  noteCreateArgsSchema,
+  noteUpdateArgsSchema,
+  taskItemCreateArgsSchema,
+  taskItemUpdateArgsSchema,
+  taskItemCompleteArgsSchema,
   eryaOperationReceiptSchema,
   type EryaResourceRef,
   type EryaToolId,
@@ -48,6 +54,14 @@ const mailSourceRef = (ref: EryaResourceRef) =>
   ref.scope === 'profile';
 const mailDraftRef = (ref: EryaResourceRef) =>
   ref.resourceType === 'mail-draft' && ref.scope === 'profile';
+const notebookCollectionRef = (ref: EryaResourceRef) =>
+  ref.resourceType === 'notebook-collection' && ref.scope === 'profile';
+const notebookNameRef = (ref: EryaResourceRef) =>
+  ref.resourceType === 'notebook-name' && ref.scope === 'profile';
+const notebookRef = (ref: EryaResourceRef) =>
+  ref.resourceType === 'notebook' && ref.scope === 'profile';
+const taskListRef = (ref: EryaResourceRef) =>
+  ref.resourceType === 'task-list' && ref.scope === 'profile';
 
 const openOutput = z.unknown();
 
@@ -124,6 +138,48 @@ export const ERYA_TOOL_SCHEMAS: Partial<Record<EryaToolId, EryaToolSchemaDefinit
       output: eryaOperationReceiptSchema,
       outputStatus: 'defined',
       resourceResolver: calendarRef,
+    },
+    'notebook.create': {
+      input: notebookCreateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: notebookCollectionRef,
+    },
+    'notebook.rename': {
+      input: notebookRenameArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: notebookNameRef,
+    },
+    'note.create': {
+      input: noteCreateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: notebookRef,
+    },
+    'note.update': {
+      input: noteUpdateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: noteRef,
+    },
+    'task.create': {
+      input: taskItemCreateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: taskListRef,
+    },
+    'task.update': {
+      input: taskItemUpdateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: taskRef,
+    },
+    'task.complete': {
+      input: taskItemCompleteArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: taskRef,
     },
     calendar_list_calendars: {
       input: calendarToolContracts.calendar_list_calendars.req,

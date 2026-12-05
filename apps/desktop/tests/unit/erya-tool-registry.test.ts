@@ -78,6 +78,13 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       'calendar_create_event',
       'calendar_update_event',
       'calendar_delete_event',
+      'notebook.create',
+      'notebook.rename',
+      'note.create',
+      'note.update',
+      'task.create',
+      'task.update',
+      'task.complete',
     ]);
     const verifiedTools = new Set([
       'page.read',
@@ -97,6 +104,13 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       'calendar_create_event',
       'calendar_update_event',
       'calendar_delete_event',
+      'notebook.create',
+      'notebook.rename',
+      'note.create',
+      'note.update',
+      'task.create',
+      'task.update',
+      'task.complete',
     ]);
     const capabilities = getEryaCapabilities();
     expect(capabilities.length).toBe(ERYA_TOOL_REGISTRY.length);
@@ -167,6 +181,6 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
         scope: 'profile',
       }),
     ).toBe(false);
-    expect(getEryaToolSchemaDefinition('notebook.create')).toBeNull();
+    expect(getEryaToolSchemaDefinition('sticky.create')).toBeNull();
   });
 });

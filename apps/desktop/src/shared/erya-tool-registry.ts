@@ -84,6 +84,13 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'calendar_create_event',
   'calendar_update_event',
   'calendar_delete_event',
+  'notebook.create',
+  'notebook.rename',
+  'note.create',
+  'note.update',
+  'task.create',
+  'task.update',
+  'task.complete',
 ]);
 
 /** 运行验收通过：正常执行、拒绝/撤权、资源版本变化、未知回执与取消均有用例证据。 */
@@ -105,6 +112,13 @@ const VERIFIED_TOOLS = new Set<EryaToolId>([
   'calendar_create_event',
   'calendar_update_event',
   'calendar_delete_event',
+  'notebook.create',
+  'notebook.rename',
+  'note.create',
+  'note.update',
+  'task.create',
+  'task.update',
+  'task.complete',
 ]);
 
 const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =>
@@ -130,6 +144,8 @@ const MAIL_TEST = 'apps/desktop/tests/unit/mail-manager.test.ts';
 const WRITE_RUNTIME_TEST = 'apps/desktop/tests/unit/erya-tool-write-runtime.test.ts';
 const CALENDAR_WRITE_RUNTIME_TEST =
   'apps/desktop/tests/unit/erya-tool-calendar-write-runtime.test.ts';
+const NOTEBOOK_WRITE_RUNTIME_TEST =
+  'apps/desktop/tests/unit/erya-tool-notebook-write-runtime.test.ts';
 const CALENDAR_TEST = 'apps/desktop/tests/unit/calendar.test.ts';
 const NOTEBOOK_TEST = 'apps/desktop/tests/unit/notebook-domain.test.ts';
 const CANVAS_TEST = 'apps/desktop/tests/unit/sticky-canvas.test.tsx';
@@ -211,20 +227,41 @@ export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freez
     CALENDAR_TEST,
     CALENDAR_WRITE_RUNTIME_TEST,
   ]),
-  entry('notebook.create', 'write', 'profile', ['NF-NOTEBOOK/create'], 'W', [NOTEBOOK_TEST]),
-  entry('notebook.rename', 'write', 'profile', ['NF-NOTEBOOK/rename'], 'W', [NOTEBOOK_TEST]),
+  entry('notebook.create', 'write', 'profile', ['NF-NOTEBOOK/create'], 'W', [
+    NOTEBOOK_TEST,
+    NOTEBOOK_WRITE_RUNTIME_TEST,
+  ]),
+  entry('notebook.rename', 'write', 'profile', ['NF-NOTEBOOK/rename'], 'W', [
+    NOTEBOOK_TEST,
+    NOTEBOOK_WRITE_RUNTIME_TEST,
+  ]),
   entry('sticky.read', 'read', 'profile', ['NF-CANVAS/readSelection'], 'R', [CANVAS_TEST]),
   entry('sticky.create', 'write', 'profile', ['NF-CANVAS/createSticky'], 'W', [CANVAS_TEST]),
   entry('sticky.update', 'write', 'profile', ['NF-CANVAS/updateText'], 'W', [CANVAS_TEST]),
   entry('sticky.move', 'write', 'profile', ['NF-CANVAS/move'], 'W', [CANVAS_TEST]),
   entry('sticky.layout', 'write', 'profile', ['NF-CANVAS/layoutStickies'], 'W', [CANVAS_TEST]),
   entry('task.read', 'read', 'profile', ['NF-TASK/read'], 'R', [NOTEBOOK_TEST]),
-  entry('task.update', 'write', 'profile', ['NF-TASK/update'], 'W', [NOTEBOOK_TEST]),
-  entry('task.complete', 'write', 'profile', ['NF-TASK/setDone'], 'W', [NOTEBOOK_TEST]),
-  entry('task.create', 'write', 'profile', ['NF-TASK/create'], 'W', [NOTEBOOK_TEST]),
+  entry('task.update', 'write', 'profile', ['NF-TASK/update'], 'W', [
+    NOTEBOOK_TEST,
+    NOTEBOOK_WRITE_RUNTIME_TEST,
+  ]),
+  entry('task.complete', 'write', 'profile', ['NF-TASK/setDone'], 'W', [
+    NOTEBOOK_TEST,
+    NOTEBOOK_WRITE_RUNTIME_TEST,
+  ]),
+  entry('task.create', 'write', 'profile', ['NF-TASK/create'], 'W', [
+    NOTEBOOK_TEST,
+    NOTEBOOK_WRITE_RUNTIME_TEST,
+  ]),
   entry('note.read', 'read', 'profile', ['NF-NOTE/get'], 'R', [NOTE_TEST]),
-  entry('note.update', 'write', 'profile', ['NF-NOTE/update'], 'W', [NOTE_TEST]),
-  entry('note.create', 'write', 'profile', ['NF-NOTE/create'], 'W', [NOTE_TEST]),
+  entry('note.update', 'write', 'profile', ['NF-NOTE/update'], 'W', [
+    NOTE_TEST,
+    NOTEBOOK_WRITE_RUNTIME_TEST,
+  ]),
+  entry('note.create', 'write', 'profile', ['NF-NOTE/create'], 'W', [
+    NOTE_TEST,
+    NOTEBOOK_WRITE_RUNTIME_TEST,
+  ]),
   entry('page.read', 'read', 'workspace', ['N-page.extract'], 'W', [PAGE_TEST]),
   entry('bookmark.create', 'write', 'profile', ['N-bookmark.create'], 'W', [BOOKMARK_TEST]),
 ]);

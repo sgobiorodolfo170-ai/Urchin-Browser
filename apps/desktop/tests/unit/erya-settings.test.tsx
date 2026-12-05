@@ -173,4 +173,28 @@ describe('二丫设置', () => {
     await waitFor(() => expect(f.requests).toHaveLength(1));
     expect(f.requests[0]!.credentials[0]!.credential).toBe('synthetic-key');
   });
+  it('renders registered tools as unavailable until verified', async () => {
+    const capabilities: NonNullable<EryaPreviewData['capabilities']> = [
+      {
+        toolId: 'page.read',
+        toolVersion: 1,
+        capabilityStatus: 'preview',
+        available: false,
+        unavailableReason: 'not-verified',
+        actionIds: ['N-page.extract'],
+        permissionPolicy: 'W',
+        schemaVersion: 1,
+        supportedPlatforms: ['win32'],
+        receiptLookup: false,
+        cancelMode: 'none',
+        adapterVersion: 1,
+      },
+    ];
+    install(vi.fn(() => Promise.resolve({ ok: true, data: { ...data, capabilities } })));
+    render(<AiSection />);
+    expect(await screen.findByRole('heading', { name: '工具能力' })).toBeVisible();
+    expect(screen.getByText('page.read')).toBeVisible();
+    expect(screen.getByText('N-page.extract')).toBeVisible();
+    expect(screen.getByText(/不可用：not-verified/)).toBeVisible();
+  });
 });

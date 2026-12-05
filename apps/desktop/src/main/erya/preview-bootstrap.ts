@@ -1,6 +1,7 @@
 import type { EryaDialogueRequest, EryaDialogueInput } from '../../shared/erya-dialogue';
 import { samePolicyRef, samePolicyResource } from '../../shared/erya-policy';
 import { assertEryaOutboundSafe } from './outbound-safety';
+import { getEryaCapabilities } from '../../shared/erya-tool-registry';
 /** 本地收藏预览。普通启动只登记固定入口；数据库/worker/角色窗口均按用户动作惰性创建。 */
 import {
   BrowserWindow,
@@ -1104,6 +1105,11 @@ export function installEryaPreview(
       chatSessions,
       activeChatSessionId: chat.activeSessionId,
       bubbleSizeLimit: windows.limits(b.sender),
+      capabilities: getEryaCapabilities().map((capability) => ({
+        ...capability,
+        actionIds: [...capability.actionIds],
+        supportedPlatforms: [...capability.supportedPlatforms],
+      })),
       chatBusy: chatBusy(b),
       latestInteraction: b.group.latestInteraction,
       providers:

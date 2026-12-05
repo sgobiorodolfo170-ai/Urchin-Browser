@@ -53,6 +53,27 @@ export function AiSection() {
             <p>按回复文本长度自动估算阅读时间，读完后隐藏；鼠标悬停时暂停，移开后重新计时。</p>
             <p>气泡按内容自动调整大小，可拖到主窗口外；完整记录可在输入框的会话按钮中查看。</p>
           </section>
+          {data.capabilities && data.capabilities.length > 0 && (
+            <section className="rounded-md border border-border p-5" aria-label="工具能力">
+              <h2 className="mb-3 text-base font-medium">工具能力</h2>
+              <p className="mb-3 text-sm text-text-secondary">
+                以下工具已登记到动作清单；通过逐动作验收前一律不可用，二丫不会把它们当作可调用工具。
+              </p>
+              <ul className="space-y-2 text-sm">
+                {data.capabilities.map((tool) => (
+                  <li key={tool.toolId} className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="font-medium">{tool.toolId}</div>
+                      <div className="text-text-secondary">{tool.actionIds.join(' · ')}</div>
+                    </div>
+                    <span className="shrink-0 text-text-secondary">
+                      {tool.available ? '可用' : `不可用：${tool.unavailableReason}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <section aria-label="模型提供商">
             <h2 className="mb-3 text-base font-medium">模型提供商</h2>
             <EryaProviderSettings data={data} onChange={setData} />

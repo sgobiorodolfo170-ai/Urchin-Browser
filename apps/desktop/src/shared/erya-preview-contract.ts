@@ -12,6 +12,7 @@ import {
   calendarRangeSchema,
   mailSourceRefSchema,
   mailDraftInputSchema,
+  toolIdSchema,
 } from './erya-contract';
 import { workflowInputSchema, workflowSchema } from './erya-workflow';
 import { modelSettingsSchema } from './erya-model-settings';
@@ -335,6 +336,24 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     .strict(),
 ]);
 export type EryaPreviewRequest = z.infer<typeof eryaPreviewRequestSchema>;
+export const eryaToolCapabilitySchema = z
+  .object({
+    toolId: toolIdSchema,
+    toolVersion: z.literal(1),
+    capabilityStatus: z.literal('preview'),
+    available: z.literal(false),
+    unavailableReason: z.literal('not-verified'),
+    actionIds: z.array(z.string().min(1).max(120)).min(1).max(8),
+    permissionPolicy: z.enum(['R', 'N', 'W', 'H']),
+    schemaVersion: z.literal(1),
+    supportedPlatforms: z.array(z.string().min(1).max(32)).min(1).max(8),
+    receiptLookup: z.boolean(),
+    cancelMode: z.enum(['cooperative', 'best-effort', 'none']),
+    adapterVersion: z.literal(1),
+  })
+  .strict();
+export type EryaToolCapability = z.infer<typeof eryaToolCapabilitySchema>;
+
 export const eryaPreviewDataSchema = z
   .object({
     workspaceId: id,
@@ -364,6 +383,7 @@ export const eryaPreviewDataSchema = z
     chatSessions: z.array(eryaConversationSummarySchema).max(100).optional(),
     activeChatSessionId: z.string().uuid().optional(),
     bubbleSizeLimit: z.object({ width: z.number(), height: z.number() }).strict().optional(),
+    capabilities: z.array(eryaToolCapabilitySchema).max(64).optional(),
     latestInteraction: z.enum(['chat', 'task']).optional(),
     chatBusy: z.boolean().optional(),
     model: z

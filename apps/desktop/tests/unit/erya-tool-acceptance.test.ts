@@ -391,9 +391,6 @@ describe('首批只读工具验收矩阵', () => {
 
   it('已验收工具可用；WEB-02 新登记工具在收口前保持不可用', () => {
     const pending = new Set([
-      'web.fill',
-      'web.select',
-      'web.scroll',
       'web.handleDialog',
       'web.upload',
       'web.expectDownload',

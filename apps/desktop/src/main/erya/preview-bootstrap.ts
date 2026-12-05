@@ -573,21 +573,33 @@ export function installEryaPreview(
           observeWeb: (args, context) => webAutomation.observe(args, context),
           locateWeb: (args, context) => webAutomation.locate(args, context),
           waitWeb: (args, context) => webAutomation.waitFor(args, context),
+          scrollWeb: (args, context) => webAutomation.scroll(args, context),
           writeWeb: (proposal, operationId, signal, authorize, context) => {
-            if (proposal.toolId !== 'web.click') return Promise.reject(Error('PERMISSION_DENIED'));
-            return webAutomation.click(proposal.arguments, {
+            const writeContext = {
               taskId: context.taskId,
               workspaceId: context.workspaceId,
               signal,
               deadline: context.deadline,
               operationId,
               authorize,
-            });
+            };
+            if (proposal.toolId === 'web.click')
+              return webAutomation.click(proposal.arguments, writeContext);
+            if (proposal.toolId === 'web.fill')
+              return webAutomation.fill(proposal.arguments, writeContext);
+            if (proposal.toolId === 'web.select')
+              return webAutomation.select(proposal.arguments, writeContext);
+            return Promise.reject(Error('PERMISSION_DENIED'));
           },
           findWebReceipt: (operationId) => Promise.resolve(webAutomation.findReceipt(operationId)),
           verifyWeb: (receipt, proposal) => {
-            if (proposal.toolId !== 'web.click') return Promise.resolve(false);
-            return webAutomation.verifyClick(receipt, proposal.arguments);
+            if (proposal.toolId === 'web.click')
+              return webAutomation.verifyClick(receipt, proposal.arguments);
+            if (proposal.toolId === 'web.fill')
+              return webAutomation.verifyFill(receipt, proposal.arguments);
+            if (proposal.toolId === 'web.select')
+              return webAutomation.verifySelect(receipt, proposal.arguments);
+            return Promise.resolve(false);
           },
         },
         policy: {

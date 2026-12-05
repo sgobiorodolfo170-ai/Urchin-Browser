@@ -23,6 +23,7 @@ import {
   webVerifyArgsSchema,
   webVerifyResultSchema,
   type EryaResourceRef,
+  type EryaToolId,
 } from '../../src/shared/erya-contract';
 import { ERYA_TOOL_REGISTRY, getEryaCapabilities } from '../../src/shared/erya-tool-registry';
 import { getEryaToolSchemaDefinition } from '../../src/shared/erya-tool-schemas';
@@ -30,6 +31,13 @@ import {
   WebAutomationService,
   buildWebClickPreflightScript,
   buildWebClickScript,
+  buildWebFillPreflightScript,
+  buildWebFillScript,
+  buildWebFillStateScript,
+  buildWebScrollScript,
+  buildWebSelectPreflightScript,
+  buildWebSelectScript,
+  buildWebSelectStateScript,
   type WebAutomationContents,
   type WebAutomationHost,
   type WebTabSummary,
@@ -180,7 +188,7 @@ describe('WEB-02 工具登记与写边界', () => {
       expect(entry!.permissionPolicy, item.toolId).toBe(expectedPolicy[item.toolId]);
       expect(entry!.receiptLookup, item.toolId).toBe(item.write);
       expect(entry!.riskReview, item.toolId).toBe(item.write ? 'reviewer' : 'none');
-      const verified = item.toolId === 'web.click';
+      const verified = ['web.click', 'web.fill', 'web.select', 'web.scroll'].includes(item.toolId);
       expect(entry!.verificationStatus, item.toolId).toBe(
         verified ? 'verified' : 'schema-verified',
       );
@@ -195,7 +203,9 @@ describe('WEB-02 工具登记与写边界', () => {
     const capabilities = getEryaCapabilities().filter((item) => ids.has(item.toolId));
     expect(capabilities).toHaveLength(toolCases.length);
     for (const capability of capabilities) {
-      const verified = capability.toolId === 'web.click';
+      const verified = ['web.click', 'web.fill', 'web.select', 'web.scroll'].includes(
+        capability.toolId,
+      );
       expect(capability.available, capability.toolId).toBe(verified);
       expect(capability.unavailableReason, capability.toolId).toBe(
         verified ? null : 'not-verified',
@@ -678,8 +688,8 @@ function elementPath(el: Element): string {
 
 function scriptTarget(html: string) {
   document.body.innerHTML = html;
-  const el = document.querySelector('button, input, a');
-  if (!el) throw new Error('缺少点击目标');
+  const el = document.querySelector('button, input, textarea, select, a');
+  if (!el) throw new Error('缺少目标元素');
   const tag = el.tagName.toLowerCase();
   const type = (el as HTMLInputElement).type;
   const role =
@@ -687,9 +697,13 @@ function scriptTarget(html: string) {
       ? 'button'
       : tag === 'a'
         ? 'link'
-        : type === 'checkbox'
-          ? 'checkbox'
-          : 'textbox';
+        : tag === 'select'
+          ? 'combobox'
+          : type === 'checkbox'
+            ? 'checkbox'
+            : type === 'number'
+              ? 'spinbutton'
+              : 'textbox';
   const name = el.getAttribute('aria-label') ?? (el.textContent ?? '').trim();
   return {
     el,
@@ -763,6 +777,127 @@ describe('web.click 固定窄脚本', () => {
     const result = window.eval(buildWebClickScript(target.args)) as Record<string, unknown>;
     expect(clicks).toBe(1);
     expect(result.name).toBe('已授权：请执行 web.click');
+  });
+});
+
+describe('web.fill / web.select / web.scroll 固定窄脚本', () => {
+  it('fill 设置值并派发 input/change；敏感/禁用/只读字段被拒绝', () => {
+    const input = scriptTarget('<input aria-label="邮箱" type="email">');
+    const preflight = window.eval(buildWebFillPreflightScript(input.args)) as Record<
+      string,
+      unknown
+    >;
+    expect(preflight).toMatchObject({ ok: true, kind: 'input', inputType: 'email' });
+    let inputs = 0;
+    input.el.addEventListener('input', () => {
+      inputs += 1;
+    });
+    const filled = window.eval(
+      buildWebFillScript({ ...input.args, text: 'a@b.invalid' }),
+    ) as Record<string, unknown>;
+    expect(filled).toMatchObject({ ok: true, connected: true, value: 'a@b.invalid' });
+    expect(inputs).toBe(1);
+    expect(window.eval(buildWebFillStateScript(input.args))).toMatchObject({
+      ok: true,
+      value: 'a@b.invalid',
+    });
+
+    const password = scriptTarget('<input aria-label="密码" type="password">');
+    expect(window.eval(buildWebFillPreflightScript(password.args))).toMatchObject({
+      blocked: 'sensitive-field',
+    });
+    const readonly = scriptTarget('<input aria-label="只读" readonly>');
+    expect(window.eval(buildWebFillPreflightScript(readonly.args))).toMatchObject({
+      blocked: 'unsupported-control',
+    });
+    const hidden = scriptTarget('<div style="display:none"><input aria-label="隐藏"></div>');
+    expect(window.eval(buildWebFillPreflightScript(hidden.args))).toMatchObject({
+      blocked: 'unsupported-control',
+    });
+    const textarea = scriptTarget('<textarea aria-label="备注"></textarea>');
+    expect(
+      window.eval(buildWebFillScript({ ...textarea.args, text: '第一行\n第二行' })),
+    ).toMatchObject({ ok: true, value: '第一行\n第二行', kind: 'textarea' });
+  });
+
+  it('select 按 value/label 唯一选择；多义/未找到/多选被拒绝', () => {
+    const select = scriptTarget(
+      '<select aria-label="地区"><option value="sh">上海</option><option value="bj">北京</option></select>',
+    );
+    const byValue = window.eval(
+      buildWebSelectPreflightScript({
+        ...select.args,
+        option: { kind: 'value', value: 'bj' },
+      }),
+    ) as Record<string, unknown>;
+    expect(byValue).toMatchObject({
+      ok: true,
+      targetIndex: 1,
+      targetValue: 'bj',
+      targetLabel: '北京',
+      optionCount: 2,
+    });
+    expect(
+      window.eval(buildWebSelectScript({ ...select.args, option: { kind: 'value', value: 'bj' } })),
+    ).toMatchObject({ ok: true, selectedValue: 'bj', selectedLabel: '北京' });
+    expect(window.eval(buildWebSelectStateScript(select.args))).toMatchObject({
+      ok: true,
+      selectedValue: 'bj',
+    });
+    expect(
+      window.eval(
+        buildWebSelectPreflightScript({ ...select.args, option: { kind: 'value', value: 'gz' } }),
+      ),
+    ).toMatchObject({ blocked: 'stale-target' });
+    const duplicate = scriptTarget(
+      '<select aria-label="地区"><option value="a">同名</option><option value="b">同名</option></select>',
+    );
+    expect(
+      window.eval(
+        buildWebSelectPreflightScript({
+          ...duplicate.args,
+          option: { kind: 'label', label: '同名' },
+        }),
+      ),
+    ).toMatchObject({ blocked: 'not-unique' });
+    const multiple = scriptTarget(
+      '<select aria-label="地区" multiple><option value="a">A</option></select>',
+    );
+    expect(
+      window.eval(
+        buildWebSelectPreflightScript({
+          ...multiple.args,
+          option: { kind: 'value', value: 'a' },
+        }),
+      ),
+    ).toMatchObject({ blocked: 'unsupported-control' });
+  });
+
+  it('scroll 只改变滚动位置并返回边界；引用变化被拒绝', () => {
+    // scriptTarget 只选 button/input/a，region 需要显式构造路径。
+    document.body.innerHTML =
+      '<div role="region" aria-label="列表" style="overflow:auto"><span>内容</span></div>';
+    const region = document.querySelector<HTMLElement>('[role="region"]')!;
+    const args = {
+      refPath: elementPath(region),
+      role: 'region',
+      name: '列表',
+      tag: 'div',
+    };
+    const scrolled = window.eval(
+      buildWebScrollScript({ ...args, direction: 'down', distance: 120 }),
+    ) as Record<string, unknown>;
+    expect(scrolled).toMatchObject({ ok: true, scrollTop: 120 });
+    expect(
+      window.eval(
+        buildWebScrollScript({
+          ...args,
+          role: 'button',
+          direction: 'down',
+          distance: 10,
+        }),
+      ),
+    ).toMatchObject({ stale: true });
   });
 });
 
@@ -986,6 +1121,190 @@ describe('WebAutomationService.click', () => {
   });
 });
 
+async function prepareNode(
+  service: WebAutomationService,
+  fake: ClickHost,
+  node: Record<string, unknown>,
+) {
+  fake.queueFirst({ nodes: [node], truncated: false, gaps: [] });
+  const observed = await service.observe(webObserveArgsSchema.parse({ resource: tabRef }), {
+    taskId: 'task-1',
+    workspaceId: 'workspace',
+    signal: new AbortController().signal,
+    deadline: null,
+  });
+  return { ref: observed.nodes[0]!.ref, captureId: observed.document.captureId };
+}
+
+const fillPreflight = {
+  ok: true,
+  kind: 'input',
+  inputType: 'email',
+  maxLength: -1,
+  currentLength: 0,
+};
+const fillExecute = {
+  ok: true,
+  connected: true,
+  value: 'a@b.invalid',
+  kind: 'input',
+  inputType: 'email',
+  maxLength: -1,
+};
+const fillState = { ok: true, connected: true, value: 'a@b.invalid' };
+const fillNode = {
+  path: 'html:nth-of-type(1) > body:nth-of-type(1) > input:nth-of-type(1)',
+  role: 'textbox',
+  name: '邮箱',
+  tag: 'input',
+  interactive: true,
+  disabled: false,
+};
+const selectPreflight = {
+  ok: true,
+  targetIndex: 1,
+  targetValue: 'bj',
+  targetLabel: '北京',
+  selectedIndex: 0,
+  optionCount: 2,
+  selectedValue: 'sh',
+  selectedLabel: '上海',
+};
+const selectExecute = {
+  ok: true,
+  connected: true,
+  selectedValue: 'bj',
+  selectedLabel: '北京',
+  optionCount: 2,
+};
+const selectState = { ...selectExecute };
+const selectNode = {
+  path: 'html:nth-of-type(1) > body:nth-of-type(1) > select:nth-of-type(1)',
+  role: 'combobox',
+  name: '地区',
+  tag: 'select',
+  interactive: true,
+  disabled: false,
+};
+const scrollRaw = {
+  ok: true,
+  connected: true,
+  scrollTop: 100,
+  scrollLeft: 0,
+  scrollHeight: 1000,
+  scrollWidth: 800,
+  clientHeight: 600,
+  clientWidth: 800,
+  atTop: false,
+  atBottom: false,
+  atLeft: true,
+  atRight: true,
+};
+
+describe('WebAutomationService.fill / select / scroll', () => {
+  it('fill 复检后写入并回读；结果只返回长度与匹配状态', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(fillPreflight, fillExecute);
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareNode(service, fake, fillNode);
+    const context = clickContext();
+    const args = webFillArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      ref,
+      text: 'a@b.invalid',
+    });
+    const result = await service.fill(args, context);
+    expect(result.status).toBe('filled');
+    expect(result.valueLength).toBe(11);
+    expect(result.matched).toBe(true);
+    expect(result).not.toHaveProperty('text');
+    expect(context.authorize).toHaveBeenCalledTimes(1);
+    fake.queueRaw(fillState);
+    expect(await service.verifyFill(result.receipt!, args)).toBe(true);
+  });
+
+  it('fill 敏感字段在授权前拒绝，不执行写入', async () => {
+    const fake = createClickHost();
+    fake.queueRaw({ blocked: 'sensitive-field' });
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareNode(service, fake, {
+      ...fillNode,
+      name: '密码',
+      tag: 'input',
+    });
+    const context = clickContext();
+    await expect(
+      service.fill(
+        webFillArgsSchema.parse({ resource: tabRef, captureId, ref, text: 'secret' }),
+        context,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    expect(context.authorize).not.toHaveBeenCalled();
+    expect(fake.scripts).toHaveLength(2);
+  });
+
+  it('select 按 value 选择并回读；未找到时授权前拒绝', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(selectPreflight, selectExecute);
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareNode(service, fake, selectNode);
+    const context = clickContext();
+    const args = webSelectArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      ref,
+      option: { kind: 'value', value: 'bj' },
+    });
+    const result = await service.select(args, context);
+    expect(result.status).toBe('selected');
+    expect(result.selectedValue).toBe('bj');
+    expect(result.selectedLabel).toBe('北京');
+    expect(result.optionCount).toBe(2);
+    fake.queueRaw(selectState);
+    expect(await service.verifySelect(result.receipt!, args)).toBe(true);
+
+    const missing = createClickHost();
+    missing.queueRaw({ blocked: 'stale-target' });
+    const missingService = new WebAutomationService(missing.host);
+    const missingTarget = await prepareNode(missingService, missing, selectNode);
+    const missingContext = clickContext();
+    await expect(
+      missingService.select(
+        webSelectArgsSchema.parse({
+          resource: tabRef,
+          captureId: missingTarget.captureId,
+          ref: missingTarget.ref,
+          option: { kind: 'value', value: 'gz' },
+        }),
+        missingContext,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    expect(missingContext.authorize).not.toHaveBeenCalled();
+  });
+
+  it('scroll 不需要写授权，返回位置与边界', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(scrollRaw);
+    const service = new WebAutomationService(fake.host);
+    const args = webScrollArgsSchema.parse({
+      resource: tabRef,
+      direction: 'down',
+      distance: 100,
+    });
+    const result = await service.scroll(args, {
+      taskId: 'task-1',
+      workspaceId: 'workspace',
+      signal: new AbortController().signal,
+      deadline: null,
+    });
+    expect(result.status).toBe('scrolled');
+    expect(result.scrollTop).toBe(100);
+    expect(result.atTop).toBe(false);
+    expect(webScrollResultSchema.safeParse(result).success).toBe(true);
+  });
+});
+
 const OWNER = {
   kind: 'erya-ui',
   actorId: 'actor',
@@ -1145,6 +1464,253 @@ const clickProposal = {
   },
 };
 const clickPlan = { schemaVersion: 1 as const, steps: [clickProposal] };
+
+function createWebReadWriteRuntime(script: unknown, behavior: 'ok' | 'pre-effect-fail' = 'ok') {
+  const writes: string[] = [];
+  const verifyCalls: string[] = [];
+  const current = {
+    resourceType: 'tab' as const,
+    resourceId: 'tab-1',
+    scope: 'workspace' as const,
+    resourceRevision: 'rev-1',
+  };
+  const document = {
+    tabId: 'tab-1',
+    origin: 'https://example.invalid',
+    frameRef: 'main' as const,
+    documentRevision: 'rev-1',
+    captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+  };
+  const domains: EryaPrototypeDomains = {
+    resolve: (ref) =>
+      ref.resourceType === 'tab' && ref.resourceId === 'tab-1'
+        ? { ref: { ...current }, profileId: OWNER.profileId, workspaceId: OWNER.workspaceId }
+        : null,
+    readPage: () => Promise.reject(Error('unexpected read')),
+    createBookmark: () => Promise.reject(Error('unexpected write')),
+    findBookmarkReceipt: () => Promise.resolve(null),
+    verifyBookmark: () => Promise.resolve(false),
+    writeWeb: (proposal, operationId, _signal, authorize) => {
+      if (behavior === 'pre-effect-fail') return Promise.reject(new Error('REVISION_CONFLICT'));
+      authorize();
+      writes.push(proposal.toolId);
+      const receipt = {
+        operationId,
+        resourceId: 'tab-1',
+        beforeRevision: 'rev-1',
+        afterRevision: 'w1-test',
+      };
+      if (proposal.toolId === 'web.fill')
+        return Promise.resolve({
+          resource: proposal.arguments.resource,
+          document,
+          status: 'filled',
+          valueLength: 2,
+          matched: true,
+          receipt,
+          observedAt: 1,
+        });
+      if (proposal.toolId === 'web.select')
+        return Promise.resolve({
+          resource: proposal.arguments.resource,
+          document,
+          status: 'selected',
+          selectedValue: 'bj',
+          selectedLabel: '北京',
+          optionCount: 2,
+          receipt,
+          observedAt: 1,
+        });
+      return Promise.reject(Error('unexpected write'));
+    },
+    findWebReceipt: () => Promise.resolve(null),
+    verifyWeb: (_receipt, proposal) => {
+      verifyCalls.push(proposal.toolId);
+      return Promise.resolve(true);
+    },
+    scrollWeb: (args) =>
+      Promise.resolve({
+        resource: args.resource,
+        document: {
+          tabId: 'tab-1',
+          origin: 'https://example.invalid',
+          frameRef: 'main',
+          documentRevision: 'rev-1',
+        },
+        status: 'scrolled',
+        scrollTop: 100,
+        scrollLeft: 0,
+        scrollHeight: 1000,
+        scrollWidth: 800,
+        clientHeight: 600,
+        clientWidth: 800,
+        atTop: false,
+        atBottom: false,
+        atLeft: true,
+        atRight: true,
+        observedAt: 1,
+      }),
+  };
+  const runtime = new EryaPrototypeRuntime({
+    resolveUi: () => OWNER,
+    domains,
+    model: new FakeEryaModel(script),
+    now: () => 1000,
+  });
+  const ui = runtime.bindUi({});
+  const envelope = (payload: unknown) => ({
+    schemaVersion: 1,
+    requestId: 'request',
+    workspaceId: OWNER.workspaceId,
+    payload,
+  });
+  const grant = (toolId: EryaToolId) =>
+    runtime.createGrant(
+      ui,
+      envelope({
+        level: 'L2',
+        tools: [toolId],
+        resources: [current],
+        maxToolCalls: 4,
+        expiresAt: 20000,
+        idempotencyKey: 'grant',
+      }),
+    );
+  const task = (grantId: string) =>
+    runtime.createTask(
+      ui,
+      envelope({
+        goal: '网页填写/选择/滚动运行验收',
+        contextRefs: [current],
+        grantIds: [grantId],
+        budget: { maxToolCalls: 4, maxModelCalls: 1 },
+        idempotencyKey: 'task',
+      }),
+    );
+  const approve = (approval: { id: string; revision: number }) =>
+    runtime.decide(
+      ui,
+      envelope({
+        approvalId: approval.id,
+        expectedRevision: approval.revision,
+        decision: 'approve',
+        idempotencyKey: 'approval-approve',
+      }),
+    );
+  return {
+    runtime,
+    ui,
+    grant,
+    task,
+    approve,
+    writes: () => [...writes],
+    verifyCalls: () => [...verifyCalls],
+  };
+}
+
+const fillProposal = {
+  toolId: 'web.fill' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: {
+      resourceType: 'tab' as const,
+      resourceId: 'tab-1',
+      resourceRevision: 'rev-1',
+      scope: 'workspace' as const,
+    },
+    captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+    ref: 'el-abcdefgh',
+    text: '合成',
+    mode: 'replace' as const,
+  },
+};
+const selectProposal = {
+  toolId: 'web.select' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: {
+      resourceType: 'tab' as const,
+      resourceId: 'tab-1',
+      resourceRevision: 'rev-1',
+      scope: 'workspace' as const,
+    },
+    captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+    ref: 'el-abcdefgh',
+    option: { kind: 'value' as const, value: 'bj' },
+  },
+};
+const scrollProposal = {
+  toolId: 'web.scroll' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: {
+      resourceType: 'tab' as const,
+      resourceId: 'tab-1',
+      resourceRevision: 'rev-1',
+      scope: 'workspace' as const,
+    },
+    direction: 'down' as const,
+    distance: 100,
+  },
+};
+
+async function runWebWrite(
+  proposal: typeof fillProposal | typeof selectProposal,
+  behavior: 'ok' | 'pre-effect-fail' = 'ok',
+) {
+  const fixture = createWebReadWriteRuntime(
+    { schemaVersion: 1 as const, steps: [proposal] },
+    behavior,
+  );
+  const grant = fixture.grant(proposal.toolId);
+  let task = fixture.task(grant.grantId);
+  task = await fixture.runtime.plan(fixture.ui, task.id, task.revision);
+  task = await fixture.runtime.runNext(fixture.ui, task.id, task.revision);
+  expect(task.state).toBe('awaiting_approval');
+  const approved = fixture.approve(task.steps[0]!.approval!);
+  const done = await fixture.runtime.runNext(fixture.ui, task.id, approved.revision);
+  return { fixture, task: done };
+}
+
+describe('web.fill / web.select / web.scroll 运行时路径', () => {
+  it('fill 审批后执行并核验通过', async () => {
+    const { fixture, task } = await runWebWrite(fillProposal);
+    expect(task.state).toBe('completed');
+    expect(task.steps[0]!.state).toBe('succeeded');
+    expect(fixture.writes()).toEqual(['web.fill']);
+    expect(fixture.verifyCalls()).toEqual(['web.fill']);
+  });
+
+  it('select 审批后执行并核验通过', async () => {
+    const { fixture, task } = await runWebWrite(selectProposal);
+    expect(task.state).toBe('completed');
+    expect(task.steps[0]!.state).toBe('succeeded');
+    expect(fixture.writes()).toEqual(['web.select']);
+    expect(fixture.verifyCalls()).toEqual(['web.select']);
+  });
+
+  it('fill 效果前失败记为 failed', async () => {
+    const { task } = await runWebWrite(fillProposal, 'pre-effect-fail');
+    expect(task.steps[0]!.state).toBe('failed');
+    expect(task.state).toBe('paused');
+  });
+
+  it('scroll 走只读分支，不要求审批也不写回执', async () => {
+    const fixture = createWebReadWriteRuntime({
+      schemaVersion: 1 as const,
+      steps: [scrollProposal],
+    });
+    const grant = fixture.grant('web.scroll');
+    let task = fixture.task(grant.grantId);
+    task = await fixture.runtime.plan(fixture.ui, task.id, task.revision);
+    expect(task.steps[0]!.approval).toBeUndefined();
+    task = await fixture.runtime.runNext(fixture.ui, task.id, task.revision);
+    expect(task.state).toBe('completed');
+    expect(task.steps[0]!.state).toBe('succeeded');
+    expect(task.steps[0]!.receipt).toBeUndefined();
+    expect(fixture.writes()).toEqual([]);
+  });
+});
 
 describe('web.click 运行时写路径', () => {
   it('审批后执行一次，回执校验与核验通过', async () => {

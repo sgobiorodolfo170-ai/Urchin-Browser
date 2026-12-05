@@ -11,8 +11,11 @@ import {
   resourceRefSchema,
   isEryaWriteTool,
   webClickResultSchema,
+  webFillResultSchema,
   webLocateResultSchema,
   webObserveResultSchema,
+  webScrollResultSchema,
+  webSelectResultSchema,
   webWaitForResultSchema,
   type EryaResourceRef,
   type EryaProposal,
@@ -196,6 +199,15 @@ export interface EryaPrototypeDomains {
   ): Promise<unknown>;
   waitWeb?(
     args: Extract<EryaProposal, { toolId: 'web.waitFor' }>['arguments'],
+    context: {
+      taskId: string;
+      workspaceId: string;
+      signal: AbortSignal;
+      deadline: number | null;
+    },
+  ): Promise<unknown>;
+  scrollWeb?(
+    args: Extract<EryaProposal, { toolId: 'web.scroll' }>['arguments'],
     context: {
       taskId: string;
       workspaceId: string;
@@ -913,7 +925,8 @@ export class EryaPrototypeRuntime {
         step.proposal.toolId === 'sticky.read' ||
         step.proposal.toolId === 'web.observe' ||
         step.proposal.toolId === 'web.locate' ||
-        step.proposal.toolId === 'web.waitFor'
+        step.proposal.toolId === 'web.waitFor' ||
+        step.proposal.toolId === 'web.scroll'
       ) {
         const raw = isMail(step.proposal)
           ? await this.deps.domains.readMail?.(copy(step.proposal), task.controller.signal)
@@ -959,10 +972,17 @@ export class EryaPrototypeRuntime {
                             signal: task.controller.signal,
                             deadline: grant.expiresAt,
                           })
-                        : await this.deps.domains.readNote?.(
-                            copy(step.proposal.arguments),
-                            task.controller.signal,
-                          );
+                        : step.proposal.toolId === 'web.scroll'
+                          ? await this.deps.domains.scrollWeb?.(copy(step.proposal.arguments), {
+                              taskId: task.id,
+                              workspaceId: task.owner.workspaceId,
+                              signal: task.controller.signal,
+                              deadline: grant.expiresAt,
+                            })
+                          : await this.deps.domains.readNote?.(
+                              copy(step.proposal.arguments),
+                              task.controller.signal,
+                            );
         if (task.cancelled) fail('CANCELLED');
         this.task(handle, id);
         this.resource(task.owner, step.proposal.arguments.resource);
@@ -975,10 +995,12 @@ export class EryaPrototypeRuntime {
               ? webLocateResultSchema.safeParse(raw)
               : step.proposal.toolId === 'web.waitFor'
                 ? webWaitForResultSchema.safeParse(raw)
-                : z
-                    .object({ resource: resourceRefSchema, text: z.string().max(16000) })
-                    .strict()
-                    .safeParse(raw);
+                : step.proposal.toolId === 'web.scroll'
+                  ? webScrollResultSchema.safeParse(raw)
+                  : z
+                      .object({ resource: resourceRefSchema, text: z.string().max(16000) })
+                      .strict()
+                      .safeParse(raw);
         if (
           !result.success ||
           hash(result.data.resource) !== hash(step.proposal.arguments.resource)
@@ -1133,6 +1155,16 @@ export class EryaPrototypeRuntime {
   private webReceipt(raw: unknown, step: Step) {
     if (step.proposal.toolId === 'web.click') {
       const parsed = webClickResultSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
+      return parsed.data.receipt;
+    }
+    if (step.proposal.toolId === 'web.fill') {
+      const parsed = webFillResultSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
+      return parsed.data.receipt;
+    }
+    if (step.proposal.toolId === 'web.select') {
+      const parsed = webSelectResultSchema.safeParse(raw);
       if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
       return parsed.data.receipt;
     }

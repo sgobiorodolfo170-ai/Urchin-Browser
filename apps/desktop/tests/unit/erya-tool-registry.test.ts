@@ -36,9 +36,6 @@ const actionsById = new Map(manifest.actions.map((action) => [action.actionId, a
 
 /** F004 第 2 步登记但尚未运行验收；第 7 步收口时移除此例外。 */
 const WEB_02_PENDING = new Set([
-  'web.fill',
-  'web.select',
-  'web.scroll',
   'web.handleDialog',
   'web.upload',
   'web.expectDownload',

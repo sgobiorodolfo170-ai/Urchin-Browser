@@ -17,8 +17,14 @@ import {
   type EryaWebLocateResult,
   type EryaWebClickArgs,
   type EryaWebClickResult,
+  type EryaWebFillArgs,
+  type EryaWebFillResult,
   type EryaWebObserveArgs,
   type EryaWebObserveResult,
+  type EryaWebScrollArgs,
+  type EryaWebScrollResult,
+  type EryaWebSelectArgs,
+  type EryaWebSelectResult,
   type EryaWebWaitForArgs,
   type EryaWebWaitForResult,
 } from '../../shared/erya-contract';
@@ -131,14 +137,31 @@ export interface WebWriteContext extends WebObserveContext {
   readonly authorize: () => void;
 }
 
-interface WebClickJournalEntry {
+interface WebJournalBase {
   readonly receipt: EryaReceipt;
-  readonly result: EryaWebClickResult;
   readonly record: WebElementRecord;
   readonly taskId: string;
   readonly workspaceId: string;
   readonly createdAt: number;
 }
+interface WebClickJournalEntry extends WebJournalBase {
+  readonly toolId: 'web.click';
+  readonly result: EryaWebClickResult;
+}
+interface WebFillJournalEntry extends WebJournalBase {
+  readonly toolId: 'web.fill';
+  readonly result: EryaWebFillResult;
+  /** 只存摘要，不存 fill 原文。 */
+  readonly expectedHash: string;
+  readonly expectedLength: number;
+}
+interface WebSelectJournalEntry extends WebJournalBase {
+  readonly toolId: 'web.select';
+  readonly result: EryaWebSelectResult;
+  readonly expectedValue: string;
+  readonly expectedLabel?: string;
+}
+type WebWriteJournalEntry = WebClickJournalEntry | WebFillJournalEntry | WebSelectJournalEntry;
 
 const rawDomNodeSchema = z
   .object({
@@ -235,6 +258,102 @@ const rawClickSchema = z
     disabled: z.boolean().optional(),
     url: z.string().max(2048).optional(),
     readyState: z.enum(['loading', 'interactive', 'complete']).optional(),
+  })
+  .strict();
+
+const rawFillPreflightSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    kind: z.enum(['input', 'textarea']).optional(),
+    inputType: z.string().max(32).optional(),
+    maxLength: z.number().int().min(-1).max(1000000).optional(),
+    currentLength: z.number().int().min(0).max(1000000).optional(),
+  })
+  .strict();
+const rawFillSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    failed: z.boolean().optional(),
+    ok: z.boolean().optional(),
+    connected: z.boolean().optional(),
+    value: z.string().max(2000).optional(),
+    kind: z.enum(['input', 'textarea']).optional(),
+    inputType: z.string().max(32).optional(),
+    maxLength: z.number().int().min(-1).max(1000000).optional(),
+  })
+  .strict();
+const rawFillStateSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    connected: z.boolean().optional(),
+    value: z.string().max(2000).optional(),
+  })
+  .strict();
+const rawSelectPreflightSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    selectedIndex: z.number().int().min(-1).max(10000).optional(),
+    optionCount: z.number().int().min(0).max(10000).optional(),
+    selectedValue: z.string().max(200).optional(),
+    selectedLabel: z.string().max(200).optional(),
+    targetIndex: z.number().int().min(0).max(10000).optional(),
+    targetValue: z.string().max(200).optional(),
+    targetLabel: z.string().max(200).optional(),
+  })
+  .strict();
+const rawSelectSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    failed: z.boolean().optional(),
+    ok: z.boolean().optional(),
+    connected: z.boolean().optional(),
+    selectedValue: z.string().max(200).optional(),
+    selectedLabel: z.string().max(200).optional(),
+    optionCount: z.number().int().min(0).max(10000).optional(),
+  })
+  .strict();
+const rawSelectStateSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    connected: z.boolean().optional(),
+    selectedValue: z.string().max(200).optional(),
+    selectedLabel: z.string().max(200).optional(),
+    optionCount: z.number().int().min(0).max(10000).optional(),
+  })
+  .strict();
+const rawScrollSchema = z
+  .object({
+    missing: z.boolean().optional(),
+    stale: z.boolean().optional(),
+    blocked: webBlockedReasonSchema.optional(),
+    ok: z.boolean().optional(),
+    connected: z.boolean().optional(),
+    scrollTop: z.number().int().min(0).max(10000000).optional(),
+    scrollLeft: z.number().int().min(0).max(10000000).optional(),
+    scrollHeight: z.number().int().min(0).max(10000000).optional(),
+    scrollWidth: z.number().int().min(0).max(10000000).optional(),
+    clientHeight: z.number().int().min(0).max(10000000).optional(),
+    clientWidth: z.number().int().min(0).max(10000000).optional(),
+    atTop: z.boolean().optional(),
+    atBottom: z.boolean().optional(),
+    atLeft: z.boolean().optional(),
+    atRight: z.boolean().optional(),
   })
   .strict();
 
@@ -497,6 +616,250 @@ ${webDomPrelude()}
 })()`;
 }
 
+/** fill 三个脚本共用的字段安全判定；敏感字段只返回 blocked，不读取值。 */
+function webFieldGuard(): string {
+  return `  const fieldInfoOf = (el) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag !== 'input' && tag !== 'textarea') return { blocked: 'unsupported-control' };
+    const type = tag === 'input' ? String(el.getAttribute('type') || 'text').toLowerCase() : 'textarea';
+    const auto = String(el.getAttribute('autocomplete') || '').toLowerCase();
+    const hint = [el.getAttribute('name'), el.id, el.getAttribute('aria-label')].filter(Boolean).join(' ');
+    if (type === 'password' || /(^|\\s)(current-password|new-password|one-time-code|cc-number|cc-csc)(\\s|$)/.test(auto) || /(pass(word)?|pwd|otp|one.?time|cvv|cvc|card.?number|secret|token|credential)/i.test(hint)) return { blocked: 'sensitive-field' };
+    if (el.readOnly || el.disabled === true || el.getAttribute('aria-disabled') === 'true') return { blocked: 'unsupported-control' };
+    if (el.isContentEditable === true) return { blocked: 'unsupported-control' };
+    if (!isVisible(el)) return { blocked: 'unsupported-control' };
+    const allowed = ['text','search','email','tel','url','number'];
+    if (type !== 'textarea' && !allowed.includes(type)) return { blocked: 'unsupported-control' };
+    const rawMax = parseInt(el.getAttribute('maxlength') || '-1', 10);
+    const maxLength = Number.isFinite(rawMax) && rawMax >= 0 ? rawMax : -1;
+    return { ok: true, kind: type === 'textarea' ? 'textarea' : 'input', inputType: type, maxLength, currentLength: String(el.value || '').length };
+  };`;
+}
+
+export function buildWebFillPreflightScript(args: WebClickTargetArgs): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+${webFieldGuard()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  return fieldInfoOf(el);
+})()`;
+}
+
+export function buildWebFillScript(args: WebClickTargetArgs & { text: string }): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+${webFieldGuard()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  const info = fieldInfoOf(el);
+  if (info.blocked) return info;
+  try {
+    const proto = tag === 'textarea' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (desc && desc.set) desc.set.call(el, ARGS.text);
+    else el.value = ARGS.text;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  } catch (error) {
+    return { failed: true };
+  }
+  return {
+    ok: true,
+    connected: el.isConnected,
+    value: String(el.value || '').slice(0, 2000),
+    kind: info.kind,
+    inputType: info.inputType,
+    maxLength: info.maxLength,
+  };
+})()`;
+}
+
+export function buildWebFillStateScript(args: WebClickTargetArgs): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+${webFieldGuard()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  const info = fieldInfoOf(el);
+  if (info.blocked) return info;
+  return { ok: true, connected: el.isConnected, value: String(el.value || '').slice(0, 2000) };
+})()`;
+}
+
+export function buildWebSelectPreflightScript(
+  args: WebClickTargetArgs & { option: EryaWebSelectArgs['option'] },
+): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  if (tag !== 'select' || el.multiple === true) return { blocked: 'unsupported-control' };
+  if (el.disabled === true || el.getAttribute('aria-disabled') === 'true' || !isVisible(el)) return { blocked: 'unsupported-control' };
+  const options = Array.from(el.options || []);
+  const matches = options.filter((option) => ARGS.option.kind === 'value' ? String(option.value) === ARGS.option.value : String(option.label || option.textContent || '').trim() === ARGS.option.label);
+  const selected = options[el.selectedIndex] || null;
+  const base = {
+    optionCount: options.length,
+    selectedIndex: el.selectedIndex,
+    selectedValue: selected ? String(selected.value).slice(0, 200) : '',
+    selectedLabel: selected ? String(selected.label || selected.textContent || '').trim().slice(0, 200) : '',
+  };
+  if (matches.length === 0) return { blocked: 'stale-target', ...base };
+  if (matches.length > 1) return { blocked: 'not-unique', ...base };
+  const target = matches[0];
+  if (target.disabled) return { blocked: 'unsupported-control', ...base };
+  return {
+    ok: true,
+    targetIndex: options.indexOf(target),
+    targetValue: String(target.value).slice(0, 200),
+    targetLabel: String(target.label || target.textContent || '').trim().slice(0, 200),
+    ...base,
+  };
+})()`;
+}
+
+export function buildWebSelectScript(
+  args: WebClickTargetArgs & { option: EryaWebSelectArgs['option'] },
+): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  if (tag !== 'select' || el.multiple === true) return { blocked: 'unsupported-control' };
+  if (el.disabled === true || el.getAttribute('aria-disabled') === 'true' || !isVisible(el)) return { blocked: 'unsupported-control' };
+  const options = Array.from(el.options || []);
+  const matches = options.filter((option) => ARGS.option.kind === 'value' ? String(option.value) === ARGS.option.value : String(option.label || option.textContent || '').trim() === ARGS.option.label);
+  if (matches.length === 0) return { blocked: 'stale-target' };
+  if (matches.length > 1) return { blocked: 'not-unique' };
+  const target = matches[0];
+  if (target.disabled) return { blocked: 'unsupported-control' };
+  try {
+    el.selectedIndex = options.indexOf(target);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  } catch (error) {
+    return { failed: true };
+  }
+  const selected = options[el.selectedIndex] || null;
+  return {
+    ok: true,
+    connected: el.isConnected,
+    optionCount: options.length,
+    selectedValue: selected ? String(selected.value).slice(0, 200) : '',
+    selectedLabel: selected ? String(selected.label || selected.textContent || '').trim().slice(0, 200) : '',
+  };
+})()`;
+}
+
+export function buildWebSelectStateScript(args: WebClickTargetArgs): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (!el || !el.isConnected) return { missing: true };
+  const role = roleOf(el);
+  const name = role ? nameOf(el, role) : '';
+  const tag = el.tagName.toLowerCase();
+  if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+  if (tag !== 'select' || el.multiple === true) return { blocked: 'unsupported-control' };
+  const options = Array.from(el.options || []);
+  const selected = options[el.selectedIndex] || null;
+  return {
+    ok: true,
+    connected: el.isConnected,
+    optionCount: options.length,
+    selectedValue: selected ? String(selected.value).slice(0, 200) : '',
+    selectedLabel: selected ? String(selected.label || selected.textContent || '').trim().slice(0, 200) : '',
+  };
+})()`;
+}
+
+export function buildWebScrollScript(
+  args: WebClickTargetArgs & {
+    direction: EryaWebScrollArgs['direction'];
+    distance: number;
+  },
+): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+  const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
+  if (ARGS.refPath && (!el || !el.isConnected)) return { missing: true };
+  if (el) {
+    const role = roleOf(el);
+    const name = role ? nameOf(el, role) : '';
+    const tag = el.tagName.toLowerCase();
+    if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
+    if (!isVisible(el)) return { blocked: 'unsupported-control' };
+  }
+  const delta = ARGS.distance;
+  const dx = ARGS.direction === 'left' ? -delta : ARGS.direction === 'right' ? delta : 0;
+  const dy = ARGS.direction === 'up' ? -delta : ARGS.direction === 'down' ? delta : 0;
+  try {
+    if (el) {
+      if (typeof el.scrollBy === 'function') el.scrollBy(dx, dy);
+      else { el.scrollLeft += dx; el.scrollTop += dy; }
+    } else if (typeof window.scrollBy === 'function') {
+      window.scrollBy(dx, dy);
+    } else {
+      const root = document.scrollingElement || document.documentElement;
+      root.scrollLeft += dx;
+      root.scrollTop += dy;
+    }
+  } catch (error) {
+    return { failed: true };
+  }
+  const scroller = el || document.scrollingElement || document.documentElement;
+  if (!scroller) return { blocked: 'unsupported-control' };
+  const scrollTop = Math.max(0, Math.round(scroller.scrollTop || 0));
+  const scrollLeft = Math.max(0, Math.round(scroller.scrollLeft || 0));
+  const scrollHeight = Math.max(0, Math.round(scroller.scrollHeight || 0));
+  const scrollWidth = Math.max(0, Math.round(scroller.scrollWidth || 0));
+  const clientHeight = Math.max(0, Math.round(el ? scroller.clientHeight : (window.innerHeight || scroller.clientHeight || 0)));
+  const clientWidth = Math.max(0, Math.round(el ? scroller.clientWidth : (window.innerWidth || scroller.clientWidth || 0)));
+  return {
+    ok: true,
+    connected: el ? el.isConnected : true,
+    scrollTop,
+    scrollLeft,
+    scrollHeight,
+    scrollWidth,
+    clientHeight,
+    clientWidth,
+    atTop: scrollTop <= 0,
+    atBottom: scrollTop + clientHeight >= scrollHeight - 1,
+    atLeft: scrollLeft <= 0,
+    atRight: scrollLeft + clientWidth >= scrollWidth - 1,
+  };
+})()`;
+}
+
 /**
  * 固定窄脚本：只读语义树，不读取 value/Cookie/storage，不接受外部代码。
  * 导出仅供主进程与单测构造脚本，参数只含数字与宿主生成的路径。
@@ -678,10 +1041,12 @@ const WEB_CAPABILITIES = Object.freeze({
 
 const fingerprintOf = (role: string, name: string, tag: string) =>
   createHash('sha256').update(`${role}\n${name}\n${tag}`).digest('hex');
+/** fill 回执只保存文本摘要，不保存原文。 */
+const textHash = (value: string) => createHash('sha256').update(value).digest('hex');
 
 export class WebAutomationService {
   private readonly captures = new Map<string, WebCaptureLease>();
-  private readonly journal = new Map<string, WebClickJournalEntry>();
+  private readonly journal = new Map<string, WebWriteJournalEntry>();
   private readonly effectRevisions = new Map<string, number>();
 
   constructor(
@@ -998,6 +1363,7 @@ export class WebAutomationService {
         ...(effect.openedTab ? { openedTab: effect.openedTab } : {}),
       };
       this.recordJournal({
+        toolId: 'web.click',
         receipt,
         result,
         record,
@@ -1022,6 +1388,7 @@ export class WebAutomationService {
         observedAt: this.now(),
       };
       this.recordJournal({
+        toolId: 'web.click',
         receipt,
         result,
         record,
@@ -1077,6 +1444,7 @@ export class WebAutomationService {
       observedAt: this.now(),
     };
     this.recordJournal({
+      toolId: 'web.click',
       receipt,
       result,
       record,
@@ -1088,6 +1456,292 @@ export class WebAutomationService {
     return result;
   }
 
+  async fill(args: EryaWebFillArgs, context: WebWriteContext): Promise<EryaWebFillResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const record = lease.elements.get(args.ref);
+    if (!record) throw new EryaFault('REVISION_CONFLICT');
+    if (!record.interactive) throw new EryaFault('STATE');
+    const targetArgs = this.elementArgs(record);
+    const preflight = rawFillPreflightSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebFillPreflightScript(targetArgs),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!preflight.success) throw new EryaFault('TOOL_FAILED');
+    if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.blocked) throw new EryaFault('STATE');
+    if (preflight.data.ok !== true || !preflight.data.kind) throw new EryaFault('TOOL_FAILED');
+    if (preflight.data.kind === 'input' && /[\r\n]/.test(args.text)) throw new EryaFault('STATE');
+    if (
+      preflight.data.kind === 'input' &&
+      preflight.data.inputType === 'number' &&
+      !Number.isFinite(Number(args.text))
+    )
+      throw new EryaFault('STATE');
+    if (
+      preflight.data.maxLength !== undefined &&
+      preflight.data.maxLength >= 0 &&
+      args.text.length > preflight.data.maxLength
+    )
+      throw new EryaFault('STATE');
+    this.ensureCurrent(target);
+    context.authorize();
+
+    const parsed = rawFillSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebFillScript({ ...targetArgs, text: args.text }),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+    const data = parsed.data;
+    if (data.missing || data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (data.blocked) throw new EryaFault('STATE');
+    if (data.failed || data.ok !== true) throw new EryaFault('TOOL_FAILED');
+    if (data.value !== args.text) throw new EryaFault('TOOL_FAILED');
+
+    const receipt = this.writeReceipt(context.operationId, target, this.nextEffectRevision(target));
+    const result: EryaWebFillResult = {
+      resource: args.resource,
+      document: this.documentIdentity(target, lease),
+      status: 'filled',
+      valueLength: args.text.length,
+      matched: true,
+      receipt,
+      observedAt: this.now(),
+    };
+    this.recordJournal({
+      toolId: 'web.fill',
+      receipt,
+      result,
+      record,
+      expectedHash: textHash(args.text),
+      expectedLength: args.text.length,
+      taskId: context.taskId,
+      workspaceId: context.workspaceId,
+      createdAt: this.now(),
+    });
+    lease.lastUsedAt = this.now();
+    return result;
+  }
+
+  async verifyFill(receipt: EryaReceipt, args: EryaWebFillArgs): Promise<boolean> {
+    const entry = this.journal.get(receipt.operationId);
+    if (!entry) return false;
+    if (entry.toolId !== 'web.fill' || JSON.stringify(entry.receipt) !== JSON.stringify(receipt))
+      return false;
+    const target = this.host.targetFor(args.resource.resourceId);
+    if (!target) return false;
+    if (target.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
+      return false;
+    if (target.documentRevision !== entry.result.document.documentRevision) return false;
+    const parsed = rawFillStateSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebFillStateScript(this.elementArgs(entry.record)),
+        {
+          taskId: entry.taskId,
+          workspaceId: entry.workspaceId,
+          signal: new AbortController().signal,
+          deadline: this.now() + WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        },
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success || parsed.data.missing || parsed.data.stale || parsed.data.blocked)
+      return false;
+    if (parsed.data.ok !== true || typeof parsed.data.value !== 'string') return false;
+    return (
+      parsed.data.value.length === entry.expectedLength &&
+      textHash(parsed.data.value) === entry.expectedHash
+    );
+  }
+
+  async select(args: EryaWebSelectArgs, context: WebWriteContext): Promise<EryaWebSelectResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const record = lease.elements.get(args.ref);
+    if (!record) throw new EryaFault('REVISION_CONFLICT');
+    if (!record.interactive) throw new EryaFault('STATE');
+    const targetArgs = this.elementArgs(record);
+    const preflight = rawSelectPreflightSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebSelectPreflightScript({ ...targetArgs, option: args.option }),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!preflight.success) throw new EryaFault('TOOL_FAILED');
+    if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.blocked) throw new EryaFault('STATE');
+    if (
+      preflight.data.ok !== true ||
+      preflight.data.targetIndex === undefined ||
+      preflight.data.targetValue === undefined ||
+      preflight.data.targetLabel === undefined
+    )
+      throw new EryaFault('TOOL_FAILED');
+    const expectedValue = preflight.data.targetValue;
+    const expectedLabel = preflight.data.targetLabel;
+    this.ensureCurrent(target);
+    context.authorize();
+
+    const parsed = rawSelectSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebSelectScript({ ...targetArgs, option: args.option }),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+    const data = parsed.data;
+    if (data.missing || data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (data.blocked) throw new EryaFault('STATE');
+    if (
+      data.failed ||
+      data.ok !== true ||
+      data.selectedValue === undefined ||
+      data.selectedLabel === undefined ||
+      data.optionCount === undefined
+    )
+      throw new EryaFault('TOOL_FAILED');
+    if (data.selectedValue !== expectedValue || data.selectedLabel !== expectedLabel)
+      throw new EryaFault('TOOL_FAILED');
+
+    const receipt = this.writeReceipt(context.operationId, target, this.nextEffectRevision(target));
+    const result: EryaWebSelectResult = {
+      resource: args.resource,
+      document: this.documentIdentity(target, lease),
+      status: 'selected',
+      selectedValue: data.selectedValue,
+      selectedLabel: data.selectedLabel,
+      optionCount: data.optionCount,
+      receipt,
+      observedAt: this.now(),
+    };
+    this.recordJournal({
+      toolId: 'web.select',
+      receipt,
+      result,
+      record,
+      expectedValue,
+      expectedLabel,
+      taskId: context.taskId,
+      workspaceId: context.workspaceId,
+      createdAt: this.now(),
+    });
+    lease.lastUsedAt = this.now();
+    return result;
+  }
+
+  async verifySelect(receipt: EryaReceipt, args: EryaWebSelectArgs): Promise<boolean> {
+    const entry = this.journal.get(receipt.operationId);
+    if (!entry) return false;
+    if (entry.toolId !== 'web.select' || JSON.stringify(entry.receipt) !== JSON.stringify(receipt))
+      return false;
+    const target = this.host.targetFor(args.resource.resourceId);
+    if (!target) return false;
+    if (target.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
+      return false;
+    if (target.documentRevision !== entry.result.document.documentRevision) return false;
+    const parsed = rawSelectStateSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebSelectStateScript(this.elementArgs(entry.record)),
+        {
+          taskId: entry.taskId,
+          workspaceId: entry.workspaceId,
+          signal: new AbortController().signal,
+          deadline: this.now() + WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        },
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success || parsed.data.missing || parsed.data.stale || parsed.data.blocked)
+      return false;
+    if (parsed.data.ok !== true || parsed.data.selectedValue === undefined) return false;
+    if (parsed.data.selectedValue !== entry.expectedValue) return false;
+    if (entry.expectedLabel !== undefined && parsed.data.selectedLabel !== entry.expectedLabel)
+      return false;
+    return true;
+  }
+
+  async scroll(args: EryaWebScrollArgs, context: WebObserveContext): Promise<EryaWebScrollResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    let lease: WebCaptureLease | undefined;
+    let record: WebElementRecord | undefined;
+    if (args.ref) {
+      if (!args.captureId) throw new EryaFault('PERMISSION_DENIED');
+      lease = this.leaseFor(target, context.taskId, args.captureId);
+      record = lease.elements.get(args.ref);
+      if (!record) throw new EryaFault('REVISION_CONFLICT');
+    }
+    const targetArgs = record
+      ? this.elementArgs(record)
+      : { refPath: '', role: '', name: '', tag: '' };
+    const parsed = rawScrollSchema.safeParse(
+      await this.execute(
+        target.webContents,
+        buildWebScrollScript({
+          ...targetArgs,
+          direction: args.direction,
+          distance: args.distance,
+        }),
+        context,
+        WEB_CLICK_SCRIPT_TIMEOUT_MS,
+      ),
+    );
+    if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+    const data = parsed.data;
+    if (data.missing || data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (data.blocked) throw new EryaFault('STATE');
+    if (data.ok !== true) throw new EryaFault('TOOL_FAILED');
+    this.ensureCurrent(target);
+    if (lease) lease.lastUsedAt = this.now();
+    const metric = (value: number | undefined) => {
+      if (value === undefined) throw new EryaFault('TOOL_FAILED');
+      return value;
+    };
+    return {
+      resource: args.resource,
+      document: {
+        tabId: target.tabId,
+        origin: target.origin,
+        frameRef: WEB_FRAME_REF,
+        documentRevision: target.documentRevision,
+      },
+      status: 'scrolled',
+      scrollTop: metric(data.scrollTop),
+      scrollLeft: metric(data.scrollLeft),
+      scrollHeight: metric(data.scrollHeight),
+      scrollWidth: metric(data.scrollWidth),
+      clientHeight: metric(data.clientHeight),
+      clientWidth: metric(data.clientWidth),
+      atTop: data.atTop === true,
+      atBottom: data.atBottom === true,
+      atLeft: data.atLeft === true,
+      atRight: data.atRight === true,
+      observedAt: this.now(),
+    };
+  }
+
+  private elementArgs(record: WebElementRecord): WebClickTargetArgs {
+    return {
+      refPath: record.path,
+      role: record.role,
+      name: record.name,
+      tag: record.tag,
+    };
+  }
+
   findReceipt(operationId: string): EryaReceipt | null {
     const entry = this.journal.get(operationId);
     return entry ? { ...entry.receipt } : null;
@@ -1095,7 +1749,9 @@ export class WebAutomationService {
 
   async verifyClick(receipt: EryaReceipt, args: EryaWebClickArgs): Promise<boolean> {
     const entry = this.journal.get(receipt.operationId);
-    if (!entry || JSON.stringify(entry.receipt) !== JSON.stringify(receipt)) return false;
+    if (!entry) return false;
+    if (entry.toolId !== 'web.click' || JSON.stringify(entry.receipt) !== JSON.stringify(receipt))
+      return false;
     const target = this.host.targetFor(args.resource.resourceId);
     if (!target) return false;
     if (target.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
@@ -1182,7 +1838,7 @@ export class WebAutomationService {
     return `w${next}-${randomBytes(4).toString('hex')}`;
   }
 
-  private recordJournal(entry: WebClickJournalEntry) {
+  private recordJournal(entry: WebWriteJournalEntry) {
     this.journal.set(entry.receipt.operationId, entry);
     while (this.journal.size > WEB_JOURNAL_MAX) {
       const first = this.journal.keys().next().value;

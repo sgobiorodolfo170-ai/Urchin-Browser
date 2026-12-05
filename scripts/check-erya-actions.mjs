@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST = 'docs/erya(二丫)/assets/action-manifest.json';
 const DESIGN_DOC = 'docs/erya(二丫)/13-二丫全能力接入设计.md';
+const GENOFFICE_HANDLERS = 'apps/desktop/src/main/genoffice/home-handlers.ts';
 const IPC_SCHEMA = 'packages/ipc-contract/src/schemas/ipc-schema.ts';
 const CALENDAR_SCHEMA = 'packages/ipc-contract/src/schemas/calendar.ts';
 
@@ -45,6 +46,7 @@ const ORIGIN = new Set([
   'retired',
   'design-nf',
   'design-settings',
+  'design-genoffice-home',
 ]);
 const RESOURCE_SCOPE = new Set(['profile', 'workspace', 'window', 'tab', 'unknown']);
 
@@ -70,6 +72,23 @@ function parseSettingsRows(source) {
     policy: match[3].trim().split('；')[0].trim(),
     phase: match[4].trim(),
   }));
+}
+
+function parseGenofficeHomeRows(source) {
+  return [
+    ...source.matchAll(
+      /^\| NF-GENOFFICE-HOME\/([a-zA-Z0-9._]+)\s*\| ([^|]+)\| ([^|]+)\| ([^|]+)\|/gm,
+    ),
+  ].map((match) => ({
+    method: match[1].trim(),
+    judgment: match[2].trim(),
+    decision: match[3].trim(),
+    verify: match[4].trim(),
+  }));
+}
+
+function parseGenofficeSourceMethods(source) {
+  return [...source.matchAll(/case '([^']+)'/g)].map((match) => match[1]);
 }
 
 function requireString(action, field, index) {
@@ -268,6 +287,68 @@ function main() {
     }
   }
 
+  // GenOffice Home：设计表 91 方法与源码 switch 必须一一对应，桩不得注册工具。
+  const genofficeRows = parseGenofficeHomeRows(read(DESIGN_DOC));
+  const sourceMethods = parseGenofficeSourceMethods(read(GENOFFICE_HANDLERS));
+  if (genofficeRows.length !== 91) {
+    fail(`设计文档 §2.5 GenOffice Home 方法应为 91，实际 ${genofficeRows.length}`);
+  }
+  const docMethodSet = new Set(genofficeRows.map((row) => row.method));
+  const sourceMethodSet = new Set(sourceMethods);
+  for (const method of sourceMethodSet) {
+    if (!docMethodSet.has(method)) fail(`GenOffice Home 源码方法未登记到设计表: ${method}`);
+  }
+  for (const method of docMethodSet) {
+    if (!sourceMethodSet.has(method)) fail(`GenOffice Home 设计方法已不在源码 switch: ${method}`);
+  }
+  const allowedGenofficeIds = new Set();
+  let genofficeStubCount = 0;
+  for (const row of genofficeRows) {
+    const id = `NF-GENOFFICE-HOME/${row.method}`;
+    allowedGenofficeIds.add(id);
+    const action = manifest.actions.find((item) => item.actionId === id);
+    if (!action) {
+      fail(`GenOffice Home 方法缺少动作登记: ${row.method}`);
+      continue;
+    }
+    const isStub = /桩|未实现|固定默认/.test(row.judgment);
+    if (isStub) {
+      genofficeStubCount += 1;
+      if (action.policy !== 'I') fail(`${id}: 兼容桩 policy 必须为 I`);
+      if (action.capabilityStatus !== 'unsupported') {
+        fail(`${id}: 兼容桩 capabilityStatus 必须为 unsupported`);
+      }
+      if (action.coverage !== 'excluded') fail(`${id}: 兼容桩必须排除出覆盖分母`);
+      if (action.toolId !== null) fail(`${id}: 兼容桩不得注册 toolId`);
+      if (!action.exclusionReason) fail(`${id}: 兼容桩必须写明 exclusionReason`);
+    } else {
+      if (action.coverage !== 'included') fail(`${id}: 真实方法必须进入覆盖分母`);
+      if (!action.toolId) fail(`${id}: 真实方法必须登记拟 toolId`);
+      if (action.capabilityStatus !== 'implemented') {
+        fail(`${id}: 真实方法 capabilityStatus 应为 implemented`);
+      }
+      if (action.verificationTemplate === '') fail(`${id}: 真实方法必须有核验模板`);
+    }
+    if (action.phase !== 'G') fail(`${id}: GenOffice Home 方法 phase 应为 G`);
+  }
+  for (const action of manifest.actions.filter((item) =>
+    item.actionId.startsWith('NF-GENOFFICE-HOME/'),
+  )) {
+    if (!allowedGenofficeIds.has(action.actionId)) {
+      fail(`GenOffice Home 动作不在设计表 §2.5 方法集合内: ${action.actionId}`);
+    }
+  }
+  const genofficeRealCount = genofficeRows.length - genofficeStubCount;
+  if (manifest.baseline?.genofficeHomeMethods !== genofficeRows.length) {
+    fail('baseline.genofficeHomeMethods 与设计表方法数不一致');
+  }
+  if (manifest.baseline?.genofficeHomeStubs !== genofficeStubCount) {
+    fail('baseline.genofficeHomeStubs 与设计表桩数量不一致');
+  }
+  if (manifest.baseline?.genofficeHomeReal !== genofficeRealCount) {
+    fail('baseline.genofficeHomeReal 与设计表真实方法数不一致');
+  }
+
   // 覆盖率统计必须与清单一致，防止手工修改后漂移。
   const included = manifest.actions.filter((action) => action.coverage === 'included');
   const computed = {
@@ -313,6 +394,7 @@ function main() {
     `[erya-actions-check] 清单 ${computed.totalRows} 行；` +
     `主 IPC ${coveredMain.size}/${mainChannels.size}；日历 ${coveredCalendar.size}/${calendarChannels.size}；` +
     `设置键 ${settingsRows.length}（动作 ${settingsRows.length * 3}）；` +
+    `GenOffice Home ${genofficeRows.length}（真实 ${genofficeRealCount}/桩 ${genofficeStubCount}）；` +
     `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 
   for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);

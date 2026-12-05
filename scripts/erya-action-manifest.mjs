@@ -301,7 +301,6 @@ const REGISTERED_TOOL_ALIASES = {
 
 const PENDING_SURFACES = [
   'NF 其余领域（NOTE-UI / NF-SETTINGS 界面语义命令 / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）',
-  'GenOffice Home 91 个方法',
   'GenOffice Editor 能力矩阵',
   'Pi / DSH 工作台任务协议',
 ];
@@ -314,6 +313,48 @@ const SETTINGS_SECTION_FILES = {
 };
 
 const SETTINGS_CONTRACT = 'apps/desktop/src/main/settings/settings-manager.ts';
+
+const GENOFFICE_HOME_CONTRACT = 'apps/desktop/src/main/genoffice/home-handlers.ts';
+const GENOFFICE_HOME_READ = new Set([
+  'recents',
+  'starred',
+  'statPaths',
+  'folderRoot',
+  'folderRoots',
+  'listFolder',
+  'getLanguage',
+  'getTheme',
+  'getAiPanelPrefs',
+  'getDefaultSaveDir',
+  'getAppVersion',
+  'searchFiles',
+]);
+const GENOFFICE_HOME_HIGH = new Set(['deleteFiles', 'deleteFolder']);
+const GENOFFICE_HOME_HANDOFF = new Set([
+  'browse',
+  'pickDefaultSaveDir',
+  'integrations.pickSkillDir',
+]);
+const GENOFFICE_HOME_NAV = new Set(['openPath', 'revealPath', 'openGitHubRepo']);
+const GENOFFICE_HOME_SETTINGS = new Set([
+  'getLanguage',
+  'setLanguage',
+  'getTheme',
+  'setTheme',
+  'getAiPanelPrefs',
+  'setAiPanelPrefs',
+  'getDefaultSaveDir',
+  'pickDefaultSaveDir',
+  'getAppVersion',
+]);
+const GENOFFICE_HOME_UI = new Set([
+  'browse',
+  'openPath',
+  'revealPath',
+  'openGitHubRepo',
+  'integrations.copyText',
+  'integrations.pickSkillDir',
+]);
 
 /** NF 首域（2026-12-05，ALL-01 第 2 步）：笔记本/笔记/任务/画布便签/邮件草稿。 */
 const NF_ACTIONS = [
@@ -874,6 +915,20 @@ function parseSettingsRows(source) {
   }));
 }
 
+/** 设计文档 §2.5 GenOffice Home 方法表：91 行。 */
+function parseGenofficeHomeRows(source) {
+  return [
+    ...source.matchAll(
+      /^\| NF-GENOFFICE-HOME\/([a-zA-Z0-9._]+)\s*\| ([^|]+)\| ([^|]+)\| ([^|]+)\|/gm,
+    ),
+  ].map((match) => ({
+    method: match[1].trim(),
+    judgment: match[2].trim(),
+    decision: match[3].trim(),
+    verify: match[4].trim(),
+  }));
+}
+
 /** registry.ts 的工具 ID：字面量 + `...([...] as const)` 数组。 */
 function parseRegisteredTools(source) {
   const tools = new Set();
@@ -911,6 +966,7 @@ function buildActions({
   calendarChannels,
   designRows,
   settingsRows,
+  genofficeHomeRows,
   registeredTools,
 }) {
   const mainSet = new Set(mainChannels);
@@ -1077,6 +1133,54 @@ function buildActions({
     }
   }
 
+  for (const row of genofficeHomeRows) {
+    const isStub = /桩|未实现|固定默认/.test(row.judgment);
+    const policy = isStub
+      ? 'I'
+      : GENOFFICE_HOME_READ.has(row.method)
+        ? 'R'
+        : GENOFFICE_HOME_HIGH.has(row.method)
+          ? 'H'
+          : GENOFFICE_HOME_NAV.has(row.method)
+            ? 'N'
+            : 'W';
+    const verificationTemplate = isStub
+      ? 'V-U'
+      : GENOFFICE_HOME_SETTINGS.has(row.method)
+        ? 'V-S'
+        : GENOFFICE_HOME_UI.has(row.method)
+          ? 'V-U'
+          : 'V-F';
+    actions.push(
+      makeAction({
+        actionId: `NF-GENOFFICE-HOME/${row.method}`,
+        channel: null,
+        operation: row.method,
+        domain: 'genoffice-home',
+        decision: isStub ? '内部/兼容桩；不注册模型工具' : `genoffice.${row.method}`,
+        policy,
+        verificationTemplate,
+        phase: 'G',
+        sourceKind: 'non-rpc',
+        contract: GENOFFICE_HOME_CONTRACT,
+        evidence: GENOFFICE_HOME_CONTRACT,
+        notes: `${row.judgment}；${row.decision}；设计文档 13 §2.5`,
+        origin: 'design-genoffice-home',
+        toolId: isStub ? null : `genoffice.${row.method}`,
+        currentToolId: null,
+        status: isStub ? 'unsupported' : 'implemented',
+        callModeOverride: isStub
+          ? 'internal'
+          : GENOFFICE_HOME_HANDOFF.has(row.method)
+            ? 'handoff'
+            : undefined,
+        exclusionReasonOverride: isStub
+          ? 'GenOffice Home 兼容桩/未实现，按设计 §2.5 不注册执行工具'
+          : undefined,
+      }),
+    );
+  }
+
   // 稳定输出：actionId 排序
   actions.sort((a, b) => a.actionId.localeCompare(b.actionId));
   return { actions, coveredMain, coveredCalendar };
@@ -1099,15 +1203,18 @@ function makeAction({
   toolId,
   currentToolId,
   status,
+  callModeOverride,
+  exclusionReasonOverride,
 }) {
-  const callMode = callModeFor(policy, decision, status);
+  const callMode = callModeOverride ?? callModeFor(policy, decision, status);
   const excluded = status === 'deprecated' || policy === 'I';
   const exclusionReason =
-    status === 'deprecated'
+    exclusionReasonOverride ??
+    (status === 'deprecated'
       ? 'CUT-01 退役通道，不再作为模型工具候选'
       : policy === 'I'
         ? '内部协议/兼容入口，不注册模型工具'
-        : null;
+        : null);
   const actionDomain = channel ? domainOf(channel) : domain;
   return {
     actionId,
@@ -1202,11 +1309,35 @@ function renderSettingsTable(rows) {
   );
 }
 
+function renderGenofficeHomeTable(rows, stubs) {
+  const realRows = rows.filter((row) => row.capabilityStatus !== 'unsupported');
+  const header = '| 方法 | 策略 | 核验 | toolId |\n| --- | --- | --- | --- |\n';
+  const table =
+    realRows.length === 0
+      ? '（无真实方法）\n'
+      : header +
+        realRows
+          .map(
+            (row) =>
+              `| ${row.operation} | ${row.policy} | ${row.verificationTemplate} | ${row.toolId ?? '—'} |`,
+          )
+          .join('\n') +
+        '\n';
+  const stubLine =
+    stubs.length === 0
+      ? '（无兼容桩）'
+      : `兼容桩/未实现 ${stubs.length} 个（不注册工具、排除出分母）：${stubs
+          .map((row) => row.operation)
+          .join('、')}`;
+  return `${table}\n${stubLine}\n`;
+}
+
 function main() {
   const mainChannels = parseChannels(read(IPC_SCHEMA));
   const calendarChannels = parseChannels(read(CALENDAR_SCHEMA));
   const designRows = parseDesignRows(read(DESIGN_DOC));
   const settingsRows = parseSettingsRows(read(DESIGN_DOC));
+  const genofficeHomeRows = parseGenofficeHomeRows(read(DESIGN_DOC));
   const registeredTools = parseRegisteredTools(read(REGISTRY));
   const appVersion = parseAppVersion(read(CHANGELOG));
 
@@ -1216,12 +1347,16 @@ function main() {
   if (settingsRows.length !== 23) {
     throw new Error(`设计文档 §2.4 可见设置键应为 23，实际 ${settingsRows.length}`);
   }
+  if (genofficeHomeRows.length !== 91) {
+    throw new Error(`设计文档 §2.5 GenOffice Home 方法应为 91，实际 ${genofficeHomeRows.length}`);
+  }
 
   const { actions } = buildActions({
     mainChannels,
     calendarChannels,
     designRows,
     settingsRows,
+    genofficeHomeRows,
     registeredTools,
   });
 
@@ -1240,6 +1375,12 @@ function main() {
   const newChannelRows = actions.filter((action) => action.origin === 'new-2026-12-05');
   const nfRows = actions.filter((action) => action.origin === 'design-nf');
   const settingsActions = actions.filter((action) => action.origin === 'design-settings');
+  const genofficeHomeActions = actions.filter(
+    (action) => action.origin === 'design-genoffice-home',
+  );
+  const genofficeHomeStubs = genofficeHomeActions.filter(
+    (action) => action.capabilityStatus === 'unsupported',
+  );
   const unmappedTools = [...registeredTools]
     .filter((toolId) => !actions.some((action) => action.currentToolId === toolId))
     .sort();
@@ -1259,9 +1400,12 @@ function main() {
       nfDomainActions: NF_ACTIONS.length,
       settingsKeys: settingsRows.length,
       settingsActions: settingsActions.length,
+      genofficeHomeMethods: genofficeHomeRows.length,
+      genofficeHomeReal: genofficeHomeActions.length - genofficeHomeStubs.length,
+      genofficeHomeStubs: genofficeHomeStubs.length,
     },
     scope: {
-      covered: ['rpc', 'rpc-contract', 'rpc-retired', 'non-rpc', 'settings'],
+      covered: ['rpc', 'rpc-contract', 'rpc-retired', 'non-rpc', 'settings', 'genoffice-home'],
       pending: PENDING_SURFACES,
       unmappedRegisteredTools: unmappedTools,
     },
@@ -1294,11 +1438,11 @@ function main() {
   const toolStatusCounts = toSortedEntries(countBy(included, 'toolStatus'));
 
   const report = [
-    '# 二丫原子动作清单 · RPC + NF 首域 + 设置键报告（ALL-01 第 3 步）',
+    '# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice Home 报告（ALL-01 第 4 步）',
     '',
     '> 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。',
-    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 首域 ${NF_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个。`,
-    '> 本报告覆盖 RPC 面、NF 首域（笔记本/笔记/任务/画布/邮件草稿）与 23 个可见设置键；GenOffice、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。',
+    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 首域 ${NF_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个 · GenOffice Home ${genofficeHomeRows.length} 个方法。`,
+    '> 本报告覆盖 RPC 面、NF 首域、23 个可见设置键与 GenOffice Home；GenOffice Editor、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。',
     '',
     '## 1. 覆盖概览',
     '',
@@ -1337,17 +1481,22 @@ function main() {
     `每个键派生 read/update/reset 三个动作，共 ${settingsActions.length} 个；reset 使用当前版本默认值并保持其他键不变，禁止表外任意 key。`,
     '',
     renderSettingsTable(settingsRows),
-    '## 6. 待展开面（不计入本报告分母）',
+    '## 6. GenOffice Home 方法（2026-12-05，第 4 步）',
+    '',
+    `逐项对照 home-handlers.ts 的 switch：${genofficeHomeRows.length} 个方法，其中真实方法 ${genofficeHomeActions.length - genofficeHomeStubs.length} 个、兼容桩/未实现 ${genofficeHomeStubs.length} 个。桩不注册工具并排除出分母。`,
+    '',
+    renderGenofficeHomeTable(genofficeHomeActions, genofficeHomeStubs),
+    '## 7. 待展开面（不计入本报告分母）',
     '',
     ...PENDING_SURFACES.map((item) => `- ${item}`),
     '',
-    '## 7. 已登记工具映射缺口',
+    '## 8. 已登记工具映射缺口',
     '',
     `registry.ts 当前 ${registeredTools.size} 个工具中，未映射 actionId 的数量：${unmappedTools.length}。`,
     '',
     ...(unmappedTools.length > 0 ? unmappedTools.map((tool) => `- ${tool}`) : ['（无）']),
     '',
-    '## 8. 当前限制（不能宣称 ALL-01 完成）',
+    '## 9. 当前限制（不能宣称 ALL-01 完成）',
     '',
     '- 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。',
     '- RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。',
@@ -1359,7 +1508,7 @@ function main() {
   writeFileSync(resolve(repoRoot, REPORT), report);
 
   console.log(
-    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF首域=${nfRows.length}，设置键动作=${settingsActions.length}）`,
+    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF首域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}）`,
   );
   console.log(`[erya-actions] 输出 ${MANIFEST}`);
   console.log(`[erya-actions] 输出 ${REPORT}`);

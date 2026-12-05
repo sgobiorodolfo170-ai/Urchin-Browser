@@ -1,30 +1,30 @@
-# 二丫原子动作清单 · RPC + NF 首域 + 设置键报告（ALL-01 第 3 步）
+# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice Home 报告（ALL-01 第 4 步）
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
-> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 首域 37 个动作 · 设置键 23 个。
-> 本报告覆盖 RPC 面、NF 首域（笔记本/笔记/任务/画布/邮件草稿）与 23 个可见设置键；GenOffice、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。
+> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 首域 37 个动作 · 设置键 23 个 · GenOffice Home 91 个方法。
+> 本报告覆盖 RPC 面、NF 首域、23 个可见设置键与 GenOffice Home；GenOffice Editor、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。
 
 ## 1. 覆盖概览
 
 | 指标 | 数值 | 说明 |
 | --- | --- | --- |
-| 清单总行 | 298 | 含退役通道 |
-| U 分母候选 | 259 | 排除内部 I 与退役通道 |
+| 清单总行 | 389 | 含退役通道 |
+| U 分母候选 | 300 | 排除内部 I 与退役通道 |
 | 已登记工具（preview） | 29 | registry.ts 当前 29 个工具中已映射的动作 |
-| 计划工具 | 216 | 有拟 toolId，尚未登记 |
+| 计划工具 | 257 | 有拟 toolId，尚未登记 |
 | 无工具（含交接/受控分支） | 14 | 需领域适配或人工接管 |
 | 已验收 V | 0 | 尚无逐动作验收，不发布覆盖率比例 |
-| 仅人工交接 H | 6 | 不计入自动覆盖 |
+| 仅人工交接 H | 9 | 不计入自动覆盖 |
 | unknown | 0 | 当前清单已清零；字段级细节见下方限制 |
 
 ## 2. 分布
 
 | 维度 | 分布 |
 | --- | --- |
-| 策略 | H:51 · N:24 · R:65 · W:119 |
-| 阶段 | A:5 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:173 · F:25 · G:6 |
-| 能力状态 | deprecated:12 · implemented:275 · planned:11 |
-| 工具状态 | none:14 · planned:216 · preview:29 |
+| 策略 | H:53 · N:27 · R:77 · W:143 |
+| 阶段 | A:5 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:173 · F:25 · G:47 |
+| 能力状态 | deprecated:12 · implemented:316 · planned:11 · unsupported:50 |
+| 工具状态 | none:14 · planned:257 · preview:29 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
 
@@ -139,20 +139,69 @@
 | clipper.properties | ClipperSection | R | W | E |
 | clipper.content | ClipperSection | R | W | E |
 
-## 6. 待展开面（不计入本报告分母）
+## 6. GenOffice Home 方法（2026-12-05，第 4 步）
+
+逐项对照 home-handlers.ts 的 switch：91 个方法，其中真实方法 41 个、兼容桩/未实现 50 个。桩不注册工具并排除出分母。
+
+| 方法 | 策略 | 核验 | toolId |
+| --- | --- | --- | --- |
+| addFolderRoot | W | V-F | genoffice.addFolderRoot |
+| browse | W | V-U | genoffice.browse |
+| createFolder | W | V-F | genoffice.createFolder |
+| deleteFiles | H | V-F | genoffice.deleteFiles |
+| deleteFolder | H | V-F | genoffice.deleteFolder |
+| dropFolderRoots | W | V-F | genoffice.dropFolderRoots |
+| duplicateFile | W | V-F | genoffice.duplicateFile |
+| folderRoot | R | V-F | genoffice.folderRoot |
+| folderRoots | R | V-F | genoffice.folderRoots |
+| getAiPanelPrefs | R | V-S | genoffice.getAiPanelPrefs |
+| getAppVersion | R | V-S | genoffice.getAppVersion |
+| getDefaultSaveDir | R | V-S | genoffice.getDefaultSaveDir |
+| getLanguage | R | V-S | genoffice.getLanguage |
+| getTheme | R | V-S | genoffice.getTheme |
+| integrations.copyText | W | V-U | genoffice.integrations.copyText |
+| integrations.pickSkillDir | W | V-U | genoffice.integrations.pickSkillDir |
+| listFolder | R | V-F | genoffice.listFolder |
+| movePaths | W | V-F | genoffice.movePaths |
+| newDoc | W | V-F | genoffice.newDoc |
+| newHtml | W | V-F | genoffice.newHtml |
+| newMarkdown | W | V-F | genoffice.newMarkdown |
+| newPdf | W | V-F | genoffice.newPdf |
+| newSheet | W | V-F | genoffice.newSheet |
+| newSlide | W | V-F | genoffice.newSlide |
+| openGitHubRepo | N | V-U | genoffice.openGitHubRepo |
+| openPath | N | V-U | genoffice.openPath |
+| pickDefaultSaveDir | W | V-S | genoffice.pickDefaultSaveDir |
+| recents | R | V-F | genoffice.recents |
+| removeFolderRoot | W | V-F | genoffice.removeFolderRoot |
+| removeRecent | W | V-F | genoffice.removeRecent |
+| renameFile | W | V-F | genoffice.renameFile |
+| renameFolder | W | V-F | genoffice.renameFolder |
+| revealPath | N | V-U | genoffice.revealPath |
+| searchFiles | R | V-F | genoffice.searchFiles |
+| setAiPanelPrefs | W | V-S | genoffice.setAiPanelPrefs |
+| setLanguage | W | V-S | genoffice.setLanguage |
+| setTheme | W | V-S | genoffice.setTheme |
+| starred | R | V-F | genoffice.starred |
+| statPaths | R | V-F | genoffice.statPaths |
+| toggleStar | W | V-F | genoffice.toggleStar |
+| unstarPaths | W | V-F | genoffice.unstarPaths |
+
+兼容桩/未实现 50 个（不注册工具、排除出分母）：clearMcpLogs、getAnalyticsEnabled、getAuthorName、getAutoSaveDefault、getAutoUpdateCheck、getCustomModels、getDefaultAppStatus、getDocumentTheme、getFileSearchSettings、getMcpLogs、getMcpStatus、getRestoreLastSession、getTabSleepEnabled、getUpdateChannel、getUpdateState、githubStars、integrations.importSkillFolder、integrations.importSkillZip、integrations.installRecommendedSkill、integrations.installSkill、integrations.listRecommendedSkills、integrations.listSkills、integrations.removeSkill、integrations.saveSkillZip、integrations.skillBody、integrations.status、integrations.sweepLegacySkillCopies、integrations.uninstallSkill、onboardingSeen、openHelp、openMcpLogFile、openTrash、openUpdateDialog、rerankSearch、setAnalyticsEnabled、setAuthorName、setAutoSaveDefault、setAutoUpdateCheck、setDefaultApp、setDocumentTheme、setFileSearchSettings、setMcpSettings、setOnboardingSeen、setRestoreLastSession、setStarredGroup、setTabSleepEnabled、setUpdateChannel、starPromptAction、starPromptShouldShow、testFileSearchRerank
+
+## 7. 待展开面（不计入本报告分母）
 
 - NF 其余领域（NOTE-UI / NF-SETTINGS 界面语义命令 / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）
-- GenOffice Home 91 个方法
 - GenOffice Editor 能力矩阵
 - Pi / DSH 工作台任务协议
 
-## 7. 已登记工具映射缺口
+## 8. 已登记工具映射缺口
 
 registry.ts 当前 29 个工具中，未映射 actionId 的数量：0。
 
 （无）
 
-## 8. 当前限制（不能宣称 ALL-01 完成）
+## 9. 当前限制（不能宣称 ALL-01 完成）
 
 - 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。
 - RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。

@@ -615,6 +615,8 @@ export type EryaWebObserveArgs = z.infer<typeof webObserveArgsSchema>;
 export type EryaWebObserveResult = z.infer<typeof webObserveResultSchema>;
 export type EryaWebLocateArgs = z.infer<typeof webLocateArgsSchema>;
 export type EryaWebLocateResult = z.infer<typeof webLocateResultSchema>;
+export type EryaWebWaitForArgs = z.infer<typeof webWaitForArgsSchema>;
+export type EryaWebWaitForResult = z.infer<typeof webWaitForResultSchema>;
 export const proposalSchema = z.discriminatedUnion('toolId', [
   z
     .object({

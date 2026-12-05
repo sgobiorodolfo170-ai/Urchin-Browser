@@ -16,6 +16,8 @@ import {
   type EryaWebLocateResult,
   type EryaWebObserveArgs,
   type EryaWebObserveResult,
+  type EryaWebWaitForArgs,
+  type EryaWebWaitForResult,
 } from '../../shared/erya-contract';
 import { EryaFault } from './runtime';
 
@@ -147,6 +149,23 @@ const rawLocateSchema = z
   .refine((result) => result.matches.length === result.matchCount)
   .refine((result) => !result.capped || result.matchCount === WEB_LOCATE_MAX_MATCHES);
 
+const rawWaitProbeSchema = z
+  .object({
+    containerMissing: z.boolean().optional(),
+    readyState: z.enum(['loading', 'interactive', 'complete']),
+    matchCount: z.number().int().min(0).max(WEB_LOCATE_MAX_MATCHES),
+    visibleCount: z.number().int().min(0).max(WEB_LOCATE_MAX_MATCHES),
+    enabledCount: z.number().int().min(0).max(WEB_LOCATE_MAX_MATCHES),
+    first: rawDomNodeSchema.nullable(),
+    gaps: z
+      .array(
+        z.object({ kind: webGapKindSchema, count: z.number().int().min(0).max(10000) }).strict(),
+      )
+      .max(8),
+  })
+  .strict();
+type RawWaitProbe = z.infer<typeof rawWaitProbeSchema>;
+
 /** observe 与 locate 共用的固定 DOM 语义助手，保证 role/name 判定一致。 */
 function webDomPrelude(): string {
   return `  const ROLES = new Set(['button','link','textbox','searchbox','checkbox','radio','combobox','listbox','option','menuitem','menuitemcheckbox','menuitemradio','tab','switch','slider','spinbutton','heading','img','list','listitem','table','row','columnheader','rowheader','cell','dialog','alertdialog','navigation','main','form','article','region','status','alert','progressbar','separator','group','generic']);
@@ -206,6 +225,19 @@ function webDomPrelude(): string {
     if (!view || typeof view.getComputedStyle !== 'function') return false;
     const style = view.getComputedStyle(el);
     return style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse';
+  };
+  const isVisible = (el) => {
+    let current = el;
+    let guard = 0;
+    while (current && current.nodeType === 1 && guard < 64) {
+      if (hiddenOf(current)) return false;
+      const parent = current.parentElement;
+      if (parent) { current = parent; guard += 1; continue; }
+      const rootNode = typeof current.getRootNode === 'function' ? current.getRootNode() : null;
+      if (rootNode && rootNode.host) { current = rootNode.host; guard += 1; continue; }
+      break;
+    }
+    return true;
   };
   const checkedOf = (el, role) => {
     if (!['checkbox','radio','switch','menuitemcheckbox','menuitemradio'].includes(role)) return undefined;
@@ -284,6 +316,28 @@ function webDomPrelude(): string {
       return;
     }
     for (let index = el.children.length - 1; index >= 0; index -= 1) stack.push(el.children[index]);
+  };
+  const collectByRole = (root, role, name, limit) => {
+    const target = String(name).toLowerCase();
+    const out = [];
+    const stack = [root];
+    let visits = 0;
+    while (stack.length && out.length < limit) {
+      if (visits >= 6000) break;
+      const el = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      visits += 1;
+      if (el !== root && hiddenOf(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'iframe' || tag === 'frame' || tag === 'canvas') continue;
+      const current = roleOf(el);
+      if (el !== root && current === role) {
+        const currentName = nameOf(el, current);
+        if (currentName && currentName.toLowerCase() === target) out.push(el);
+      }
+      pushChildren(stack, el);
+    }
+    return out;
   };`;
 }
 
@@ -384,32 +438,77 @@ ${webDomPrelude()}
       }
     }
   } else {
-    const targetName = String(ARGS.locator.name).toLowerCase();
-    const stack = [root];
-    let visits = 0;
-    const maxVisits = 6000;
-    while (stack.length && matches.length < limit + 1) {
-      if (visits >= maxVisits) break;
-      const el = stack.pop();
-      if (!el || el.nodeType !== 1) continue;
-      visits += 1;
-      if (el !== root && hiddenOf(el)) continue;
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'iframe' || tag === 'frame' || tag === 'canvas') continue;
-      const role = roleOf(el);
-      if (el !== root && role === ARGS.locator.role) {
-        const name = nameOf(el, role);
-        if (name && name.toLowerCase() === targetName) {
-          const node = nodeOf(el, role, name);
-          if (node) matches.push(node);
-        }
-      }
-      pushChildren(stack, el);
+    for (const el of collectByRole(root, ARGS.locator.role, ARGS.locator.name, limit + 1)) {
+      const role = roleOf(el) || 'generic';
+      const node = nodeOf(el, role, nameOf(el, role));
+      if (node) matches.push(node);
     }
   }
   const capped = matches.length > limit;
   const visible = capped ? matches.slice(0, limit) : matches;
   return { matchCount: visible.length, capped: capped, matches: visible };
+})()`;
+}
+
+type WebWaitLocator =
+  { kind: 'role-name'; role: string; name: string } | { kind: 'selector'; selector: string };
+
+/** 固定等待探针：返回 readyState、匹配/可见/可用计数与首个满足条件的节点。 */
+export function buildWebWaitProbeScript(args: {
+  kind: 'document-ready' | 'element-present' | 'element-visible' | 'element-enabled';
+  locator: WebWaitLocator | null;
+  refPath: string | null;
+}): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+  const rawReady = String(document.readyState || '');
+  const readyState = rawReady === 'complete' || rawReady === 'interactive' ? rawReady : 'loading';
+  const gaps = [];
+  const addGap = (kind, count) => { if (count > 0) gaps.push({ kind: kind, count: count }); };
+  const root = document.body || document.documentElement;
+  if (root) {
+    const contentType = String(document.contentType || '').toLowerCase();
+    addGap('pdf-viewer', contentType.indexOf('pdf') >= 0 ? 1 : 0);
+    let canvases = 0;
+    try { canvases = root.querySelectorAll('canvas').length; } catch (error) { canvases = 0; }
+    addGap('canvas', canvases);
+    let frames = null;
+    try { frames = root.querySelectorAll('iframe, frame'); } catch (error) { frames = null; }
+    let sameFrames = 0;
+    let crossFrames = 0;
+    if (frames) for (const frame of frames) {
+      let same = false;
+      try { same = !!frame.contentDocument; } catch (error) { same = false; }
+      if (same) sameFrames += 1; else crossFrames += 1;
+    }
+    addGap('iframe-same-origin', sameFrames);
+    addGap('iframe-cross-origin', crossFrames);
+  }
+  if (ARGS.kind === 'document-ready' || !root) return { readyState: readyState, matchCount: 0, visibleCount: 0, enabledCount: 0, first: null, gaps: gaps };
+  let matches = [];
+  if (ARGS.refPath) {
+    const target = resolvePath(ARGS.refPath);
+    if (target) matches.push(target);
+  } else if (ARGS.locator && ARGS.locator.kind === 'selector') {
+    let found = null;
+    try { found = document.querySelectorAll(ARGS.locator.selector); } catch (error) { found = null; }
+    if (found) for (const el of found) { if (matches.length >= 50) break; matches.push(el); }
+  } else if (ARGS.locator) {
+    matches = collectByRole(root, ARGS.locator.role, ARGS.locator.name, 50);
+  }
+  const visible = matches.filter((el) => isVisible(el));
+  const enabled = matches.filter((el) => !(el.disabled === true || el.getAttribute('aria-disabled') === 'true'));
+  let first = null;
+  if (ARGS.kind === 'element-present') first = matches[0] || null;
+  if (ARGS.kind === 'element-visible') first = visible[0] || null;
+  if (ARGS.kind === 'element-enabled') first = enabled[0] || null;
+  let node = null;
+  if (first) {
+    const role = roleOf(first) || 'generic';
+    node = nodeOf(first, role, nameOf(first, role));
+  }
+  return { readyState: readyState, matchCount: matches.length, visibleCount: visible.length, enabledCount: enabled.length, first: node, gaps: gaps };
 })()`;
 }
 
@@ -550,6 +649,141 @@ export class WebAutomationService {
         tag: item.tag,
       })),
     };
+  }
+
+  async waitFor(
+    args: EryaWebWaitForArgs,
+    context: WebObserveContext,
+  ): Promise<EryaWebWaitForResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const condition = args.condition;
+    const kind = condition.kind;
+    const refPath = 'ref' in condition ? lease.elements.get(condition.ref)?.path : null;
+    if ('ref' in condition && !refPath) throw new EryaFault('REVISION_CONFLICT');
+    const locator = 'locator' in condition ? condition.locator : null;
+    const script = buildWebWaitProbeScript({ kind, locator, refPath: refPath ?? null });
+    const started = this.now();
+    const limit = Math.min(args.timeoutMs, WEB_WAIT_MAX_MS);
+    const deadline =
+      context.deadline === null ? started + limit : Math.min(started + limit, context.deadline);
+    if (deadline <= started) throw new EryaFault('TOOL_FAILED');
+    let last: RawWaitProbe = {
+      readyState: 'loading',
+      matchCount: 0,
+      visibleCount: 0,
+      enabledCount: 0,
+      first: null,
+      gaps: [],
+    };
+    let probes = 0;
+    for (;;) {
+      if (context.signal.aborted) throw new EryaFault('CANCELLED');
+      // 首轮必须探测一次；之后只要到达 deadline 就停止，避免计时抖动多跑一轮。
+      if (probes > 0 && this.now() >= deadline) break;
+      probes += 1;
+      let executed = false;
+      let raw: unknown;
+      try {
+        raw = await this.execute(target.webContents, script, { ...context, deadline });
+        executed = true;
+      } catch (error) {
+        if (
+          error instanceof EryaFault &&
+          (error.code === 'CANCELLED' || error.code === 'REVISION_CONFLICT')
+        )
+          throw error;
+        if (!(error instanceof EryaFault && error.code === 'TOOL_FAILED')) throw error;
+      }
+      if (executed) {
+        const parsed = rawWaitProbeSchema.safeParse(raw);
+        if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+        if (parsed.data.containerMissing) throw new EryaFault('REVISION_CONFLICT');
+        last = parsed.data;
+      }
+      this.ensureCurrent(target);
+      const elapsed = Math.max(0, this.now() - started);
+      if (this.waitSatisfied(kind, last)) {
+        let element: EryaWebObserveResult['nodes'][number] | undefined;
+        if (kind !== 'document-ready') {
+          if (!last.first) throw new EryaFault('TOOL_FAILED');
+          const materialized = this.materialize(lease, last.first);
+          if (!materialized.node) throw new EryaFault('TOOL_FAILED');
+          element = materialized.node;
+        }
+        lease.lastUsedAt = this.now();
+        return {
+          resource: args.resource,
+          document: {
+            tabId: target.tabId,
+            origin: target.origin,
+            frameRef: WEB_FRAME_REF,
+            documentRevision: target.documentRevision,
+            captureId: lease.captureId,
+          },
+          condition: kind,
+          status: 'satisfied',
+          elapsedMs: Math.min(elapsed, 20000),
+          evidence: {
+            probes,
+            lastMatchCount: last.matchCount,
+            lastReadyState: last.readyState,
+            gaps: last.gaps,
+          },
+          ...(element ? { element } : {}),
+        };
+      }
+      const remaining = deadline - this.now();
+      if (remaining <= 0 || probes >= WEB_WAIT_MAX_PROBES) break;
+      await this.sleep(Math.min(WEB_WAIT_POLL_MS, remaining), context.signal);
+    }
+    this.ensureCurrent(target);
+    lease.lastUsedAt = this.now();
+    return {
+      resource: args.resource,
+      document: {
+        tabId: target.tabId,
+        origin: target.origin,
+        frameRef: WEB_FRAME_REF,
+        documentRevision: target.documentRevision,
+        captureId: lease.captureId,
+      },
+      condition: kind,
+      status: 'timed_out',
+      elapsedMs: Math.min(Math.max(0, this.now() - started), 20000),
+      evidence: {
+        probes,
+        lastMatchCount: last.matchCount,
+        lastReadyState: last.readyState,
+        gaps: last.gaps,
+      },
+    };
+  }
+
+  private waitSatisfied(kind: EryaWebWaitForArgs['condition']['kind'], probe: RawWaitProbe) {
+    if (kind === 'document-ready') return probe.readyState === 'complete';
+    if (kind === 'element-present') return probe.matchCount >= 1;
+    if (kind === 'element-visible') return probe.visibleCount >= 1;
+    return probe.enabledCount >= 1;
+  }
+
+  private async sleep(ms: number, signal: AbortSignal) {
+    if (signal.aborted) throw new EryaFault('CANCELLED');
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        cleanup();
+        resolve();
+      }, ms);
+      const abort = () => {
+        cleanup();
+        reject(new EryaFault('CANCELLED'));
+      };
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+      };
+      signal.addEventListener('abort', abort, { once: true });
+    });
   }
 
   /** 元素身份未变时复用引用；路径或指纹变化则换发新引用并废弃旧引用。 */

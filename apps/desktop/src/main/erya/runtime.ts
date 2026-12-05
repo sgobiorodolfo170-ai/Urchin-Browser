@@ -12,6 +12,7 @@ import {
   isEryaWriteTool,
   webLocateResultSchema,
   webObserveResultSchema,
+  webWaitForResultSchema,
   type EryaResourceRef,
   type EryaProposal,
   type EryaErrorCode,
@@ -170,6 +171,15 @@ export interface EryaPrototypeDomains {
   ): Promise<unknown>;
   locateWeb?(
     args: Extract<EryaProposal, { toolId: 'web.locate' }>['arguments'],
+    context: {
+      taskId: string;
+      workspaceId: string;
+      signal: AbortSignal;
+      deadline: number | null;
+    },
+  ): Promise<unknown>;
+  waitWeb?(
+    args: Extract<EryaProposal, { toolId: 'web.waitFor' }>['arguments'],
     context: {
       taskId: string;
       workspaceId: string;
@@ -917,7 +927,12 @@ export class EryaPrototypeRuntime {
                           deadline: grant.expiresAt,
                         })
                       : step.proposal.toolId === 'web.waitFor'
-                        ? fail('STATE')
+                        ? await this.deps.domains.waitWeb?.(copy(step.proposal.arguments), {
+                            taskId: task.id,
+                            workspaceId: task.owner.workspaceId,
+                            signal: task.controller.signal,
+                            deadline: grant.expiresAt,
+                          })
                         : await this.deps.domains.readNote?.(
                             copy(step.proposal.arguments),
                             task.controller.signal,
@@ -932,10 +947,12 @@ export class EryaPrototypeRuntime {
             ? webObserveResultSchema.safeParse(raw)
             : step.proposal.toolId === 'web.locate'
               ? webLocateResultSchema.safeParse(raw)
-              : z
-                  .object({ resource: resourceRefSchema, text: z.string().max(16000) })
-                  .strict()
-                  .safeParse(raw);
+              : step.proposal.toolId === 'web.waitFor'
+                ? webWaitForResultSchema.safeParse(raw)
+                : z
+                    .object({ resource: resourceRefSchema, text: z.string().max(16000) })
+                    .strict()
+                    .safeParse(raw);
         if (
           !result.success ||
           hash(result.data.resource) !== hash(step.proposal.arguments.resource)

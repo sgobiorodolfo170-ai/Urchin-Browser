@@ -2,7 +2,7 @@
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
 > 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 设置 33 / 数据 6 / 工作台 12 / WEB 3。
-> 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，31 个已登记工具完成运行验收并按 verified 公布。
+> 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，32 个已登记工具完成运行验收并按 verified 公布。
 
 ## 1. 覆盖概览
 
@@ -10,10 +10,10 @@
 | --- | --- | --- |
 | 清单总行 | 533 | 含退役通道 |
 | U 分母候选 | 444 | 排除内部 I 与退役通道 |
-| 已登记工具 | 32 | registry.ts 当前 32 个工具；其中已验收 31、preview 1 |
+| 已登记工具 | 32 | registry.ts 当前 32 个工具；其中已验收 32、preview 0 |
 | 计划工具 | 398 | 有拟 toolId，尚未登记 |
 | 无工具（含交接/受控分支） | 14 | 需领域适配或人工接管 |
-| 已验收 V | 31 | 已按逐动作运行验收通过；未验收工具不得公布可用 |
+| 已验收 V | 32 | 已按逐动作运行验收通过；未验收工具不得公布可用 |
 | 测试引用（现有/计划） | 444 / 0 | 现有测试文件映射；未覆盖的标 planned |
 | 仅人工交接 H | 11 | 不计入自动覆盖 |
 | unknown | 0 | 当前清单已清零；字段级细节见下方限制 |
@@ -24,8 +24,8 @@
 | --- | --- |
 | 策略 | H:68 · N:62 · R:111 · W:203 |
 | 阶段 | A:62 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:205 · F:35 · G:89 · W:3 |
-| 能力状态 | deprecated:12 · implemented:351 · planned:89 · unsupported:50 · verified:31 |
-| 工具状态 | none:14 · planned:398 · preview:1 · verified:31 |
+| 能力状态 | deprecated:12 · implemented:351 · planned:88 · unsupported:50 · verified:32 |
+| 工具状态 | none:14 · planned:398 · verified:32 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
 
@@ -342,7 +342,7 @@ observe/locate/waitFor 共 3 个只读动作；权限 R、调用模式 auto，�
 | --- | --- | --- | --- | --- | --- |
 | NF-WEB/locate | locate | R | verified | web.locate | W |
 | NF-WEB/observe | observe | R | verified | web.observe | W |
-| NF-WEB/waitFor | waitFor | R | planned | web.waitFor | W |
+| NF-WEB/waitFor | waitFor | R | verified | web.waitFor | W |
 
 ## 11. 待展开面（不计入本报告分母）
 

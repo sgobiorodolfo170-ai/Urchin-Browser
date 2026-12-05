@@ -20,6 +20,7 @@ import {
   WebAutomationService,
   buildWebLocateScript,
   buildWebObserveScript,
+  buildWebWaitProbeScript,
   type WebAutomationContents,
   type WebAutomationHost,
 } from '../../src/main/erya/web-automation';
@@ -544,6 +545,7 @@ function createWebHost() {
   let workspaceId = 'workspace';
   let targetProfile = 'profile';
   let raw: unknown = { nodes: [], truncated: false, gaps: [] };
+  const queue: unknown[] = [];
   let during: (() => void) | undefined;
   let hang = false;
   const scripts: string[] = [];
@@ -556,6 +558,7 @@ function createWebHost() {
           during = undefined;
         }
         if (hang) return new Promise(() => undefined);
+        if (queue.length > 0) return queue.shift();
         return raw;
       },
     ),
@@ -583,6 +586,9 @@ function createWebHost() {
     contents,
     setRaw: (value: unknown) => {
       raw = value;
+    },
+    queueRaw: (...values: unknown[]) => {
+      queue.push(...values);
     },
     setDuring: (fn: () => void) => {
       during = fn;
@@ -947,6 +953,53 @@ function createWebRuntime(script: unknown) {
           interactive: true,
           disabled: false,
         },
+      };
+    },
+    waitWeb: async (args, context) => {
+      contexts.push({
+        taskId: context.taskId,
+        workspaceId: context.workspaceId,
+        deadline: context.deadline,
+      });
+      if (during) {
+        during();
+        during = undefined;
+      }
+      if (hang)
+        return new Promise((_resolve, reject) => {
+          context.signal.addEventListener('abort', () => reject(Error('aborted')), { once: true });
+        });
+      const kind = args.condition.kind;
+      return {
+        resource: args.resource,
+        document: {
+          tabId: 'tab-1',
+          origin: 'https://example.invalid',
+          frameRef: 'main',
+          documentRevision: revision,
+          captureId: WEB_CAPTURE,
+        },
+        condition: kind,
+        status: 'satisfied',
+        elapsedMs: 100,
+        evidence: {
+          probes: 1,
+          lastMatchCount: kind === 'document-ready' ? 0 : 1,
+          lastReadyState: 'complete',
+          gaps: [],
+        },
+        ...(kind === 'document-ready'
+          ? {}
+          : {
+              element: {
+                ref: 'el-abcdef1234567890',
+                role: 'button',
+                name: '保存',
+                tag: 'button',
+                interactive: true,
+                disabled: false,
+              },
+            }),
       };
     },
   };
@@ -1509,6 +1562,369 @@ describe('web.locate 运行验收', () => {
 
     const cancelling = createWebRuntime(webPlan(LOCATE_PROPOSAL));
     const cancellingGrant = cancelling.grant(['web.locate'], [WEB_REF]);
+    let cancellingTask = cancelling.task(cancellingGrant.grantId);
+    cancellingTask = await cancelling.runtime.plan(
+      cancelling.ui,
+      cancellingTask.id,
+      cancellingTask.revision,
+    );
+    cancelling.hang();
+    const running = cancelling.runtime.runNext(
+      cancelling.ui,
+      cancellingTask.id,
+      cancellingTask.revision,
+    );
+    await vi.waitFor(() => expect(cancelling.contexts()).toHaveLength(1));
+    const live = cancelling.runtime.snapshot(cancelling.ui, cancellingTask.id);
+    expect(cancelling.runtime.cancel(cancelling.ui, cancellingTask.id, live.revision).state).toBe(
+      'cancelled',
+    );
+    const result = await running;
+    expect(result.state).toBe('cancelled');
+    expect(result.steps[0]!.state).toBe('cancelled');
+  });
+});
+
+interface RawWaitProbe {
+  containerMissing?: boolean;
+  readyState: 'loading' | 'interactive' | 'complete';
+  matchCount: number;
+  visibleCount: number;
+  enabledCount: number;
+  first: RawObservedNode | null;
+  gaps: { kind: string; count: number }[];
+}
+
+function renderWaitProbe(
+  html: string,
+  args: Parameters<typeof buildWebWaitProbeScript>[0],
+): RawWaitProbe {
+  document.body.innerHTML = html;
+  return window.eval(buildWebWaitProbeScript(args)) as RawWaitProbe;
+}
+
+describe('web.waitFor 固定探针', () => {
+  it('document-ready 返回 readyState，不做元素匹配', () => {
+    const result = renderWaitProbe('<button>保存</button>', {
+      kind: 'document-ready',
+      locator: null,
+      refPath: null,
+    });
+    expect(result.readyState).toBe('complete');
+    expect(result.matchCount).toBe(0);
+    expect(result.first).toBeNull();
+  });
+
+  it('element-present/visible/enabled 分别计数并返回首个满足条件的节点', () => {
+    const present = renderWaitProbe('<button>保存</button>', {
+      kind: 'element-present',
+      locator: { kind: 'role-name', role: 'button', name: '保存' },
+      refPath: null,
+    });
+    expect(present.matchCount).toBe(1);
+    expect(present.first?.name).toBe('保存');
+
+    const visible = renderWaitProbe(
+      '<div style="display:none"><button class="item">隐藏</button></div><button class="item">可见</button>',
+      { kind: 'element-visible', locator: { kind: 'selector', selector: '.item' }, refPath: null },
+    );
+    expect(visible.matchCount).toBe(2);
+    expect(visible.visibleCount).toBe(1);
+    expect(visible.first?.name).toBe('可见');
+
+    const disabled = renderWaitProbe('<button disabled>禁用</button>', {
+      kind: 'element-enabled',
+      locator: { kind: 'role-name', role: 'button', name: '禁用' },
+      refPath: null,
+    });
+    expect(disabled.matchCount).toBe(1);
+    expect(disabled.enabledCount).toBe(0);
+    expect(disabled.first).toBeNull();
+  });
+
+  it('refPath 只探查指定元素，缺失或隐藏时明确不满足', () => {
+    const path = 'html:nth-of-type(1) > body:nth-of-type(1) > button:nth-of-type(1)';
+    const found = renderWaitProbe('<button>保存</button>', {
+      kind: 'element-visible',
+      locator: null,
+      refPath: path,
+    });
+    expect(found.matchCount).toBe(1);
+    expect(found.first?.name).toBe('保存');
+    const missing = renderWaitProbe('<button>保存</button>', {
+      kind: 'element-visible',
+      locator: null,
+      refPath: 'html:nth-of-type(1) > body:nth-of-type(1) > button:nth-of-type(9)',
+    });
+    expect(missing.matchCount).toBe(0);
+    expect(missing.first).toBeNull();
+  });
+
+  it('证据包含不可观察区域计数', () => {
+    const result = renderWaitProbe('<canvas></canvas><canvas></canvas>', {
+      kind: 'element-present',
+      locator: { kind: 'role-name', role: 'button', name: '保存' },
+      refPath: null,
+    });
+    expect(result.gaps).toContainEqual({ kind: 'canvas', count: 2 });
+  });
+});
+
+function waitArgs(condition: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+  return webWaitForArgsSchema.parse({ resource: tabRef, condition, timeoutMs: 1000, ...overrides });
+}
+
+const WAIT_READY = {
+  readyState: 'complete' as const,
+  matchCount: 0,
+  visibleCount: 0,
+  enabledCount: 0,
+  first: null,
+  gaps: [],
+};
+
+describe('WebAutomationService.waitFor', () => {
+  it('document-ready 立即满足，不返回元素；元素条件返回首个满足节点', async () => {
+    const fake = createWebHost();
+    const service = new WebAutomationService(fake.host, () => 1000);
+    fake.setRaw(WAIT_READY);
+    const ready = await service.waitFor(waitArgs({ kind: 'document-ready' }), observeContext());
+    expect(ready.status).toBe('satisfied');
+    expect(ready.element).toBeUndefined();
+    expect(ready.evidence.probes).toBe(1);
+    expect(webWaitForResultSchema.safeParse(ready).success).toBe(true);
+
+    fake.setRaw({
+      readyState: 'complete',
+      matchCount: 1,
+      visibleCount: 1,
+      enabledCount: 1,
+      first: LOCATE_NODE,
+      gaps: [],
+    });
+    const visible = await service.waitFor(
+      waitArgs({
+        kind: 'element-visible',
+        locator: { kind: 'role-name', role: 'button', name: '保存' },
+      }),
+      observeContext(),
+    );
+    expect(visible.status).toBe('satisfied');
+    expect(visible.element?.name).toBe('保存');
+    expect(webWaitForResultSchema.safeParse(visible).success).toBe(true);
+  });
+
+  it('轮询直到条件满足，并记录探测次数', async () => {
+    const fake = createWebHost();
+    const service = new WebAutomationService(fake.host, () => 1000);
+    const pending = { ...WAIT_READY, matchCount: 1, visibleCount: 0, enabledCount: 1 };
+    const satisfied = {
+      ...WAIT_READY,
+      matchCount: 1,
+      visibleCount: 1,
+      enabledCount: 1,
+      first: LOCATE_NODE,
+    };
+    fake.queueRaw(pending, pending, satisfied);
+    const result = await service.waitFor(
+      waitArgs(
+        { kind: 'element-visible', locator: { kind: 'role-name', role: 'button', name: '保存' } },
+        { timeoutMs: 1000 },
+      ),
+      observeContext(),
+    );
+    expect(result.status).toBe('satisfied');
+    expect(result.evidence.probes).toBe(3);
+    expect(result.evidence.lastMatchCount).toBe(1);
+  });
+
+  it('超时返回 timed_out 与证据，不伪造元素', async () => {
+    const fake = createWebHost();
+    fake.setRaw({ ...WAIT_READY, matchCount: 0 });
+    const service = new WebAutomationService(fake.host);
+    const result = await service.waitFor(
+      waitArgs(
+        { kind: 'element-present', locator: { kind: 'role-name', role: 'button', name: '保存' } },
+        { timeoutMs: 100 },
+      ),
+      observeContext(),
+    );
+    expect(result.status).toBe('timed_out');
+    expect(result.element).toBeUndefined();
+    expect(result.evidence.probes).toBeGreaterThanOrEqual(1);
+    expect(webWaitForResultSchema.safeParse(result).success).toBe(true);
+  });
+
+  it('任务 deadline 已过立即失败；等待期间导航按版本冲突处理', async () => {
+    const expired = createWebHost();
+    const expiredService = new WebAutomationService(expired.host, () => 1000);
+    await expect(
+      expiredService.waitFor(
+        waitArgs({ kind: 'document-ready' }),
+        observeContext({ deadline: 1000 }),
+      ),
+    ).rejects.toMatchObject({ code: 'TOOL_FAILED' });
+    expect(expired.scripts).toHaveLength(0);
+
+    const navigating = createWebHost();
+    navigating.setRaw({ ...WAIT_READY, matchCount: 0 });
+    navigating.setDuring(() => navigating.bump());
+    const navigatingService = new WebAutomationService(navigating.host, () => 1000);
+    await expect(
+      navigatingService.waitFor(
+        waitArgs({
+          kind: 'element-present',
+          locator: { kind: 'role-name', role: 'button', name: '保存' },
+        }),
+        observeContext(),
+      ),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  });
+
+  it('ref 条件复用 observe 引用；等待中取消', async () => {
+    const fake = createWebHost();
+    const service = new WebAutomationService(fake.host, () => 1000);
+    fake.setRaw({ nodes: [LOCATE_NODE], truncated: false, gaps: [] });
+    const observed = await service.observe(observeArgs(), observeContext());
+    const captureId = observed.document.captureId;
+    const observeRef = observed.nodes[0]!.ref;
+    fake.setRaw({
+      ...WAIT_READY,
+      matchCount: 1,
+      visibleCount: 1,
+      enabledCount: 1,
+      first: LOCATE_NODE,
+    });
+    const result = await service.waitFor(
+      waitArgs({ kind: 'element-visible', ref: observeRef }, { captureId }),
+      observeContext(),
+    );
+    expect(result.status).toBe('satisfied');
+    expect(result.element?.ref).toBe(observeRef);
+
+    const cancelling = createWebHost();
+    cancelling.hang();
+    const cancellingService = new WebAutomationService(cancelling.host, () => 1000);
+    const controller = new AbortController();
+    const pending = cancellingService.waitFor(
+      waitArgs({ kind: 'document-ready' }),
+      observeContext({ signal: controller.signal }),
+    );
+    await vi.waitFor(() => expect(cancelling.scripts).toHaveLength(1));
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
+});
+
+const WAIT_PROPOSAL = {
+  toolId: 'web.waitFor' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: WEB_REF,
+    condition: { kind: 'document-ready' as const },
+    timeoutMs: 1000,
+  },
+};
+
+describe('web.waitFor 运行验收', () => {
+  it('满足条件完成，超时结果也作为成功结果返回', async () => {
+    const s = createWebRuntime(webPlan(WAIT_PROPOSAL));
+    const grant = s.grant(['web.waitFor'], [WEB_REF]);
+    let current = s.task(grant.grantId);
+    current = await s.runtime.plan(s.ui, current.id, current.revision);
+    current = await s.runtime.runNext(s.ui, current.id, current.revision);
+    expect(current.state).toBe('completed');
+    expect(current.steps[0]!.state).toBe('succeeded');
+    expect(s.contexts()).toEqual([
+      { taskId: current.id, workspaceId: 'workspace', deadline: 20000 },
+    ]);
+
+    const timedOut = createWebRuntime(
+      webPlan({
+        toolId: 'web.waitFor',
+        toolVersion: 1,
+        arguments: {
+          resource: WEB_REF,
+          condition: {
+            kind: 'element-present',
+            locator: { kind: 'role-name', role: 'button', name: '保存' },
+          },
+          timeoutMs: 100,
+        },
+      }),
+    );
+    timedOut.domains.waitWeb = () =>
+      Promise.resolve({
+        resource: WEB_REF,
+        document: {
+          tabId: 'tab-1',
+          origin: 'https://example.invalid',
+          frameRef: 'main',
+          documentRevision: 'rev-1',
+          captureId: WEB_CAPTURE,
+        },
+        condition: 'element-present',
+        status: 'timed_out',
+        elapsedMs: 100,
+        evidence: { probes: 2, lastMatchCount: 0, lastReadyState: 'complete', gaps: [] },
+      });
+    const timedOutGrant = timedOut.grant(['web.waitFor'], [WEB_REF]);
+    let timedOutTask = timedOut.task(timedOutGrant.grantId);
+    timedOutTask = await timedOut.runtime.plan(timedOut.ui, timedOutTask.id, timedOutTask.revision);
+    timedOutTask = await timedOut.runtime.runNext(
+      timedOut.ui,
+      timedOutTask.id,
+      timedOutTask.revision,
+    );
+    expect(timedOutTask.state).toBe('completed');
+    expect(timedOutTask.steps[0]!.state).toBe('succeeded');
+  });
+
+  it('未授权、撤权与等待中版本变化被拒绝', async () => {
+    const denied = createWebRuntime(webPlan(WAIT_PROPOSAL));
+    const deniedGrant = denied.grant(['web.observe'], [WEB_REF]);
+    let deniedTask = denied.task(deniedGrant.grantId);
+    deniedTask = await denied.runtime.plan(denied.ui, deniedTask.id, deniedTask.revision);
+    expect(deniedTask.state).toBe('failed');
+    expect(denied.runtime.events(denied.ui, deniedTask.id).at(-1)?.code).toBe('PERMISSION_DENIED');
+
+    const revoked = createWebRuntime(webPlan(WAIT_PROPOSAL));
+    const revokedGrant = revoked.grant(['web.waitFor'], [WEB_REF]);
+    let revokedTask = revoked.task(revokedGrant.grantId);
+    revokedTask = await revoked.runtime.plan(revoked.ui, revokedTask.id, revokedTask.revision);
+    revoked.runtime.revoke(revoked.ui, revokedGrant.grantId, revokedGrant.revision);
+    await expect(
+      revoked.runtime.runNext(revoked.ui, revokedTask.id, revokedTask.revision),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+
+    const changed = createWebRuntime(webPlan(WAIT_PROPOSAL));
+    const changedGrant = changed.grant(['web.waitFor'], [WEB_REF]);
+    let changedTask = changed.task(changedGrant.grantId);
+    changedTask = await changed.runtime.plan(changed.ui, changedTask.id, changedTask.revision);
+    changed.during(() => changed.bump());
+    changedTask = await changed.runtime.runNext(changed.ui, changedTask.id, changedTask.revision);
+    expect(changedTask.state).toBe('paused');
+    expect(changed.runtime.events(changed.ui, changedTask.id).at(-1)?.code).toBe(
+      'REVISION_CONFLICT',
+    );
+  });
+
+  it('结果资源伪造按工具失败处理；等待中取消', async () => {
+    const forged = createWebRuntime(webPlan(WAIT_PROPOSAL));
+    const wait = forged.domains.waitWeb!;
+    forged.domains.waitWeb = async (args, context) => ({
+      ...((await wait(args, context)) as Record<string, unknown>),
+      resource: { ...WEB_REF, resourceId: 'tab-2' },
+    });
+    const forgedGrant = forged.grant(['web.waitFor'], [WEB_REF]);
+    let forgedTask = forged.task(forgedGrant.grantId);
+    forgedTask = await forged.runtime.plan(forged.ui, forgedTask.id, forgedTask.revision);
+    forgedTask = await forged.runtime.runNext(forged.ui, forgedTask.id, forgedTask.revision);
+    expect(forgedTask.state).toBe('paused');
+    expect(forged.runtime.events(forged.ui, forgedTask.id).at(-1)?.code).toBe('TOOL_FAILED');
+
+    const cancelling = createWebRuntime(webPlan(WAIT_PROPOSAL));
+    const cancellingGrant = cancelling.grant(['web.waitFor'], [WEB_REF]);
     let cancellingTask = cancelling.task(cancellingGrant.grantId);
     cancellingTask = await cancelling.runtime.plan(
       cancelling.ui,

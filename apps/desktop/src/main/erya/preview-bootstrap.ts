@@ -558,6 +558,7 @@ export function installEryaPreview(
           readPage: (ref, signal) => pages.readPage(ref, signal),
           observeWeb: (args, context) => webAutomation.observe(args, context),
           locateWeb: (args, context) => webAutomation.locate(args, context),
+          waitWeb: (args, context) => webAutomation.waitFor(args, context),
         },
         policy: {
           revision: () => b.group.policy.revision(),

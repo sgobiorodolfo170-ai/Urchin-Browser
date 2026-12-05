@@ -188,6 +188,9 @@ export const notebookRenameArgsSchema = z
 export const mailSourceRefSchema = resourceRefSchema.refine(
   (r) => r.resourceType === 'mail-message' && r.scope === 'profile',
 );
+/** 邮件只读参数：正文消息与草稿上下文都只接受精确资源引用。 */
+export const mailReadArgsSchema = z.object({ resource: mailSourceRefSchema }).strict();
+export const mailDraftReadArgsSchema = z.object({ resource: mailDraftResource }).strict();
 export const noteCreateArgsSchema = z
   .object({
     resource: resourceRefSchema.refine(
@@ -352,20 +355,14 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
     .object({
       toolId: z.literal('mail.read'),
       toolVersion: z.literal(1),
-      arguments: z
-        .object({
-          resource: resourceRefSchema.refine(
-            (r) => r.resourceType === 'mail-message' && r.scope === 'profile',
-          ),
-        })
-        .strict(),
+      arguments: mailReadArgsSchema,
     })
     .strict(),
   z
     .object({
       toolId: z.literal('mail.draft.get'),
       toolVersion: z.literal(1),
-      arguments: z.object({ resource: mailDraftResource }).strict(),
+      arguments: mailDraftReadArgsSchema,
     })
     .strict(),
   z

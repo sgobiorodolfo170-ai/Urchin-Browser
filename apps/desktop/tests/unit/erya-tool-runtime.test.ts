@@ -44,6 +44,18 @@ const sticky = {
   scope: 'profile',
   resourceRevision: 'sticky-1',
 } as const satisfies EryaResourceRef;
+const mailMessage = {
+  resourceType: 'mail-message',
+  resourceId: 'mail',
+  scope: 'profile',
+  resourceRevision: 'mail-1',
+} as const satisfies EryaResourceRef;
+const mailDraft = {
+  resourceType: 'mail-draft',
+  resourceId: 'draft',
+  scope: 'profile',
+  resourceRevision: 'draft-1',
+} as const satisfies EryaResourceRef;
 const calendar = {
   resourceType: 'calendar',
   resourceId: 'cal',
@@ -51,7 +63,15 @@ const calendar = {
   resourceRevision: 'cal-1',
 } as const satisfies EryaResourceRef;
 
-const knownRefs: readonly EryaResourceRef[] = [page, note, task, sticky, calendar];
+const knownRefs: readonly EryaResourceRef[] = [
+  page,
+  note,
+  task,
+  sticky,
+  mailMessage,
+  mailDraft,
+  calendar,
+];
 
 function createReadRuntime(script: unknown) {
   const versions = new Map([
@@ -59,6 +79,8 @@ function createReadRuntime(script: unknown) {
     ['note', 'note-1'],
     ['task', 'task-1'],
     ['sticky', 'sticky-1'],
+    ['mail', 'mail-1'],
+    ['draft', 'draft-1'],
     ['cal', 'cal-1'],
   ]);
   const reads: EryaToolId[] = [];
@@ -93,6 +115,7 @@ function createReadRuntime(script: unknown) {
     readNote: (args, signal) => respond('note.read', args.resource, signal),
     readTaskItem: (args, signal) => respond('task.read', args.resource, signal),
     readSticky: (args, signal) => respond('sticky.read', args.resource, signal),
+    readMail: (proposal, signal) => respond(proposal.toolId, proposal.arguments.resource, signal),
     readCalendar: (proposal, signal) =>
       respond(proposal.toolId, proposal.arguments.resource, signal),
     createBookmark: () => Promise.reject(Error('unexpected write')),
@@ -192,6 +215,16 @@ const readCases: readonly {
     },
   },
   {
+    toolId: 'mail.read',
+    ref: mailMessage,
+    proposal: { toolId: 'mail.read', toolVersion: 1, arguments: { resource: mailMessage } },
+  },
+  {
+    toolId: 'mail.draft.get',
+    ref: mailDraft,
+    proposal: { toolId: 'mail.draft.get', toolVersion: 1, arguments: { resource: mailDraft } },
+  },
+  {
     toolId: 'calendar_list_calendars',
     ref: calendar,
     proposal: {
@@ -276,7 +309,7 @@ describe('首批只读工具运行验收', () => {
 
     it(`${item.toolId}：未授权工具在计划阶段被拒绝`, async () => {
       const s = createReadRuntime(plan(item.proposal));
-      const grant = s.grant(['mail.read'], [item.ref]);
+      const grant = s.grant(['mail.send'], [item.ref]);
       let current = s.task(grant.grantId, item.ref);
       current = await s.runtime.plan(s.ui, current.id, current.revision);
       expect(current.state).toBe('failed');

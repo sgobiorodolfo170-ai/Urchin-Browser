@@ -33,6 +33,18 @@ const calendarRef = {
   resourceRevision: 'rev-1',
   scope: 'profile' as const,
 };
+const mailMessageRef = {
+  resourceType: 'mail-message' as const,
+  resourceId: 'mail-1',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
+const mailDraftRef = {
+  resourceType: 'mail-draft' as const,
+  resourceId: 'draft-1',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
 
 describe('首批只读工具验收矩阵', () => {
   const domainCases = [
@@ -54,6 +66,18 @@ describe('首批只读工具验收矩阵', () => {
       args: { resource: stickyRef, notebookId: 'nb-1' },
       ref: stickyRef,
       wrong: taskRef,
+    },
+    {
+      toolId: 'mail.read' as const,
+      args: { resource: mailMessageRef },
+      ref: mailMessageRef,
+      wrong: mailDraftRef,
+    },
+    {
+      toolId: 'mail.draft.get' as const,
+      args: { resource: mailDraftRef },
+      ref: mailDraftRef,
+      wrong: mailMessageRef,
     },
   ];
 
@@ -90,7 +114,15 @@ describe('首批只读工具验收矩阵', () => {
 
   it('运行验收通过的只读工具标记可用，写工具保持 pending', () => {
     const capabilities = getEryaCapabilities();
-    for (const toolId of ['page.read', 'note.read', 'task.read', 'sticky.read', ...calendarCases]) {
+    for (const toolId of [
+      'page.read',
+      'note.read',
+      'task.read',
+      'sticky.read',
+      'mail.read',
+      'mail.draft.get',
+      ...calendarCases,
+    ]) {
       const capability = capabilities.find((item) => item.toolId === toolId);
       expect(capability?.verificationStatus).toBe('verified');
       expect(capability?.available).toBe(true);

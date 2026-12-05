@@ -13,6 +13,8 @@ import {
   noteReadArgsSchema,
   taskItemReadArgsSchema,
   stickyReadArgsSchema,
+  mailReadArgsSchema,
+  mailDraftReadArgsSchema,
   type EryaResourceRef,
   type EryaToolId,
 } from './erya-contract';
@@ -32,6 +34,10 @@ const stickyRef = (ref: EryaResourceRef) =>
   ref.resourceType === 'sticky' && ref.scope === 'profile';
 const calendarRef = (ref: EryaResourceRef) =>
   ref.resourceType === 'calendar' && ref.scope === 'profile';
+const mailMessageRef = (ref: EryaResourceRef) =>
+  ref.resourceType === 'mail-message' && ref.scope === 'profile';
+const mailDraftRef = (ref: EryaResourceRef) =>
+  ref.resourceType === 'mail-draft' && ref.scope === 'profile';
 
 const openOutput = z.unknown();
 
@@ -60,6 +66,18 @@ export const ERYA_TOOL_SCHEMAS: Partial<Record<EryaToolId, EryaToolSchemaDefinit
       output: openOutput,
       outputStatus: 'open',
       resourceResolver: stickyRef,
+    },
+    'mail.read': {
+      input: mailReadArgsSchema,
+      output: openOutput,
+      outputStatus: 'open',
+      resourceResolver: mailMessageRef,
+    },
+    'mail.draft.get': {
+      input: mailDraftReadArgsSchema,
+      output: openOutput,
+      outputStatus: 'open',
+      resourceResolver: mailDraftRef,
     },
     calendar_list_calendars: {
       input: calendarToolContracts.calendar_list_calendars.req,

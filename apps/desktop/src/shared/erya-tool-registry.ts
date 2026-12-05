@@ -1,0 +1,153 @@
+/**
+ * 二丫工具登记元数据（ALL-02 第 1 步）。
+ *
+ * 目标：把现有 29 个原型工具与 ALL-01 动作清单显式关联，记录权限策略、
+ * 回执、测试引用与适配版本；能力查询只返回机器可读状态，未验收工具
+ * 一律标记不可用。本模块不改变运行时的工具执行逻辑。
+ */
+import type { EryaToolId } from './erya-contract';
+
+export type EryaPermissionPolicy = 'R' | 'N' | 'W' | 'H';
+
+export interface EryaToolRegistryEntry {
+  readonly toolId: EryaToolId;
+  readonly toolVersion: 1;
+  readonly access: 'read' | 'write';
+  readonly scope: 'profile' | 'workspace';
+  /** 对应 ALL-01 actionId；至少一个，模型不可自填。 */
+  readonly actionIds: readonly string[];
+  readonly permissionPolicy: EryaPermissionPolicy;
+  readonly schemaVersion: 1;
+  readonly supportedPlatforms: readonly string[];
+  readonly receiptLookup: boolean;
+  readonly cancelMode: 'cooperative' | 'best-effort' | 'none';
+  readonly handoffPolicy: 'none' | 'on-obstacle';
+  readonly adapterVersion: 1;
+  readonly testRefs: readonly string[];
+  readonly capabilityStatus: 'preview';
+  readonly available: false;
+  readonly unavailableReason: 'not-verified';
+}
+
+export interface EryaToolCapability {
+  readonly toolId: EryaToolId;
+  readonly toolVersion: 1;
+  readonly capabilityStatus: 'preview';
+  readonly available: false;
+  readonly unavailableReason: 'not-verified';
+  readonly actionIds: readonly string[];
+  readonly permissionPolicy: EryaPermissionPolicy;
+  readonly schemaVersion: 1;
+  readonly supportedPlatforms: readonly string[];
+  readonly receiptLookup: boolean;
+  readonly cancelMode: 'cooperative' | 'best-effort' | 'none';
+  readonly adapterVersion: 1;
+}
+
+const MAIL_TEST = 'apps/desktop/tests/unit/mail-manager.test.ts';
+const CALENDAR_TEST = 'apps/desktop/tests/unit/calendar.test.ts';
+const NOTEBOOK_TEST = 'apps/desktop/tests/unit/notebook-domain.test.ts';
+const CANVAS_TEST = 'apps/desktop/tests/unit/sticky-canvas.test.tsx';
+const NOTE_TEST = 'apps/desktop/tests/unit/note-editor.test.tsx';
+const PAGE_TEST = 'apps/desktop/tests/unit/page-context-ipc-handlers.test.ts';
+const BOOKMARK_TEST = 'apps/desktop/tests/unit/bookmark-register-handlers.test.ts';
+
+const entry = (
+  toolId: EryaToolId,
+  access: 'read' | 'write',
+  scope: 'profile' | 'workspace',
+  actionIds: readonly string[],
+  permissionPolicy: EryaPermissionPolicy,
+  testRefs: readonly string[],
+  handoffPolicy: 'none' | 'on-obstacle' = 'none',
+): EryaToolRegistryEntry =>
+  Object.freeze({
+    toolId,
+    toolVersion: 1 as const,
+    access,
+    scope,
+    actionIds,
+    permissionPolicy,
+    schemaVersion: 1 as const,
+    supportedPlatforms: ['win32'] as const,
+    receiptLookup: access === 'write',
+    cancelMode: access === 'write' ? ('cooperative' as const) : ('none' as const),
+    handoffPolicy,
+    adapterVersion: 1 as const,
+    testRefs,
+    capabilityStatus: 'preview' as const,
+    available: false as const,
+    unavailableReason: 'not-verified' as const,
+  });
+
+export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freeze([
+  entry('mail.read', 'read', 'profile', ['N-mail.message.fetch'], 'W', [MAIL_TEST]),
+  entry('mail.draft.get', 'read', 'profile', ['NF-MAIL-DRAFT/get'], 'R', [MAIL_TEST]),
+  entry('mail.draft.create', 'write', 'profile', ['NF-MAIL-DRAFT/create'], 'W', [MAIL_TEST]),
+  entry('mail.draft.update', 'write', 'profile', ['NF-MAIL-DRAFT/update'], 'W', [MAIL_TEST]),
+  entry('mail.send', 'write', 'profile', ['N-mail.message.send'], 'H', [MAIL_TEST], 'on-obstacle'),
+  entry('calendar_list_calendars', 'read', 'profile', ['N-calendar.listCalendars'], 'R', [
+    CALENDAR_TEST,
+  ]),
+  entry('calendar_list_events', 'read', 'profile', ['N-calendar.listEvents'], 'R', [CALENDAR_TEST]),
+  entry('calendar_get_event', 'read', 'profile', ['N-calendar.getEvent'], 'R', [CALENDAR_TEST]),
+  entry('calendar_check_conflicts', 'read', 'profile', ['N-calendar.checkConflicts'], 'R', [
+    CALENDAR_TEST,
+  ]),
+  entry('calendar_find_free_slots', 'read', 'profile', ['N-calendar.findFreeSlots'], 'R', [
+    CALENDAR_TEST,
+  ]),
+  entry('calendar_create_event', 'write', 'profile', ['N-calendar.createEvent'], 'W', [
+    CALENDAR_TEST,
+  ]),
+  entry('calendar_update_event', 'write', 'profile', ['N-calendar.updateEvent'], 'W', [
+    CALENDAR_TEST,
+  ]),
+  entry('calendar_delete_event', 'write', 'profile', ['N-calendar.deleteEvent'], 'W', [
+    CALENDAR_TEST,
+  ]),
+  entry('notebook.create', 'write', 'profile', ['NF-NOTEBOOK/create'], 'W', [NOTEBOOK_TEST]),
+  entry('notebook.rename', 'write', 'profile', ['NF-NOTEBOOK/rename'], 'W', [NOTEBOOK_TEST]),
+  entry('sticky.read', 'read', 'profile', ['NF-CANVAS/readSelection'], 'R', [CANVAS_TEST]),
+  entry('sticky.create', 'write', 'profile', ['NF-CANVAS/createSticky'], 'W', [CANVAS_TEST]),
+  entry('sticky.update', 'write', 'profile', ['NF-CANVAS/updateText'], 'W', [CANVAS_TEST]),
+  entry('sticky.move', 'write', 'profile', ['NF-CANVAS/move'], 'W', [CANVAS_TEST]),
+  entry('sticky.layout', 'write', 'profile', ['NF-CANVAS/layoutStickies'], 'W', [CANVAS_TEST]),
+  entry('task.read', 'read', 'profile', ['NF-TASK/read'], 'R', [NOTEBOOK_TEST]),
+  entry('task.update', 'write', 'profile', ['NF-TASK/update'], 'W', [NOTEBOOK_TEST]),
+  entry('task.complete', 'write', 'profile', ['NF-TASK/setDone'], 'W', [NOTEBOOK_TEST]),
+  entry('task.create', 'write', 'profile', ['NF-TASK/create'], 'W', [NOTEBOOK_TEST]),
+  entry('note.read', 'read', 'profile', ['NF-NOTE/get'], 'R', [NOTE_TEST]),
+  entry('note.update', 'write', 'profile', ['NF-NOTE/update'], 'W', [NOTE_TEST]),
+  entry('note.create', 'write', 'profile', ['NF-NOTE/create'], 'W', [NOTE_TEST]),
+  entry('page.read', 'read', 'workspace', ['N-page.extract'], 'W', [PAGE_TEST]),
+  entry('bookmark.create', 'write', 'profile', ['N-bookmark.create'], 'W', [BOOKMARK_TEST]),
+]);
+
+export function getEryaToolRegistryEntry(toolId: EryaToolId): EryaToolRegistryEntry {
+  const found = ERYA_TOOL_REGISTRY.find((item) => item.toolId === toolId);
+  if (!found) throw new Error(`未登记的二丫工具: ${toolId}`);
+  return found;
+}
+
+/** 能力查询：只返回机器可读状态；preview 工具一律不可用。 */
+export function getEryaCapabilities(): readonly EryaToolCapability[] {
+  return Object.freeze(
+    ERYA_TOOL_REGISTRY.map((item) =>
+      Object.freeze({
+        toolId: item.toolId,
+        toolVersion: item.toolVersion,
+        capabilityStatus: item.capabilityStatus,
+        available: item.available,
+        unavailableReason: item.unavailableReason,
+        actionIds: item.actionIds,
+        permissionPolicy: item.permissionPolicy,
+        schemaVersion: item.schemaVersion,
+        supportedPlatforms: item.supportedPlatforms,
+        receiptLookup: item.receiptLookup,
+        cancelMode: item.cancelMode,
+        adapterVersion: item.adapterVersion,
+      }),
+    ),
+  );
+}

@@ -1,0 +1,74 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { ERYA_TOOL_REGISTRY, getEryaCapabilities } from '../../src/shared/erya-tool-registry';
+import { toolIdSchema } from '../../src/shared/erya-contract';
+
+interface ActionRow {
+  actionId: string;
+  policy: string;
+  toolId: string | null;
+  currentToolId: string | null;
+}
+
+const MANIFEST_REL = 'docs/erya(二丫)/assets/action-manifest.json';
+
+function findRepoRoot(start: string): string {
+  let dir = start;
+  for (let depth = 0; depth < 6; depth += 1) {
+    if (existsSync(resolve(dir, MANIFEST_REL))) return dir;
+    dir = resolve(dir, '..');
+  }
+  throw new Error('无法定位仓库根目录（action-manifest.json）');
+}
+
+const repoRoot = findRepoRoot(process.cwd());
+const manifest = JSON.parse(readFileSync(resolve(repoRoot, MANIFEST_REL), 'utf8')) as {
+  actions: ActionRow[];
+};
+
+const actionsById = new Map(manifest.actions.map((action) => [action.actionId, action]));
+
+describe('二丫工具登记（ALL-02 第 1 步）', () => {
+  it('覆盖 toolIdSchema 的全部工具且不重复', () => {
+    const registered = ERYA_TOOL_REGISTRY.map((item) => item.toolId).sort();
+    const expected = [...toolIdSchema.options].sort();
+    expect(registered).toEqual(expected);
+    expect(new Set(registered).size).toBe(registered.length);
+  });
+
+  it('每个 actionId 都能在 ALL-01 manifest 中对账，且工具与策略一致', () => {
+    for (const item of ERYA_TOOL_REGISTRY) {
+      expect(item.actionIds.length).toBeGreaterThan(0);
+      for (const actionId of item.actionIds) {
+        const action = actionsById.get(actionId);
+        expect(action, `${item.toolId} -> ${actionId}`).toBeDefined();
+        expect([action?.toolId, action?.currentToolId]).toContain(item.toolId);
+        expect(action?.policy).toBe(item.permissionPolicy);
+      }
+    }
+  });
+
+  it('测试引用必须在仓库中存在', () => {
+    for (const item of ERYA_TOOL_REGISTRY) {
+      expect(item.testRefs.length).toBeGreaterThan(0);
+      for (const ref of item.testRefs) {
+        expect(existsSync(resolve(repoRoot, ref)), `${item.toolId}: ${ref}`).toBe(true);
+      }
+    }
+  });
+
+  it('能力查询：preview 工具一律不可用且给出原因', () => {
+    const capabilities = getEryaCapabilities();
+    expect(capabilities.length).toBe(ERYA_TOOL_REGISTRY.length);
+    for (const capability of capabilities) {
+      expect(capability.capabilityStatus).toBe('preview');
+      expect(capability.available).toBe(false);
+      expect(capability.unavailableReason).toBe('not-verified');
+      expect(capability.actionIds.length).toBeGreaterThan(0);
+      expect(capability.schemaVersion).toBe(1);
+      expect(capability.adapterVersion).toBe(1);
+      expect(capability.supportedPlatforms).toContain('win32');
+    }
+  });
+});

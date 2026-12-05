@@ -63,18 +63,16 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
     }
   });
 
-  it('能力查询：已验收工具可用，未验收的 WEB 工具不可用', () => {
+  it('能力查询：全部登记工具已通过运行验收并标记可用', () => {
     const capabilities = getEryaCapabilities();
     expect(capabilities.length).toBe(ERYA_TOOL_REGISTRY.length);
     for (const capability of capabilities) {
       const entry = ERYA_TOOL_REGISTRY.find((item) => item.toolId === capability.toolId)!;
       expect(entry).toBeDefined();
       expect(capability.capabilityStatus).toBe('preview');
-      const verified = capability.verificationStatus === 'verified';
-      expect(capability.available).toBe(verified);
-      expect(capability.unavailableReason).toBe(verified ? null : 'not-verified');
-      if (!capability.toolId.startsWith('web.'))
-        expect(capability.verificationStatus).toBe('verified');
+      expect(capability.available).toBe(true);
+      expect(capability.unavailableReason).toBeNull();
+      expect(capability.verificationStatus).toBe('verified');
       expect(capability.actionIds.length).toBeGreaterThan(0);
       expect(capability.schemaVersion).toBe(1);
       expect(capability.adapterVersion).toBe(1);
@@ -109,13 +107,8 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
             : 'reviewer',
       );
       if (item.permissionPolicy === 'H') expect(item.riskReview, item.toolId).toBe('reviewer');
-      if (item.toolId.startsWith('web.')) {
-        // WEB-01 第 2 步只完成登记；运行验收通过前不得公布可用。
-        expect(item.available).toBe(item.verificationStatus === 'verified');
-      } else {
-        expect(item.verificationStatus).toBe('verified');
-        expect(item.available).toBe(true);
-      }
+      expect(item.verificationStatus).toBe('verified');
+      expect(item.available).toBe(true);
       expect(item.testRefs.length).toBeGreaterThan(0);
     }
     for (const toolId of ERYA_ROUTINE_TOOL_IDS) {

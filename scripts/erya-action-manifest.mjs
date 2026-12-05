@@ -2497,6 +2497,9 @@ function main() {
   const eryaSettingsActions = actions.filter((action) => action.origin === 'design-erya-settings');
   const eryaDataActions = actions.filter((action) => action.origin === 'design-erya-data');
   const webActions = actions.filter((action) => action.origin === 'design-web');
+  const webVerifiedCount = webActions.filter(
+    (action) => action.capabilityStatus === 'verified',
+  ).length;
   const unmappedTools = [...registeredTools]
     .filter((toolId) => !actions.some((action) => action.currentToolId === toolId))
     .sort();
@@ -2661,9 +2664,9 @@ function main() {
     '### 9.2 数据管理',
     '',
     renderEryaDataTable(eryaDataActions),
-    '## 10. 网页只读观察（WEB-01，F003 第 2 步）',
+    '## 10. 网页只读观察（WEB-01，F003 收口）',
     '',
-    `observe/locate/waitFor 共 ${webActions.length} 个只读动作；权限 R、调用模式 auto，不开放写工具。登记后仍为 pending，运行验收通过前不得公布可用。`,
+    `observe/locate/waitFor 共 ${webActions.length} 个只读动作；权限 R、调用模式 auto，不开放写工具。当前已验收 ${webVerifiedCount}/${webActions.length}。`,
     '',
     renderNfTable(webActions),
     '## 11. 待展开面（不计入本报告分母）',

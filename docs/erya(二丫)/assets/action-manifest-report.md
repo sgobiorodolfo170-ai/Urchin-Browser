@@ -334,9 +334,9 @@
 | NF-ERYA-DATA/restore | H | V-D | erya.data.restore |
 | NF-ERYA-DATA/usage | R | V-F | erya.data.usage |
 
-## 10. 网页只读观察（WEB-01，F003 第 2 步）
+## 10. 网页只读观察（WEB-01，F003 收口）
 
-observe/locate/waitFor 共 3 个只读动作；权限 R、调用模式 auto，不开放写工具。登记后仍为 pending，运行验收通过前不得公布可用。
+observe/locate/waitFor 共 3 个只读动作；权限 R、调用模式 auto，不开放写工具。当前已验收 3/3。
 
 | actionId | 操作 | 策略 | 能力状态 | toolId | 阶段 |
 | --- | --- | --- | --- | --- | --- |

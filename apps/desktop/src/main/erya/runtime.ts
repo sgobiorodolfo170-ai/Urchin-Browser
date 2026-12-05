@@ -10,6 +10,7 @@ import {
   taskCreateSchema,
   resourceRefSchema,
   isEryaWriteTool,
+  webObserveResultSchema,
   type EryaResourceRef,
   type EryaProposal,
   type EryaErrorCode,
@@ -157,6 +158,15 @@ export interface EryaPrototypeDomains {
   ): Promise<boolean>;
   resolve(ref: EryaResourceRef): EryaResource | null;
   readPage(ref: EryaResourceRef, signal: AbortSignal): Promise<unknown>;
+  observeWeb?(
+    args: Extract<EryaProposal, { toolId: 'web.observe' }>['arguments'],
+    context: {
+      taskId: string;
+      workspaceId: string;
+      signal: AbortSignal;
+      deadline: number | null;
+    },
+  ): Promise<unknown>;
   /** 适配器必须在同一临界区执行CAS、业务写入及operationId回执。 */
   createBookmark(
     args: Extract<EryaProposal, { toolId: 'bookmark.create' }>['arguments'],
@@ -854,7 +864,10 @@ export class EryaPrototypeRuntime {
         step.proposal.toolId === 'page.read' ||
         step.proposal.toolId === 'note.read' ||
         step.proposal.toolId === 'task.read' ||
-        step.proposal.toolId === 'sticky.read'
+        step.proposal.toolId === 'sticky.read' ||
+        step.proposal.toolId === 'web.observe' ||
+        step.proposal.toolId === 'web.locate' ||
+        step.proposal.toolId === 'web.waitFor'
       ) {
         const raw = isMail(step.proposal)
           ? await this.deps.domains.readMail?.(copy(step.proposal), task.controller.signal)
@@ -879,19 +892,32 @@ export class EryaPrototypeRuntime {
                       copy(step.proposal.arguments),
                       task.controller.signal,
                     )
-                  : await this.deps.domains.readNote?.(
-                      copy(step.proposal.arguments),
-                      task.controller.signal,
-                    );
+                  : step.proposal.toolId === 'web.observe'
+                    ? await this.deps.domains.observeWeb?.(copy(step.proposal.arguments), {
+                        taskId: task.id,
+                        workspaceId: task.owner.workspaceId,
+                        signal: task.controller.signal,
+                        deadline: grant.expiresAt,
+                      })
+                    : step.proposal.toolId === 'web.locate' ||
+                        step.proposal.toolId === 'web.waitFor'
+                      ? fail('STATE')
+                      : await this.deps.domains.readNote?.(
+                          copy(step.proposal.arguments),
+                          task.controller.signal,
+                        );
         if (task.cancelled) fail('CANCELLED');
         this.task(handle, id);
         this.resource(task.owner, step.proposal.arguments.resource);
         this.grantStillValid(grant);
         for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
-        const result = z
-          .object({ resource: resourceRefSchema, text: z.string().max(16000) })
-          .strict()
-          .safeParse(raw);
+        const result =
+          step.proposal.toolId === 'web.observe'
+            ? webObserveResultSchema.safeParse(raw)
+            : z
+                .object({ resource: resourceRefSchema, text: z.string().max(16000) })
+                .strict()
+                .safeParse(raw);
         if (
           !result.success ||
           hash(result.data.resource) !== hash(step.proposal.arguments.resource)

@@ -611,6 +611,8 @@ export const webWaitForResultSchema = z
     (result) =>
       result.condition === 'document-ready' || result.status === 'timed_out' || !!result.element,
   );
+export type EryaWebObserveArgs = z.infer<typeof webObserveArgsSchema>;
+export type EryaWebObserveResult = z.infer<typeof webObserveResultSchema>;
 export const proposalSchema = z.discriminatedUnion('toolId', [
   z
     .object({

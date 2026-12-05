@@ -137,6 +137,7 @@ const VERIFIED_TOOLS = new Set<EryaToolId>([
   'sticky.move',
   'sticky.layout',
   'bookmark.create',
+  'web.observe',
 ]);
 
 const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =>

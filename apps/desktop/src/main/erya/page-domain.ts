@@ -2,6 +2,7 @@
 import type { WebContents } from 'electron';
 import { randomUUID } from 'node:crypto';
 import type { EryaResourceRef } from '../../shared/erya-contract';
+import type { WebTargetSnapshot } from './web-automation';
 interface PageTab {
   webContents: WebContents;
   workspaceId: string;
@@ -50,6 +51,29 @@ export class EryaPageDomain {
       profileId: this.host.profileId(),
       workspaceId: tab.workspaceId,
       windowId: tab.windowId,
+    };
+  }
+  /** 只读文档身份：与 readPage 共用同一导航 epoch，供网页观察服务解析目标。 */
+  document(tabId: string): WebTargetSnapshot | null {
+    const current = this.resource(tabId);
+    const tab = this.host.tabFor(tabId);
+    if (!current || !tab) return null;
+    let origin: string;
+    try {
+      origin = new URL(tab.webContents.getURL()).origin;
+    } catch {
+      return null;
+    }
+    return {
+      resource: current.ref,
+      profileId: current.profileId,
+      workspaceId: current.workspaceId,
+      windowId: current.windowId,
+      tabId,
+      origin,
+      frameRef: 'main',
+      documentRevision: current.ref.resourceRevision,
+      webContents: tab.webContents,
     };
   }
   async readPage(ref: EryaResourceRef, signal: AbortSignal) {

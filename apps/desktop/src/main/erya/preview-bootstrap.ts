@@ -33,6 +33,7 @@ import {
 import { EryaJournalClient } from './journal-client';
 import { EryaDurableSession } from './durable-session';
 import { EryaPageDomain } from './page-domain';
+import { WebAutomationService } from './web-automation';
 import { SqliteBookmarkPersistence } from '../bookmarks/sqlite-persistence';
 import { createEryaBookmarkDomain } from './bookmark-domain';
 import { createEryaNoteDomain } from './note-domain';
@@ -304,6 +305,10 @@ export function installEryaPreview(
         : undefined;
     },
   });
+  const webAutomation = new WebAutomationService({
+    profileId: profile,
+    targetFor: (tabId) => pages.document(tabId),
+  });
   const persistence = new SqliteBookmarkPersistence(ctx.storageLayer!.mainStore);
   const notebookService = ctx.settingsManager ? new NotebookDomain(ctx.settingsManager) : null;
   const availableNotebooks = () => {
@@ -551,6 +556,7 @@ export function installEryaPreview(
           resolve: (ref) =>
             ref.resourceType === 'tab' ? pages.resource(ref.resourceId) : target(ref),
           readPage: (ref, signal) => pages.readPage(ref, signal),
+          observeWeb: (args, context) => webAutomation.observe(args, context),
         },
         policy: {
           revision: () => b.group.policy.revision(),

@@ -88,16 +88,17 @@ describe('首批只读工具验收矩阵', () => {
     });
   }
 
-  it('schema-verified 只读工具仍不可用，写工具保持 pending', () => {
+  it('运行验收通过的只读工具标记可用，写工具保持 pending', () => {
     const capabilities = getEryaCapabilities();
     for (const toolId of ['page.read', 'note.read', 'task.read', 'sticky.read', ...calendarCases]) {
       const capability = capabilities.find((item) => item.toolId === toolId);
-      expect(capability?.verificationStatus).toBe('schema-verified');
-      expect(capability?.available).toBe(false);
-      expect(capability?.unavailableReason).toBe('not-verified');
+      expect(capability?.verificationStatus).toBe('verified');
+      expect(capability?.available).toBe(true);
+      expect(capability?.unavailableReason).toBeNull();
     }
     const send = capabilities.find((item) => item.toolId === 'mail.send');
     expect(send?.verificationStatus).toBe('pending');
     expect(send?.available).toBe(false);
+    expect(send?.unavailableReason).toBe('not-verified');
   });
 });

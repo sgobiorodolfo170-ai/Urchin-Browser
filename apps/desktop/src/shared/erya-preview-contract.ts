@@ -341,8 +341,8 @@ export const eryaToolCapabilitySchema = z
     toolId: toolIdSchema,
     toolVersion: z.literal(1),
     capabilityStatus: z.literal('preview'),
-    available: z.literal(false),
-    unavailableReason: z.literal('not-verified'),
+    available: z.boolean(),
+    unavailableReason: z.literal('not-verified').nullable(),
     actionIds: z.array(z.string().min(1).max(120)).min(1).max(8),
     permissionPolicy: z.enum(['R', 'N', 'W', 'H']),
     schemaVersion: z.literal(1),
@@ -359,7 +359,7 @@ export const eryaToolCapabilitySchema = z
       })
       .strict(),
     schemaReady: z.boolean(),
-    verificationStatus: z.enum(['pending', 'schema-verified']),
+    verificationStatus: z.enum(['pending', 'schema-verified', 'verified']),
   })
   .strict();
 export type EryaToolCapability = z.infer<typeof eryaToolCapabilitySchema>;

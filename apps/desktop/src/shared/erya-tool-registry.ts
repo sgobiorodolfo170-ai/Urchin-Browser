@@ -9,7 +9,7 @@ import type { EryaToolId } from './erya-contract';
 import { getEryaToolSchemaDefinition } from './erya-tool-schemas';
 
 export type EryaPermissionPolicy = 'R' | 'N' | 'W' | 'H';
-export type EryaToolVerificationStatus = 'pending' | 'schema-verified';
+export type EryaToolVerificationStatus = 'pending' | 'schema-verified' | 'verified';
 
 export interface EryaToolSchemaRefs {
   /** 输入参数 schema 的稳定引用；实际 Zod 校验器按此引用注册。 */
@@ -41,16 +41,17 @@ export interface EryaToolRegistryEntry {
   readonly schemaReady: boolean;
   readonly verificationStatus: EryaToolVerificationStatus;
   readonly capabilityStatus: 'preview';
-  readonly available: false;
-  readonly unavailableReason: 'not-verified';
+  /** 只有完成运行验收（正常、拒绝/撤权、版本变化）的工具才可标记可用。 */
+  readonly available: boolean;
+  readonly unavailableReason: 'not-verified' | null;
 }
 
 export interface EryaToolCapability {
   readonly toolId: EryaToolId;
   readonly toolVersion: 1;
   readonly capabilityStatus: 'preview';
-  readonly available: false;
-  readonly unavailableReason: 'not-verified';
+  readonly available: boolean;
+  readonly unavailableReason: 'not-verified' | null;
   readonly actionIds: readonly string[];
   readonly permissionPolicy: EryaPermissionPolicy;
   readonly schemaVersion: 1;
@@ -76,6 +77,26 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'calendar_check_conflicts',
   'calendar_find_free_slots',
 ]);
+
+/** 运行验收通过：正常读取、未授权/撤权拒绝、资源版本变化均有用例证据。 */
+const VERIFIED_TOOLS = new Set<EryaToolId>([
+  'page.read',
+  'note.read',
+  'task.read',
+  'sticky.read',
+  'calendar_list_calendars',
+  'calendar_list_events',
+  'calendar_get_event',
+  'calendar_check_conflicts',
+  'calendar_find_free_slots',
+]);
+
+const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =>
+  VERIFIED_TOOLS.has(toolId)
+    ? 'verified'
+    : SCHEMA_VERIFIED_TOOLS.has(toolId)
+      ? 'schema-verified'
+      : 'pending';
 
 const schemaRefsFor = (
   toolId: EryaToolId,
@@ -122,10 +143,10 @@ const entry = (
     testRefs,
     schemas: schemaRefsFor(toolId, scope, access === 'write'),
     schemaReady: getEryaToolSchemaDefinition(toolId) !== null,
-    verificationStatus: SCHEMA_VERIFIED_TOOLS.has(toolId) ? 'schema-verified' : 'pending',
+    verificationStatus: verificationStatusFor(toolId),
     capabilityStatus: 'preview' as const,
-    available: false as const,
-    unavailableReason: 'not-verified' as const,
+    available: VERIFIED_TOOLS.has(toolId),
+    unavailableReason: VERIFIED_TOOLS.has(toolId) ? null : ('not-verified' as const),
   });
 
 export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freeze([

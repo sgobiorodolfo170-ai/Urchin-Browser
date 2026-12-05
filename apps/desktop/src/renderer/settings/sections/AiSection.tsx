@@ -57,7 +57,7 @@ export function AiSection() {
             <section className="rounded-md border border-border p-5" aria-label="工具能力">
               <h2 className="mb-3 text-base font-medium">工具能力</h2>
               <p className="mb-3 text-sm text-text-secondary">
-                以下工具已登记到动作清单；通过逐动作验收前一律不可用，二丫不会把它们当作可调用工具。
+                以下工具已登记到动作清单；只有运行验收通过的工具标记为可用，其余一律不可调用。
               </p>
               <ul className="space-y-2 text-sm">
                 {data.capabilities.map((tool) => (
@@ -69,11 +69,13 @@ export function AiSection() {
                     <div className="shrink-0 text-right text-text-secondary">
                       <div>{tool.available ? '可用' : `不可用：${tool.unavailableReason}`}</div>
                       <div className="text-xs">
-                        {tool.schemaReady
-                          ? tool.verificationStatus === 'schema-verified'
-                            ? 'schema 已登记 · 待运行验收'
-                            : 'schema 已登记'
-                          : 'schema 待登记'}
+                        {tool.verificationStatus === 'verified'
+                          ? '运行验收通过'
+                          : tool.schemaReady
+                            ? tool.verificationStatus === 'schema-verified'
+                              ? 'schema 已登记 · 待运行验收'
+                              : 'schema 已登记'
+                            : 'schema 待登记'}
                       </div>
                     </div>
                   </li>

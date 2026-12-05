@@ -173,14 +173,14 @@ describe('二丫设置', () => {
     await waitFor(() => expect(f.requests).toHaveLength(1));
     expect(f.requests[0]!.credentials[0]!.credential).toBe('synthetic-key');
   });
-  it('renders registered tools as unavailable until verified', async () => {
+  it('renders verified tools as available and pending ones as unavailable', async () => {
     const capabilities: NonNullable<EryaPreviewData['capabilities']> = [
       {
         toolId: 'page.read',
         toolVersion: 1,
         capabilityStatus: 'preview',
-        available: false,
-        unavailableReason: 'not-verified',
+        available: true,
+        unavailableReason: null,
         actionIds: ['N-page.extract'],
         permissionPolicy: 'W',
         schemaVersion: 1,
@@ -195,6 +195,28 @@ describe('二丫设置', () => {
           receiptQuery: null,
         },
         schemaReady: true,
+        verificationStatus: 'verified',
+      },
+      {
+        toolId: 'mail.send',
+        toolVersion: 1,
+        capabilityStatus: 'preview',
+        available: false,
+        unavailableReason: 'not-verified',
+        actionIds: ['N-mail.message.send'],
+        permissionPolicy: 'H',
+        schemaVersion: 1,
+        supportedPlatforms: ['win32'],
+        receiptLookup: true,
+        cancelMode: 'cooperative',
+        adapterVersion: 1,
+        schemas: {
+          input: 'erya.tool.mail.send.args.v1',
+          output: 'erya.tool.mail.send.result.v1',
+          resourceResolver: 'erya.resource.profile.v1',
+          receiptQuery: 'erya.tool.mail.send.receipt.v1',
+        },
+        schemaReady: false,
         verificationStatus: 'pending',
       },
     ];
@@ -203,6 +225,9 @@ describe('二丫设置', () => {
     expect(await screen.findByRole('heading', { name: '工具能力' })).toBeVisible();
     expect(screen.getByText('page.read')).toBeVisible();
     expect(screen.getByText('N-page.extract')).toBeVisible();
-    expect(screen.getByText(/不可用：not-verified/)).toBeVisible();
+    expect(screen.getByText('可用')).toBeVisible();
+    expect(screen.getByText('运行验收通过')).toBeVisible();
+    expect(screen.getByText('mail.send')).toBeVisible();
+    expect(screen.getByText('不可用：not-verified')).toBeVisible();
   });
 });

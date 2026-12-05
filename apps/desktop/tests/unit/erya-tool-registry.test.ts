@@ -59,8 +59,19 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
     }
   });
 
-  it('能力查询：preview 工具一律不可用且给出原因', () => {
+  it('能力查询：只有运行验收通过的只读工具可用', () => {
     const schemaReadyTools = new Set([
+      'page.read',
+      'note.read',
+      'task.read',
+      'sticky.read',
+      'calendar_list_calendars',
+      'calendar_list_events',
+      'calendar_get_event',
+      'calendar_check_conflicts',
+      'calendar_find_free_slots',
+    ]);
+    const verifiedTools = new Set([
       'page.read',
       'note.read',
       'task.read',
@@ -74,16 +85,21 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
     const capabilities = getEryaCapabilities();
     expect(capabilities.length).toBe(ERYA_TOOL_REGISTRY.length);
     for (const capability of capabilities) {
+      const verified = verifiedTools.has(capability.toolId);
       expect(capability.capabilityStatus).toBe('preview');
-      expect(capability.available).toBe(false);
-      expect(capability.unavailableReason).toBe('not-verified');
+      expect(capability.available).toBe(verified);
+      expect(capability.unavailableReason).toBe(verified ? null : 'not-verified');
       expect(capability.actionIds.length).toBeGreaterThan(0);
       expect(capability.schemaVersion).toBe(1);
       expect(capability.adapterVersion).toBe(1);
       expect(capability.supportedPlatforms).toContain('win32');
       expect(capability.schemaReady).toBe(schemaReadyTools.has(capability.toolId));
       expect(capability.verificationStatus).toBe(
-        schemaReadyTools.has(capability.toolId) ? 'schema-verified' : 'pending',
+        verified
+          ? 'verified'
+          : schemaReadyTools.has(capability.toolId)
+            ? 'schema-verified'
+            : 'pending',
       );
       expect(capability.schemas.input).toBe(`erya.tool.${capability.toolId}.args.v1`);
       expect(capability.schemas.output).toBe(`erya.tool.${capability.toolId}.result.v1`);

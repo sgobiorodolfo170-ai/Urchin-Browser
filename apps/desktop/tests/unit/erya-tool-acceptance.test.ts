@@ -50,6 +50,13 @@ const draftInput = {
   subject: '合成主题',
   text: '合成正文',
 };
+const calendarEventInput = {
+  calendarId: 'cal-1',
+  title: '合成日程',
+  timeZone: 'UTC',
+  startAt: '2026-12-05T09:00:00.000Z',
+  endAt: '2026-12-05T10:00:00.000Z',
+};
 
 describe('首批只读工具验收矩阵', () => {
   const domainCases = [
@@ -151,6 +158,46 @@ describe('首批只读工具验收矩阵', () => {
     });
   }
 
+  const calendarWriteCases = [
+    {
+      toolId: 'calendar_create_event' as const,
+      args: { resource: calendarRef, request: { event: calendarEventInput } },
+      ref: calendarRef,
+      wrong: noteRef,
+    },
+    {
+      toolId: 'calendar_update_event' as const,
+      args: {
+        resource: calendarRef,
+        request: { eventId: 'event-1', expectedVersion: 1, event: calendarEventInput },
+      },
+      ref: calendarRef,
+      wrong: noteRef,
+    },
+    {
+      toolId: 'calendar_delete_event' as const,
+      args: {
+        resource: calendarRef,
+        request: { eventId: 'event-1', expectedVersion: 1 },
+      },
+      ref: calendarRef,
+      wrong: noteRef,
+    },
+  ];
+
+  for (const item of calendarWriteCases) {
+    it(`${item.toolId}：schema 接收合法参数、要求日历资源且保持写边界`, () => {
+      const schema = getEryaToolSchemaDefinition(item.toolId);
+      expect(schema).not.toBeNull();
+      expect(schema!.input.safeParse(item.args).success).toBe(true);
+      expect(schema!.input.safeParse({}).success).toBe(false);
+      expect(schema!.resourceResolver(item.ref)).toBe(true);
+      expect(schema!.resourceResolver(item.wrong)).toBe(false);
+      expect(schema!.outputStatus).toBe('defined');
+      expect(isEryaWriteTool(item.toolId)).toBe(true);
+    });
+  }
+
   it('运行验收通过的工具标记可用，未验收写工具保持 pending', () => {
     const capabilities = getEryaCapabilities();
     for (const toolId of [
@@ -164,13 +211,16 @@ describe('首批只读工具验收矩阵', () => {
       'mail.draft.update',
       'mail.send',
       ...calendarCases,
+      'calendar_create_event',
+      'calendar_update_event',
+      'calendar_delete_event',
     ]) {
       const capability = capabilities.find((item) => item.toolId === toolId);
       expect(capability?.verificationStatus).toBe('verified');
       expect(capability?.available).toBe(true);
       expect(capability?.unavailableReason).toBeNull();
     }
-    const pending = capabilities.find((item) => item.toolId === 'calendar_create_event');
+    const pending = capabilities.find((item) => item.toolId === 'notebook.create');
     expect(pending?.verificationStatus).toBe('pending');
     expect(pending?.available).toBe(false);
     expect(pending?.unavailableReason).toBe('not-verified');

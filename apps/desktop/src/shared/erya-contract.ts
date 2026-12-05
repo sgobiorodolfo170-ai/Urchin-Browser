@@ -199,6 +199,25 @@ export const mailDraftUpdateArgsSchema = z
   .object({ resource: mailDraftResource, draft: mailDraftInputSchema })
   .strict();
 export const mailSendArgsSchema = z.object({ resource: mailDraftResource }).strict();
+/** 日历写参数：请求复用日历通道合同，创建不携带模型可自填的幂等键。 */
+export const calendarCreateEventArgsSchema = z
+  .object({
+    resource: calendarResource,
+    request: calendarToolContracts.calendar_create_event.req.omit({ idempotencyKey: true }),
+  })
+  .strict();
+export const calendarUpdateEventArgsSchema = z
+  .object({
+    resource: calendarResource,
+    request: calendarToolContracts.calendar_update_event.req,
+  })
+  .strict();
+export const calendarDeleteEventArgsSchema = z
+  .object({
+    resource: calendarResource,
+    request: calendarToolContracts.calendar_delete_event.req,
+  })
+  .strict();
 export const noteCreateArgsSchema = z
   .object({
     resource: resourceRefSchema.refine(
@@ -458,36 +477,21 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
     .object({
       toolId: z.literal('calendar_create_event'),
       toolVersion: z.literal(1),
-      arguments: z
-        .object({
-          resource: calendarResource,
-          request: calendarToolContracts.calendar_create_event.req.omit({ idempotencyKey: true }),
-        })
-        .strict(),
+      arguments: calendarCreateEventArgsSchema,
     })
     .strict(),
   z
     .object({
       toolId: z.literal('calendar_update_event'),
       toolVersion: z.literal(1),
-      arguments: z
-        .object({
-          resource: calendarResource,
-          request: calendarToolContracts.calendar_update_event.req,
-        })
-        .strict(),
+      arguments: calendarUpdateEventArgsSchema,
     })
     .strict(),
   z
     .object({
       toolId: z.literal('calendar_delete_event'),
       toolVersion: z.literal(1),
-      arguments: z
-        .object({
-          resource: calendarResource,
-          request: calendarToolContracts.calendar_delete_event.req,
-        })
-        .strict(),
+      arguments: calendarDeleteEventArgsSchema,
     })
     .strict(),
   z

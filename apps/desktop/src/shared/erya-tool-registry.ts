@@ -81,6 +81,9 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'calendar_get_event',
   'calendar_check_conflicts',
   'calendar_find_free_slots',
+  'calendar_create_event',
+  'calendar_update_event',
+  'calendar_delete_event',
 ]);
 
 /** 运行验收通过：正常执行、拒绝/撤权、资源版本变化、未知回执与取消均有用例证据。 */
@@ -99,6 +102,9 @@ const VERIFIED_TOOLS = new Set<EryaToolId>([
   'calendar_get_event',
   'calendar_check_conflicts',
   'calendar_find_free_slots',
+  'calendar_create_event',
+  'calendar_update_event',
+  'calendar_delete_event',
 ]);
 
 const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =>
@@ -122,6 +128,8 @@ const schemaRefsFor = (
 
 const MAIL_TEST = 'apps/desktop/tests/unit/mail-manager.test.ts';
 const WRITE_RUNTIME_TEST = 'apps/desktop/tests/unit/erya-tool-write-runtime.test.ts';
+const CALENDAR_WRITE_RUNTIME_TEST =
+  'apps/desktop/tests/unit/erya-tool-calendar-write-runtime.test.ts';
 const CALENDAR_TEST = 'apps/desktop/tests/unit/calendar.test.ts';
 const NOTEBOOK_TEST = 'apps/desktop/tests/unit/notebook-domain.test.ts';
 const CANVAS_TEST = 'apps/desktop/tests/unit/sticky-canvas.test.tsx';
@@ -193,12 +201,15 @@ export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freez
   ]),
   entry('calendar_create_event', 'write', 'profile', ['N-calendar.createEvent'], 'W', [
     CALENDAR_TEST,
+    CALENDAR_WRITE_RUNTIME_TEST,
   ]),
   entry('calendar_update_event', 'write', 'profile', ['N-calendar.updateEvent'], 'W', [
     CALENDAR_TEST,
+    CALENDAR_WRITE_RUNTIME_TEST,
   ]),
   entry('calendar_delete_event', 'write', 'profile', ['N-calendar.deleteEvent'], 'W', [
     CALENDAR_TEST,
+    CALENDAR_WRITE_RUNTIME_TEST,
   ]),
   entry('notebook.create', 'write', 'profile', ['NF-NOTEBOOK/create'], 'W', [NOTEBOOK_TEST]),
   entry('notebook.rename', 'write', 'profile', ['NF-NOTEBOOK/rename'], 'W', [NOTEBOOK_TEST]),

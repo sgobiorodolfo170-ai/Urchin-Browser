@@ -198,12 +198,12 @@ describe('二丫设置', () => {
         verificationStatus: 'verified',
       },
       {
-        toolId: 'calendar_create_event',
+        toolId: 'notebook.create',
         toolVersion: 1,
         capabilityStatus: 'preview',
         available: false,
         unavailableReason: 'not-verified',
-        actionIds: ['N-calendar.createEvent'],
+        actionIds: ['NF-NOTEBOOK/create'],
         permissionPolicy: 'W',
         schemaVersion: 1,
         supportedPlatforms: ['win32'],
@@ -211,10 +211,10 @@ describe('二丫设置', () => {
         cancelMode: 'cooperative',
         adapterVersion: 1,
         schemas: {
-          input: 'erya.tool.calendar_create_event.args.v1',
-          output: 'erya.tool.calendar_create_event.result.v1',
+          input: 'erya.tool.notebook.create.args.v1',
+          output: 'erya.tool.notebook.create.result.v1',
           resourceResolver: 'erya.resource.profile.v1',
-          receiptQuery: 'erya.tool.calendar_create_event.receipt.v1',
+          receiptQuery: 'erya.tool.notebook.create.receipt.v1',
         },
         schemaReady: false,
         verificationStatus: 'pending',
@@ -227,7 +227,7 @@ describe('二丫设置', () => {
     expect(screen.getByText('N-page.extract')).toBeVisible();
     expect(screen.getByText('可用')).toBeVisible();
     expect(screen.getByText('运行验收通过')).toBeVisible();
-    expect(screen.getByText('calendar_create_event')).toBeVisible();
+    expect(screen.getByText('notebook.create')).toBeVisible();
     expect(screen.getByText('不可用：not-verified')).toBeVisible();
   });
 });

@@ -6,6 +6,7 @@
  * 一律标记不可用。本模块不改变运行时的工具执行逻辑。
  */
 import type { EryaToolId } from './erya-contract';
+import { getEryaToolSchemaDefinition } from './erya-tool-schemas';
 
 export type EryaPermissionPolicy = 'R' | 'N' | 'W' | 'H';
 
@@ -55,6 +56,8 @@ export interface EryaToolCapability {
   readonly cancelMode: 'cooperative' | 'best-effort' | 'none';
   readonly adapterVersion: 1;
   readonly schemas: EryaToolSchemaRefs;
+  /** 是否已注册真实 Zod 输入/输出 schema。 */
+  readonly schemaReady: boolean;
 }
 
 const schemaRefsFor = (
@@ -174,6 +177,7 @@ export function getEryaCapabilities(): readonly EryaToolCapability[] {
         cancelMode: item.cancelMode,
         adapterVersion: item.adapterVersion,
         schemas: item.schemas,
+        schemaReady: getEryaToolSchemaDefinition(item.toolId) !== null,
       }),
     ),
   );

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ERYA_TOOL_REGISTRY, getEryaCapabilities } from '../../src/shared/erya-tool-registry';
+import { getEryaToolSchemaDefinition } from '../../src/shared/erya-tool-schemas';
 import { toolIdSchema } from '../../src/shared/erya-contract';
 
 interface ActionRow {
@@ -59,6 +60,17 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
   });
 
   it('能力查询：preview 工具一律不可用且给出原因', () => {
+    const schemaReadyTools = new Set([
+      'page.read',
+      'note.read',
+      'task.read',
+      'sticky.read',
+      'calendar_list_calendars',
+      'calendar_list_events',
+      'calendar_get_event',
+      'calendar_check_conflicts',
+      'calendar_find_free_slots',
+    ]);
     const capabilities = getEryaCapabilities();
     expect(capabilities.length).toBe(ERYA_TOOL_REGISTRY.length);
     for (const capability of capabilities) {
@@ -69,6 +81,7 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       expect(capability.schemaVersion).toBe(1);
       expect(capability.adapterVersion).toBe(1);
       expect(capability.supportedPlatforms).toContain('win32');
+      expect(capability.schemaReady).toBe(schemaReadyTools.has(capability.toolId));
       expect(capability.schemas.input).toBe(`erya.tool.${capability.toolId}.args.v1`);
       expect(capability.schemas.output).toBe(`erya.tool.${capability.toolId}.result.v1`);
       expect(capability.schemas.resourceResolver).toMatch(/^erya\.resource\.(tab|profile)\.v1$/);
@@ -78,5 +91,47 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
         expect(capability.schemas.receiptQuery).toBeNull();
       }
     }
+  });
+
+  it('首批只读工具注册真实 schema 与资源解析器', () => {
+    const page = getEryaToolSchemaDefinition('page.read');
+    expect(page).not.toBeNull();
+    expect(
+      page!.input.safeParse({
+        resource: {
+          resourceType: 'tab',
+          resourceId: 'tab-1',
+          resourceRevision: 'rev-1',
+          scope: 'workspace',
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      page!.input.safeParse({
+        resource: {
+          resourceType: 'note',
+          resourceId: 'note-1',
+          resourceRevision: 'rev-1',
+          scope: 'profile',
+        },
+      }).success,
+    ).toBe(false);
+    expect(
+      page!.resourceResolver({
+        resourceType: 'tab',
+        resourceId: 'tab-1',
+        resourceRevision: 'rev-1',
+        scope: 'workspace',
+      }),
+    ).toBe(true);
+    expect(
+      page!.resourceResolver({
+        resourceType: 'note',
+        resourceId: 'note-1',
+        resourceRevision: 'rev-1',
+        scope: 'profile',
+      }),
+    ).toBe(false);
+    expect(getEryaToolSchemaDefinition('mail.send')).toBeNull();
   });
 });

@@ -66,9 +66,12 @@ export function AiSection() {
                       <div className="font-medium">{tool.toolId}</div>
                       <div className="text-text-secondary">{tool.actionIds.join(' · ')}</div>
                     </div>
-                    <span className="shrink-0 text-text-secondary">
-                      {tool.available ? '可用' : `不可用：${tool.unavailableReason}`}
-                    </span>
+                    <div className="shrink-0 text-right text-text-secondary">
+                      <div>{tool.available ? '可用' : `不可用：${tool.unavailableReason}`}</div>
+                      <div className="text-xs">
+                        {tool.schemaReady ? 'schema 已登记' : 'schema 待登记'}
+                      </div>
+                    </div>
                   </li>
                 ))}
               </ul>

@@ -194,6 +194,7 @@ describe('二丫设置', () => {
           resourceResolver: 'erya.resource.tab.v1',
           receiptQuery: null,
         },
+        schemaReady: true,
       },
     ];
     install(vi.fn(() => Promise.resolve({ ok: true, data: { ...data, capabilities } })));

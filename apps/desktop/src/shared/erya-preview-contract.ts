@@ -358,6 +358,7 @@ export const eryaToolCapabilitySchema = z
         receiptQuery: z.string().min(1).max(120).nullable(),
       })
       .strict(),
+    schemaReady: z.boolean(),
   })
   .strict();
 export type EryaToolCapability = z.infer<typeof eryaToolCapabilitySchema>;

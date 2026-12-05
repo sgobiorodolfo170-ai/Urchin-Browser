@@ -169,6 +169,17 @@ function main() {
     }
     checkPath(action, 'contract', index);
     checkPath(action, 'evidence', index);
+    if (action.testId && !action.testId.startsWith('planned:')) {
+      if (!existsSync(resolve(repoRoot, action.testId))) {
+        fail(`${actionId}: testId 测试文件不存在: ${action.testId}`);
+      }
+    }
+    if (!['template-derived', 'complete'].includes(action.detailStatus)) {
+      fail(`${actionId}: detailStatus 必须为 template-derived 或 complete`);
+    }
+    if (!['existing', 'planned', 'pending'].includes(action.testStatus)) {
+      fail(`${actionId}: testStatus 非法 ${action.testStatus}`);
+    }
 
     if (!SOURCE_KIND.has(action.sourceKind))
       fail(`${actionId}: sourceKind 非法 ${action.sourceKind}`);
@@ -695,6 +706,8 @@ function main() {
     registeredTools: included.filter((action) => action.toolStatus === 'preview').length,
     plannedTools: included.filter((action) => action.toolStatus === 'planned').length,
     noTool: included.filter((action) => action.toolStatus === 'none').length,
+    existingTests: included.filter((action) => action.testStatus === 'existing').length,
+    plannedTests: included.filter((action) => action.testStatus === 'planned').length,
   };
   for (const [key, value] of Object.entries(computed)) {
     if (manifest.coverage?.[key] !== value) {
@@ -714,6 +727,9 @@ function main() {
   if (missingTestCount > 0) {
     warn(`尚未关联 testId 的动作 ${missingTestCount} 个（ALL-01 出口前补齐）`);
   }
+  if (computed.plannedTests > 0) {
+    warn(`testId 为 planned 引用的动作 ${computed.plannedTests} 个（需在能力实现时补真实用例）`);
+  }
 
   if (FINAL) {
     if (pendingSurfaces.length > 0) fail('--final：仍存在待展开面，未达到 ALL-01 出口条件');
@@ -721,6 +737,12 @@ function main() {
     const missingTest = included.filter((action) => !action.testId);
     if (missingTest.length > 0) {
       fail(`--final：仍有 ${missingTest.length} 个动作未关联 testId`);
+    }
+    const templateOnly = included.filter(
+      (action) => action.detailStatus === 'template-only' || !action.detailStatus,
+    );
+    if (templateOnly.length > 0) {
+      fail(`--final：仍有 ${templateOnly.length} 个动作未补齐字段级细节`);
     }
   }
 
@@ -733,6 +755,7 @@ function main() {
     `NF 其余领域 ${nfRemainingCount}；` +
     `ERYA 输入 ${ERYA_INPUT_EXPECTED.length} / 气泡 ${ERYA_BUBBLE_ROLES.length * ERYA_BUBBLE_OPS.length + 2} / 工作台 ${Object.keys(WORKBENCH_EXPECTED).length * 6}；` +
     `ERYA 设置 ${ERYA_BUBBLE_SETTING_ROLES.length * ERYA_BUBBLE_SETTING_FIELDS.length * 3 + ERYA_SETTINGS_SECTIONS.length * 3} / 数据 ${ERYA_DATA_OPS.length}；` +
+    `测试引用 ${computed.existingTests}/${computed.plannedTests}；` +
     `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 
   for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);

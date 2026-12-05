@@ -1578,6 +1578,112 @@ const RESOURCE_SCOPE = {
   extension: 'profile',
 };
 
+const DETAILS_BY_VERIFICATION = {
+  'V-T': {
+    preconditions: ['目标窗口/工作区/标签存在且身份可解析', '导航或销毁前检查未保存内容'],
+    postconditions: ['管理器回读顺序/归属/URL 或窗口状态'],
+    cancelMode: 'best-effort',
+    compensation: 'none',
+    receiptLookup: false,
+  },
+  'V-D': {
+    preconditions: ['对象 ID、实际 profile/workspace 范围与 revision 有效'],
+    postconditions: ['回读目标字段与数量', '版本冲突拒绝'],
+    cancelMode: 'cooperative',
+    compensation: '按操作键对账，不盲重试',
+    receiptLookup: true,
+  },
+  'V-F': {
+    preconditions: ['受控 fileRef/真实路径/内容版本与锁检查'],
+    postconditions: ['回读摘要/格式/路径/大小'],
+    cancelMode: 'cooperative',
+    compensation: '临时文件原子落地',
+    receiptLookup: true,
+  },
+  'V-J': {
+    preconditions: ['jobId、来源范围、提供方与预算'],
+    postconditions: ['回读任务状态与实际产物'],
+    cancelMode: 'requested/cancelled',
+    compensation: '按 jobId 查询，不重复提交',
+    receiptLookup: true,
+  },
+  'V-S': {
+    preconditions: ['允许键/类型/旧值与 revision 明确'],
+    postconditions: ['回读生效值，必要时检测重启后值'],
+    cancelMode: 'none',
+    compensation: '回滚需新版本校验',
+    receiptLookup: false,
+  },
+  'V-U': {
+    preconditions: ['可信窗口/面板、用户意图与视图 revision'],
+    postconditions: ['主进程或可信 UI 回执与状态回读'],
+    cancelMode: 'none',
+    compensation: 'none',
+    receiptLookup: false,
+  },
+  'V-M': {
+    preconditions: ['原合同稳定身份、账号/日历、版本与时区'],
+    postconditions: ['按合同回读目标字段'],
+    cancelMode: 'cooperative',
+    compensation: '按合同与操作键',
+    receiptLookup: true,
+  },
+};
+
+const TEST_FILE_BY_DOMAIN = {
+  tab: 'apps/desktop/tests/unit/tab-manager.test.ts',
+  window: 'apps/desktop/tests/unit/window-manager.test.ts',
+  workspace: 'apps/desktop/tests/unit/workspace-register-handlers.test.ts',
+  history: 'apps/desktop/tests/unit/history-register-handlers.test.ts',
+  bookmark: 'apps/desktop/tests/unit/bookmark-register-handlers.test.ts',
+  settings: 'apps/desktop/tests/unit/settings-register-handlers.test.ts',
+  ui: 'apps/desktop/tests/unit/layout-dedupe.test.ts',
+  download: 'apps/desktop/tests/unit/download-register-handlers.test.ts',
+  import: 'apps/desktop/tests/unit/import-register-handlers.test.ts',
+  backup: 'apps/desktop/tests/unit/backup-create-roundtrip.test.ts',
+  dialog: 'apps/desktop/tests/unit/file-handlers.test.ts',
+  file: 'apps/desktop/tests/unit/file-handlers.test.ts',
+  editor: 'apps/desktop/tests/unit/editor-handlers.test.ts',
+  'file-association': 'apps/desktop/tests/unit/file-association-handlers.test.ts',
+  pihost: 'apps/desktop/tests/unit/pi-web-host-register-handlers.test.ts',
+  dsh: 'apps/desktop/tests/unit/deepseek-harness-register-handlers.test.ts',
+  screenshot: 'apps/desktop/tests/unit/capture-overlay.test.ts',
+  clipper: 'apps/desktop/tests/e2e/clipper.spec.ts',
+  page: 'apps/desktop/tests/unit/page-context-ipc-handlers.test.ts',
+  translate: 'apps/desktop/tests/e2e/translate.spec.ts',
+  mail: 'apps/desktop/tests/unit/mail-manager.test.ts',
+  update: 'apps/desktop/tests/unit/update-register-handlers.test.ts',
+  runtime: 'apps/desktop/tests/unit/runtime-portable-node.test.ts',
+  logs: 'apps/desktop/tests/unit/startup-log.test.ts',
+  calendar: 'apps/desktop/tests/unit/calendar.test.ts',
+  notebook: 'apps/desktop/tests/unit/notebook-domain.test.ts',
+  note: 'apps/desktop/tests/unit/note-editor.test.tsx',
+  task: 'apps/desktop/tests/unit/notebook-domain.test.ts',
+  canvas: 'apps/desktop/tests/unit/sticky-canvas.test.tsx',
+  'note-ui': 'apps/desktop/tests/unit/notebook-view.test.tsx',
+  layout: 'apps/desktop/tests/unit/layout-noop.test.ts',
+  'page-ui': 'apps/desktop/tests/unit/zoom-control.test.ts',
+  viewer: 'apps/desktop/tests/unit/file-viewer.test.tsx',
+  system: 'apps/desktop/tests/unit/lifecycle-cleanup.test.ts',
+  devtools: 'apps/desktop/tests/unit/devtools-shortcuts.test.ts',
+  extension: 'apps/desktop/tests/unit/extension-loader.test.ts',
+  'genoffice-home': 'apps/desktop/tests/unit/genoffice-home-handlers.test.ts',
+  'genoffice-editor': 'apps/desktop/tests/e2e/genoffice-editors.spec.ts',
+  'erya-input': 'apps/desktop/tests/unit/erya-omnibox.test.tsx',
+  'erya-bubble': 'apps/desktop/tests/unit/erya-bubble.test.tsx',
+  'erya-settings': 'apps/desktop/tests/unit/erya-settings.test.tsx',
+  'erya-data': 'apps/desktop/tests/unit/erya-session.test.ts',
+};
+
+function testFileFor(domain, operation) {
+  if (domain === 'workbench') {
+    return operation?.startsWith('dsh.')
+      ? 'apps/desktop/tests/unit/deepseek-harness-register-handlers.test.ts'
+      : 'apps/desktop/tests/unit/pi-web-host-register-handlers.test.ts';
+  }
+  return TEST_FILE_BY_DOMAIN[domain];
+}
+
 function read(rel) {
   return readFileSync(resolve(repoRoot, rel), 'utf8');
 }
@@ -2030,6 +2136,8 @@ function makeAction({
         ? '内部协议/兼容入口，不注册模型工具'
         : null);
   const actionDomain = channel ? domainOf(channel) : domain;
+  const details = DETAILS_BY_VERIFICATION[verificationTemplate] ?? DETAILS_BY_VERIFICATION['V-U'];
+  const testFile = testFileFor(actionDomain, operation);
   return {
     actionId,
     name: channel ?? operation,
@@ -2052,14 +2160,14 @@ function makeAction({
     resourceScope: RESOURCE_SCOPE[actionDomain] ?? 'unknown',
     coverage: excluded ? 'excluded' : 'included',
     exclusionReason,
-    detailStatus: 'template-only',
-    preconditions: [],
-    postconditions: [],
-    cancelMode: 'unknown',
-    compensation: 'unknown',
-    receiptLookup: false,
-    testId: null,
-    testStatus: 'pending',
+    detailStatus: 'template-derived',
+    preconditions: details.preconditions,
+    postconditions: details.postconditions,
+    cancelMode: details.cancelMode,
+    compensation: details.compensation,
+    receiptLookup: details.receiptLookup,
+    testId: testFile ?? `planned:${actionId}`,
+    testStatus: testFile ? 'existing' : 'planned',
     lastVerifiedAt: null,
     notes,
   };
@@ -2368,6 +2476,8 @@ function main() {
       registeredTools: included.filter((action) => action.toolStatus === 'preview').length,
       plannedTools: included.filter((action) => action.toolStatus === 'planned').length,
       noTool: included.filter((action) => action.toolStatus === 'none').length,
+      existingTests: included.filter((action) => action.testStatus === 'existing').length,
+      plannedTests: included.filter((action) => action.testStatus === 'planned').length,
     },
     actions,
   };
@@ -2397,6 +2507,7 @@ function main() {
     `| 计划工具 | ${manifest.coverage.plannedTools} | 有拟 toolId，尚未登记 |`,
     `| 无工具（含交接/受控分支） | ${manifest.coverage.noTool} | 需领域适配或人工接管 |`,
     `| 已验收 V | ${manifest.coverage.verified} | 尚无逐动作验收，不发布覆盖率比例 |`,
+    `| 测试引用（现有/计划） | ${manifest.coverage.existingTests} / ${manifest.coverage.plannedTests} | 现有测试文件映射；未覆盖的标 planned |`,
     `| 仅人工交接 H | ${manifest.coverage.handoff} | 不计入自动覆盖 |`,
     `| unknown | ${manifest.coverage.unknown} | 当前清单已清零；字段级细节见下方限制 |`,
     '',
@@ -2471,7 +2582,8 @@ function main() {
     '',
     '## 12. 当前限制（不能宣称 ALL-01 完成）',
     '',
-    '- 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。',
+    '- 前置/后置条件、取消/补偿与回执已按核验模板模板化补齐；逐动作定制仍需在实现验收时确认。',
+    `- testId 已映射现有单测/E2E ${manifest.coverage.existingTests} 个；其余 ${manifest.coverage.plannedTests} 个为 planned 引用，需在能力实现时补真实用例。`,
     '- RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。',
     '- 资源归属按领域默认值推导，需逐动作核验（尤其跨工作区/无痕边界）。',
     '- 检查脚本尚未接入 `pnpm verify` 硬门禁；本报告不提供 0/100 等猜测覆盖率。',

@@ -82,6 +82,9 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       expect(capability.adapterVersion).toBe(1);
       expect(capability.supportedPlatforms).toContain('win32');
       expect(capability.schemaReady).toBe(schemaReadyTools.has(capability.toolId));
+      expect(capability.verificationStatus).toBe(
+        schemaReadyTools.has(capability.toolId) ? 'schema-verified' : 'pending',
+      );
       expect(capability.schemas.input).toBe(`erya.tool.${capability.toolId}.args.v1`);
       expect(capability.schemas.output).toBe(`erya.tool.${capability.toolId}.result.v1`);
       expect(capability.schemas.resourceResolver).toMatch(/^erya\.resource\.(tab|profile)\.v1$/);

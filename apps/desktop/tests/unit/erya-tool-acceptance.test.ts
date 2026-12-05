@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'vitest';
+import { isEryaWriteTool } from '../../src/shared/erya-contract';
+import { getEryaCapabilities } from '../../src/shared/erya-tool-registry';
+import { getEryaToolSchemaDefinition } from '../../src/shared/erya-tool-schemas';
+
+const tabRef = {
+  resourceType: 'tab' as const,
+  resourceId: 'tab-1',
+  resourceRevision: 'rev-1',
+  scope: 'workspace' as const,
+};
+const noteRef = {
+  resourceType: 'note' as const,
+  resourceId: 'note-1',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
+const taskRef = {
+  resourceType: 'task-item' as const,
+  resourceId: 'task-1',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
+const stickyRef = {
+  resourceType: 'sticky' as const,
+  resourceId: 'sticky-1',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
+const calendarRef = {
+  resourceType: 'calendar' as const,
+  resourceId: 'cal-1',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
+
+describe('首批只读工具验收矩阵', () => {
+  const domainCases = [
+    { toolId: 'page.read' as const, args: { resource: tabRef }, ref: tabRef, wrong: noteRef },
+    {
+      toolId: 'note.read' as const,
+      args: { resource: noteRef, notebookId: 'nb-1' },
+      ref: noteRef,
+      wrong: tabRef,
+    },
+    {
+      toolId: 'task.read' as const,
+      args: { resource: taskRef, notebookId: 'nb-1' },
+      ref: taskRef,
+      wrong: noteRef,
+    },
+    {
+      toolId: 'sticky.read' as const,
+      args: { resource: stickyRef, notebookId: 'nb-1' },
+      ref: stickyRef,
+      wrong: taskRef,
+    },
+  ];
+
+  for (const item of domainCases) {
+    it(`${item.toolId}：schema 接收合法参数并拒绝空参数/错误资源`, () => {
+      const schema = getEryaToolSchemaDefinition(item.toolId);
+      expect(schema).not.toBeNull();
+      expect(schema!.input.safeParse(item.args).success).toBe(true);
+      expect(schema!.input.safeParse({}).success).toBe(false);
+      expect(schema!.resourceResolver(item.ref)).toBe(true);
+      expect(schema!.resourceResolver(item.wrong)).toBe(false);
+      expect(isEryaWriteTool(item.toolId)).toBe(false);
+    });
+  }
+
+  const calendarCases = [
+    'calendar_list_calendars',
+    'calendar_list_events',
+    'calendar_get_event',
+    'calendar_check_conflicts',
+    'calendar_find_free_slots',
+  ] as const;
+
+  for (const toolId of calendarCases) {
+    it(`${toolId}：拒绝空参数、要求日历资源且保持只读`, () => {
+      const schema = getEryaToolSchemaDefinition(toolId);
+      expect(schema).not.toBeNull();
+      expect(schema!.input.safeParse({}).success).toBe(toolId === 'calendar_list_calendars');
+      expect(schema!.resourceResolver(calendarRef)).toBe(true);
+      expect(schema!.resourceResolver(noteRef)).toBe(false);
+      expect(isEryaWriteTool(toolId)).toBe(false);
+    });
+  }
+
+  it('schema-verified 只读工具仍不可用，写工具保持 pending', () => {
+    const capabilities = getEryaCapabilities();
+    for (const toolId of ['page.read', 'note.read', 'task.read', 'sticky.read', ...calendarCases]) {
+      const capability = capabilities.find((item) => item.toolId === toolId);
+      expect(capability?.verificationStatus).toBe('schema-verified');
+      expect(capability?.available).toBe(false);
+      expect(capability?.unavailableReason).toBe('not-verified');
+    }
+    const send = capabilities.find((item) => item.toolId === 'mail.send');
+    expect(send?.verificationStatus).toBe('pending');
+    expect(send?.available).toBe(false);
+  });
+});

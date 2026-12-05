@@ -69,7 +69,11 @@ export function AiSection() {
                     <div className="shrink-0 text-right text-text-secondary">
                       <div>{tool.available ? '可用' : `不可用：${tool.unavailableReason}`}</div>
                       <div className="text-xs">
-                        {tool.schemaReady ? 'schema 已登记' : 'schema 待登记'}
+                        {tool.schemaReady
+                          ? tool.verificationStatus === 'schema-verified'
+                            ? 'schema 已登记 · 待运行验收'
+                            : 'schema 已登记'
+                          : 'schema 待登记'}
                       </div>
                     </div>
                   </li>

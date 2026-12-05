@@ -9,6 +9,7 @@ import type { EryaToolId } from './erya-contract';
 import { getEryaToolSchemaDefinition } from './erya-tool-schemas';
 
 export type EryaPermissionPolicy = 'R' | 'N' | 'W' | 'H';
+export type EryaToolVerificationStatus = 'pending' | 'schema-verified';
 
 export interface EryaToolSchemaRefs {
   /** 输入参数 schema 的稳定引用；实际 Zod 校验器按此引用注册。 */
@@ -37,6 +38,8 @@ export interface EryaToolRegistryEntry {
   readonly adapterVersion: 1;
   readonly testRefs: readonly string[];
   readonly schemas: EryaToolSchemaRefs;
+  readonly schemaReady: boolean;
+  readonly verificationStatus: EryaToolVerificationStatus;
   readonly capabilityStatus: 'preview';
   readonly available: false;
   readonly unavailableReason: 'not-verified';
@@ -58,7 +61,21 @@ export interface EryaToolCapability {
   readonly schemas: EryaToolSchemaRefs;
   /** 是否已注册真实 Zod 输入/输出 schema。 */
   readonly schemaReady: boolean;
+  /** 验收层级：schema-verified 仅代表 schema/资源/只读边界通过，不代表运行验收。 */
+  readonly verificationStatus: EryaToolVerificationStatus;
 }
+
+const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
+  'page.read',
+  'note.read',
+  'task.read',
+  'sticky.read',
+  'calendar_list_calendars',
+  'calendar_list_events',
+  'calendar_get_event',
+  'calendar_check_conflicts',
+  'calendar_find_free_slots',
+]);
 
 const schemaRefsFor = (
   toolId: EryaToolId,
@@ -104,6 +121,8 @@ const entry = (
     adapterVersion: 1 as const,
     testRefs,
     schemas: schemaRefsFor(toolId, scope, access === 'write'),
+    schemaReady: getEryaToolSchemaDefinition(toolId) !== null,
+    verificationStatus: SCHEMA_VERIFIED_TOOLS.has(toolId) ? 'schema-verified' : 'pending',
     capabilityStatus: 'preview' as const,
     available: false as const,
     unavailableReason: 'not-verified' as const,
@@ -178,6 +197,7 @@ export function getEryaCapabilities(): readonly EryaToolCapability[] {
         adapterVersion: item.adapterVersion,
         schemas: item.schemas,
         schemaReady: getEryaToolSchemaDefinition(item.toolId) !== null,
+        verificationStatus: item.verificationStatus,
       }),
     ),
   );

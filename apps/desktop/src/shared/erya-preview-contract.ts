@@ -359,6 +359,7 @@ export const eryaToolCapabilitySchema = z
       })
       .strict(),
     schemaReady: z.boolean(),
+    verificationStatus: z.enum(['pending', 'schema-verified']),
   })
   .strict();
 export type EryaToolCapability = z.infer<typeof eryaToolCapabilitySchema>;

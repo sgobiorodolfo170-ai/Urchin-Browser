@@ -195,6 +195,7 @@ describe('二丫设置', () => {
           receiptQuery: null,
         },
         schemaReady: true,
+        verificationStatus: 'pending',
       },
     ];
     install(vi.fn(() => Promise.resolve({ ok: true, data: { ...data, capabilities } })));

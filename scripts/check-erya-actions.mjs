@@ -22,6 +22,8 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const MANIFEST = 'docs/erya(二丫)/assets/action-manifest.json';
 const DESIGN_DOC = 'docs/erya(二丫)/13-二丫全能力接入设计.md';
 const GENOFFICE_HANDLERS = 'apps/desktop/src/main/genoffice/home-handlers.ts';
+const GENOFFICE_PATHS = 'apps/desktop/src/main/genoffice/paths.ts';
+const GENOFFICE_EDITOR_OPERATIONS = ['readSelection', 'edit', 'save', 'export', 'undo'];
 const IPC_SCHEMA = 'packages/ipc-contract/src/schemas/ipc-schema.ts';
 const CALENDAR_SCHEMA = 'packages/ipc-contract/src/schemas/calendar.ts';
 
@@ -47,6 +49,7 @@ const ORIGIN = new Set([
   'design-nf',
   'design-settings',
   'design-genoffice-home',
+  'design-genoffice-editor',
 ]);
 const RESOURCE_SCOPE = new Set(['profile', 'workspace', 'window', 'tab', 'unknown']);
 
@@ -89,6 +92,12 @@ function parseGenofficeHomeRows(source) {
 
 function parseGenofficeSourceMethods(source) {
   return [...source.matchAll(/case '([^']+)'/g)].map((match) => match[1]);
+}
+
+function parseGenofficeEditorKinds(source) {
+  const block = source.match(/export const GENOFFICE_KINDS = \[([\s\S]*?)\] as const/);
+  if (!block) return [];
+  return [...block[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
 }
 
 function requireString(action, field, index) {
@@ -349,6 +358,57 @@ function main() {
     fail('baseline.genofficeHomeReal 与设计表真实方法数不一致');
   }
 
+  // GenOffice Editor：六编辑器 × 五操作，全部 planned，能力探测前不得标记可用。
+  const editorKinds = parseGenofficeEditorKinds(read(GENOFFICE_PATHS));
+  if (editorKinds.length !== 6) {
+    fail(`GENOFFICE_KINDS 六编辑器应为 6，实际 ${editorKinds.length}`);
+  }
+  const allowedEditorIds = new Set();
+  for (const kind of editorKinds) {
+    for (const operation of GENOFFICE_EDITOR_OPERATIONS) {
+      const id = `NF-GENOFFICE-EDITOR/${kind}/${operation}`;
+      allowedEditorIds.add(id);
+      const action = manifest.actions.find((item) => item.actionId === id);
+      if (!action) {
+        fail(`GenOffice Editor 缺少动作: ${id}`);
+        continue;
+      }
+      const expectedPolicy = operation === 'readSelection' ? 'R' : 'W';
+      if (action.policy !== expectedPolicy) {
+        fail(`${id}: policy 应为 ${expectedPolicy}，实际 ${action.policy}`);
+      }
+      if (action.verificationTemplate !== 'V-F') {
+        fail(`${id}: 核验模板应为 V-F，实际 ${action.verificationTemplate}`);
+      }
+      if (action.phase !== 'G') fail(`${id}: GenOffice Editor phase 应为 G`);
+      if (action.capabilityStatus !== 'planned') {
+        fail(`${id}: 能力探测前 capabilityStatus 必须为 planned`);
+      }
+      if (action.coverage !== 'included') fail(`${id}: planned 动作应保留在覆盖分母`);
+      if (!action.toolId) fail(`${id}: 必须登记拟 toolId`);
+      if (action.toolStatus !== 'planned') fail(`${id}: toolStatus 应为 planned`);
+    }
+  }
+  for (const action of manifest.actions.filter((item) =>
+    item.actionId.startsWith('NF-GENOFFICE-EDITOR/'),
+  )) {
+    if (!allowedEditorIds.has(action.actionId)) {
+      fail(`GenOffice Editor 动作不在六编辑器矩阵内: ${action.actionId}`);
+    }
+  }
+  if (manifest.baseline?.genofficeEditorKinds !== editorKinds.length) {
+    fail('baseline.genofficeEditorKinds 与源码编辑器数不一致');
+  }
+  if (manifest.baseline?.genofficeEditorOperations !== GENOFFICE_EDITOR_OPERATIONS.length) {
+    fail('baseline.genofficeEditorOperations 与操作数不一致');
+  }
+  if (
+    manifest.baseline?.genofficeEditorActions !==
+    editorKinds.length * GENOFFICE_EDITOR_OPERATIONS.length
+  ) {
+    fail('baseline.genofficeEditorActions 与矩阵动作数不一致');
+  }
+
   // 覆盖率统计必须与清单一致，防止手工修改后漂移。
   const included = manifest.actions.filter((action) => action.coverage === 'included');
   const computed = {
@@ -395,6 +455,7 @@ function main() {
     `主 IPC ${coveredMain.size}/${mainChannels.size}；日历 ${coveredCalendar.size}/${calendarChannels.size}；` +
     `设置键 ${settingsRows.length}（动作 ${settingsRows.length * 3}）；` +
     `GenOffice Home ${genofficeRows.length}（真实 ${genofficeRealCount}/桩 ${genofficeStubCount}）；` +
+    `GenOffice Editor ${editorKinds.length}×${GENOFFICE_EDITOR_OPERATIONS.length}=${editorKinds.length * GENOFFICE_EDITOR_OPERATIONS.length}；` +
     `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 
   for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);

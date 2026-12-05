@@ -301,7 +301,6 @@ const REGISTERED_TOOL_ALIASES = {
 
 const PENDING_SURFACES = [
   'NF 其余领域（NOTE-UI / NF-SETTINGS 界面语义命令 / LAYOUT / PAGE-UI / VIEWER / SYSTEM / DEVTOOLS / EXTENSION / ERYA-*）',
-  'GenOffice Editor 能力矩阵',
   'Pi / DSH 工作台任务协议',
 ];
 
@@ -355,6 +354,18 @@ const GENOFFICE_HOME_UI = new Set([
   'integrations.copyText',
   'integrations.pickSkillDir',
 ]);
+
+const GENOFFICE_PATHS = 'apps/desktop/src/main/genoffice/paths.ts';
+const GENOFFICE_EDITOR_CONTRACT = 'apps/desktop/src/main/genoffice/integration.ts';
+const GENOFFICE_EDITOR_OPERATIONS = ['readSelection', 'edit', 'save', 'export', 'undo'];
+const GENOFFICE_EDITOR_NOTES = {
+  markdown: 'Markdown 源码编辑器；读选/编辑/保存/导出/撤销需版本化适配与能力探测',
+  pdf: 'PDF 按实际格式能力探测；不承诺文本编辑，批注/表单能力另行确认',
+  html: 'HTML 源码/预览编辑器；读选/编辑/保存/导出/撤销需版本化适配',
+  docs: '文档编辑器；不以 Home 可打开文档声称可编辑，需版本化供应商适配',
+  slides: '演示编辑器；读选/编辑/保存/导出/撤销需版本化供应商适配',
+  sheets: '表格编辑器；读选/编辑/保存/导出/撤销需版本化供应商适配',
+};
 
 /** NF 首域（2026-12-05，ALL-01 第 2 步）：笔记本/笔记/任务/画布便签/邮件草稿。 */
 const NF_ACTIONS = [
@@ -929,6 +940,13 @@ function parseGenofficeHomeRows(source) {
   }));
 }
 
+/** `GENOFFICE_KINDS` 是六编辑器的源码真源。 */
+function parseGenofficeEditorKinds(source) {
+  const block = source.match(/export const GENOFFICE_KINDS = \[([\s\S]*?)\] as const/);
+  if (!block) return [];
+  return [...block[1].matchAll(/'([^']+)'/g)].map((match) => match[1]);
+}
+
 /** registry.ts 的工具 ID：字面量 + `...([...] as const)` 数组。 */
 function parseRegisteredTools(source) {
   const tools = new Set();
@@ -967,6 +985,7 @@ function buildActions({
   designRows,
   settingsRows,
   genofficeHomeRows,
+  genofficeEditorKinds,
   registeredTools,
 }) {
   const mainSet = new Set(mainChannels);
@@ -1181,6 +1200,32 @@ function buildActions({
     );
   }
 
+  for (const kind of genofficeEditorKinds) {
+    for (const operation of GENOFFICE_EDITOR_OPERATIONS) {
+      const policy = operation === 'readSelection' ? 'R' : 'W';
+      actions.push(
+        makeAction({
+          actionId: `NF-GENOFFICE-EDITOR/${kind}/${operation}`,
+          channel: null,
+          operation: `${kind}.${operation}`,
+          domain: 'genoffice-editor',
+          decision: `genoffice.${kind}.${operation}`,
+          policy,
+          verificationTemplate: 'V-F',
+          phase: 'G',
+          sourceKind: 'non-rpc',
+          contract: GENOFFICE_EDITOR_CONTRACT,
+          evidence: `vendor/genoffice/apps/${kind}/src/renderer/App.tsx`,
+          notes: `${GENOFFICE_EDITOR_NOTES[kind] ?? '六编辑器能力探测待做'}；设计文档 13 §2.3 NF-GENOFFICE-EDITOR`,
+          origin: 'design-genoffice-editor',
+          toolId: `genoffice.${kind}.${operation}`,
+          currentToolId: null,
+          status: 'planned',
+        }),
+      );
+    }
+  }
+
   // 稳定输出：actionId 排序
   actions.sort((a, b) => a.actionId.localeCompare(b.actionId));
   return { actions, coveredMain, coveredCalendar };
@@ -1332,12 +1377,29 @@ function renderGenofficeHomeTable(rows, stubs) {
   return `${table}\n${stubLine}\n`;
 }
 
+function renderGenofficeEditorTable(kinds, actions) {
+  const header =
+    `| 编辑器 | ${GENOFFICE_EDITOR_OPERATIONS.join(' | ')} |\n` +
+    `| --- | ${GENOFFICE_EDITOR_OPERATIONS.map(() => '---').join(' | ')} |\n`;
+  const rows = kinds.map((kind) => {
+    const cells = GENOFFICE_EDITOR_OPERATIONS.map((operation) => {
+      const action = actions.find(
+        (item) => item.actionId === `NF-GENOFFICE-EDITOR/${kind}/${operation}`,
+      );
+      return action ? `${action.policy}·${action.capabilityStatus}` : '—';
+    });
+    return `| ${kind} | ${cells.join(' | ')} |`;
+  });
+  return header + rows.join('\n') + '\n';
+}
+
 function main() {
   const mainChannels = parseChannels(read(IPC_SCHEMA));
   const calendarChannels = parseChannels(read(CALENDAR_SCHEMA));
   const designRows = parseDesignRows(read(DESIGN_DOC));
   const settingsRows = parseSettingsRows(read(DESIGN_DOC));
   const genofficeHomeRows = parseGenofficeHomeRows(read(DESIGN_DOC));
+  const genofficeEditorKinds = parseGenofficeEditorKinds(read(GENOFFICE_PATHS));
   const registeredTools = parseRegisteredTools(read(REGISTRY));
   const appVersion = parseAppVersion(read(CHANGELOG));
 
@@ -1350,6 +1412,9 @@ function main() {
   if (genofficeHomeRows.length !== 91) {
     throw new Error(`设计文档 §2.5 GenOffice Home 方法应为 91，实际 ${genofficeHomeRows.length}`);
   }
+  if (genofficeEditorKinds.length !== 6) {
+    throw new Error(`GENOFFICE_KINDS 六编辑器应为 6，实际 ${genofficeEditorKinds.length}`);
+  }
 
   const { actions } = buildActions({
     mainChannels,
@@ -1357,6 +1422,7 @@ function main() {
     designRows,
     settingsRows,
     genofficeHomeRows,
+    genofficeEditorKinds,
     registeredTools,
   });
 
@@ -1381,6 +1447,9 @@ function main() {
   const genofficeHomeStubs = genofficeHomeActions.filter(
     (action) => action.capabilityStatus === 'unsupported',
   );
+  const genofficeEditorActions = actions.filter(
+    (action) => action.origin === 'design-genoffice-editor',
+  );
   const unmappedTools = [...registeredTools]
     .filter((toolId) => !actions.some((action) => action.currentToolId === toolId))
     .sort();
@@ -1403,9 +1472,20 @@ function main() {
       genofficeHomeMethods: genofficeHomeRows.length,
       genofficeHomeReal: genofficeHomeActions.length - genofficeHomeStubs.length,
       genofficeHomeStubs: genofficeHomeStubs.length,
+      genofficeEditorKinds: genofficeEditorKinds.length,
+      genofficeEditorOperations: GENOFFICE_EDITOR_OPERATIONS.length,
+      genofficeEditorActions: genofficeEditorActions.length,
     },
     scope: {
-      covered: ['rpc', 'rpc-contract', 'rpc-retired', 'non-rpc', 'settings', 'genoffice-home'],
+      covered: [
+        'rpc',
+        'rpc-contract',
+        'rpc-retired',
+        'non-rpc',
+        'settings',
+        'genoffice-home',
+        'genoffice-editor',
+      ],
       pending: PENDING_SURFACES,
       unmappedRegisteredTools: unmappedTools,
     },
@@ -1438,11 +1518,11 @@ function main() {
   const toolStatusCounts = toSortedEntries(countBy(included, 'toolStatus'));
 
   const report = [
-    '# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice Home 报告（ALL-01 第 4 步）',
+    '# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice 报告（ALL-01 第 5 步）',
     '',
     '> 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。',
-    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 首域 ${NF_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个 · GenOffice Home ${genofficeHomeRows.length} 个方法。`,
-    '> 本报告覆盖 RPC 面、NF 首域、23 个可见设置键与 GenOffice Home；GenOffice Editor、工作台及 NF 其余领域尚未展开，不能当作全量覆盖。',
+    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 首域 ${NF_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个 · GenOffice Home ${genofficeHomeRows.length} 个方法 · 编辑器 ${genofficeEditorKinds.length} 个。`,
+    '> 本报告覆盖 RPC 面、NF 首域、23 个可见设置键、GenOffice Home 与六编辑器能力矩阵；工作台及 NF 其余领域尚未展开，不能当作全量覆盖。',
     '',
     '## 1. 覆盖概览',
     '',
@@ -1486,17 +1566,22 @@ function main() {
     `逐项对照 home-handlers.ts 的 switch：${genofficeHomeRows.length} 个方法，其中真实方法 ${genofficeHomeActions.length - genofficeHomeStubs.length} 个、兼容桩/未实现 ${genofficeHomeStubs.length} 个。桩不注册工具并排除出分母。`,
     '',
     renderGenofficeHomeTable(genofficeHomeActions, genofficeHomeStubs),
-    '## 7. 待展开面（不计入本报告分母）',
+    '## 7. GenOffice Editor 六编辑器能力矩阵（2026-12-05，第 5 步）',
+    '',
+    `编辑器真源为 paths.ts 的 GENOFFICE_KINDS（${genofficeEditorKinds.length} 个）；每个编辑器登记 readSelection/edit/save/export/undo 五个动作，共 ${genofficeEditorActions.length} 个。当前全部为 planned，能力探测与版本化供应商适配在 G 批/FUT 专项完成，不能以 Home 可打开文档声称可编辑。`,
+    '',
+    renderGenofficeEditorTable(genofficeEditorKinds, genofficeEditorActions),
+    '## 8. 待展开面（不计入本报告分母）',
     '',
     ...PENDING_SURFACES.map((item) => `- ${item}`),
     '',
-    '## 8. 已登记工具映射缺口',
+    '## 9. 已登记工具映射缺口',
     '',
     `registry.ts 当前 ${registeredTools.size} 个工具中，未映射 actionId 的数量：${unmappedTools.length}。`,
     '',
     ...(unmappedTools.length > 0 ? unmappedTools.map((tool) => `- ${tool}`) : ['（无）']),
     '',
-    '## 9. 当前限制（不能宣称 ALL-01 完成）',
+    '## 10. 当前限制（不能宣称 ALL-01 完成）',
     '',
     '- 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。',
     '- RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。',
@@ -1508,7 +1593,7 @@ function main() {
   writeFileSync(resolve(repoRoot, REPORT), report);
 
   console.log(
-    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF首域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}）`,
+    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF首域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}，GenOfficeEditor=${genofficeEditorActions.length}）`,
   );
   console.log(`[erya-actions] 输出 ${MANIFEST}`);
   console.log(`[erya-actions] 输出 ${REPORT}`);

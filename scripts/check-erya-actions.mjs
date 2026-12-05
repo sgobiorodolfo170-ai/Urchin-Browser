@@ -756,7 +756,7 @@ function main() {
     `ERYA 输入 ${ERYA_INPUT_EXPECTED.length} / 气泡 ${ERYA_BUBBLE_ROLES.length * ERYA_BUBBLE_OPS.length + 2} / 工作台 ${Object.keys(WORKBENCH_EXPECTED).length * 6}；` +
     `ERYA 设置 ${ERYA_BUBBLE_SETTING_ROLES.length * ERYA_BUBBLE_SETTING_FIELDS.length * 3 + ERYA_SETTINGS_SECTIONS.length * 3} / 数据 ${ERYA_DATA_OPS.length}；` +
     `测试引用 ${computed.existingTests}/${computed.plannedTests}；` +
-    `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
+    `U=${computed.included}；已验收=${computed.verified}；preview工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 
   for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);
   if (failures.length > 0) {

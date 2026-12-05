@@ -1,8 +1,8 @@
-# 二丫原子动作清单 · 全登记面报告（ALL-01 第 8 步）
+# 二丫原子动作清单 · 全登记面报告（ALL-01/ALL-02 收口）
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
 > 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 设置 33 / 数据 6 / 工作台 12。
-> 本报告已覆盖当前清单全部已登记面；字段级细节（前置/后置/取消/补偿/回执）、testId 与逐动作验收仍待补齐，不能当作全量验收完成。
+> 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，29 个已登记工具完成运行验收并按 verified 公布。
 
 ## 1. 覆盖概览
 
@@ -10,10 +10,10 @@
 | --- | --- | --- |
 | 清单总行 | 530 | 含退役通道 |
 | U 分母候选 | 441 | 排除内部 I 与退役通道 |
-| 已登记工具（preview） | 29 | registry.ts 当前 29 个工具中已映射的动作 |
+| 已登记工具 | 29 | registry.ts 当前 29 个工具；其中已验收 29、preview 0 |
 | 计划工具 | 398 | 有拟 toolId，尚未登记 |
 | 无工具（含交接/受控分支） | 14 | 需领域适配或人工接管 |
-| 已验收 V | 0 | 尚无逐动作验收，不发布覆盖率比例 |
+| 已验收 V | 29 | 已按逐动作运行验收通过；未验收工具不得公布可用 |
 | 测试引用（现有/计划） | 441 / 0 | 现有测试文件映射；未覆盖的标 planned |
 | 仅人工交接 H | 11 | 不计入自动覆盖 |
 | unknown | 0 | 当前清单已清零；字段级细节见下方限制 |
@@ -24,8 +24,8 @@
 | --- | --- |
 | 策略 | H:68 · N:62 · R:108 · W:203 |
 | 阶段 | A:62 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:205 · F:35 · G:89 |
-| 能力状态 | deprecated:12 · implemented:380 · planned:88 · unsupported:50 |
-| 工具状态 | none:14 · planned:398 · preview:29 |
+| 能力状态 | deprecated:12 · implemented:351 · planned:88 · unsupported:50 · verified:29 |
+| 工具状态 | none:14 · planned:398 · verified:29 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
 
@@ -72,21 +72,21 @@
 
 | actionId | 操作 | 策略 | 能力状态 | toolId | 阶段 |
 | --- | --- | --- | --- | --- | --- |
-| NF-CANVAS/createSticky | createSticky | W | implemented | sticky.create | B |
+| NF-CANVAS/createSticky | createSticky | W | verified | sticky.create | B |
 | NF-CANVAS/delete | delete | H | planned | sticky.delete | E |
 | NF-CANVAS/deleteMedia | deleteMedia | H | planned | canvas.deleteMedia | E |
 | NF-CANVAS/importMedia | importMedia | H | planned | canvas.importMedia | E |
-| NF-CANVAS/layoutStickies | layoutStickies | W | implemented | sticky.layout | B |
-| NF-CANVAS/move | move | W | implemented | sticky.move | B |
+| NF-CANVAS/layoutStickies | layoutStickies | W | verified | sticky.layout | B |
+| NF-CANVAS/move | move | W | verified | sticky.move | B |
 | NF-CANVAS/moveMedia | moveMedia | W | planned | canvas.moveMedia | E |
 | NF-CANVAS/pan | pan | N | planned | canvas.pan | E |
-| NF-CANVAS/readSelection | readSelection | R | implemented | sticky.read | B |
+| NF-CANVAS/readSelection | readSelection | R | verified | sticky.read | B |
 | NF-CANVAS/resetViewport | resetViewport | N | planned | canvas.resetViewport | E |
 | NF-CANVAS/resize | resize | W | planned | sticky.resize | E |
 | NF-CANVAS/resizeMedia | resizeMedia | W | planned | canvas.resizeMedia | E |
 | NF-CANVAS/setColor | setColor | W | planned | sticky.setColor | E |
 | NF-CANVAS/setFontSize | setFontSize | W | planned | sticky.setFontSize | E |
-| NF-CANVAS/updateText | updateText | W | implemented | sticky.update | B |
+| NF-CANVAS/updateText | updateText | W | verified | sticky.update | B |
 | NF-CANVAS/zoom | zoom | N | planned | canvas.zoom | E |
 | NF-DEVTOOLS/closeNative | closeNative | N | implemented | native.devtools.closeNative | E |
 | NF-DEVTOOLS/focusNative | focusNative | N | implemented | native.devtools.focusNative | E |
@@ -103,23 +103,23 @@
 | NF-LAYOUT/reorderSidebar | reorderSidebar | W | implemented | native.layout.reorderSidebar | E |
 | NF-LAYOUT/resizeSidebar | resizeSidebar | W | implemented | native.layout.resizeSidebar | E |
 | NF-LAYOUT/setTheme | setTheme | W | implemented | native.layout.setTheme | E |
-| NF-MAIL-DRAFT/create | draft.create | W | implemented | mail.draft.create | C |
-| NF-MAIL-DRAFT/get | draft.get | R | implemented | mail.draft.get | C |
-| NF-MAIL-DRAFT/update | draft.update | W | implemented | mail.draft.update | C |
+| NF-MAIL-DRAFT/create | draft.create | W | verified | mail.draft.create | C |
+| NF-MAIL-DRAFT/get | draft.get | R | verified | mail.draft.get | C |
+| NF-MAIL-DRAFT/update | draft.update | W | verified | mail.draft.update | C |
 | NF-NOTE-UI/expandNotebook | expandNotebook | N | implemented | native.noteUi.expandNotebook | E |
 | NF-NOTE-UI/resizePanes | resizePanes | W | implemented | native.noteUi.resizePanes | E |
 | NF-NOTE-UI/setMode | setMode | N | implemented | native.noteUi.setMode | E |
-| NF-NOTE/create | create | W | implemented | note.create | A/B/E |
+| NF-NOTE/create | create | W | verified | note.create | A/B/E |
 | NF-NOTE/delete | delete | H | implemented | note.delete | E |
-| NF-NOTE/get | get | R | implemented | note.read | A/B/E |
+| NF-NOTE/get | get | R | verified | note.read | A/B/E |
 | NF-NOTE/list | list | R | implemented | note.list | A/B/E |
 | NF-NOTE/open | open | N | implemented | native.note.open | E |
-| NF-NOTE/update | update | W | implemented | note.update | A/B/E |
-| NF-NOTEBOOK/create | create | W | implemented | notebook.create | A/B/E |
+| NF-NOTE/update | update | W | verified | note.update | A/B/E |
+| NF-NOTEBOOK/create | create | W | verified | notebook.create | A/B/E |
 | NF-NOTEBOOK/delete | delete | H | implemented | notebook.delete | E |
 | NF-NOTEBOOK/get | get | R | implemented | notebook.get | A/B/E |
 | NF-NOTEBOOK/list | list | R | implemented | notebook.list | A/B/E |
-| NF-NOTEBOOK/rename | rename | W | implemented | notebook.rename | A/B/E |
+| NF-NOTEBOOK/rename | rename | W | verified | notebook.rename | A/B/E |
 | NF-NOTEBOOK/select | select | N | implemented | native.notebook.select | A/B/E |
 | NF-PAGE-UI/copySelection | copySelection | W | implemented | native.pageUi.copySelection | E |
 | NF-PAGE-UI/findText | findText | R | implemented | native.pageUi.findText | E |
@@ -134,12 +134,12 @@
 | NF-SYSTEM/minimizeToTray | minimizeToTray | N | implemented | native.system.minimizeToTray | F |
 | NF-SYSTEM/quit | quit | H | implemented | native.system.quit | F |
 | NF-SYSTEM/restoreFromTray | restoreFromTray | N | implemented | native.system.restoreFromTray | F |
-| NF-TASK/create | create | W | implemented | task.create | B/E |
+| NF-TASK/create | create | W | verified | task.create | B/E |
 | NF-TASK/delete | delete | H | implemented | task.delete | E |
 | NF-TASK/list | list | R | implemented | task.list | B/E |
-| NF-TASK/read | read | R | implemented | task.read | B/E |
-| NF-TASK/setDone | setDone | W | implemented | task.complete | B/E |
-| NF-TASK/update | update | W | implemented | task.update | B/E |
+| NF-TASK/read | read | R | verified | task.read | B/E |
+| NF-TASK/setDone | setDone | W | verified | task.complete | B/E |
+| NF-TASK/update | update | W | verified | task.update | B/E |
 | NF-VIEWER/discardDraft | discardDraft | H | implemented | native.viewer.discardDraft | E |
 | NF-VIEWER/findInDocument | findInDocument | R | implemented | native.viewer.findInDocument | E |
 | NF-VIEWER/openEditor | openEditor | N | implemented | native.viewer.openEditor | E |

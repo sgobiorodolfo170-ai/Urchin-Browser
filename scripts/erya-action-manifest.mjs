@@ -5,7 +5,8 @@
  * - packages/ipc-contract/src/schemas/ipc-schema.ts：当前主 IPC 通道
  * - packages/ipc-contract/src/schemas/calendar.ts：日历专属合同通道
  * - docs/erya(二丫)/13-二丫全能力接入设计.md §2.2：160 条基线接入决定
- * - apps/desktop/src/main/erya/registry.ts：已登记二丫工具（当前均为 preview）
+ * - apps/desktop/src/main/erya/registry.ts：工具原型清单（访问类型、作用域）
+ * - apps/desktop/src/shared/erya-tool-registry.ts：运行验收状态（VERIFIED_TOOLS）
  *
  * 输出：
  * - docs/erya(二丫)/assets/action-manifest.json
@@ -27,9 +28,14 @@ const IPC_SCHEMA = 'packages/ipc-contract/src/schemas/ipc-schema.ts';
 const CALENDAR_SCHEMA = 'packages/ipc-contract/src/schemas/calendar.ts';
 const DESIGN_DOC = 'docs/erya(二丫)/13-二丫全能力接入设计.md';
 const REGISTRY = 'apps/desktop/src/main/erya/registry.ts';
+const TOOL_REGISTRY = 'apps/desktop/src/shared/erya-tool-registry.ts';
+const LAST_VERIFIED_AT = '2026-12-05';
 const CHANGELOG = 'CHANGELOG.md';
 const MANIFEST = 'docs/erya(二丫)/assets/action-manifest.json';
 const REPORT = 'docs/erya(二丫)/assets/action-manifest-report.md';
+
+/** 运行验收通过的工具；main() 从 shared 注册表解析后注入。 */
+let verifiedToolIds = new Set();
 
 /** 2026-12-05 相对设计文档 §2.2 新增的 32 个主 IPC 通道：ALL-01 首轮接入决定。 */
 const NEW_CHANNEL_DECISIONS = {
@@ -1750,6 +1756,12 @@ function parseRegisteredTools(source) {
   return tools;
 }
 
+/** shared/erya-tool-registry.ts 中完成运行验收的工具（单一真源）。 */
+function parseVerifiedTools(source) {
+  const block = source.match(/const VERIFIED_TOOLS = new Set<EryaToolId>\(\[([\s\S]*?)\]\);/);
+  return new Set(block ? [...block[1].matchAll(/'([^']+)'/g)].map((match) => match[1]) : []);
+}
+
 function parseAppVersion(source) {
   const rows = [...source.matchAll(/^\|\s*(v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*\|/gm)];
   return rows.length > 0 ? rows[rows.length - 1][1] : 'unknown';
@@ -2128,6 +2140,7 @@ function makeAction({
 }) {
   const callMode = callModeOverride ?? callModeFor(policy, decision, status);
   const excluded = status === 'deprecated' || policy === 'I';
+  const verified = currentToolId !== null && verifiedToolIds.has(currentToolId);
   const exclusionReason =
     exclusionReasonOverride ??
     (status === 'deprecated'
@@ -2153,10 +2166,10 @@ function makeAction({
     verificationTemplate,
     phase,
     callMode,
-    capabilityStatus: status,
+    capabilityStatus: verified ? 'verified' : status,
     toolId,
     currentToolId,
-    toolStatus: currentToolId ? 'preview' : toolId ? 'planned' : 'none',
+    toolStatus: verified ? 'verified' : currentToolId ? 'preview' : toolId ? 'planned' : 'none',
     resourceScope: RESOURCE_SCOPE[actionDomain] ?? 'unknown',
     coverage: excluded ? 'excluded' : 'included',
     exclusionReason,
@@ -2168,7 +2181,7 @@ function makeAction({
     receiptLookup: details.receiptLookup,
     testId: testFile ?? `planned:${actionId}`,
     testStatus: testFile ? 'existing' : 'planned',
-    lastVerifiedAt: null,
+    lastVerifiedAt: verified ? LAST_VERIFIED_AT : null,
     notes,
   };
 }
@@ -2354,6 +2367,7 @@ function main() {
   const genofficeHomeRows = parseGenofficeHomeRows(read(DESIGN_DOC));
   const genofficeEditorKinds = parseGenofficeEditorKinds(read(GENOFFICE_PATHS));
   const registeredTools = parseRegisteredTools(read(REGISTRY));
+  verifiedToolIds = parseVerifiedTools(read(TOOL_REGISTRY));
   const appVersion = parseAppVersion(read(CHANGELOG));
 
   if (designRows.length !== 160) {
@@ -2491,11 +2505,11 @@ function main() {
   const toolStatusCounts = toSortedEntries(countBy(included, 'toolStatus'));
 
   const report = [
-    '# 二丫原子动作清单 · 全登记面报告（ALL-01 第 8 步）',
+    '# 二丫原子动作清单 · 全登记面报告（ALL-01/ALL-02 收口）',
     '',
     '> 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。',
     `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 领域 ${NF_ACTIONS.length + NF_REMAINING_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个 · GenOffice Home ${genofficeHomeRows.length} 个方法 · 编辑器 ${genofficeEditorKinds.length} 个 · ERYA 输入 ${eryaInputActions.length} / 气泡 ${eryaBubbleActions.length} / 设置 ${eryaSettingsActions.length} / 数据 ${eryaDataActions.length} / 工作台 ${workbenchActions.length}。`,
-    '> 本报告已覆盖当前清单全部已登记面；字段级细节（前置/后置/取消/补偿/回执）、testId 与逐动作验收仍待补齐，不能当作全量验收完成。',
+    `> 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，${verifiedToolIds.size} 个已登记工具完成运行验收并按 verified 公布。`,
     '',
     '## 1. 覆盖概览',
     '',
@@ -2503,10 +2517,10 @@ function main() {
     '| --- | --- | --- |',
     `| 清单总行 | ${actions.length} | 含退役通道 |`,
     `| U 分母候选 | ${included.length} | 排除内部 I 与退役通道 |`,
-    `| 已登记工具（preview） | ${manifest.coverage.registeredTools} | registry.ts 当前 ${registeredTools.size} 个工具中已映射的动作 |`,
+    `| 已登记工具 | ${manifest.coverage.registeredTools + manifest.coverage.verified} | registry.ts 当前 ${registeredTools.size} 个工具；其中已验收 ${manifest.coverage.verified}、preview ${manifest.coverage.registeredTools} |`,
     `| 计划工具 | ${manifest.coverage.plannedTools} | 有拟 toolId，尚未登记 |`,
     `| 无工具（含交接/受控分支） | ${manifest.coverage.noTool} | 需领域适配或人工接管 |`,
-    `| 已验收 V | ${manifest.coverage.verified} | 尚无逐动作验收，不发布覆盖率比例 |`,
+    `| 已验收 V | ${manifest.coverage.verified} | 已按逐动作运行验收通过；未验收工具不得公布可用 |`,
     `| 测试引用（现有/计划） | ${manifest.coverage.existingTests} / ${manifest.coverage.plannedTests} | 现有测试文件映射；未覆盖的标 planned |`,
     `| 仅人工交接 H | ${manifest.coverage.handoff} | 不计入自动覆盖 |`,
     `| unknown | ${manifest.coverage.unknown} | 当前清单已清零；字段级细节见下方限制 |`,
@@ -2593,7 +2607,7 @@ function main() {
   writeFileSync(resolve(repoRoot, REPORT), report);
 
   console.log(
-    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF领域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}，GenOfficeEditor=${genofficeEditorActions.length}，ERYA输入=${eryaInputActions.length}，气泡=${eryaBubbleActions.length}，ERYA设置=${eryaSettingsActions.length}，ERYA数据=${eryaDataActions.length}，工作台=${workbenchActions.length}）`,
+    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已验收=${manifest.coverage.verified}，preview工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF领域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}，GenOfficeEditor=${genofficeEditorActions.length}，ERYA输入=${eryaInputActions.length}，气泡=${eryaBubbleActions.length}，ERYA设置=${eryaSettingsActions.length}，ERYA数据=${eryaDataActions.length}，工作台=${workbenchActions.length}）`,
   );
   console.log(`[erya-actions] 输出 ${MANIFEST}`);
   console.log(`[erya-actions] 输出 ${REPORT}`);

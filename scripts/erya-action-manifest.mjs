@@ -1545,6 +1545,50 @@ const ERYA_DATA_ACTIONS = ERYA_DATA_OPERATIONS.map((spec) => ({
   notes: spec.notes,
 }));
 
+/** WEB-01 只读观察（F003）：observe/locate/waitFor，不开放任何写工具。 */
+const WEB_ACTIONS = [
+  {
+    actionId: 'NF-WEB/observe',
+    operation: 'observe',
+    toolId: 'web.observe',
+    notes: '限量语义树与元素引用；不含秘密；截断与能力缺口显式标注',
+  },
+  {
+    actionId: 'NF-WEB/locate',
+    operation: 'locate',
+    toolId: 'web.locate',
+    notes: '唯一才返回 ElementRef；多义返回 AMBIGUOUS，不默认取第一个',
+  },
+  {
+    actionId: 'NF-WEB/waitFor',
+    operation: 'waitFor',
+    toolId: 'web.waitFor',
+    notes: '条件白名单 + timeoutMs + 任务 deadline；超时返回 timed_out 与证据',
+  },
+].map((spec) => ({
+  ...spec,
+  domain: 'web',
+  policy: 'R',
+  verificationTemplate: 'V-T',
+  phase: 'W',
+  capabilityStatus: 'planned',
+  currentToolId: spec.toolId,
+  contract: 'apps/desktop/src/main/erya/web-automation.ts',
+  evidence: 'docs/erya(二丫)/13-二丫全能力接入设计.md',
+}));
+
+/** WEB 行专用前置/后置：在 V-T 之上补文档 revision 与输出契约复核。 */
+const WEB_DETAILS = {
+  preconditions: [
+    '目标网页存在且 profile/workspace/window/tab 可解析',
+    '主 frame 文档 revision 与观察租约有效',
+  ],
+  postconditions: ['文档 revision 未变化', '输出经契约校验并标注截断/能力缺口'],
+  cancelMode: 'cooperative',
+  compensation: 'none',
+  receiptLookup: false,
+};
+
 const RESOURCE_SCOPE = {
   tab: 'workspace',
   window: 'window',
@@ -1582,6 +1626,7 @@ const RESOURCE_SCOPE = {
   system: 'profile',
   devtools: 'workspace',
   extension: 'profile',
+  web: 'workspace',
 };
 
 const DETAILS_BY_VERIFICATION = {
@@ -1679,6 +1724,7 @@ const TEST_FILE_BY_DOMAIN = {
   'erya-bubble': 'apps/desktop/tests/unit/erya-bubble.test.tsx',
   'erya-settings': 'apps/desktop/tests/unit/erya-settings.test.tsx',
   'erya-data': 'apps/desktop/tests/unit/erya-session.test.ts',
+  web: 'apps/desktop/tests/unit/erya-web-tools.test.ts',
 };
 
 function testFileFor(domain, operation) {
@@ -1936,6 +1982,30 @@ function buildActions({
     );
   }
 
+  for (const spec of WEB_ACTIONS) {
+    actions.push(
+      makeAction({
+        actionId: spec.actionId,
+        channel: null,
+        operation: spec.operation,
+        domain: spec.domain,
+        decision: spec.toolId,
+        policy: spec.policy,
+        verificationTemplate: spec.verificationTemplate,
+        phase: spec.phase,
+        sourceKind: 'non-rpc',
+        contract: spec.contract,
+        evidence: spec.evidence,
+        notes: spec.notes,
+        origin: 'design-web',
+        toolId: spec.toolId,
+        currentToolId: spec.currentToolId,
+        status: spec.capabilityStatus,
+        detailsOverride: WEB_DETAILS,
+      }),
+    );
+  }
+
   const eryaAndWorkbenchActions = [
     ...ERYA_INPUT_ACTIONS.map((spec) => ({ spec, origin: 'design-erya-input' })),
     ...ERYA_BUBBLE_ACTIONS.map((spec) => ({ spec, origin: 'design-erya-bubble' })),
@@ -2137,6 +2207,7 @@ function makeAction({
   status,
   callModeOverride,
   exclusionReasonOverride,
+  detailsOverride,
 }) {
   const callMode = callModeOverride ?? callModeFor(policy, decision, status);
   const excluded = status === 'deprecated' || policy === 'I';
@@ -2149,7 +2220,10 @@ function makeAction({
         ? '内部协议/兼容入口，不注册模型工具'
         : null);
   const actionDomain = channel ? domainOf(channel) : domain;
-  const details = DETAILS_BY_VERIFICATION[verificationTemplate] ?? DETAILS_BY_VERIFICATION['V-U'];
+  const details =
+    detailsOverride ??
+    DETAILS_BY_VERIFICATION[verificationTemplate] ??
+    DETAILS_BY_VERIFICATION['V-U'];
   const testFile = testFileFor(actionDomain, operation);
   return {
     actionId,
@@ -2422,6 +2496,7 @@ function main() {
   const workbenchActions = actions.filter((action) => action.origin === 'design-workbench');
   const eryaSettingsActions = actions.filter((action) => action.origin === 'design-erya-settings');
   const eryaDataActions = actions.filter((action) => action.origin === 'design-erya-data');
+  const webActions = actions.filter((action) => action.origin === 'design-web');
   const unmappedTools = [...registeredTools]
     .filter((toolId) => !actions.some((action) => action.currentToolId === toolId))
     .sort();
@@ -2455,6 +2530,7 @@ function main() {
       workbenchActions: workbenchActions.length,
       eryaSettingsActions: eryaSettingsActions.length,
       eryaDataActions: eryaDataActions.length,
+      webActions: webActions.length,
     },
     scope: {
       covered: [
@@ -2470,6 +2546,7 @@ function main() {
         'erya-settings',
         'erya-data',
         'workbench',
+        'web',
       ],
       pending: PENDING_SURFACES,
       unmappedRegisteredTools: unmappedTools,
@@ -2508,7 +2585,7 @@ function main() {
     '# 二丫原子动作清单 · 全登记面报告（ALL-01/ALL-02 收口）',
     '',
     '> 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。',
-    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 领域 ${NF_ACTIONS.length + NF_REMAINING_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个 · GenOffice Home ${genofficeHomeRows.length} 个方法 · 编辑器 ${genofficeEditorKinds.length} 个 · ERYA 输入 ${eryaInputActions.length} / 气泡 ${eryaBubbleActions.length} / 设置 ${eryaSettingsActions.length} / 数据 ${eryaDataActions.length} / 工作台 ${workbenchActions.length}。`,
+    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 领域 ${NF_ACTIONS.length + NF_REMAINING_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个 · GenOffice Home ${genofficeHomeRows.length} 个方法 · 编辑器 ${genofficeEditorKinds.length} 个 · ERYA 输入 ${eryaInputActions.length} / 气泡 ${eryaBubbleActions.length} / 设置 ${eryaSettingsActions.length} / 数据 ${eryaDataActions.length} / 工作台 ${workbenchActions.length} / WEB ${webActions.length}。`,
     `> 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，${verifiedToolIds.size} 个已登记工具完成运行验收并按 verified 公布。`,
     '',
     '## 1. 覆盖概览',
@@ -2584,17 +2661,22 @@ function main() {
     '### 9.2 数据管理',
     '',
     renderEryaDataTable(eryaDataActions),
-    '## 10. 待展开面（不计入本报告分母）',
+    '## 10. 网页只读观察（WEB-01，F003 第 2 步）',
+    '',
+    `observe/locate/waitFor 共 ${webActions.length} 个只读动作；权限 R、调用模式 auto，不开放写工具。登记后仍为 pending，运行验收通过前不得公布可用。`,
+    '',
+    renderNfTable(webActions),
+    '## 11. 待展开面（不计入本报告分母）',
     '',
     ...(PENDING_SURFACES.length > 0 ? PENDING_SURFACES.map((item) => `- ${item}`) : ['（无）']),
     '',
-    '## 11. 已登记工具映射缺口',
+    '## 12. 已登记工具映射缺口',
     '',
     `registry.ts 当前 ${registeredTools.size} 个工具中，未映射 actionId 的数量：${unmappedTools.length}。`,
     '',
     ...(unmappedTools.length > 0 ? unmappedTools.map((tool) => `- ${tool}`) : ['（无）']),
     '',
-    '## 12. 当前限制（不能宣称 ALL-01 完成）',
+    '## 13. 当前限制（不能宣称 ALL-01 完成）',
     '',
     '- 前置/后置条件、取消/补偿与回执已按核验模板模板化补齐；逐动作定制仍需在实现验收时确认。',
     `- testId 已映射现有单测/E2E ${manifest.coverage.existingTests} 个；其余 ${manifest.coverage.plannedTests} 个为 planned 引用，需在能力实现时补真实用例。`,
@@ -2607,7 +2689,7 @@ function main() {
   writeFileSync(resolve(repoRoot, REPORT), report);
 
   console.log(
-    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已验收=${manifest.coverage.verified}，preview工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF领域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}，GenOfficeEditor=${genofficeEditorActions.length}，ERYA输入=${eryaInputActions.length}，气泡=${eryaBubbleActions.length}，ERYA设置=${eryaSettingsActions.length}，ERYA数据=${eryaDataActions.length}，工作台=${workbenchActions.length}）`,
+    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已验收=${manifest.coverage.verified}，preview工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF领域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}，GenOfficeEditor=${genofficeEditorActions.length}，ERYA输入=${eryaInputActions.length}，气泡=${eryaBubbleActions.length}，ERYA设置=${eryaSettingsActions.length}，ERYA数据=${eryaDataActions.length}，工作台=${workbenchActions.length}，WEB=${webActions.length}）`,
   );
   console.log(`[erya-actions] 输出 ${MANIFEST}`);
   console.log(`[erya-actions] 输出 ${REPORT}`);

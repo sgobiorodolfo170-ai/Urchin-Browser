@@ -159,6 +159,15 @@ export const ERYA_PROTOTYPE_MANIFEST = Object.freeze([
     scope: 'workspace' as const,
     status: 'preview' as const,
   }),
+  ...(['web.observe', 'web.locate', 'web.waitFor'] as const).map((toolId) =>
+    Object.freeze({
+      toolId,
+      toolVersion: 1 as const,
+      access: 'read' as const,
+      scope: 'workspace' as const,
+      status: 'preview' as const,
+    }),
+  ),
   Object.freeze({
     toolId: 'bookmark.create' as const,
     toolVersion: 1 as const,

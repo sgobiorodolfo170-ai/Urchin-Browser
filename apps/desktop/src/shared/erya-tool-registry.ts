@@ -101,6 +101,9 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'sticky.move',
   'sticky.layout',
   'bookmark.create',
+  'web.observe',
+  'web.locate',
+  'web.waitFor',
 ]);
 
 /** 运行验收通过：正常执行、拒绝/撤权、资源版本变化、未知回执与取消均有用例证据。 */
@@ -190,6 +193,7 @@ const NOTEBOOK_TEST = 'apps/desktop/tests/unit/notebook-domain.test.ts';
 const CANVAS_TEST = 'apps/desktop/tests/unit/sticky-canvas.test.tsx';
 const NOTE_TEST = 'apps/desktop/tests/unit/note-editor.test.tsx';
 const PAGE_TEST = 'apps/desktop/tests/unit/page-context-ipc-handlers.test.ts';
+const WEB_TEST = 'apps/desktop/tests/unit/erya-web-tools.test.ts';
 const BOOKMARK_TEST = 'apps/desktop/tests/unit/bookmark-register-handlers.test.ts';
 
 const entry = (
@@ -316,6 +320,9 @@ export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freez
     NOTEBOOK_WRITE_RUNTIME_TEST,
   ]),
   entry('page.read', 'read', 'workspace', ['N-page.extract'], 'W', [PAGE_TEST]),
+  entry('web.observe', 'read', 'workspace', ['NF-WEB/observe'], 'R', [WEB_TEST]),
+  entry('web.locate', 'read', 'workspace', ['NF-WEB/locate'], 'R', [WEB_TEST]),
+  entry('web.waitFor', 'read', 'workspace', ['NF-WEB/waitFor'], 'R', [WEB_TEST]),
   entry('bookmark.create', 'write', 'profile', ['N-bookmark.create'], 'W', [
     BOOKMARK_TEST,
     CANVAS_WRITE_RUNTIME_TEST,

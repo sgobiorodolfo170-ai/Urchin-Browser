@@ -2,10 +2,21 @@
 import { z } from 'zod';
 import { bookmarkReceiptSchema } from '../bookmarks/approved-create';
 import { resourceRefSchema } from '../../shared/erya-contract';
-import { sessionActionSchema, sessionRecordSchema } from './state-contract';
-import { recoveryActionSchema, recoveryResultSchema } from './recovery-contract';
-import { conversationActionSchema, conversationRecordSchema } from './conversation-contract';
-import { eryaConversationSummarySchema } from '../../shared/erya-chat';
+import { sessionActionSchema, sessionRecordSchema, type SessionRecord } from './state-contract';
+import {
+  recoveryActionSchema,
+  recoveryResultSchema,
+  type RecoveryResult,
+} from './recovery-contract';
+import {
+  conversationActionSchema,
+  conversationRecordSchema,
+  type ConversationRecord,
+} from './conversation-contract';
+import {
+  eryaConversationSummarySchema,
+  type EryaConversationSummary,
+} from '../../shared/erya-chat';
 import { journalOwnerSchema, type JournalOwner } from './owner-contract';
 export { journalOwnerSchema, type JournalOwner };
 export const operationIntentSchema = z
@@ -81,37 +92,62 @@ export const journalRequestSchema = z
     ]),
   })
   .strict();
-export const journalResponseSchema = z.discriminatedUnion('ok', [
-  z
-    .object({
-      version: z.literal(1),
-      id: z.string().uuid(),
-      ok: z.literal(true),
-      records: z.array(journalRecordSchema).max(100),
-      session: sessionRecordSchema.nullable().optional(),
-      recovery: recoveryResultSchema.optional(),
-      conversations: z.array(eryaConversationSummarySchema).max(100).optional(),
-      conversation: conversationRecordSchema.nullable().optional(),
-    })
-    .strict(),
-  z
-    .object({
-      version: z.literal(1),
-      id: z.string().uuid(),
-      ok: z.literal(false),
-      code: z.enum([
-        'VALIDATION',
-        'PERMISSION_DENIED',
-        'IDEMPOTENCY_CONFLICT',
-        'BUDGET_EXCEEDED',
-        'TOOL_FAILED',
-        'REVISION_CONFLICT',
-        'STATE',
-      ]),
-    })
-    .strict(),
-]);
-export type JournalResponse = z.infer<typeof journalResponseSchema>;
+interface JournalSuccessResponse {
+  version: 1;
+  id: string;
+  ok: true;
+  records: JournalRecord[];
+  session?: SessionRecord | null;
+  recovery?: RecoveryResult;
+  conversations?: EryaConversationSummary[];
+  conversation?: ConversationRecord | null;
+}
+interface JournalFailureResponse {
+  version: 1;
+  id: string;
+  ok: false;
+  code:
+    | 'VALIDATION'
+    | 'PERMISSION_DENIED'
+    | 'IDEMPOTENCY_CONFLICT'
+    | 'BUDGET_EXCEEDED'
+    | 'TOOL_FAILED'
+    | 'REVISION_CONFLICT'
+    | 'STATE';
+}
+export type JournalResponse = JournalSuccessResponse | JournalFailureResponse;
+/** 显式标注响应类型，避免扩展二丫工具合同后推断类型超出编译器的序列化上限。 */
+export const journalResponseSchema: z.ZodType<JournalResponse, z.ZodTypeDef, unknown> =
+  z.discriminatedUnion('ok', [
+    z
+      .object({
+        version: z.literal(1),
+        id: z.string().uuid(),
+        ok: z.literal(true),
+        records: z.array(journalRecordSchema).max(100),
+        session: sessionRecordSchema.nullable().optional(),
+        recovery: recoveryResultSchema.optional(),
+        conversations: z.array(eryaConversationSummarySchema).max(100).optional(),
+        conversation: conversationRecordSchema.nullable().optional(),
+      })
+      .strict(),
+    z
+      .object({
+        version: z.literal(1),
+        id: z.string().uuid(),
+        ok: z.literal(false),
+        code: z.enum([
+          'VALIDATION',
+          'PERMISSION_DENIED',
+          'IDEMPOTENCY_CONFLICT',
+          'BUDGET_EXCEEDED',
+          'TOOL_FAILED',
+          'REVISION_CONFLICT',
+          'STATE',
+        ]),
+      })
+      .strict(),
+  ]);
 export interface OperationJournal {
   request(action: JournalAction): Promise<JournalRecord[]>;
 }

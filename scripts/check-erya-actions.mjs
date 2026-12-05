@@ -55,6 +55,7 @@ const ORIGIN = new Set([
   'design-erya-settings',
   'design-erya-data',
   'design-workbench',
+  'design-web',
 ]);
 const RESOURCE_SCOPE = new Set(['profile', 'workspace', 'window', 'tab', 'unknown']);
 
@@ -694,6 +695,42 @@ function main() {
     fail('baseline.eryaDataActions 与数据动作数不一致');
   }
 
+  // WEB-01 只读观察：只有 observe/locate/waitFor，全部 R，不得登记写工具。
+  const WEB_EXPECTED = {
+    observe: 'web.observe',
+    locate: 'web.locate',
+    waitFor: 'web.waitFor',
+  };
+  const allowedWebIds = new Set(
+    Object.keys(WEB_EXPECTED).map((operation) => `NF-WEB/${operation}`),
+  );
+  for (const [operation, toolId] of Object.entries(WEB_EXPECTED)) {
+    const id = `NF-WEB/${operation}`;
+    const action = manifest.actions.find((item) => item.actionId === id);
+    if (!action) {
+      fail(`WEB-01 缺少动作: ${id}`);
+      continue;
+    }
+    if (action.sourceKind !== 'non-rpc') fail(`${id}: WEB 动作必须为 non-rpc`);
+    if (action.policy !== 'R') fail(`${id}: WEB 只读动作 policy 必须为 R`);
+    if (action.callMode !== 'auto') fail(`${id}: WEB 只读动作 callMode 必须为 auto`);
+    if (action.phase !== 'W') fail(`${id}: WEB 动作 phase 应为 W`);
+    if (action.toolId !== toolId) fail(`${id}: toolId 应为 ${toolId}`);
+    if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
+    if (action.verificationTemplate !== 'V-T') {
+      fail(`${id}: 核验模板应为 V-T（文档 revision 复核由 WEB 专用前置/后置补充）`);
+    }
+  }
+  for (const action of manifest.actions) {
+    if (!action.actionId.startsWith('NF-WEB/')) continue;
+    if (!allowedWebIds.has(action.actionId)) {
+      fail(`WEB 动作不在 WEB-01 集合内: ${action.actionId}`);
+    }
+  }
+  if (manifest.baseline?.webActions !== Object.keys(WEB_EXPECTED).length) {
+    fail('baseline.webActions 与 WEB-01 动作数不一致');
+  }
+
   // 覆盖率统计必须与清单一致，防止手工修改后漂移。
   const included = manifest.actions.filter((action) => action.coverage === 'included');
   const computed = {
@@ -755,6 +792,7 @@ function main() {
     `NF 其余领域 ${nfRemainingCount}；` +
     `ERYA 输入 ${ERYA_INPUT_EXPECTED.length} / 气泡 ${ERYA_BUBBLE_ROLES.length * ERYA_BUBBLE_OPS.length + 2} / 工作台 ${Object.keys(WORKBENCH_EXPECTED).length * 6}；` +
     `ERYA 设置 ${ERYA_BUBBLE_SETTING_ROLES.length * ERYA_BUBBLE_SETTING_FIELDS.length * 3 + ERYA_SETTINGS_SECTIONS.length * 3} / 数据 ${ERYA_DATA_OPS.length}；` +
+    `WEB ${Object.keys(WEB_EXPECTED).length}；` +
     `测试引用 ${computed.existingTests}/${computed.plannedTests}；` +
     `U=${computed.included}；已验收=${computed.verified}；preview工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 

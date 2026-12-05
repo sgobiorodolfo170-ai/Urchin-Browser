@@ -952,12 +952,15 @@ export class EryaPrototypeRuntime {
                         task.controller.signal,
                         authorize,
                       )
-                    : await this.deps.domains.createNote?.(
-                        copy(step.proposal.arguments),
-                        step.operationId,
-                        task.controller.signal,
-                        authorize,
-                      );
+                    : step.proposal.toolId === 'note.create' ||
+                        step.proposal.toolId === 'note.update'
+                      ? await this.deps.domains.createNote?.(
+                          copy(step.proposal.arguments),
+                          step.operationId,
+                          task.controller.signal,
+                          authorize,
+                        )
+                      : fail('PERMISSION_DENIED');
         step.receipt = this.receipt(raw, step);
         task.state = 'verifying';
         step.state = 'verifying';
@@ -1111,10 +1114,12 @@ export class EryaPrototypeRuntime {
                       step.operationId!,
                       copy(step.proposal.arguments),
                     )
-                  : await this.deps.domains.findNoteReceipt?.(
-                      step.operationId!,
-                      copy(step.proposal.arguments),
-                    );
+                  : step.proposal.toolId === 'note.create' || step.proposal.toolId === 'note.update'
+                    ? await this.deps.domains.findNoteReceipt?.(
+                        step.operationId!,
+                        copy(step.proposal.arguments),
+                      )
+                    : fail('PERMISSION_DENIED');
       this.task(handle, id);
       const receipt = this.receipt(raw, step);
       if ((await this.verifyWrite(step, receipt)) !== true) fail('OUTCOME_UNKNOWN');

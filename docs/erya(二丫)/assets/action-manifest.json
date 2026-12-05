@@ -28,7 +28,8 @@
     "workbenchOperations": 6,
     "workbenchActions": 12,
     "eryaSettingsActions": 33,
-    "eryaDataActions": 6
+    "eryaDataActions": 6,
+    "webActions": 3
   },
   "scope": {
     "covered": [
@@ -43,7 +44,8 @@
       "erya-bubble",
       "erya-settings",
       "erya-data",
-      "workbench"
+      "workbench",
+      "web"
     ],
     "pending": [],
     "unmappedRegisteredTools": []
@@ -55,16 +57,16 @@
     "deprecated": "已退役，不再作为工具候选"
   },
   "coverage": {
-    "totalRows": 530,
-    "included": 441,
+    "totalRows": 533,
+    "included": 444,
     "excluded": 89,
     "unknown": 0,
     "verified": 29,
     "handoff": 11,
-    "registeredTools": 0,
+    "registeredTools": 3,
     "plannedTools": 398,
     "noTool": 14,
-    "existingTests": 441,
+    "existingTests": 444,
     "plannedTests": 0
   },
   "actions": [
@@ -19339,6 +19341,123 @@
       "testStatus": "existing",
       "lastVerifiedAt": null,
       "notes": "设置媒体音量"
+    },
+    {
+      "actionId": "NF-WEB/locate",
+      "name": "locate",
+      "domain": "web",
+      "sourceKind": "non-rpc",
+      "contract": "apps/desktop/src/main/erya/web-automation.ts",
+      "channel": null,
+      "operation": "locate",
+      "evidence": "docs/erya(二丫)/13-二丫全能力接入设计.md",
+      "decision": "web.locate",
+      "origin": "design-web",
+      "policy": "R",
+      "verificationTemplate": "V-T",
+      "phase": "W",
+      "callMode": "auto",
+      "capabilityStatus": "planned",
+      "toolId": "web.locate",
+      "currentToolId": "web.locate",
+      "toolStatus": "preview",
+      "resourceScope": "workspace",
+      "coverage": "included",
+      "exclusionReason": null,
+      "detailStatus": "template-derived",
+      "preconditions": [
+        "目标网页存在且 profile/workspace/window/tab 可解析",
+        "主 frame 文档 revision 与观察租约有效"
+      ],
+      "postconditions": [
+        "文档 revision 未变化",
+        "输出经契约校验并标注截断/能力缺口"
+      ],
+      "cancelMode": "cooperative",
+      "compensation": "none",
+      "receiptLookup": false,
+      "testId": "apps/desktop/tests/unit/erya-web-tools.test.ts",
+      "testStatus": "existing",
+      "lastVerifiedAt": null,
+      "notes": "唯一才返回 ElementRef；多义返回 AMBIGUOUS，不默认取第一个"
+    },
+    {
+      "actionId": "NF-WEB/observe",
+      "name": "observe",
+      "domain": "web",
+      "sourceKind": "non-rpc",
+      "contract": "apps/desktop/src/main/erya/web-automation.ts",
+      "channel": null,
+      "operation": "observe",
+      "evidence": "docs/erya(二丫)/13-二丫全能力接入设计.md",
+      "decision": "web.observe",
+      "origin": "design-web",
+      "policy": "R",
+      "verificationTemplate": "V-T",
+      "phase": "W",
+      "callMode": "auto",
+      "capabilityStatus": "planned",
+      "toolId": "web.observe",
+      "currentToolId": "web.observe",
+      "toolStatus": "preview",
+      "resourceScope": "workspace",
+      "coverage": "included",
+      "exclusionReason": null,
+      "detailStatus": "template-derived",
+      "preconditions": [
+        "目标网页存在且 profile/workspace/window/tab 可解析",
+        "主 frame 文档 revision 与观察租约有效"
+      ],
+      "postconditions": [
+        "文档 revision 未变化",
+        "输出经契约校验并标注截断/能力缺口"
+      ],
+      "cancelMode": "cooperative",
+      "compensation": "none",
+      "receiptLookup": false,
+      "testId": "apps/desktop/tests/unit/erya-web-tools.test.ts",
+      "testStatus": "existing",
+      "lastVerifiedAt": null,
+      "notes": "限量语义树与元素引用；不含秘密；截断与能力缺口显式标注"
+    },
+    {
+      "actionId": "NF-WEB/waitFor",
+      "name": "waitFor",
+      "domain": "web",
+      "sourceKind": "non-rpc",
+      "contract": "apps/desktop/src/main/erya/web-automation.ts",
+      "channel": null,
+      "operation": "waitFor",
+      "evidence": "docs/erya(二丫)/13-二丫全能力接入设计.md",
+      "decision": "web.waitFor",
+      "origin": "design-web",
+      "policy": "R",
+      "verificationTemplate": "V-T",
+      "phase": "W",
+      "callMode": "auto",
+      "capabilityStatus": "planned",
+      "toolId": "web.waitFor",
+      "currentToolId": "web.waitFor",
+      "toolStatus": "preview",
+      "resourceScope": "workspace",
+      "coverage": "included",
+      "exclusionReason": null,
+      "detailStatus": "template-derived",
+      "preconditions": [
+        "目标网页存在且 profile/workspace/window/tab 可解析",
+        "主 frame 文档 revision 与观察租约有效"
+      ],
+      "postconditions": [
+        "文档 revision 未变化",
+        "输出经契约校验并标注截断/能力缺口"
+      ],
+      "cancelMode": "cooperative",
+      "compensation": "none",
+      "receiptLookup": false,
+      "testId": "apps/desktop/tests/unit/erya-web-tools.test.ts",
+      "testStatus": "existing",
+      "lastVerifiedAt": null,
+      "notes": "条件白名单 + timeoutMs + 任务 deadline；超时返回 timed_out 与证据"
     },
     {
       "actionId": "NF-WORKBENCH/dsh.cancelTask",

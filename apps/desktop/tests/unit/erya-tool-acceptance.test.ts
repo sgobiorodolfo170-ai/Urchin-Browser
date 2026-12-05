@@ -389,13 +389,15 @@ describe('首批只读工具验收矩阵', () => {
     });
   }
 
-  it('全部登记工具运行验收通过并标记可用', () => {
+  it('已验收工具标记可用，未验收的 WEB 工具保持不可用', () => {
     const capabilities = getEryaCapabilities();
     expect(capabilities.length).toBeGreaterThan(0);
     for (const capability of capabilities) {
-      expect(capability.verificationStatus).toBe('verified');
-      expect(capability.available).toBe(true);
-      expect(capability.unavailableReason).toBeNull();
+      const verified = capability.verificationStatus === 'verified';
+      expect(capability.available).toBe(verified);
+      expect(capability.unavailableReason).toBe(verified ? null : 'not-verified');
+      if (!capability.toolId.startsWith('web.'))
+        expect(capability.verificationStatus).toBe('verified');
     }
   });
 });

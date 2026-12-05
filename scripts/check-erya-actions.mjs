@@ -50,6 +50,9 @@ const ORIGIN = new Set([
   'design-settings',
   'design-genoffice-home',
   'design-genoffice-editor',
+  'design-erya-input',
+  'design-erya-bubble',
+  'design-workbench',
 ]);
 const RESOURCE_SCOPE = new Set(['profile', 'workspace', 'window', 'tab', 'unknown']);
 
@@ -490,6 +493,113 @@ function main() {
     fail('baseline.nfDomainActions 与 design-nf 动作数不一致');
   }
 
+  // NF-ERYA 输入/双气泡与 Pi/DSH 工作台：按设计增量逐动作核对。
+  const ERYA_INPUT_EXPECTED = [
+    'enterMode',
+    'exitMode',
+    'addContext',
+    'removeContext',
+    'addAttachment',
+    'removeAttachment',
+    'send',
+    'openExpandedEditor',
+  ];
+  const ERYA_BUBBLE_ROLES = ['user', 'assistant'];
+  const ERYA_BUBBLE_OPS = ['show', 'hide', 'move', 'resetPosition'];
+  const WORKBENCH_EXPECTED = {
+    pi: ['open', 'status', 'submitTask', 'getTask', 'cancelTask', 'collectResult'],
+    dsh: ['open', 'status', 'submitTask', 'getTask', 'cancelTask', 'collectResult'],
+  };
+  const allowedEryaIds = new Set();
+  for (const operation of ERYA_INPUT_EXPECTED) {
+    const id = `NF-ERYA-INPUT/${operation}`;
+    allowedEryaIds.add(id);
+    const action = manifest.actions.find((item) => item.actionId === id);
+    if (!action) {
+      fail(`NF-ERYA 输入缺少动作: ${id}`);
+      continue;
+    }
+    if (action.sourceKind !== 'non-rpc') fail(`${id}: 必须为 non-rpc`);
+    if (action.phase !== 'A') fail(`${id}: ERYA 输入 phase 应为 A`);
+    if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
+    if (!action.toolId) fail(`${id}: 必须登记拟 toolId`);
+    if (action.capabilityStatus !== 'implemented') {
+      fail(`${id}: 当前输入动作应标记 implemented`);
+    }
+  }
+  for (const role of ERYA_BUBBLE_ROLES) {
+    for (const operation of ERYA_BUBBLE_OPS) {
+      const id = `NF-ERYA-BUBBLE/${role}.${operation}`;
+      allowedEryaIds.add(id);
+      const action = manifest.actions.find((item) => item.actionId === id);
+      if (!action) {
+        fail(`NF-ERYA 双气泡缺少动作: ${id}`);
+        continue;
+      }
+      if (action.phase !== 'A') fail(`${id}: 双气泡 phase 应为 A`);
+      if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
+      if (!action.toolId) fail(`${id}: 必须登记拟 toolId`);
+      if (action.capabilityStatus !== 'implemented') {
+        fail(`${id}: 当前气泡动作应标记 implemented`);
+      }
+    }
+  }
+  for (const operation of ['selectSession', 'restoreMessage']) {
+    const id = `NF-ERYA-BUBBLE/${operation}`;
+    allowedEryaIds.add(id);
+    if (!manifest.actions.some((item) => item.actionId === id)) {
+      fail(`NF-ERYA 双气泡缺少动作: ${id}`);
+    }
+  }
+  for (const [kind, operations] of Object.entries(WORKBENCH_EXPECTED)) {
+    for (const operation of operations) {
+      const id = `NF-WORKBENCH/${kind}.${operation}`;
+      allowedEryaIds.add(id);
+      const action = manifest.actions.find((item) => item.actionId === id);
+      if (!action) {
+        fail(`工作台缺少动作: ${id}`);
+        continue;
+      }
+      if (action.phase !== 'G') fail(`${id}: 工作台 phase 应为 G`);
+      if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
+      if (!action.toolId) fail(`${id}: 必须登记拟 toolId`);
+      const expectedStatus = ['open', 'status'].includes(operation) ? 'implemented' : 'planned';
+      if (action.capabilityStatus !== expectedStatus) {
+        fail(`${id}: 能力状态应为 ${expectedStatus}`);
+      }
+    }
+  }
+  for (const action of manifest.actions) {
+    if (
+      !action.actionId.startsWith('NF-ERYA-INPUT/') &&
+      !action.actionId.startsWith('NF-ERYA-BUBBLE/') &&
+      !action.actionId.startsWith('NF-WORKBENCH/')
+    ) {
+      continue;
+    }
+    if (!allowedEryaIds.has(action.actionId)) {
+      fail(`ERYA/工作台动作不在设计增量集合内: ${action.actionId}`);
+    }
+  }
+  if (manifest.baseline?.eryaInputActions !== ERYA_INPUT_EXPECTED.length) {
+    fail('baseline.eryaInputActions 与输入动作数不一致');
+  }
+  if (manifest.baseline?.eryaBubbleRoles !== ERYA_BUBBLE_ROLES.length) {
+    fail('baseline.eryaBubbleRoles 与角色数不一致');
+  }
+  if (
+    manifest.baseline?.eryaBubbleActions !==
+    ERYA_BUBBLE_ROLES.length * ERYA_BUBBLE_OPS.length + 2
+  ) {
+    fail('baseline.eryaBubbleActions 与气泡动作数不一致');
+  }
+  if (manifest.baseline?.workbenchKinds !== Object.keys(WORKBENCH_EXPECTED).length) {
+    fail('baseline.workbenchKinds 与工作台数不一致');
+  }
+  if (manifest.baseline?.workbenchActions !== Object.keys(WORKBENCH_EXPECTED).length * 6) {
+    fail('baseline.workbenchActions 与工作台动作数不一致');
+  }
+
   // 覆盖率统计必须与清单一致，防止手工修改后漂移。
   const included = manifest.actions.filter((action) => action.coverage === 'included');
   const computed = {
@@ -538,6 +648,7 @@ function main() {
     `GenOffice Home ${genofficeRows.length}（真实 ${genofficeRealCount}/桩 ${genofficeStubCount}）；` +
     `GenOffice Editor ${editorKinds.length}×${GENOFFICE_EDITOR_OPERATIONS.length}=${editorKinds.length * GENOFFICE_EDITOR_OPERATIONS.length}；` +
     `NF 其余领域 ${nfRemainingCount}；` +
+    `ERYA 输入 ${ERYA_INPUT_EXPECTED.length} / 气泡 ${ERYA_BUBBLE_ROLES.length * ERYA_BUBBLE_OPS.length + 2} / 工作台 ${Object.keys(WORKBENCH_EXPECTED).length * 6}；` +
     `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 
   for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);

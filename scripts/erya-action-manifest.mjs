@@ -299,10 +299,7 @@ const REGISTERED_TOOL_ALIASES = {
   'N-bookmark.create': 'bookmark.create',
 };
 
-const PENDING_SURFACES = [
-  'NF-ERYA-INPUT / BUBBLE / SETTINGS / DATA（输入区、双气泡与二丫设置/数据增量）',
-  'Pi / DSH 工作台任务协议',
-];
+const PENDING_SURFACES = ['NF-ERYA-SETTINGS / DATA（二丫设置与数据管理增量）'];
 
 const SETTINGS_SECTION_FILES = {
   GeneralSection: 'apps/desktop/src/renderer/settings/sections/GeneralSection.tsx',
@@ -1345,6 +1342,114 @@ function nfr(
   };
 }
 
+const ERYA_INPUT_ACTIONS = [
+  eryaI(
+    'enterMode',
+    'N',
+    'V-U',
+    'native.eryaInput.enterMode',
+    '进入地址栏二丫模式；导航与二丫隔离',
+  ),
+  eryaI('exitMode', 'N', 'V-U', 'native.eryaInput.exitMode', '退出二丫模式回到地址模式'),
+  eryaI('addContext', 'R', 'V-U', 'native.eryaInput.addContext', '添加当前页面/选区上下文'),
+  eryaI('removeContext', 'N', 'V-U', 'native.eryaInput.removeContext', '移除上下文条目'),
+  eryaI(
+    'addAttachment',
+    'R',
+    'V-F',
+    'native.eryaInput.addAttachment',
+    '选择附件；文件读取单独授权',
+  ),
+  eryaI('removeAttachment', 'N', 'V-U', 'native.eryaInput.removeAttachment', '移除附件'),
+  eryaI('send', 'W', 'V-D', 'native.eryaInput.send', '发送消息；防重与逐次外发确认'),
+  eryaI(
+    'openExpandedEditor',
+    'N',
+    'V-U',
+    'native.eryaInput.openExpandedEditor',
+    '打开长文编辑/展开编辑器',
+  ),
+];
+
+function eryaI(operation, policy, verificationTemplate, toolId, notes) {
+  return {
+    actionId: `NF-ERYA-INPUT/${operation}`,
+    domain: 'erya-input',
+    operation,
+    policy,
+    verificationTemplate,
+    phase: 'A',
+    toolId,
+    currentToolId: null,
+    capabilityStatus: 'implemented',
+    notes,
+    contract: 'apps/desktop/src/renderer/omnibox/omnibox.tsx',
+    evidence: 'apps/desktop/src/renderer/omnibox/omnibox.tsx',
+  };
+}
+
+const ERYA_BUBBLE_ROLES = ['user', 'assistant'];
+const ERYA_BUBBLE_ACTIONS = [
+  ...ERYA_BUBBLE_ROLES.flatMap((role) =>
+    ['show', 'hide', 'move', 'resetPosition'].map((operation) =>
+      eryaB(
+        `${role}.${operation}`,
+        policyForBubble(operation),
+        `native.eryaBubble.${role}.${operation}`,
+      ),
+    ),
+  ),
+  eryaB('selectSession', 'N', 'native.eryaBubble.selectSession'),
+  eryaB('restoreMessage', 'R', 'native.eryaBubble.restoreMessage'),
+];
+
+function policyForBubble(operation) {
+  return operation === 'resetPosition' ? 'W' : 'N';
+}
+
+function eryaB(operation, policy, toolId) {
+  return {
+    actionId: `NF-ERYA-BUBBLE/${operation}`,
+    domain: 'erya-bubble',
+    operation,
+    policy,
+    verificationTemplate: 'V-U',
+    phase: 'A',
+    toolId,
+    currentToolId: null,
+    capabilityStatus: 'implemented',
+    notes: '每角色独立显隐/位置；可见区/DPI/多窗口 CAS；视图变化不改变任务',
+    contract: 'apps/desktop/src/renderer/erya/bubble-app.tsx',
+    evidence: 'apps/desktop/src/renderer/erya/bubble-app.tsx',
+  };
+}
+
+const WORKBENCH_KINDS = ['pi', 'dsh'];
+const WORKBENCH_OPERATIONS = [
+  { operation: 'open', policy: 'N', verificationTemplate: 'V-D', status: 'implemented' },
+  { operation: 'status', policy: 'R', verificationTemplate: 'V-D', status: 'implemented' },
+  { operation: 'submitTask', policy: 'W', verificationTemplate: 'V-J', status: 'planned' },
+  { operation: 'getTask', policy: 'R', verificationTemplate: 'V-J', status: 'planned' },
+  { operation: 'cancelTask', policy: 'W', verificationTemplate: 'V-J', status: 'planned' },
+  { operation: 'collectResult', policy: 'R', verificationTemplate: 'V-J', status: 'planned' },
+];
+const WORKBENCH_ACTIONS = WORKBENCH_KINDS.flatMap((kind) =>
+  WORKBENCH_OPERATIONS.map((spec) => ({
+    actionId: `NF-WORKBENCH/${kind}.${spec.operation}`,
+    domain: 'workbench',
+    operation: `${kind}.${spec.operation}`,
+    policy: spec.policy,
+    verificationTemplate: spec.verificationTemplate,
+    phase: 'G',
+    toolId: `native.workbench.${kind}.${spec.operation}`,
+    currentToolId: null,
+    capabilityStatus: spec.status,
+    notes: '生命周期已有基础；任务提交/读取/取消/结果协议需新增；不从聊天文本猜成功',
+    contract: 'apps/desktop/src/main/bootstrap/handlers.ts',
+    evidence: 'apps/desktop/src/main/bootstrap/handlers.ts',
+  })),
+);
+
 const RESOURCE_SCOPE = {
   tab: 'workspace',
   window: 'window',
@@ -1620,6 +1725,34 @@ function buildActions({
         currentToolId: spec.currentToolId,
         status: spec.capabilityStatus,
         callModeOverride: spec.callModeOverride,
+      }),
+    );
+  }
+
+  const eryaAndWorkbenchActions = [
+    ...ERYA_INPUT_ACTIONS.map((spec) => ({ spec, origin: 'design-erya-input' })),
+    ...ERYA_BUBBLE_ACTIONS.map((spec) => ({ spec, origin: 'design-erya-bubble' })),
+    ...WORKBENCH_ACTIONS.map((spec) => ({ spec, origin: 'design-workbench' })),
+  ];
+  for (const { spec, origin } of eryaAndWorkbenchActions) {
+    actions.push(
+      makeAction({
+        actionId: spec.actionId,
+        channel: null,
+        operation: spec.operation,
+        domain: spec.domain,
+        decision: spec.toolId,
+        policy: spec.policy,
+        verificationTemplate: spec.verificationTemplate,
+        phase: spec.phase,
+        sourceKind: 'non-rpc',
+        contract: spec.contract,
+        evidence: spec.evidence,
+        notes: spec.notes,
+        origin,
+        toolId: spec.toolId,
+        currentToolId: spec.currentToolId,
+        status: spec.capabilityStatus,
       }),
     );
   }
@@ -1910,6 +2043,54 @@ function renderGenofficeEditorTable(kinds, actions) {
   return header + rows.join('\n') + '\n';
 }
 
+function renderEryaInputTable(rows) {
+  const header = '| actionId | 策略 | 核验 | toolId |\n| --- | --- | --- | --- |\n';
+  return (
+    header +
+    rows
+      .map(
+        (row) =>
+          `| ${row.actionId} | ${row.policy} | ${row.verificationTemplate} | ${row.toolId ?? '—'} |`,
+      )
+      .join('\n') +
+    '\n'
+  );
+}
+
+function renderEryaBubbleTable(rows) {
+  const operations = ['show', 'hide', 'move', 'resetPosition'];
+  const header =
+    `| 角色 | ${operations.join(' | ')} |\n` +
+    `| --- | ${operations.map(() => '---').join(' | ')} |\n`;
+  const roleRows = ERYA_BUBBLE_ROLES.map((role) => {
+    const cells = operations.map((operation) => {
+      const action = rows.find((item) => item.actionId === `NF-ERYA-BUBBLE/${role}.${operation}`);
+      return action ? `${action.policy}·${action.capabilityStatus}` : '—';
+    });
+    return `| ${role} | ${cells.join(' | ')} |`;
+  });
+  const globalRows = rows
+    .filter((item) => !item.actionId.includes('.'))
+    .map((item) => `- ${item.actionId}：${item.policy}·${item.capabilityStatus}`);
+  return `${header}${roleRows.join('\n')}\n\n${globalRows.join('\n')}\n`;
+}
+
+function renderWorkbenchTable(rows, kinds, operations) {
+  const header =
+    `| 工作台 | ${operations.map((item) => item.operation).join(' | ')} |\n` +
+    `| --- | ${operations.map(() => '---').join(' | ')} |\n`;
+  const body = kinds.map((kind) => {
+    const cells = operations.map((spec) => {
+      const action = rows.find(
+        (item) => item.actionId === `NF-WORKBENCH/${kind}.${spec.operation}`,
+      );
+      return action ? `${action.policy}·${action.capabilityStatus}` : '—';
+    });
+    return `| ${kind} | ${cells.join(' | ')} |`;
+  });
+  return `${header}${body.join('\n')}\n`;
+}
+
 function main() {
   const mainChannels = parseChannels(read(IPC_SCHEMA));
   const calendarChannels = parseChannels(read(CALENDAR_SCHEMA));
@@ -1967,6 +2148,9 @@ function main() {
   const genofficeEditorActions = actions.filter(
     (action) => action.origin === 'design-genoffice-editor',
   );
+  const eryaInputActions = actions.filter((action) => action.origin === 'design-erya-input');
+  const eryaBubbleActions = actions.filter((action) => action.origin === 'design-erya-bubble');
+  const workbenchActions = actions.filter((action) => action.origin === 'design-workbench');
   const unmappedTools = [...registeredTools]
     .filter((toolId) => !actions.some((action) => action.currentToolId === toolId))
     .sort();
@@ -1992,6 +2176,12 @@ function main() {
       genofficeEditorKinds: genofficeEditorKinds.length,
       genofficeEditorOperations: GENOFFICE_EDITOR_OPERATIONS.length,
       genofficeEditorActions: genofficeEditorActions.length,
+      eryaInputActions: eryaInputActions.length,
+      eryaBubbleRoles: ERYA_BUBBLE_ROLES.length,
+      eryaBubbleActions: eryaBubbleActions.length,
+      workbenchKinds: WORKBENCH_KINDS.length,
+      workbenchOperations: WORKBENCH_OPERATIONS.length,
+      workbenchActions: workbenchActions.length,
     },
     scope: {
       covered: [
@@ -2002,6 +2192,9 @@ function main() {
         'settings',
         'genoffice-home',
         'genoffice-editor',
+        'erya-input',
+        'erya-bubble',
+        'workbench',
       ],
       pending: PENDING_SURFACES,
       unmappedRegisteredTools: unmappedTools,
@@ -2035,11 +2228,11 @@ function main() {
   const toolStatusCounts = toSortedEntries(countBy(included, 'toolStatus'));
 
   const report = [
-    '# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice 报告（ALL-01 第 6 步）',
+    '# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice + ERYA/工作台报告（ALL-01 第 7 步）',
     '',
     '> 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。',
-    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 领域 ${NF_ACTIONS.length + NF_REMAINING_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个 · GenOffice Home ${genofficeHomeRows.length} 个方法 · 编辑器 ${genofficeEditorKinds.length} 个。`,
-    '> 本报告覆盖 RPC 面、NF 领域、23 个可见设置键、GenOffice Home 与六编辑器矩阵；NF-ERYA 增量与 Pi/DSH 工作台协议尚未展开，不能当作全量覆盖。',
+    `> 基线：${appVersion} · 主 IPC ${mainChannels.length} 通道 · 日历合同 ${calendarChannels.length} 通道 · 设计基线 ${designRows.length} 行 · NF 领域 ${NF_ACTIONS.length + NF_REMAINING_ACTIONS.length} 个动作 · 设置键 ${settingsRows.length} 个 · GenOffice Home ${genofficeHomeRows.length} 个方法 · 编辑器 ${genofficeEditorKinds.length} 个 · ERYA 输入 ${eryaInputActions.length} / 气泡 ${eryaBubbleActions.length} / 工作台 ${workbenchActions.length}。`,
+    '> 本报告覆盖 RPC 面、NF 领域、设置键、GenOffice 与 ERYA 输入/双气泡/工作台；NF-ERYA-SETTINGS / DATA 增量尚未展开，不能当作全量覆盖。',
     '',
     '## 1. 覆盖概览',
     '',
@@ -2088,17 +2281,31 @@ function main() {
     `编辑器真源为 paths.ts 的 GENOFFICE_KINDS（${genofficeEditorKinds.length} 个）；每个编辑器登记 readSelection/edit/save/export/undo 五个动作，共 ${genofficeEditorActions.length} 个。当前全部为 planned，能力探测与版本化供应商适配在 G 批/FUT 专项完成，不能以 Home 可打开文档声称可编辑。`,
     '',
     renderGenofficeEditorTable(genofficeEditorKinds, genofficeEditorActions),
-    '## 8. 待展开面（不计入本报告分母）',
+    '## 8. NF-ERYA 输入 / 双气泡与工作台协议（2026-12-05，第 7 步）',
+    '',
+    `输入区 ${eryaInputActions.length} 个动作（A 批）；双气泡 ${ERYA_BUBBLE_ROLES.length} 个角色 × show/hide/move/resetPosition + 选择会话/恢复消息，共 ${eryaBubbleActions.length} 个（A 批）；Pi/DSH 工作台 ${WORKBENCH_KINDS.length} 个 × ${WORKBENCH_OPERATIONS.length} 个操作，共 ${workbenchActions.length} 个（G 批，任务协议待新增）。`,
+    '',
+    '### 8.1 地址栏输入',
+    '',
+    renderEryaInputTable(eryaInputActions),
+    '### 8.2 双气泡',
+    '',
+    renderEryaBubbleTable(eryaBubbleActions),
+    '',
+    '### 8.3 Pi / DSH 工作台',
+    '',
+    renderWorkbenchTable(workbenchActions, WORKBENCH_KINDS, WORKBENCH_OPERATIONS),
+    '## 9. 待展开面（不计入本报告分母）',
     '',
     ...PENDING_SURFACES.map((item) => `- ${item}`),
     '',
-    '## 9. 已登记工具映射缺口',
+    '## 10. 已登记工具映射缺口',
     '',
     `registry.ts 当前 ${registeredTools.size} 个工具中，未映射 actionId 的数量：${unmappedTools.length}。`,
     '',
     ...(unmappedTools.length > 0 ? unmappedTools.map((tool) => `- ${tool}`) : ['（无）']),
     '',
-    '## 10. 当前限制（不能宣称 ALL-01 完成）',
+    '## 11. 当前限制（不能宣称 ALL-01 完成）',
     '',
     '- 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。',
     '- RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。',
@@ -2110,7 +2317,7 @@ function main() {
   writeFileSync(resolve(repoRoot, REPORT), report);
 
   console.log(
-    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF领域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}，GenOfficeEditor=${genofficeEditorActions.length}）`,
+    `[erya-actions] 生成 ${actions.length} 行动作（U=${included.length}，已登记工具=${manifest.coverage.registeredTools}，新增通道=${newChannelRows.length}，NF领域=${nfRows.length}，设置键动作=${settingsActions.length}，GenOfficeHome=${genofficeHomeActions.length}，GenOfficeEditor=${genofficeEditorActions.length}，ERYA输入=${eryaInputActions.length}，气泡=${eryaBubbleActions.length}，工作台=${workbenchActions.length}）`,
   );
   console.log(`[erya-actions] 输出 ${MANIFEST}`);
   console.log(`[erya-actions] 输出 ${REPORT}`);

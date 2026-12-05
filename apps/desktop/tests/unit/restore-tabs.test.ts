@@ -106,4 +106,26 @@ describe('restoreSavedTabs 固定/冷冻恢复（2026-11-29）', () => {
       autoplayGuardPending: true,
     });
   });
+
+  it('treats legacy frozen records on exempt pages as thawed and loads them (2026-12-05)', () => {
+    // 豁免页（内部页）的 frozen 历史记录视为已解冻：正常加载（不 defer），
+    // 且冻结被 setFrozen 拒绝——否则 defer 后无人 loadURL 会留下永不加载的空壳。
+    const loadURL = vi.fn(() => Promise.resolve());
+    const view: BrowserViewLike = {
+      webContents: { ...createMockWebContents(), loadURL },
+      setBounds: () => undefined,
+    };
+    const mgr = new TabManager(() => view);
+    const activeId = restoreSavedTabs(
+      mgr,
+      [{ url: 'urchin://settings', title: '设置', active: true, frozen: true }],
+      1,
+      'default',
+      'left',
+    );
+
+    expect(activeId).toBe(1);
+    expect(loadURL).toHaveBeenCalledWith('urchin://settings');
+    expect(mgr.getTab(1)).toMatchObject({ active: true, frozen: false });
+  });
 });

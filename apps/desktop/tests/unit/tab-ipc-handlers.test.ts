@@ -77,6 +77,9 @@ function createMockTabManager(): TabManager & {
     setActive: vi.fn(),
     setPinned: vi.fn(),
     setFrozen: vi.fn(),
+    // 冻结前快照捕获（2026-12-05）：mock 空实现，不改变 handler 透传断言
+    captureFrozenSnapshot: vi.fn(() => Promise.resolve()),
+    captureSnapshotsForFreeze: vi.fn(() => Promise.resolve()),
     getTab: vi.fn().mockReturnValue(tab),
     getCount: vi.fn().mockReturnValue(1),
     query: vi.fn().mockReturnValue([snapshot]),

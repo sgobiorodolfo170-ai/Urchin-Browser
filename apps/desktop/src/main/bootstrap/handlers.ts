@@ -973,6 +973,23 @@ export function registerIpcHandlers(ctx: AppContext): void {
     return undefined;
   });
 
+  // 左侧栏功能服务标签豁免（2026-12-05 用户指令）：pi / dsh 前端标签按运行中
+  // 服务 origin 匹配，命中即豁免冷冻与内存释放（TabManager.isMaintenanceExempt）。
+  // 与上方 pinner 同型（origin 匹配覆盖 window.open 派生子标签）。
+  // 未来新增本地服务型功能按钮时，在此登记一行 origin 比对即可。
+  ctx.tabManager.setFunctionServiceMatcher((url) => {
+    try {
+      const origin = new URL(url).origin;
+      const phUrl = ctx.piWebHostLauncher?.status().url;
+      if (phUrl && new URL(phUrl).origin === origin) return true;
+      const dshUrl = ctx.dshLauncher?.status().url;
+      if (dshUrl && new URL(dshUrl).origin === origin) return true;
+    } catch {
+      /* invalid URL → not a service tab */
+    }
+    return false;
+  });
+
   // M14 page context 域 handler（page.extract）
   registerPageContextHandlers(ipcMain, ctx.tabManager);
 

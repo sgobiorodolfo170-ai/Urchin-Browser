@@ -149,7 +149,12 @@ describe('TabManager 标签内存回收', () => {
     // 批量解冻不改变用户当前页面（逐个激活会导致标签连续抢占视图）
     expect(manager.getActiveTabInPane(2, 'left')?.id).toBe(active.id);
     expect(manager.getSnapshot(first.id)?.frozen).toBe(false);
-    expect(contents[1]!.reload).toHaveBeenCalled();
+    // 2026-12-05：不激活、不加载、无运行——点击标签才 reload
+    expect(contents[1]!.reload).not.toHaveBeenCalled();
+    expect(manager.getTab(first.id)?.released).toBe(true);
+    manager.setActive(first.id);
+    expect(contents[1]!.reload).toHaveBeenCalledTimes(1);
+    expect(manager.getTab(first.id)?.released).toBe(false);
   });
 
   it('freezes and unfreezes a whole workspace including its active tab', () => {

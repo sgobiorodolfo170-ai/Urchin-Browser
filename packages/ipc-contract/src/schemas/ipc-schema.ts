@@ -112,6 +112,17 @@ export const tabSnapshotSchema = z.object({
    * 解冻时重新加载并激活。与 pinned 互斥。
    */
   frozen: z.boolean().default(false),
+  /**
+   * 维护豁免（2026-12-05 用户指令）：左侧栏功能按钮区页面（内部页 / genoffice /
+   * pi、dsh 等功能服务标签）豁免冷冻与内存释放。渲染层据此隐藏「冷冻」入口
+   * 并把它排除在「全部冷冻」判定之外。
+   */
+  maintenanceExempt: z.boolean().optional(),
+  /**
+   * 冷冻前静态快照（2026-12-05）：解冻加载期间渲染层显示占位图，
+   * 页面加载完成（did-finish-load / did-fail-load）后由主进程清空。
+   */
+  frozenSnapshot: z.string().optional(),
 });
 export type TabSnapshot = z.infer<typeof tabSnapshotSchema>;
 

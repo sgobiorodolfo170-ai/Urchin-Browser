@@ -23,6 +23,10 @@ export interface TabSnapshot {
   readonly pinned?: boolean;
   /** 是否冷冻（已休眠释放内存；不可拖拽/关闭/激活，解冻时恢复并激活；与 pinned 互斥） */
   readonly frozen?: boolean;
+  /** 维护豁免（功能页）：豁免冷冻与内存释放，右键菜单不显示「冷冻」入口 */
+  readonly maintenanceExempt?: boolean;
+  /** 冷冻前静态快照：加载期间显示占位图，加载完成后清空 */
+  readonly frozenSnapshot?: string;
 }
 
 /** 主进程 tab:event 推送载荷 */

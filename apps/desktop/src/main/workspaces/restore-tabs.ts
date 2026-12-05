@@ -28,7 +28,11 @@ export function restoreSavedTabs(
   workspaceId: string,
   paneId: PaneId = 'left',
 ): number | null {
-  const liveTabs = saved.filter((tab) => !tab.frozen);
+  // 豁免页（2026-12-05 用户指令）：功能页（内部页 / genoffice / 功能服务标签）
+  // 不会被冻结，历史会话里遗留的 frozen 记录视为已解冻——照常参与活动页挑选
+  // 与初始加载（defer 会因冻结被 setFrozen 拒而留下永不加载的空壳）。
+  const isExempt = (url: string): boolean => tabs.isMaintenanceExempt({ viewKind: 'browser', url });
+  const liveTabs = saved.filter((tab) => !tab.frozen || isExempt(tab.url));
   const preferred =
     liveTabs.find((tab) => tab.active && tab.paneId === paneId) ??
     liveTabs.find((tab) => tab.active) ??
@@ -39,13 +43,14 @@ export function restoreSavedTabs(
   let activeTabId: number | null = null;
   try {
     for (const tab of saved) {
+      const exempt = isExempt(tab.url);
       const created = tabs.create({
         windowId,
         workspaceId,
         paneId,
         url: tab.url,
         active: false,
-        deferInitialLoad: tab.frozen === true,
+        deferInitialLoad: tab.frozen === true && !exempt,
         // Chromium 对 muted autoplay 有豁免，恢复标签需在首个真实页面输入前显式禁播。
         blockAutoplayUntilUserGesture: true,
       });
@@ -56,6 +61,7 @@ export function restoreSavedTabs(
     if (activeTabId !== null) tabs.setActive(activeTabId);
     // 固定/冷冻在激活落位之后应用；冷冻标签不参与活动页选择，
     // 恢复时也不加载网页，随后直接结束渲染进程。
+    // 豁免标签的 setFrozen(true) 由 TabManager 静默拒绝（见 setFrozen 注释）。
     for (const item of restored) {
       if (item.pinned) tabs.setPinned(item.id, true);
       if (item.frozen) tabs.setFrozen(item.id, true);

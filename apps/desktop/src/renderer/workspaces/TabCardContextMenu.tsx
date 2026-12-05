@@ -19,6 +19,8 @@ export interface MenuTab {
   readonly pinned?: boolean;
   /** 冷冻态（决定菜单项形态；缺失按 false 处理） */
   readonly frozen?: boolean;
+  /** 维护豁免（2026-12-05 用户指令）：功能页不显示「冷冻」入口（主进程同样拒绝） */
+  readonly maintenanceExempt?: boolean;
 }
 
 export interface TabCardContextMenuProps {
@@ -135,8 +137,7 @@ export function TabCardContextMenu({
           </button>
         </div>
         <div className="my-1 border-t border-border" />
-        {/* 固定/冷冻（2026-11-29 用户指令）：普通标签显示两个动作；
-         *  固定态只显示「解除固定」、冷冻态只显示「解除冷冻」（互斥） */}
+        {/* 固定（2026-11-29 用户指令）：固定态只显示「解除固定」（与冷冻互斥） */}
         {tab.pinned ? (
           <button
             type="button"
@@ -164,33 +165,38 @@ export function TabCardContextMenu({
             <span>固定</span>
           </button>
         )}
-        {tab.frozen ? (
-          <button
-            type="button"
-            role="menuitem"
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-text hover:bg-surface-secondary"
-            onClick={() => {
-              onSetFrozen(tab.id, false);
-              onClose();
-            }}
-          >
-            <Snowflake className="h-4 w-4 shrink-0 text-primary" />
-            <span>解除冷冻</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            role="menuitem"
-            className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-text hover:bg-surface-secondary"
-            onClick={() => {
-              onSetFrozen(tab.id, true);
-              onClose();
-            }}
-          >
-            <Snowflake className="h-4 w-4 shrink-0 text-text-secondary" />
-            <span>冷冻</span>
-          </button>
-        )}
+        {/* 固定/冷冻（2026-11-29 用户指令）：普通标签显示两个动作；
+         *  固定态只显示「解除固定」、冷冻态只显示「解除冷冻」（互斥）。
+         *  维护豁免标签（功能页，2026-12-05 用户指令）不显示「冷冻」——
+         *  主进程 setFrozen 同样拒绝；仅历史遗留 frozen 态保留「解除冷冻」。 */}
+        {(tab.frozen === true || tab.maintenanceExempt !== true) &&
+          (tab.frozen ? (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-text hover:bg-surface-secondary"
+              onClick={() => {
+                onSetFrozen(tab.id, false);
+                onClose();
+              }}
+            >
+              <Snowflake className="h-4 w-4 shrink-0 text-primary" />
+              <span>解除冷冻</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-text hover:bg-surface-secondary"
+              onClick={() => {
+                onSetFrozen(tab.id, true);
+                onClose();
+              }}
+            >
+              <Snowflake className="h-4 w-4 shrink-0 text-text-secondary" />
+              <span>冷冻</span>
+            </button>
+          ))}
         {/* 固定/冷冻标签不可关闭：隐藏关闭入口（双击/X 已在 TabBar 拦截） */}
         {closeable && (
           <button

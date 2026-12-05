@@ -228,7 +228,7 @@ export interface Tab {
   dirty: boolean;
   /**
    * 是否固定（2026-11-29 用户指令）：固定标签不可拖拽、不可关闭；可与激活并存。
-   * 与 frozen 互斥（setPinned/setFrozen 强制），仅运行期状态（不进会话恢复）。
+   * 与 frozen 互斥（setPinned/setFrozen 强制）；会话恢复时重建（window-session 持久化）。
    */
   pinned: boolean;
   /**
@@ -240,8 +240,15 @@ export interface Tab {
    * 是否已释放内存（2026-12-04 用户指令）：与 frozen 的差别只在「语义与外观」——
    * 渲染进程同样已结束，但**不进快照、不显示冷冻标识、不改变任何交互限制**；
    * 再次激活（点击标签）时自动重新加载。仅主进程持有，重启后不复原（下次照常加载）。
+   * 批量解冻（2026-12-05）也置此标记：清 frozen 但不加载，点击标签才 reload。
    */
   released: boolean;
+  /**
+   * 冷冻前捕获的静态页面快照（2026-12-05 用户指令，仅主进程内存持有）：
+   * 冷冻时抓取、解冻后保留到页面加载完成，渲染层据此在等待期显示占位图。
+   * 不持久化到会话；抓图失败/内部页为 undefined，降级为无占位。
+   */
+  frozenSnapshot?: string;
   /**
    * 最后一次成为活动标签的时刻（ms，Date.now()；仅主进程持有）。
    *
@@ -321,6 +328,17 @@ export interface TabSnapshot {
   readonly pinned: boolean;
   /** 是否冷冻（不可拖拽/不可关闭/不可激活；与 pinned 互斥） */
   readonly frozen: boolean;
+  /**
+   * 维护豁免（2026-12-05 用户指令）：左侧栏功能按钮区页面（内部页 / genoffice /
+   * 功能服务标签）豁免冷冻与内存释放。渲染层据此隐藏「冷冻」入口并把它排除在
+   * 「全部冷冻」判定（allTabsFrozen）之外。快照恒由主进程写入；类型可选仅为
+   * 兼容测试手写对象与旧记录。
+   */
+  readonly maintenanceExempt?: boolean;
+  /**
+   * 冷冻前静态快照（2026-12-05）：加载期间由渲染层作占位图，加载完成即清空。
+   */
+  readonly frozenSnapshot?: string;
 }
 
 /**

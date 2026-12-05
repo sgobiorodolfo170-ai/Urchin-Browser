@@ -705,7 +705,12 @@ export function readAutoReleaseMinutes(): number {
  * 关闭/冷冻/解冻/释放全部在主进程完成，不回流渲染层；执行完把统计推给该窗口
  * 渲染层做 toast 反馈——「一键释放」没有任何视觉变化，缺少反馈用户会以为没生效。
  */
-export function runTabMaintenance(windowId: number, action: TabMaintenanceAction): void {
+export async function runTabMaintenance(
+  windowId: number,
+  action: TabMaintenanceAction,
+): Promise<void> {
+  // 冻结前预抓快照（2026-12-05）：渲染进程结束前才抓得到画面。
+  if (action === 'freeze-all') await tabManager.captureSnapshotsForFreeze(windowId);
   let result: BulkTabResult;
   switch (action) {
     case 'close-all':
@@ -1577,10 +1582,18 @@ void app.whenReady().then(async () => {
         popupBallMenu(
           ballWindow,
           {
-            closeAll: () => runTabMaintenance(windowId, 'close-all'),
-            freezeAll: () => runTabMaintenance(windowId, 'freeze-all'),
-            unfreezeAll: () => runTabMaintenance(windowId, 'unfreeze-all'),
-            releaseIdle: () => runTabMaintenance(windowId, 'release-idle'),
+            closeAll: () => {
+              void runTabMaintenance(windowId, 'close-all');
+            },
+            freezeAll: () => {
+              void runTabMaintenance(windowId, 'freeze-all');
+            },
+            unfreezeAll: () => {
+              void runTabMaintenance(windowId, 'unfreeze-all');
+            },
+            releaseIdle: () => {
+              void runTabMaintenance(windowId, 'release-idle');
+            },
           },
           { freezeMode: freeze.frozen > 0 && freeze.freezable === 0 ? 'unfreeze' : 'freeze' },
         );

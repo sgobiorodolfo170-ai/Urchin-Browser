@@ -910,7 +910,10 @@ export function App() {
     left: createLayoutDeduper(),
     right: createLayoutDeduper(),
   });
-  const browserViewHidden = workspaceManagerTarget !== null || tabCardMenu !== null;
+  // 解冻加载占位（2026-12-05）：快照保留期间临时隐藏 BrowserView，让 ContentArea
+  // 的静态快照可见；加载完成主进程清空快照后自动恢复网页视图。
+  const thawingTab = tabs.some((t) => t.active && t.loading && !!t.frozenSnapshot);
+  const browserViewHidden = workspaceManagerTarget !== null || tabCardMenu !== null || thawingTab;
   const notifyLayout = useCallback(
     async (left: number, right: number, paneId: 'left' | 'right' = 'left') => {
       // 五元组去重：rAF 与 pointermove 两通道共用，值未变不发 IPC；

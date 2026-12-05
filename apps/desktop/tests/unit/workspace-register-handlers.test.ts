@@ -65,6 +65,8 @@ function createDeps() {
 
   const tabManager = {
     query: vi.fn(() => []),
+    // 维护豁免判定（2026-12-05 restoreSavedTabs 依赖）：缺省非豁免（saved 均为 https 标签）
+    isMaintenanceExempt: vi.fn(() => false),
   } as unknown as TabManager;
 
   const metrics = {

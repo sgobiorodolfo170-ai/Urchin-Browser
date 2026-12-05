@@ -42,6 +42,8 @@ function context(record: unknown, legacy: unknown[] = [], restoreDefault = true)
       setFrozen,
       // 存活判定（2026-12-01 僵尸记录过滤）：缺省全部存活，保持既有用例语义
       isTabAlive: vi.fn(() => true),
+      // 维护豁免判定（2026-12-05）：缺省非豁免，保持既有用例语义（saved 均为 https 标签）
+      isMaintenanceExempt: vi.fn(() => false),
     },
     pendingWorkspaceTabs: pending,
   } as unknown as AppContext;

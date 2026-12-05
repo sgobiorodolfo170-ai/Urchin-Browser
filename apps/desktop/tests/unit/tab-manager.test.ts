@@ -17,6 +17,7 @@ import { INCOGNITO_WORKSPACE_ID } from '@urchin/ipc-contract';
 import type {
   BrowserViewLike,
   BrowserViewFactory,
+  NativeImageLike,
   WebContentsLike,
 } from '../../src/main/tabs/types';
 
@@ -548,7 +549,8 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
 
   it('setFrozen 与 setPinned 互斥：后设者生效（冷冻清除固定）', () => {
     const mgr = new TabManager(createMockFactory());
-    const t = mgr.create({ windowId: 1, active: false });
+    // 网页标签：内部页（urchin://*）为维护豁免标签，不可冻结（2026-12-05）
+    const t = mgr.create({ windowId: 1, url: 'https://pin.example/', active: false });
 
     mgr.setPinned(t.id, true);
     mgr.setFrozen(t.id, true);
@@ -602,8 +604,8 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
   it('冷冻当前活动标签时激活相邻普通标签', () => {
     const factory = createMockFactory();
     const mgr = new TabManager(factory);
-    const active = mgr.create({ windowId: 1, active: true });
-    const next = mgr.create({ windowId: 1, active: false });
+    const active = mgr.create({ windowId: 1, url: 'https://active.example/', active: true });
+    const next = mgr.create({ windowId: 1, url: 'https://next.example/', active: false });
 
     mgr.setFrozen(active.id, true);
 
@@ -614,7 +616,7 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
 
   it('冷冻唯一活动标签时创建主页接任，避免窗口没有活动页', () => {
     const mgr = new TabManager(createMockFactory());
-    const tab = mgr.create({ windowId: 1, active: true });
+    const tab = mgr.create({ windowId: 1, url: 'https://only.example/', active: true });
 
     mgr.setFrozen(tab.id, true);
 
@@ -627,7 +629,7 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
   it('冷冻主动结束的渲染进程不再触发崩溃态', () => {
     const factory = createMockFactory();
     const mgr = new TabManager(factory);
-    const tab = mgr.create({ windowId: 1, active: false });
+    const tab = mgr.create({ windowId: 1, url: 'https://crash.example/', active: false });
     const wc = factory._views[0]!._webContents;
     const crashed = vi.fn();
     mgr.on('crashed', crashed);
@@ -641,8 +643,8 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
 
   it('setActive 对冷冻标签静默无效（状态不变、不发 activated 事件）', () => {
     const mgr = new TabManager(createMockFactory());
-    const t1 = mgr.create({ windowId: 1, active: true });
-    const t2 = mgr.create({ windowId: 1, active: false });
+    const t1 = mgr.create({ windowId: 1, url: 'https://one.example/', active: true });
+    const t2 = mgr.create({ windowId: 1, url: 'https://two.example/', active: false });
     mgr.setFrozen(t2.id, true);
 
     const listener = vi.fn();
@@ -656,9 +658,9 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
 
   it('reorder 拒绝拖动固定/冷冻标签（其它标签排序不受影响）', () => {
     const mgr = new TabManager(createMockFactory());
-    const a = mgr.create({ windowId: 1, active: true });
-    const b = mgr.create({ windowId: 1 });
-    const c = mgr.create({ windowId: 1 });
+    const a = mgr.create({ windowId: 1, url: 'https://a.example/', active: true });
+    const b = mgr.create({ windowId: 1, url: 'https://b.example/' });
+    const c = mgr.create({ windowId: 1, url: 'https://c.example/' });
 
     // 固定标签 b 作为被拖标签：位置不变
     mgr.setPinned(b.id, true);
@@ -677,7 +679,7 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
 
   it('moveTabToPane 拒绝固定/冷冻标签', () => {
     const mgr = new TabManager(createMockFactory());
-    const left = mgr.create({ windowId: 1, active: true });
+    const left = mgr.create({ windowId: 1, url: 'https://left.example/', active: true });
     // 右栏活动标签：保证守卫外（未固定/未冷冻）时 moveTabToPane 本可成功
     mgr.create({ windowId: 1, paneId: 'right', active: true });
 
@@ -693,8 +695,8 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
 
   it('关闭激活标签时接任挑选跳过冷冻标签', () => {
     const mgr = new TabManager(createMockFactory());
-    const t1 = mgr.create({ windowId: 1, active: true });
-    const t2 = mgr.create({ windowId: 1, active: false });
+    const t1 = mgr.create({ windowId: 1, url: 'https://live.example/', active: true });
+    const t2 = mgr.create({ windowId: 1, url: 'https://cold.example/', active: false });
     mgr.setFrozen(t2.id, true);
 
     mgr.remove(t1.id);
@@ -708,6 +710,147 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
     const mgr = new TabManager(createMockFactory());
     expect(() => mgr.setPinned(999, true)).not.toThrow();
     expect(() => mgr.setFrozen(999, true)).not.toThrow();
+  });
+
+  it('快照 + 批量解冻懒加载（2026-12-05）：冻结抓图、解冻不加载、点击才 reload、完成清快照', async () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({ windowId: 1, url: 'https://snap.example/', active: false });
+    const wc = factory._views[0]!._webContents;
+    const image: NativeImageLike = {
+      isEmpty: () => false,
+      getSize: () => ({ width: 1920, height: 1080 }),
+      resize: () => image,
+      toDataURL: () => 'data:image/png;base64,MOCK',
+    };
+    wc.capturePage = vi.fn(() => Promise.resolve(image));
+
+    await mgr.captureFrozenSnapshot(tab.id);
+    expect(mgr.getSnapshot(tab.id)?.frozenSnapshot).toBe('data:image/png;base64,MOCK');
+
+    mgr.setFrozen(tab.id, true);
+    expect(mgr.getSnapshot(tab.id)?.frozenSnapshot).toBe('data:image/png;base64,MOCK');
+
+    // 一键解冻：不激活、不加载、无运行；released 标记复用「点击即加载」
+    const result = mgr.unfreezeAllTabs(1);
+    expect(result.affected).toBe(1);
+    expect(wc.reload).not.toHaveBeenCalled();
+    expect(tab.frozen).toBe(false);
+    expect(tab.released).toBe(true);
+    expect(mgr.getSnapshot(tab.id)?.frozenSnapshot).toBe('data:image/png;base64,MOCK');
+
+    // 用户点击标签：此时才开始加载，快照仍保留供渲染层占位
+    mgr.setActive(tab.id);
+    expect(wc.reload).toHaveBeenCalledTimes(1);
+    expect(tab.released).toBe(false);
+    expect(tab.loading).toBe(true);
+    expect(mgr.getSnapshot(tab.id)?.frozenSnapshot).toBe('data:image/png;base64,MOCK');
+
+    // 加载完成：快照清空，渲染层撤下占位、恢复网页视图
+    wc._emitEvent('did-finish-load');
+    expect(tab.loading).toBe(false);
+    expect(mgr.getSnapshot(tab.id)?.frozenSnapshot).toBeUndefined();
+  });
+
+  it('工作区解冻同样不加载（2026-12-05）', () => {
+    const factory = createMockFactory();
+    const mgr = new TabManager(factory);
+    const tab = mgr.create({
+      windowId: 1,
+      url: 'https://ws.example/',
+      workspaceId: 'w1',
+      active: false,
+    });
+    const wc = factory._views[0]!._webContents;
+    mgr.setFrozen(tab.id, true);
+
+    const result = mgr.unfreezeWorkspaceTabs(1, 'w1');
+
+    expect(result.affected).toBe(1);
+    expect(wc.reload).not.toHaveBeenCalled();
+    expect(tab.frozen).toBe(false);
+    expect(tab.released).toBe(true);
+  });
+
+  it('维护豁免标签（2026-12-05）：内部页 / genoffice / 功能服务标签不可冻结，快照带豁免标记', () => {
+    const mgr = new TabManager(createMockFactory());
+    // genoffice 视图（viewKind 覆盖）：工厂 mock 不支持 viewKind，用 matcher 场景 + 内部页覆盖
+    const internal = mgr.create({ windowId: 1, url: 'urchin://settings', active: false });
+    const web = mgr.create({ windowId: 1, url: 'https://web.example/', active: false });
+    // 功能服务标签：matcher 按 origin 命中（pi / dsh 同型）
+    mgr.setFunctionServiceMatcher((url) => {
+      try {
+        return new URL(url).origin === 'http://127.0.0.1:8787';
+      } catch {
+        return false;
+      }
+    });
+    const service = mgr.create({
+      windowId: 1,
+      url: 'http://127.0.0.1:8787/chat',
+      active: false,
+    });
+
+    // 单标签路径：冻结被静默拒绝（渲染进程不受影响）
+    mgr.setFrozen(internal.id, true);
+    mgr.setFrozen(service.id, true);
+    expect(internal.frozen).toBe(false);
+    expect(service.frozen).toBe(false);
+
+    // 批量路径（一键冷冻 / 释放）：豁免标签跳过
+    const frozenAll = mgr.freezeAllTabs(1);
+    const releasedAll = mgr.releaseIdleTabs(1, 0);
+    expect(frozenAll.affected).toBe(1); // 仅 web
+    expect(web.frozen).toBe(true);
+    expect(internal.frozen).toBe(false);
+    expect(service.frozen).toBe(false);
+    expect(releasedAll.affected).toBe(0); // web 已冷冻，无可释放
+
+    // 快照带豁免标记（渲染层据此隐藏「冷冻」入口）
+    expect(mgr.getSnapshot(internal.id)?.maintenanceExempt).toBe(true);
+    expect(mgr.getSnapshot(service.id)?.maintenanceExempt).toBe(true);
+    expect(mgr.getSnapshot(web.id)?.maintenanceExempt).toBe(false);
+
+    // 菜单状态：freezable 计数不含豁免标签
+    const state = mgr.getFreezeMenuState(1);
+    expect(state.frozen).toBe(1);
+    expect(state.freezable).toBe(0);
+  });
+
+  it('工作区级冷冻跳过维护豁免标签（2026-12-05）：内部页 / 功能服务标签不出现雪花', () => {
+    const mgr = new TabManager(createMockFactory());
+    mgr.setFunctionServiceMatcher((url) => {
+      try {
+        return new URL(url).origin === 'http://127.0.0.1:8787';
+      } catch {
+        return false;
+      }
+    });
+    const web = mgr.create({
+      windowId: 1,
+      url: 'https://page.example/',
+      workspaceId: 'w1',
+      active: true,
+    });
+    const settings = mgr.create({
+      windowId: 1,
+      url: 'urchin://settings',
+      workspaceId: 'w1',
+      active: false,
+    });
+    const service = mgr.create({
+      windowId: 1,
+      url: 'http://127.0.0.1:8787/chat',
+      workspaceId: 'w1',
+      active: false,
+    });
+
+    const result = mgr.freezeWorkspaceTabs(1, 'w1');
+
+    expect(result.affected).toBe(1);
+    expect(web.frozen).toBe(true);
+    expect(settings.frozen).toBe(false);
+    expect(service.frozen).toBe(false);
   });
 });
 
@@ -1360,8 +1503,8 @@ describe('TabManager 已销毁 webContents 容错（2026-12-01）', () => {
   it('冷冻标签不误触发摘除（forcefullyCrashRenderer 不销毁 webContents）', () => {
     const factory = createMockFactory();
     const mgr = new TabManager(factory);
-    const tab = mgr.create({ windowId: 1, active: true });
-    mgr.create({ windowId: 1, active: false });
+    const tab = mgr.create({ windowId: 1, url: 'https://frozen.example/', active: true });
+    mgr.create({ windowId: 1, url: 'https://side.example/', active: false });
 
     mgr.setFrozen(tab.id, true);
 
@@ -1373,8 +1516,8 @@ describe('TabManager 已销毁 webContents 容错（2026-12-01）', () => {
   it('冷冻后再解冻，仍可正常关闭（日志时序回归）', () => {
     const factory = createMockFactory();
     const mgr = new TabManager(factory);
-    const tab = mgr.create({ windowId: 1, active: true });
-    mgr.create({ windowId: 1, active: false });
+    const tab = mgr.create({ windowId: 1, url: 'https://thaw.example/', active: true });
+    mgr.create({ windowId: 1, url: 'https://buddy.example/', active: false });
     mgr.setFrozen(tab.id, true);
     mgr.setFrozen(tab.id, false);
 

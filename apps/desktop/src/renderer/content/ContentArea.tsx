@@ -154,7 +154,7 @@ export function ContentArea({
        *  背景透明：透出窗口级统一渐变。本 div 位于网页 BrowserView 之下，
        *  DPI 取整级缝隙处会透出此层，因此不能再使用独立 surface 色块；
        *  内部页面（设置/主页/文件查看器）自带满幅背景，不受影响。 */}
-      <div ref={contentAreaRef} className="flex-1 overflow-hidden bg-transparent">
+      <div ref={contentAreaRef} className="relative flex-1 overflow-hidden bg-transparent">
         {/* 中区内部页缩放容器（Ctrl+滚轮）：仅缩放内容，侧栏/地址栏尺寸固定 */}
         <div
           className="h-full w-full"
@@ -231,6 +231,27 @@ export function ContentArea({
             ) : null /* 普通网页：由 Electron BrowserView 渲染，React 仅留空 */
           }
         </div>
+        {/* 解冻加载占位（2026-12-05 用户指令）：普通网页标签解冻后由 App
+         *  临时隐藏 BrowserView，这里显示冷冻前捕获的静态快照，避免等待
+         *  激活加载期间内容区空白；页面加载完成后主进程清空快照自动撤下。 */}
+        {activeTab?.frozenSnapshot &&
+          activeTab.loading &&
+          !onRestorePane &&
+          !isSettingsTab &&
+          !isMailTab &&
+          !isNotebookTab &&
+          !isGenOfficeHomeTab &&
+          !isNewTab &&
+          !isWorkspacesTab &&
+          !isFileViewerTab &&
+          !isGenOfficeTab && (
+            <img
+              src={activeTab.frozenSnapshot}
+              alt="标签快照"
+              data-tab-thaw-snapshot
+              className="absolute inset-0 h-full w-full object-cover object-top"
+            />
+          )}
       </div>
 
       {/* 编辑守卫确认弹窗（关闭/切换标签时目标涉及脏编辑会话） */}

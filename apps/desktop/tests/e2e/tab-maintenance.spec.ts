@@ -199,6 +199,10 @@ test.describe('标签内存维护', () => {
         active: true,
         frozen: false,
       });
+      // 2026-12-05：批量解冻不激活、不加载、无运行——这里不再断言渲染进程
+      // 自动重建（与旧语义相反）。用户点击标签后才开始激活与加载（IPC 直调
+      // 等价于侧栏点击），下面 poll 到的进程即由点击触发。
+      await invoke(window, 'tab.setActive', { tabId: third!.id });
       await expect
         .poll(() => rendererPid(electronApp, urls[2]!), { timeout: 20_000 })
         .toBeGreaterThan(0);

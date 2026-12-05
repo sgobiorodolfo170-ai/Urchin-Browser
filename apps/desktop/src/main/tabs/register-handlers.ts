@@ -171,6 +171,9 @@ export function registerTabHandlers(
       const allowed = (await deps.genoffice?.guardTabClose(req.tabId)) ?? true;
       if (!allowed) return { ok: true as const };
     }
+    // 冻结前抓静态快照（2026-12-05）：解冻加载期间渲染层用它占位。
+    // 抓图失败静默降级，不影响冷冻本身。
+    if (req.frozen) await tabManager.captureFrozenSnapshot(req.tabId);
     tabManager.setFrozen(req.tabId, req.frozen);
     return { ok: true as const };
   });
@@ -179,11 +182,16 @@ export function registerTabHandlers(
   // 入口是悬浮球右键菜单（主进程原生菜单）与总览页工作区卡片；菜单走主进程内部调用，
   // 该通道供渲染层入口与 E2E 复测同一套逻辑。窗口级动作作用于「调用方窗口的全部
   // 工作区」，工作区级动作（freeze-workspace / unfreeze-workspace）由 workspaceId 限定。
-  registerHandler(ipcMain, 'tab.maintenance', (req, callCtx) => {
+  registerHandler(ipcMain, 'tab.maintenance', async (req, callCtx) => {
     const windowId = deps.resolveWindowId?.(callCtx.event.sender) ?? req.windowId;
     // workspaceId 的必填性由 tabMaintenanceReqSchema 的 refine 保证，
     // 这里 `?? ''` 只是类型收窄（不存在的工作区自然匹配 0 个标签）。
     const workspaceId = req.workspaceId ?? '';
+    // 冻结前预抓快照（2026-12-05）：必须在结束渲染进程之前完成，
+    // 否则 capturePage 对着已销毁的进程必然失败。
+    if (req.action === 'freeze-all') await tabManager.captureSnapshotsForFreeze(windowId);
+    if (req.action === 'freeze-workspace')
+      await tabManager.captureSnapshotsForFreeze(windowId, workspaceId);
     let result;
     switch (req.action) {
       case 'close-all':

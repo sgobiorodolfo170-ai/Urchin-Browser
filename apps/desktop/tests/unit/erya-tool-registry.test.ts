@@ -1,7 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { ERYA_TOOL_REGISTRY, getEryaCapabilities } from '../../src/shared/erya-tool-registry';
+import {
+  ERYA_ROUTINE_TOOL_IDS,
+  ERYA_TOOL_REGISTRY,
+  getEryaCapabilities,
+} from '../../src/shared/erya-tool-registry';
 import { getEryaToolSchemaDefinition } from '../../src/shared/erya-tool-schemas';
 import { toolIdSchema } from '../../src/shared/erya-contract';
 
@@ -59,87 +63,27 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
     }
   });
 
-  it('能力查询：只有运行验收通过的只读工具可用', () => {
-    const schemaReadyTools = new Set([
-      'page.read',
-      'note.read',
-      'task.read',
-      'sticky.read',
-      'mail.read',
-      'mail.draft.get',
-      'mail.draft.create',
-      'mail.draft.update',
-      'mail.send',
-      'calendar_list_calendars',
-      'calendar_list_events',
-      'calendar_get_event',
-      'calendar_check_conflicts',
-      'calendar_find_free_slots',
-      'calendar_create_event',
-      'calendar_update_event',
-      'calendar_delete_event',
-      'notebook.create',
-      'notebook.rename',
-      'note.create',
-      'note.update',
-      'task.create',
-      'task.update',
-      'task.complete',
-      'sticky.create',
-      'sticky.update',
-      'sticky.move',
-      'sticky.layout',
-      'bookmark.create',
-    ]);
-    const verifiedTools = new Set([
-      'page.read',
-      'note.read',
-      'task.read',
-      'sticky.read',
-      'mail.read',
-      'mail.draft.get',
-      'mail.draft.create',
-      'mail.draft.update',
-      'mail.send',
-      'calendar_list_calendars',
-      'calendar_list_events',
-      'calendar_get_event',
-      'calendar_check_conflicts',
-      'calendar_find_free_slots',
-      'calendar_create_event',
-      'calendar_update_event',
-      'calendar_delete_event',
-      'notebook.create',
-      'notebook.rename',
-      'note.create',
-      'note.update',
-      'task.create',
-      'task.update',
-      'task.complete',
-      'sticky.create',
-      'sticky.update',
-      'sticky.move',
-      'sticky.layout',
-      'bookmark.create',
-    ]);
+  it('能力查询：全部登记工具已通过运行验收并标记可用', () => {
     const capabilities = getEryaCapabilities();
     expect(capabilities.length).toBe(ERYA_TOOL_REGISTRY.length);
     for (const capability of capabilities) {
-      const verified = verifiedTools.has(capability.toolId);
+      const entry = ERYA_TOOL_REGISTRY.find((item) => item.toolId === capability.toolId)!;
+      expect(entry).toBeDefined();
       expect(capability.capabilityStatus).toBe('preview');
-      expect(capability.available).toBe(verified);
-      expect(capability.unavailableReason).toBe(verified ? null : 'not-verified');
+      expect(capability.available).toBe(true);
+      expect(capability.unavailableReason).toBeNull();
       expect(capability.actionIds.length).toBeGreaterThan(0);
       expect(capability.schemaVersion).toBe(1);
       expect(capability.adapterVersion).toBe(1);
       expect(capability.supportedPlatforms).toContain('win32');
-      expect(capability.schemaReady).toBe(schemaReadyTools.has(capability.toolId));
-      expect(capability.verificationStatus).toBe(
-        verified
-          ? 'verified'
-          : schemaReadyTools.has(capability.toolId)
-            ? 'schema-verified'
-            : 'pending',
+      expect(capability.schemaReady).toBe(true);
+      expect(capability.verificationStatus).toBe('verified');
+      expect(capability.riskReview).toBe(
+        entry.access === 'read'
+          ? 'none'
+          : ERYA_ROUTINE_TOOL_IDS.has(entry.toolId)
+            ? 'routine'
+            : 'reviewer',
       );
       expect(capability.schemas.input).toBe(`erya.tool.${capability.toolId}.args.v1`);
       expect(capability.schemas.output).toBe(`erya.tool.${capability.toolId}.result.v1`);
@@ -149,6 +93,28 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       } else {
         expect(capability.schemas.receiptQuery).toBeNull();
       }
+    }
+  });
+
+  it('ALL-02 退出：回执、风险审核与测试引用闭合', () => {
+    for (const item of ERYA_TOOL_REGISTRY) {
+      expect(item.schemas.receiptQuery === null).toBe(item.access === 'read');
+      expect(item.riskReview).toBe(
+        item.access === 'read'
+          ? 'none'
+          : ERYA_ROUTINE_TOOL_IDS.has(item.toolId)
+            ? 'routine'
+            : 'reviewer',
+      );
+      if (item.permissionPolicy === 'H') expect(item.riskReview, item.toolId).toBe('reviewer');
+      expect(item.verificationStatus).toBe('verified');
+      expect(item.available).toBe(true);
+      expect(item.testRefs.length).toBeGreaterThan(0);
+    }
+    for (const toolId of ERYA_ROUTINE_TOOL_IDS) {
+      const entry = ERYA_TOOL_REGISTRY.find((item) => item.toolId === toolId);
+      expect(entry, toolId).toBeDefined();
+      expect(entry?.access, toolId).toBe('write');
     }
   });
 

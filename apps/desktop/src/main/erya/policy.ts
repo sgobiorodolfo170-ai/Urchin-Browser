@@ -8,27 +8,11 @@ import {
   type EryaPolicyCatalog,
 } from '../../shared/erya-policy';
 import type { EryaResourceRef, EryaProposal } from '../../shared/erya-contract';
+import { ERYA_ROUTINE_TOOL_IDS } from '../../shared/erya-tool-registry';
 import { ERYA_PROTOTYPE_MANIFEST, toolDefinition } from './registry';
 export function policyHash(value: unknown): string {
   return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
-const ROUTINE = new Set([
-  'bookmark.create',
-  'note.create',
-  'note.update',
-  'task.create',
-  'task.update',
-  'task.complete',
-  'sticky.create',
-  'sticky.update',
-  'sticky.move',
-  'notebook.create',
-  'notebook.rename',
-  'mail.draft.create',
-  'mail.draft.update',
-  'calendar_create_event',
-  'calendar_update_event',
-]);
 export class EryaPolicy {
   private value: EryaPolicySnapshot;
   private taskKey?: string;
@@ -148,7 +132,7 @@ export class EryaPolicy {
       (proposal.toolId === 'calendar_create_event' ||
         proposal.toolId === 'calendar_update_event') &&
       proposal.arguments.request.event.recurrence;
-    if (ROUTINE.has(proposal.toolId) && !recurring) return true;
+    if (ERYA_ROUTINE_TOOL_IDS.has(proposal.toolId) && !recurring) return true;
     if (
       proposal.toolId === 'sticky.layout' &&
       this.value.config.mode === 'full' &&

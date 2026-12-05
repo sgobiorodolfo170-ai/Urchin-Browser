@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { z } from 'zod';
 import { EryaPrototypeRuntime, type EryaPrototypeDomains } from '../../src/main/erya/runtime';
 import { FakeEryaModel } from '../../src/main/erya/fake-model';
@@ -85,6 +85,7 @@ function createReadRuntime(script: unknown) {
   ]);
   const reads: EryaToolId[] = [];
   let duringRead: (() => void) | undefined;
+  let hang = false;
   const current = (ref: EryaResourceRef): EryaResourceRef => ({
     ...ref,
     resourceRevision: versions.get(ref.resourceId)!,
@@ -95,6 +96,12 @@ function createReadRuntime(script: unknown) {
     if (duringRead) {
       duringRead();
       duringRead = undefined;
+    }
+    if (hang) {
+      hang = false;
+      return new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(Error('aborted')), { once: true });
+      });
     }
     return Promise.resolve({ resource: ref, text: `${toolId}: synthetic read` });
   };
@@ -169,6 +176,9 @@ function createReadRuntime(script: unknown) {
     bump: (resourceId: string) => versions.set(resourceId, `${versions.get(resourceId)}-next`),
     duringRead: (fn: () => void) => {
       duringRead = fn;
+    },
+    hangNextRead: () => {
+      hang = true;
     },
   };
 }
@@ -353,6 +363,22 @@ describe('首批只读工具运行验收', () => {
       expect(current.steps[0]!.state).toBe('failed');
       expect(s.reads()).toEqual([item.toolId]);
       expect(s.runtime.events(s.ui, current.id).at(-1)?.code).toBe('REVISION_CONFLICT');
+    });
+
+    it(`${item.toolId}：读取中取消`, async () => {
+      const s = createReadRuntime(plan(item.proposal));
+      const grant = s.grant([item.toolId], [item.ref]);
+      let current = s.task(grant.grantId, item.ref);
+      current = await s.runtime.plan(s.ui, current.id, current.revision);
+      s.hangNextRead();
+      const running = s.runtime.runNext(s.ui, current.id, current.revision);
+      await vi.waitFor(() => expect(s.reads()).toEqual([item.toolId]));
+      const live = s.runtime.snapshot(s.ui, current.id);
+      const cancelled = s.runtime.cancel(s.ui, current.id, live.revision);
+      expect(cancelled.state).toBe('cancelled');
+      const result = await running;
+      expect(result.state).toBe('cancelled');
+      expect(result.steps[0]!.state).toBe('cancelled');
     });
   }
 

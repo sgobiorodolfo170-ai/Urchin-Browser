@@ -196,6 +196,7 @@ describe('二丫设置', () => {
         },
         schemaReady: true,
         verificationStatus: 'verified',
+        riskReview: 'none',
       },
       {
         toolId: 'sticky.create',
@@ -218,6 +219,7 @@ describe('二丫设置', () => {
         },
         schemaReady: false,
         verificationStatus: 'pending',
+        riskReview: 'routine',
       },
     ];
     install(vi.fn(() => Promise.resolve({ ok: true, data: { ...data, capabilities } })));

@@ -53,6 +53,7 @@
     "test:coverage": "pnpm -r --filter \"@urchin/*\" test -- --coverage",
     "check:docs": "node scripts/check-doc-drift.mjs",
     "check:erya-actions": "node scripts/check-erya-actions.mjs",
+    "check:erya-tools": "pnpm --filter @urchin/desktop exec vitest run tests/unit/erya-tool-registry.test.ts tests/unit/erya-tool-acceptance.test.ts",
     "gen:erya-actions": "node scripts/erya-action-manifest.mjs",
     "check:src": "node scripts/check-src-tracked.mjs",
     "check:e2e-manifest": "node scripts/check-e2e-manifest.mjs",

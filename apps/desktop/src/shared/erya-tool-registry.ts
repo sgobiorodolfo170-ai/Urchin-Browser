@@ -10,6 +10,8 @@ import { getEryaToolSchemaDefinition } from './erya-tool-schemas';
 
 export type EryaPermissionPolicy = 'R' | 'N' | 'W' | 'H';
 export type EryaToolVerificationStatus = 'pending' | 'schema-verified' | 'verified';
+/** 风险审核映射：只读无需审核；例行写可自动审批；其余写必须经独立 risk-reviewer。 */
+export type EryaToolRiskReview = 'none' | 'routine' | 'reviewer';
 
 export interface EryaToolSchemaRefs {
   /** 输入参数 schema 的稳定引用；实际 Zod 校验器按此引用注册。 */
@@ -40,6 +42,7 @@ export interface EryaToolRegistryEntry {
   readonly schemas: EryaToolSchemaRefs;
   readonly schemaReady: boolean;
   readonly verificationStatus: EryaToolVerificationStatus;
+  readonly riskReview: EryaToolRiskReview;
   readonly capabilityStatus: 'preview';
   /** 只有完成运行验收（正常、拒绝/撤权、版本变化）的工具才可标记可用。 */
   readonly available: boolean;
@@ -64,6 +67,8 @@ export interface EryaToolCapability {
   readonly schemaReady: boolean;
   /** 验收层级：schema-verified 仅代表 schema/资源/只读边界通过，不代表运行验收。 */
   readonly verificationStatus: EryaToolVerificationStatus;
+  /** 风险审核映射：高风险与非常规写工具必须走独立审核。 */
+  readonly riskReview: EryaToolRiskReview;
 }
 
 const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
@@ -138,6 +143,28 @@ const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =
       ? 'schema-verified'
       : 'pending';
 
+/** 与 policy.ts 自动审批共用同一清单：其余写工具必须经独立 risk-reviewer。 */
+export const ERYA_ROUTINE_TOOL_IDS: ReadonlySet<EryaToolId> = new Set<EryaToolId>([
+  'bookmark.create',
+  'note.create',
+  'note.update',
+  'task.create',
+  'task.update',
+  'task.complete',
+  'sticky.create',
+  'sticky.update',
+  'sticky.move',
+  'notebook.create',
+  'notebook.rename',
+  'mail.draft.create',
+  'mail.draft.update',
+  'calendar_create_event',
+  'calendar_update_event',
+]);
+
+const riskReviewFor = (toolId: EryaToolId, access: 'read' | 'write'): EryaToolRiskReview =>
+  access === 'read' ? 'none' : ERYA_ROUTINE_TOOL_IDS.has(toolId) ? 'routine' : 'reviewer';
+
 const schemaRefsFor = (
   toolId: EryaToolId,
   scope: 'profile' | 'workspace',
@@ -191,6 +218,7 @@ const entry = (
     schemas: schemaRefsFor(toolId, scope, access === 'write'),
     schemaReady: getEryaToolSchemaDefinition(toolId) !== null,
     verificationStatus: verificationStatusFor(toolId),
+    riskReview: riskReviewFor(toolId, access),
     capabilityStatus: 'preview' as const,
     available: VERIFIED_TOOLS.has(toolId),
     unavailableReason: VERIFIED_TOOLS.has(toolId) ? null : ('not-verified' as const),
@@ -320,6 +348,7 @@ export function getEryaCapabilities(): readonly EryaToolCapability[] {
         schemas: item.schemas,
         schemaReady: getEryaToolSchemaDefinition(item.toolId) !== null,
         verificationStatus: item.verificationStatus,
+        riskReview: item.riskReview,
       }),
     ),
   );

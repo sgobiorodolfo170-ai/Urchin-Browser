@@ -52,6 +52,8 @@ const ORIGIN = new Set([
   'design-genoffice-editor',
   'design-erya-input',
   'design-erya-bubble',
+  'design-erya-settings',
+  'design-erya-data',
   'design-workbench',
 ]);
 const RESOURCE_SCOPE = new Set(['profile', 'workspace', 'window', 'tab', 'unknown']);
@@ -600,6 +602,87 @@ function main() {
     fail('baseline.workbenchActions 与工作台动作数不一致');
   }
 
+  // NF-ERYA 设置/数据：双气泡字段、七个设置分区与数据管理逐动作核对。
+  const ERYA_BUBBLE_SETTING_ROLES = ['user', 'assistant'];
+  const ERYA_BUBBLE_SETTING_FIELDS = ['size', 'duration'];
+  const ERYA_SETTINGS_SECTIONS = [
+    'model',
+    'permission',
+    'memory',
+    'task',
+    'budget',
+    'notification',
+    'data',
+  ];
+  const ERYA_DATA_OPS = ['resolveRoot', 'usage', 'clearMessages', 'migrate', 'backup', 'restore'];
+  const allowedEryaSettingsIds = new Set();
+  for (const role of ERYA_BUBBLE_SETTING_ROLES) {
+    for (const field of ERYA_BUBBLE_SETTING_FIELDS) {
+      for (const operation of ['read', 'update', 'reset']) {
+        const id = `NF-ERYA-SETTINGS/bubble.${role}.${field}.${operation}`;
+        allowedEryaSettingsIds.add(id);
+        const action = manifest.actions.find((item) => item.actionId === id);
+        if (!action) {
+          fail(`ERYA 气泡设置缺少动作: ${id}`);
+          continue;
+        }
+        if (action.phase !== 'A') fail(`${id}: 设置动作 phase 应为 A`);
+        if (action.capabilityStatus !== 'planned') fail(`${id}: 设置动作应为 planned`);
+        if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
+        if (!action.toolId) fail(`${id}: 必须登记拟 toolId`);
+      }
+    }
+  }
+  for (const section of ERYA_SETTINGS_SECTIONS) {
+    for (const operation of ['read', 'update', 'reset']) {
+      const id = `NF-ERYA-SETTINGS/${section}.${operation}`;
+      allowedEryaSettingsIds.add(id);
+      const action = manifest.actions.find((item) => item.actionId === id);
+      if (!action) {
+        fail(`ERYA 设置分区缺少动作: ${id}`);
+        continue;
+      }
+      if (action.phase !== 'A') fail(`${id}: 设置动作 phase 应为 A`);
+      if (action.capabilityStatus !== 'planned') fail(`${id}: 设置动作应为 planned`);
+      if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
+      if (!action.toolId) fail(`${id}: 必须登记拟 toolId`);
+    }
+  }
+  for (const operation of ERYA_DATA_OPS) {
+    const id = `NF-ERYA-DATA/${operation}`;
+    allowedEryaSettingsIds.add(id);
+    const action = manifest.actions.find((item) => item.actionId === id);
+    if (!action) {
+      fail(`ERYA 数据管理缺少动作: ${id}`);
+      continue;
+    }
+    if (action.phase !== 'A') fail(`${id}: 数据动作 phase 应为 A`);
+    if (action.capabilityStatus !== 'planned') fail(`${id}: 数据动作应为 planned`);
+    if (action.coverage !== 'included') fail(`${id}: 必须进入覆盖分母`);
+    if (!action.toolId) fail(`${id}: 必须登记拟 toolId`);
+  }
+  for (const action of manifest.actions) {
+    if (
+      !action.actionId.startsWith('NF-ERYA-SETTINGS/') &&
+      !action.actionId.startsWith('NF-ERYA-DATA/')
+    ) {
+      continue;
+    }
+    if (!allowedEryaSettingsIds.has(action.actionId)) {
+      fail(`ERYA 设置/数据动作不在设计增量集合内: ${action.actionId}`);
+    }
+  }
+  if (
+    manifest.baseline?.eryaSettingsActions !==
+    ERYA_BUBBLE_SETTING_ROLES.length * ERYA_BUBBLE_SETTING_FIELDS.length * 3 +
+      ERYA_SETTINGS_SECTIONS.length * 3
+  ) {
+    fail('baseline.eryaSettingsActions 与设置动作数不一致');
+  }
+  if (manifest.baseline?.eryaDataActions !== ERYA_DATA_OPS.length) {
+    fail('baseline.eryaDataActions 与数据动作数不一致');
+  }
+
   // 覆盖率统计必须与清单一致，防止手工修改后漂移。
   const included = manifest.actions.filter((action) => action.coverage === 'included');
   const computed = {
@@ -649,6 +732,7 @@ function main() {
     `GenOffice Editor ${editorKinds.length}×${GENOFFICE_EDITOR_OPERATIONS.length}=${editorKinds.length * GENOFFICE_EDITOR_OPERATIONS.length}；` +
     `NF 其余领域 ${nfRemainingCount}；` +
     `ERYA 输入 ${ERYA_INPUT_EXPECTED.length} / 气泡 ${ERYA_BUBBLE_ROLES.length * ERYA_BUBBLE_OPS.length + 2} / 工作台 ${Object.keys(WORKBENCH_EXPECTED).length * 6}；` +
+    `ERYA 设置 ${ERYA_BUBBLE_SETTING_ROLES.length * ERYA_BUBBLE_SETTING_FIELDS.length * 3 + ERYA_SETTINGS_SECTIONS.length * 3} / 数据 ${ERYA_DATA_OPS.length}；` +
     `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
 
   for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);

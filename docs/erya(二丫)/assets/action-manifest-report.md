@@ -1,17 +1,17 @@
-# 二丫原子动作清单 · RPC + NF + 设置键 + GenOffice + ERYA/工作台报告（ALL-01 第 7 步）
+# 二丫原子动作清单 · 全登记面报告（ALL-01 第 8 步）
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
-> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 工作台 12。
-> 本报告覆盖 RPC 面、NF 领域、设置键、GenOffice 与 ERYA 输入/双气泡/工作台；NF-ERYA-SETTINGS / DATA 增量尚未展开，不能当作全量覆盖。
+> 基线：v0.4.0-dev.363 · 主 IPC 166 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 设置 33 / 数据 6 / 工作台 12。
+> 本报告已覆盖当前清单全部已登记面；字段级细节（前置/后置/取消/补偿/回执）、testId 与逐动作验收仍待补齐，不能当作全量验收完成。
 
 ## 1. 覆盖概览
 
 | 指标 | 数值 | 说明 |
 | --- | --- | --- |
-| 清单总行 | 491 | 含退役通道 |
-| U 分母候选 | 402 | 排除内部 I 与退役通道 |
+| 清单总行 | 530 | 含退役通道 |
+| U 分母候选 | 441 | 排除内部 I 与退役通道 |
 | 已登记工具（preview） | 29 | registry.ts 当前 29 个工具中已映射的动作 |
-| 计划工具 | 359 | 有拟 toolId，尚未登记 |
+| 计划工具 | 398 | 有拟 toolId，尚未登记 |
 | 无工具（含交接/受控分支） | 14 | 需领域适配或人工接管 |
 | 已验收 V | 0 | 尚无逐动作验收，不发布覆盖率比例 |
 | 仅人工交接 H | 11 | 不计入自动覆盖 |
@@ -21,10 +21,10 @@
 
 | 维度 | 分布 |
 | --- | --- |
-| 策略 | H:61 · N:62 · R:95 · W:184 |
-| 阶段 | A:23 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:205 · F:35 · G:89 |
-| 能力状态 | deprecated:12 · implemented:380 · planned:49 · unsupported:50 |
-| 工具状态 | none:14 · planned:359 · preview:29 |
+| 策略 | H:68 · N:62 · R:108 · W:203 |
+| 阶段 | A:62 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:205 · F:35 · G:89 |
+| 能力状态 | deprecated:12 · implemented:380 · planned:88 · unsupported:50 |
+| 工具状态 | none:14 · planned:398 · preview:29 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
 
@@ -279,17 +279,71 @@
 | pi | N·implemented | R·implemented | W·planned | R·planned | W·planned | R·planned |
 | dsh | N·implemented | R·implemented | W·planned | R·planned | W·planned | R·planned |
 
-## 9. 待展开面（不计入本报告分母）
+## 9. NF-ERYA 设置与数据（2026-12-05，第 8 步）
 
-- NF-ERYA-SETTINGS / DATA（二丫设置与数据管理增量）
+双气泡尺寸/时长 2 角色 × 2 字段 × read/update/reset = 12 个；设置分区 7 个 × 3 = 21 个；数据管理 6 个。全部 planned，秘密/Grant 不走通用设置写。
 
-## 10. 已登记工具映射缺口
+### 9.1 双气泡与设置分区
+
+| actionId | 策略 | 核验 | toolId |
+| --- | --- | --- | --- |
+| NF-ERYA-SETTINGS/bubble.assistant.duration.read | R | V-S | erya.settings.bubble.assistant.duration.read |
+| NF-ERYA-SETTINGS/bubble.assistant.duration.reset | W | V-S | erya.settings.bubble.assistant.duration.reset |
+| NF-ERYA-SETTINGS/bubble.assistant.duration.update | W | V-S | erya.settings.bubble.assistant.duration.update |
+| NF-ERYA-SETTINGS/bubble.assistant.size.read | R | V-S | erya.settings.bubble.assistant.size.read |
+| NF-ERYA-SETTINGS/bubble.assistant.size.reset | W | V-S | erya.settings.bubble.assistant.size.reset |
+| NF-ERYA-SETTINGS/bubble.assistant.size.update | W | V-S | erya.settings.bubble.assistant.size.update |
+| NF-ERYA-SETTINGS/bubble.user.duration.read | R | V-S | erya.settings.bubble.user.duration.read |
+| NF-ERYA-SETTINGS/bubble.user.duration.reset | W | V-S | erya.settings.bubble.user.duration.reset |
+| NF-ERYA-SETTINGS/bubble.user.duration.update | W | V-S | erya.settings.bubble.user.duration.update |
+| NF-ERYA-SETTINGS/bubble.user.size.read | R | V-S | erya.settings.bubble.user.size.read |
+| NF-ERYA-SETTINGS/bubble.user.size.reset | W | V-S | erya.settings.bubble.user.size.reset |
+| NF-ERYA-SETTINGS/bubble.user.size.update | W | V-S | erya.settings.bubble.user.size.update |
+| NF-ERYA-SETTINGS/budget.read | R | V-S | erya.settings.budget.read |
+| NF-ERYA-SETTINGS/budget.reset | W | V-S | erya.settings.budget.reset |
+| NF-ERYA-SETTINGS/budget.update | W | V-S | erya.settings.budget.update |
+| NF-ERYA-SETTINGS/data.read | R | V-S | erya.settings.data.read |
+| NF-ERYA-SETTINGS/data.reset | H | V-S | erya.settings.data.reset |
+| NF-ERYA-SETTINGS/data.update | H | V-S | erya.settings.data.update |
+| NF-ERYA-SETTINGS/memory.read | R | V-S | erya.settings.memory.read |
+| NF-ERYA-SETTINGS/memory.reset | W | V-S | erya.settings.memory.reset |
+| NF-ERYA-SETTINGS/memory.update | W | V-S | erya.settings.memory.update |
+| NF-ERYA-SETTINGS/model.read | R | V-S | erya.settings.model.read |
+| NF-ERYA-SETTINGS/model.reset | W | V-S | erya.settings.model.reset |
+| NF-ERYA-SETTINGS/model.update | W | V-S | erya.settings.model.update |
+| NF-ERYA-SETTINGS/notification.read | R | V-S | erya.settings.notification.read |
+| NF-ERYA-SETTINGS/notification.reset | W | V-S | erya.settings.notification.reset |
+| NF-ERYA-SETTINGS/notification.update | W | V-S | erya.settings.notification.update |
+| NF-ERYA-SETTINGS/permission.read | R | V-S | erya.settings.permission.read |
+| NF-ERYA-SETTINGS/permission.reset | H | V-S | erya.settings.permission.reset |
+| NF-ERYA-SETTINGS/permission.update | H | V-S | erya.settings.permission.update |
+| NF-ERYA-SETTINGS/task.read | R | V-S | erya.settings.task.read |
+| NF-ERYA-SETTINGS/task.reset | W | V-S | erya.settings.task.reset |
+| NF-ERYA-SETTINGS/task.update | W | V-S | erya.settings.task.update |
+
+
+### 9.2 数据管理
+
+| actionId | 策略 | 核验 | toolId |
+| --- | --- | --- | --- |
+| NF-ERYA-DATA/backup | W | V-F | erya.data.backup |
+| NF-ERYA-DATA/clearMessages | H | V-D | erya.data.clearMessages |
+| NF-ERYA-DATA/migrate | H | V-D | erya.data.migrate |
+| NF-ERYA-DATA/resolveRoot | R | V-F | erya.data.resolveRoot |
+| NF-ERYA-DATA/restore | H | V-D | erya.data.restore |
+| NF-ERYA-DATA/usage | R | V-F | erya.data.usage |
+
+## 10. 待展开面（不计入本报告分母）
+
+（无）
+
+## 11. 已登记工具映射缺口
 
 registry.ts 当前 29 个工具中，未映射 actionId 的数量：0。
 
 （无）
 
-## 11. 当前限制（不能宣称 ALL-01 完成）
+## 12. 当前限制（不能宣称 ALL-01 完成）
 
 - 前置/后置条件、取消/补偿、回执查询、测试 ID 与最近验证记录仍为 `template-only`/`pending`。
 - RPC 动作名暂用通道名，尚未做业务语义命名与别名归并。

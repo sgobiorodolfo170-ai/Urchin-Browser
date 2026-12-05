@@ -91,6 +91,11 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'task.create',
   'task.update',
   'task.complete',
+  'sticky.create',
+  'sticky.update',
+  'sticky.move',
+  'sticky.layout',
+  'bookmark.create',
 ]);
 
 /** 运行验收通过：正常执行、拒绝/撤权、资源版本变化、未知回执与取消均有用例证据。 */
@@ -119,6 +124,11 @@ const VERIFIED_TOOLS = new Set<EryaToolId>([
   'task.create',
   'task.update',
   'task.complete',
+  'sticky.create',
+  'sticky.update',
+  'sticky.move',
+  'sticky.layout',
+  'bookmark.create',
 ]);
 
 const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =>
@@ -146,6 +156,8 @@ const CALENDAR_WRITE_RUNTIME_TEST =
   'apps/desktop/tests/unit/erya-tool-calendar-write-runtime.test.ts';
 const NOTEBOOK_WRITE_RUNTIME_TEST =
   'apps/desktop/tests/unit/erya-tool-notebook-write-runtime.test.ts';
+const CANVAS_WRITE_RUNTIME_TEST = 'apps/desktop/tests/unit/erya-tool-canvas-write-runtime.test.ts';
+const LAYOUT_RUNTIME_TEST = 'apps/desktop/tests/unit/erya-layout-runtime.test.ts';
 const CALENDAR_TEST = 'apps/desktop/tests/unit/calendar.test.ts';
 const NOTEBOOK_TEST = 'apps/desktop/tests/unit/notebook-domain.test.ts';
 const CANVAS_TEST = 'apps/desktop/tests/unit/sticky-canvas.test.tsx';
@@ -236,10 +248,23 @@ export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freez
     NOTEBOOK_WRITE_RUNTIME_TEST,
   ]),
   entry('sticky.read', 'read', 'profile', ['NF-CANVAS/readSelection'], 'R', [CANVAS_TEST]),
-  entry('sticky.create', 'write', 'profile', ['NF-CANVAS/createSticky'], 'W', [CANVAS_TEST]),
-  entry('sticky.update', 'write', 'profile', ['NF-CANVAS/updateText'], 'W', [CANVAS_TEST]),
-  entry('sticky.move', 'write', 'profile', ['NF-CANVAS/move'], 'W', [CANVAS_TEST]),
-  entry('sticky.layout', 'write', 'profile', ['NF-CANVAS/layoutStickies'], 'W', [CANVAS_TEST]),
+  entry('sticky.create', 'write', 'profile', ['NF-CANVAS/createSticky'], 'W', [
+    CANVAS_TEST,
+    CANVAS_WRITE_RUNTIME_TEST,
+  ]),
+  entry('sticky.update', 'write', 'profile', ['NF-CANVAS/updateText'], 'W', [
+    CANVAS_TEST,
+    CANVAS_WRITE_RUNTIME_TEST,
+  ]),
+  entry('sticky.move', 'write', 'profile', ['NF-CANVAS/move'], 'W', [
+    CANVAS_TEST,
+    CANVAS_WRITE_RUNTIME_TEST,
+  ]),
+  entry('sticky.layout', 'write', 'profile', ['NF-CANVAS/layoutStickies'], 'W', [
+    CANVAS_TEST,
+    LAYOUT_RUNTIME_TEST,
+    CANVAS_WRITE_RUNTIME_TEST,
+  ]),
   entry('task.read', 'read', 'profile', ['NF-TASK/read'], 'R', [NOTEBOOK_TEST]),
   entry('task.update', 'write', 'profile', ['NF-TASK/update'], 'W', [
     NOTEBOOK_TEST,
@@ -263,7 +288,10 @@ export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freez
     NOTEBOOK_WRITE_RUNTIME_TEST,
   ]),
   entry('page.read', 'read', 'workspace', ['N-page.extract'], 'W', [PAGE_TEST]),
-  entry('bookmark.create', 'write', 'profile', ['N-bookmark.create'], 'W', [BOOKMARK_TEST]),
+  entry('bookmark.create', 'write', 'profile', ['N-bookmark.create'], 'W', [
+    BOOKMARK_TEST,
+    CANVAS_WRITE_RUNTIME_TEST,
+  ]),
 ]);
 
 export function getEryaToolRegistryEntry(toolId: EryaToolId): EryaToolRegistryEntry {

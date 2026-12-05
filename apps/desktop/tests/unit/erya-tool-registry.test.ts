@@ -85,6 +85,11 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       'task.create',
       'task.update',
       'task.complete',
+      'sticky.create',
+      'sticky.update',
+      'sticky.move',
+      'sticky.layout',
+      'bookmark.create',
     ]);
     const verifiedTools = new Set([
       'page.read',
@@ -111,6 +116,11 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
       'task.create',
       'task.update',
       'task.complete',
+      'sticky.create',
+      'sticky.update',
+      'sticky.move',
+      'sticky.layout',
+      'bookmark.create',
     ]);
     const capabilities = getEryaCapabilities();
     expect(capabilities.length).toBe(ERYA_TOOL_REGISTRY.length);
@@ -142,7 +152,7 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
     }
   });
 
-  it('首批只读工具注册真实 schema 与资源解析器', () => {
+  it('工具注册真实 schema 与资源解析器', () => {
     const page = getEryaToolSchemaDefinition('page.read');
     expect(page).not.toBeNull();
     expect(
@@ -181,6 +191,7 @@ describe('二丫工具登记（ALL-02 第 1 步）', () => {
         scope: 'profile',
       }),
     ).toBe(false);
-    expect(getEryaToolSchemaDefinition('sticky.create')).toBeNull();
+    for (const toolId of toolIdSchema.options)
+      expect(getEryaToolSchemaDefinition(toolId), toolId).not.toBeNull();
   });
 });

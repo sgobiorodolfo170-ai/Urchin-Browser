@@ -27,6 +27,11 @@ import {
   taskItemCreateArgsSchema,
   taskItemUpdateArgsSchema,
   taskItemCompleteArgsSchema,
+  stickyCreateArgsSchema,
+  stickyUpdateArgsSchema,
+  stickyMoveArgsSchema,
+  stickyLayoutArgsSchema,
+  bookmarkCreateArgsSchema,
   eryaOperationReceiptSchema,
   type EryaResourceRef,
   type EryaToolId,
@@ -62,6 +67,10 @@ const notebookRef = (ref: EryaResourceRef) =>
   ref.resourceType === 'notebook' && ref.scope === 'profile';
 const taskListRef = (ref: EryaResourceRef) =>
   ref.resourceType === 'task-list' && ref.scope === 'profile';
+const canvasRef = (ref: EryaResourceRef) =>
+  ref.resourceType === 'canvas' && ref.scope === 'profile';
+const bookmarkFolderRef = (ref: EryaResourceRef) =>
+  ref.resourceType === 'bookmark-folder' && ref.scope === 'profile';
 
 const openOutput = z.unknown();
 
@@ -180,6 +189,36 @@ export const ERYA_TOOL_SCHEMAS: Partial<Record<EryaToolId, EryaToolSchemaDefinit
       output: eryaOperationReceiptSchema,
       outputStatus: 'defined',
       resourceResolver: taskRef,
+    },
+    'sticky.create': {
+      input: stickyCreateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: canvasRef,
+    },
+    'sticky.update': {
+      input: stickyUpdateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: stickyRef,
+    },
+    'sticky.move': {
+      input: stickyMoveArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: stickyRef,
+    },
+    'sticky.layout': {
+      input: stickyLayoutArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: canvasRef,
+    },
+    'bookmark.create': {
+      input: bookmarkCreateArgsSchema,
+      output: eryaOperationReceiptSchema,
+      outputStatus: 'defined',
+      resourceResolver: bookmarkFolderRef,
     },
     calendar_list_calendars: {
       input: calendarToolContracts.calendar_list_calendars.req,

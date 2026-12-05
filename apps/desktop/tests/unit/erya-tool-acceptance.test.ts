@@ -81,6 +81,24 @@ const taskListRef = {
   resourceRevision: 'rev-1',
   scope: 'profile' as const,
 };
+const stickyTwoRef = {
+  resourceType: 'sticky' as const,
+  resourceId: 'sticky-2',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
+const canvasRef = {
+  resourceType: 'canvas' as const,
+  resourceId: 'nb-1',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
+const bookmarkFolderRef = {
+  resourceType: 'bookmark-folder' as const,
+  resourceId: 'folder-1',
+  resourceRevision: 'rev-1',
+  scope: 'profile' as const,
+};
 
 describe('首批只读工具验收矩阵', () => {
   const domainCases = [
@@ -296,38 +314,88 @@ describe('首批只读工具验收矩阵', () => {
     });
   }
 
-  it('运行验收通过的工具标记可用，未验收写工具保持 pending', () => {
+  const canvasWriteCases = [
+    {
+      toolId: 'sticky.create' as const,
+      args: {
+        resource: canvasRef,
+        text: '新便签',
+        x: 40,
+        y: 40,
+        width: 240,
+        height: 160,
+        color: 'amber',
+      },
+      ref: canvasRef,
+      wrong: stickyRef,
+    },
+    {
+      toolId: 'sticky.update' as const,
+      args: {
+        resource: stickyRef,
+        notebookId: 'nb-1',
+        expectedSnapshotRevision: 'a'.repeat(64),
+        text: '更新文本',
+      },
+      ref: stickyRef,
+      wrong: canvasRef,
+    },
+    {
+      toolId: 'sticky.move' as const,
+      args: {
+        resource: stickyRef,
+        notebookId: 'nb-1',
+        expectedSnapshotRevision: 'a'.repeat(64),
+        x: 100,
+        y: 120,
+      },
+      ref: stickyRef,
+      wrong: canvasRef,
+    },
+    {
+      toolId: 'sticky.layout' as const,
+      args: {
+        resource: canvasRef,
+        items: [
+          { resource: stickyRef, x: 0, y: 0 },
+          { resource: stickyTwoRef, x: 300, y: 0 },
+        ],
+      },
+      ref: canvasRef,
+      wrong: noteRef,
+    },
+    {
+      toolId: 'bookmark.create' as const,
+      args: {
+        resource: bookmarkFolderRef,
+        title: '合成书签',
+        url: 'https://example.invalid/synthetic',
+      },
+      ref: bookmarkFolderRef,
+      wrong: canvasRef,
+    },
+  ];
+
+  for (const item of canvasWriteCases) {
+    it(`${item.toolId}：schema 接收合法参数、要求匹配资源且保持写边界`, () => {
+      const schema = getEryaToolSchemaDefinition(item.toolId);
+      expect(schema).not.toBeNull();
+      expect(schema!.input.safeParse(item.args).success).toBe(true);
+      expect(schema!.input.safeParse({}).success).toBe(false);
+      expect(schema!.resourceResolver(item.ref)).toBe(true);
+      expect(schema!.resourceResolver(item.wrong)).toBe(false);
+      expect(schema!.outputStatus).toBe('defined');
+      expect(isEryaWriteTool(item.toolId)).toBe(true);
+    });
+  }
+
+  it('全部登记工具运行验收通过并标记可用', () => {
     const capabilities = getEryaCapabilities();
-    for (const toolId of [
-      'page.read',
-      'note.read',
-      'task.read',
-      'sticky.read',
-      'mail.read',
-      'mail.draft.get',
-      'mail.draft.create',
-      'mail.draft.update',
-      'mail.send',
-      ...calendarCases,
-      'calendar_create_event',
-      'calendar_update_event',
-      'calendar_delete_event',
-      'notebook.create',
-      'notebook.rename',
-      'note.create',
-      'note.update',
-      'task.create',
-      'task.update',
-      'task.complete',
-    ]) {
-      const capability = capabilities.find((item) => item.toolId === toolId);
-      expect(capability?.verificationStatus).toBe('verified');
-      expect(capability?.available).toBe(true);
-      expect(capability?.unavailableReason).toBeNull();
+    expect(capabilities.length).toBeGreaterThan(0);
+    for (const capability of capabilities) {
+      expect(capability.verificationStatus).toBe('verified');
+      expect(capability.available).toBe(true);
+      expect(capability.unavailableReason).toBeNull();
     }
-    const pending = capabilities.find((item) => item.toolId === 'sticky.create');
-    expect(pending?.verificationStatus).toBe('pending');
-    expect(pending?.available).toBe(false);
-    expect(pending?.unavailableReason).toBe('not-verified');
   });
 });

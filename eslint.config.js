@@ -46,6 +46,9 @@ export default tseslint.config(
       'scripts/**',
       'apps/desktop/scripts/**',
       'apps/desktop/ico/**',
+      // e2e 手动诊断工具（.mjs，不属于 TS 工程；上面的顶层 `*.mjs` 只匹配仓库根，
+      // 子目录会漏网被类型感知规则判成 not found by the project service）
+      'apps/desktop/tests/e2e/tools/**',
       // 本地调试/一次性脚本与日志（不入版本控制；含超大 bundle 快照，避免拖垮 lint）
       'tmp/**',
       // CodeArts agent 工具临时产物（accept/fsm 备份等），非项目源码

@@ -11,15 +11,42 @@ describe('外部应用回收', () => {
   it('forces only the recorded PID when close never returns', async () => {
     vi.useFakeTimers();
     const terminate = vi.fn().mockResolvedValue(undefined);
+    // 三级关闭会先确认 PID 是否真的还在：用当前测试进程模拟「close 卡住但进程存活」
+    const pid = process.pid;
     const app = {
       close: () => new Promise<void>(() => undefined),
-      process: () => ({ pid: 123, exitCode: null, signalCode: null }),
+      process: () => ({ pid, exitCode: null, signalCode: null }),
     };
-    const cleanup = closeManagedApplication(app, terminate, 50);
-    await vi.advanceTimersByTimeAsync(50);
+    // 无 requestQuit → 跳过 quit；close 预算 50ms 超时 → PID 50ms 内未退出 → 外部强杀
+    const cleanup = closeManagedApplication(app, terminate, 50, 50);
+    // 强杀后还会等 PID 真正消失（5000ms 预算），一并推进
+    await vi.advanceTimersByTimeAsync(6000);
     await cleanup;
     expect(terminate).toHaveBeenCalledTimes(1);
-    expect(terminate).toHaveBeenCalledWith(123);
+    expect(terminate).toHaveBeenCalledWith(pid);
+  });
+
+  it('prefers a real quit before falling back to Playwright close', async () => {
+    const close = vi.fn();
+    const terminate = vi.fn();
+    let exited = false;
+    const requestQuit = vi.fn(() => {
+      exited = true;
+      return Promise.resolve();
+    });
+    await closeManagedApplication(
+      {
+        close,
+        requestQuit,
+        process: () => ({ pid: 456, exitCode: exited ? 0 : null, signalCode: null }),
+      },
+      terminate,
+      50,
+      50,
+    );
+    expect(requestQuit).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
+    expect(terminate).not.toHaveBeenCalled();
   });
   it('does not kill an already exited process or a reused PID', async () => {
     const close = vi.fn();
@@ -43,15 +70,21 @@ describe('外部应用回收', () => {
     expect(terminate).not.toHaveBeenCalled();
   });
   it('reclaims a failed close', async () => {
+    vi.useFakeTimers();
     const terminate = vi.fn().mockResolvedValue(undefined);
-    await closeManagedApplication(
+    const pid = process.pid;
+    const cleanup = closeManagedApplication(
       {
         close: () => Promise.reject(new Error('native hang')),
-        process: () => ({ pid: 123, exitCode: null, signalCode: null }),
+        process: () => ({ pid, exitCode: null, signalCode: null }),
       },
       terminate,
+      50,
+      50,
     );
-    expect(terminate).toHaveBeenCalledWith(123);
+    await vi.advanceTimersByTimeAsync(6000);
+    await cleanup;
+    expect(terminate).toHaveBeenCalledWith(pid);
   });
 });
 describe('启动就绪心跳', () => {

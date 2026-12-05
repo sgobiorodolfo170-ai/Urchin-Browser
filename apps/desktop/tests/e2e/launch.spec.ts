@@ -346,6 +346,38 @@ test.describe('v0.1 关键路径', () => {
         )
         .not.toBeNull();
 
+      // 会话快照 v2（2026-12-03 aa2d645f）起，启动会直接还原「退出时焦点工作区」
+      // 的标签。若此时焦点仍停在自定义工作区，它的标签在启动阶段就被消费掉，
+      // pendingWorkspaceTabs 里不会再留条目，本用例的懒恢复路径根本无法触发。
+      // 因此退出前把焦点切回默认工作区（新建一个默认工作区标签并激活），
+      // 让自定义工作区保持「待懒恢复」状态。
+      await first.window.evaluate(
+        async ({ windowId: id }) => {
+          await globalThis.window.urchin.invoke('tab.create', {
+            windowId: id,
+            url: 'urchin://newtab',
+            active: true,
+            workspaceId: 'default',
+          });
+        },
+        { windowId, url },
+      );
+      // 快照的 focusedWorkspaceId 取「活动标签的工作区」：等默认工作区标签
+      // 真正拿到 active 后再退出，避免保存到旧的焦点工作区。
+      await expect
+        .poll(() =>
+          first.window.evaluate(
+            async ({ windowId: id }) => {
+              const result = (await globalThis.window.urchin.invoke('tab.list', {
+                windowId: id,
+              })) as { tabs: { workspaceId: string; active: boolean }[] };
+              return result.tabs.find((tab) => tab.active)?.workspaceId ?? null;
+            },
+            { windowId },
+          ),
+        )
+        .toBe('default');
+
       const closed = electronApp.waitForEvent('close');
       await electronApp.evaluate(({ app }) => app.quit());
       await closed;

@@ -17,7 +17,16 @@ export const electron = {
     let closing: Promise<void> | undefined;
     app.close = () => {
       closing ??= closeManagedApplication(
-        { close: originalClose, process: () => child },
+        {
+          close: originalClose,
+          process: () => child,
+          // 真实退出通道：与产品用户点「退出」同一条路径，比 Playwright close 快一个量级
+          requestQuit: async () => {
+            await app.evaluate(({ app: electronApp }) => {
+              electronApp.quit();
+            });
+          },
+        },
         terminate,
       );
       return closing;

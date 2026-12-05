@@ -19,21 +19,23 @@ import { resolve, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { switchPaneWorkspace } from './helpers/pane-workspace';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 /**
- * 真实输入双击侧栏底部空白带（pointer 双击检测，见 src/renderer/lib/double-tap.ts）。
+ * 真实输入双击侧栏空白带（pointer 双击检测，见 src/renderer/lib/double-tap.ts）。
  * 右侧栏 toggle 不再监听 DOM dblclick，dispatchEvent('dblclick') 不触发；走真实
- * 输入管线（合成 pointer 事件）且点底部空白带，避免命中标签图标（不参与整栏 toggle）。
+ * 输入管线，落点取栏高 70%——顶部是工作区图标、底部是主页键/新建标签，两者
+ * 都会吃掉双击（2026-12-04 侧栏布局下 `height - 28` 会砸到主页键）。
  */
 async function dblclickSidebarBlank(
   window: Page,
   sidebar: ReturnType<Page['locator']>,
 ): Promise<void> {
   const box = (await sidebar.boundingBox())!;
-  await window.mouse.dblclick(box.x + box.width / 2, box.y + box.height - 28);
+  await window.mouse.dblclick(box.x + box.width / 2, box.y + Math.round(box.height * 0.7));
 }
 
 /** 本地页面：标题固定，便于断言标签恢复后的 title。 */
@@ -505,8 +507,8 @@ for (const mode of ['shared', 'separate'] as const) {
           }),
         )) as { workspace: { id: string } };
         rightWorkspace = workspace.id;
-        if (!(await rightHandle.isVisible())) await dblclickSidebarBlank(window, rightSidebar);
-        await rightSidebar.getByRole('button', { name: '右栏重启工作区', exact: true }).click();
+        // 2026-12-04 起右侧栏不再平铺工作区按钮：走「单工作区图标 → 总览页卡片」
+        await switchPaneWorkspace(window, 'right', '右栏重启工作区');
         await window.mouse.move(4, 4);
       }
       if (await rightHandle.isVisible()) await dblclickSidebarBlank(window, rightSidebar);

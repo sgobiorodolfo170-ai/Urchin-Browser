@@ -21,6 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "e2e": "playwright test",
+    "profile:resource": "node tests/e2e/tools/resource-profile.mjs",
     "package:win": "pnpm run icon:build && pnpm run build:main && pnpm run build:preload && pnpm run build:renderer && pnpm run build:pi-web && node ../../scripts/genoffice-build.mjs && node ../../scripts/fetch-node.mjs && node ../../scripts/clean-release.mjs && node ../../scripts/package-win.mjs"
   },
   "dependencies": {

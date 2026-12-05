@@ -16,6 +16,7 @@
 import { test, expect } from '@playwright/test';
 import { electron } from './helpers/electron-test';
 import { setMainWindowSize, waitForShellReady } from './helpers/status-bar';
+import { switchPaneWorkspace } from './helpers/pane-workspace';
 import type { ElectronApplication, Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -137,17 +138,19 @@ test('右栏独立工作区在主页点书签时，网页落在右栏而非左�
 
     const rightSidebar = window.locator('[data-pane="right"] [aria-label="右侧边栏"]');
     const sidebarBox = (await rightSidebar.boundingBox())!;
-    // 折叠态（44px）→ 双击底部空白带展开（pointer 双击检测，与既有用例同一入口）
+    // 折叠态（44px）→ 双击空白带展开（pointer 双击检测，与既有用例同一入口）；
+    // 落点取栏高 70%，避开顶部工作区图标与底部主页键
     if (sidebarBox.width < 100) {
       await window.mouse.dblclick(
         sidebarBox.x + sidebarBox.width / 2,
-        sidebarBox.y + sidebarBox.height - 28,
+        sidebarBox.y + Math.round(sidebarBox.height * 0.7),
       );
       await expect(
         window.locator('[data-pane="right"]').getByRole('button', { name: '新建标签' }),
       ).toBeVisible();
     }
-    await window.getByRole('button', { name: '右栏工作区C', exact: true }).first().click();
+    // 2026-12-04 起右侧栏不再平铺工作区按钮：走「单工作区图标 → 总览页卡片」
+    await switchPaneWorkspace(window, 'right', '右栏工作区C');
     await window.mouse.move(4, 4);
 
     // 让右栏停在 C 工作区的主页，同时让 C 的一个标签留在左栏且非活动——

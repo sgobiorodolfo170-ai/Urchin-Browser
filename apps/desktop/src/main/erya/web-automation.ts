@@ -12,6 +12,8 @@ import {
   webGapKindSchema,
   webRoleSchema,
   type EryaResourceRef,
+  type EryaWebLocateArgs,
+  type EryaWebLocateResult,
   type EryaWebObserveArgs,
   type EryaWebObserveResult,
 } from '../../shared/erya-contract';
@@ -38,6 +40,7 @@ const WEB_MAX_CAPTURES = 32;
 const WEB_OBSERVE_TIMEOUT_MS = 5000;
 const WEB_ISOLATED_WORLD_ID = 1001;
 const WEB_MAX_PATH_LENGTH = 4000;
+export const WEB_LOCATE_MAX_MATCHES = 50;
 
 export type WebObservedRole = z.infer<typeof webRoleSchema>;
 
@@ -105,26 +108,25 @@ export interface WebObserveContext {
   readonly deadline: number | null;
 }
 
+const rawDomNodeSchema = z
+  .object({
+    path: z.string().min(1).max(WEB_MAX_PATH_LENGTH),
+    role: webRoleSchema,
+    name: z.string().max(WEB_NAME_MAX_LENGTH),
+    tag: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
+    interactive: z.boolean(),
+    disabled: z.boolean().optional(),
+    checked: z.enum(['true', 'false', 'mixed']).optional(),
+    expanded: z.boolean().optional(),
+    headingLevel: z.number().int().min(1).max(6).optional(),
+  })
+  .strict();
+type RawDomNode = z.infer<typeof rawDomNodeSchema>;
+
 const rawObserveSchema = z
   .object({
     containerMissing: z.boolean().optional(),
-    nodes: z
-      .array(
-        z
-          .object({
-            path: z.string().min(1).max(WEB_MAX_PATH_LENGTH),
-            role: webRoleSchema,
-            name: z.string().max(WEB_NAME_MAX_LENGTH),
-            tag: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/),
-            interactive: z.boolean(),
-            disabled: z.boolean().optional(),
-            checked: z.enum(['true', 'false', 'mixed']).optional(),
-            expanded: z.boolean().optional(),
-            headingLevel: z.number().int().min(1).max(6).optional(),
-          })
-          .strict(),
-      )
-      .max(WEB_MAX_NODES),
+    nodes: z.array(rawDomNodeSchema).max(WEB_MAX_NODES),
     truncated: z.boolean(),
     gaps: z
       .array(
@@ -134,18 +136,20 @@ const rawObserveSchema = z
   })
   .strict();
 
-/**
- * 固定窄脚本：只读语义树，不读取 value/Cookie/storage，不接受外部代码。
- * 导出仅供主进程与单测构造脚本，参数只含数字与宿主生成的路径。
- */
-export function buildWebObserveScript(args: {
-  maxNodes: number;
-  maxBytes: number;
-  containerPath: string | null;
-}): string {
-  return `(() => {
-  const ARGS = ${JSON.stringify(args)};
-  const ROLES = new Set(['button','link','textbox','searchbox','checkbox','radio','combobox','listbox','option','menuitem','menuitemcheckbox','menuitemradio','tab','switch','slider','spinbutton','heading','img','list','listitem','table','row','columnheader','rowheader','cell','dialog','alertdialog','navigation','main','form','article','region','status','alert','progressbar','separator','group','generic']);
+const rawLocateSchema = z
+  .object({
+    containerMissing: z.boolean().optional(),
+    matchCount: z.number().int().min(0).max(WEB_LOCATE_MAX_MATCHES),
+    capped: z.boolean(),
+    matches: z.array(rawDomNodeSchema).max(WEB_LOCATE_MAX_MATCHES),
+  })
+  .strict()
+  .refine((result) => result.matches.length === result.matchCount)
+  .refine((result) => !result.capped || result.matchCount === WEB_LOCATE_MAX_MATCHES);
+
+/** observe 与 locate 共用的固定 DOM 语义助手，保证 role/name 判定一致。 */
+function webDomPrelude(): string {
+  return `  const ROLES = new Set(['button','link','textbox','searchbox','checkbox','radio','combobox','listbox','option','menuitem','menuitemcheckbox','menuitemradio','tab','switch','slider','spinbutton','heading','img','list','listitem','table','row','columnheader','rowheader','cell','dialog','alertdialog','navigation','main','form','article','region','status','alert','progressbar','separator','group','generic']);
   const INTERACTIVE = new Set(['button','link','textbox','searchbox','checkbox','radio','combobox','listbox','option','menuitem','menuitemcheckbox','menuitemradio','tab','switch','slider','spinbutton']);
   const TEXT_NAME = new Set(['button','link','option','menuitem','menuitemcheckbox','menuitemradio','tab','heading','cell','columnheader','rowheader','listitem','checkbox','radio','switch']);
   const IMPLICIT = {a:'link',button:'button',select:'combobox',textarea:'textbox',h1:'heading',h2:'heading',h3:'heading',h4:'heading',h5:'heading',h6:'heading',img:'img',ul:'list',ol:'list',li:'listitem',table:'table',tr:'row',td:'cell',nav:'navigation',main:'main',form:'form',article:'article',dialog:'dialog',summary:'button',progress:'progressbar',hr:'separator',fieldset:'group',details:'group',output:'status'};
@@ -251,6 +255,50 @@ export function buildWebObserveScript(args: {
     }
     return found;
   };
+  const nodeOf = (el, role, name) => {
+    const interactiveRole = INTERACTIVE.has(role);
+    const disabled = interactiveRole ? (el.disabled === true || el.getAttribute('aria-disabled') === 'true') : undefined;
+    const path = pathOf(el);
+    if (!path || path.length > ${WEB_MAX_PATH_LENGTH}) return null;
+    const node = { path: path, role: role, name: name, tag: el.tagName.toLowerCase(), interactive: interactiveRole && !disabled };
+    if (disabled !== undefined) node.disabled = disabled;
+    const checked = checkedOf(el, role);
+    if (checked !== undefined) node.checked = checked;
+    const expanded = expandedOf(el);
+    if (expanded !== undefined) node.expanded = expanded;
+    if (role === 'heading') {
+      const level = parseInt(el.tagName.charAt(1), 10);
+      node.headingLevel = Number.isFinite(level) && level >= 1 && level <= 6 ? level : 2;
+    }
+    return node;
+  };
+  const pushChildren = (stack, el) => {
+    const tag = el.tagName.toLowerCase();
+    if (el.shadowRoot) {
+      for (let index = el.shadowRoot.children.length - 1; index >= 0; index -= 1) stack.push(el.shadowRoot.children[index]);
+      return;
+    }
+    if (tag === 'slot' && typeof el.assignedElements === 'function') {
+      const assigned = el.assignedElements({ flatten: true });
+      for (let index = assigned.length - 1; index >= 0; index -= 1) stack.push(assigned[index]);
+      return;
+    }
+    for (let index = el.children.length - 1; index >= 0; index -= 1) stack.push(el.children[index]);
+  };`;
+}
+
+/**
+ * 固定窄脚本：只读语义树，不读取 value/Cookie/storage，不接受外部代码。
+ * 导出仅供主进程与单测构造脚本，参数只含数字与宿主生成的路径。
+ */
+export function buildWebObserveScript(args: {
+  maxNodes: number;
+  maxBytes: number;
+  containerPath: string | null;
+}): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
   const container = ARGS.containerPath ? resolvePath(ARGS.containerPath) : null;
   if (ARGS.containerPath && !container) return { containerMissing: true, nodes: [], truncated: false, gaps: [] };
   const root = container || document.body || document.documentElement;
@@ -264,19 +312,6 @@ export function buildWebObserveScript(args: {
   let truncated = false;
   let bytes = 2;
   const maxVisits = Math.min(6000, ARGS.maxNodes * 24 + 400);
-  const pushChildren = (el) => {
-    const tag = el.tagName.toLowerCase();
-    if (el.shadowRoot) {
-      for (let index = el.shadowRoot.children.length - 1; index >= 0; index -= 1) stack.push(el.shadowRoot.children[index]);
-      return;
-    }
-    if (tag === 'slot' && typeof el.assignedElements === 'function') {
-      const assigned = el.assignedElements({ flatten: true });
-      for (let index = assigned.length - 1; index >= 0; index -= 1) stack.push(assigned[index]);
-      return;
-    }
-    for (let index = el.children.length - 1; index >= 0; index -= 1) stack.push(el.children[index]);
-  };
   while (stack.length) {
     if (visits >= maxVisits) { truncated = true; break; }
     const el = stack.pop();
@@ -296,23 +331,11 @@ export function buildWebObserveScript(args: {
     }
     const role = roleOf(el);
     if (el !== root && role) {
-      const interactiveRole = INTERACTIVE.has(role);
       const name = nameOf(el, role);
-      const disabled = interactiveRole ? (el.disabled === true || el.getAttribute('aria-disabled') === 'true') : undefined;
       if (role !== 'generic' || name) {
-        const path = pathOf(el);
-        if (path && path.length <= ${WEB_MAX_PATH_LENGTH} && !seen.has(path)) {
-          seen.add(path);
-          const node = { path: path, role: role, name: name, tag: tag, interactive: interactiveRole && !disabled };
-          if (disabled !== undefined) node.disabled = disabled;
-          const checked = checkedOf(el, role);
-          if (checked !== undefined) node.checked = checked;
-          const expanded = expandedOf(el);
-          if (expanded !== undefined) node.expanded = expanded;
-          if (role === 'heading') {
-            const level = parseInt(tag.charAt(1), 10);
-            node.headingLevel = Number.isFinite(level) && level >= 1 && level <= 6 ? level : 2;
-          }
+        const node = nodeOf(el, role, name);
+        if (node && !seen.has(node.path)) {
+          seen.add(node.path);
           const piece = JSON.stringify(node);
           if (bytes + piece.length + 1 > ARGS.maxBytes) { truncated = true; break; }
           bytes += piece.length + 1;
@@ -321,11 +344,72 @@ export function buildWebObserveScript(args: {
         }
       }
     }
-    pushChildren(el);
+    pushChildren(stack, el);
   }
   const outGaps = [];
   for (const key of Object.keys(gaps)) if (gaps[key] > 0) outGaps.push({ kind: key, count: gaps[key] });
   return { nodes: nodes, truncated: truncated, gaps: outGaps };
+})()`;
+}
+
+/**
+ * 固定定位脚本：按 role+name 或受控 selector 查找，最多返回 50 个候选；
+ * 多义时由服务层丢弃路径与引用，只保留 role/name/tag 摘要。
+ */
+export function buildWebLocateScript(args: {
+  maxMatches: number;
+  containerPath: string | null;
+  locator:
+    { kind: 'role-name'; role: string; name: string } | { kind: 'selector'; selector: string };
+}): string {
+  return `(() => {
+  const ARGS = ${JSON.stringify(args)};
+${webDomPrelude()}
+  const container = ARGS.containerPath ? resolvePath(ARGS.containerPath) : null;
+  if (ARGS.containerPath && !container) return { containerMissing: true, matchCount: 0, capped: false, matches: [] };
+  const root = container || document.body || document.documentElement;
+  if (!root) return { matchCount: 0, capped: false, matches: [] };
+  const limit = ARGS.maxMatches;
+  const matches = [];
+  if (ARGS.locator.kind === 'selector') {
+    const scope = container || document;
+    let found = null;
+    try { found = scope.querySelectorAll(ARGS.locator.selector); } catch (error) { found = null; }
+    if (found) {
+      for (const el of found) {
+        if (matches.length >= limit + 1) break;
+        const role = roleOf(el) || 'generic';
+        const node = nodeOf(el, role, nameOf(el, role));
+        if (node) matches.push(node);
+      }
+    }
+  } else {
+    const targetName = String(ARGS.locator.name).toLowerCase();
+    const stack = [root];
+    let visits = 0;
+    const maxVisits = 6000;
+    while (stack.length && matches.length < limit + 1) {
+      if (visits >= maxVisits) break;
+      const el = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      visits += 1;
+      if (el !== root && hiddenOf(el)) continue;
+      const tag = el.tagName.toLowerCase();
+      if (tag === 'iframe' || tag === 'frame' || tag === 'canvas') continue;
+      const role = roleOf(el);
+      if (el !== root && role === ARGS.locator.role) {
+        const name = nameOf(el, role);
+        if (name && name.toLowerCase() === targetName) {
+          const node = nodeOf(el, role, name);
+          if (node) matches.push(node);
+        }
+      }
+      pushChildren(stack, el);
+    }
+  }
+  const capped = matches.length > limit;
+  const visible = capped ? matches.slice(0, limit) : matches;
+  return { matchCount: visible.length, capped: capped, matches: visible };
 })()`;
 }
 
@@ -375,59 +459,21 @@ export class WebAutomationService {
         truncated = true;
         break;
       }
-      if (lease.elements.size >= WEB_MAX_REFS_PER_CAPTURE) {
+      const materialized = this.materialize(lease, item);
+      if (!materialized.node) {
         truncated = true;
         break;
       }
-      const name = item.name.slice(0, WEB_NAME_MAX_LENGTH);
-      const fingerprint = fingerprintOf(item.role, name, item.tag);
-      const reuse = lease.refsByPath.get(item.path);
-      const existing = reuse ? lease.elements.get(reuse) : undefined;
-      if (existing?.fingerprint === fingerprint) {
-        const piece = Buffer.byteLength(JSON.stringify(this.toNode(existing)));
-        if (bytes + piece + 1 > args.limits.maxBytes) {
-          truncated = true;
-          break;
-        }
-        bytes += piece + 1;
-        nodes.push(this.toNode(existing));
-        continue;
-      }
-      if (existing) {
-        lease.elements.delete(existing.ref);
-        lease.refsByPath.delete(item.path);
-      }
-      const ref = `el-${randomBytes(8).toString('hex')}`;
-      const record: WebElementRecord = {
-        ref,
-        role: item.role,
-        name,
-        tag: item.tag,
-        interactive: item.interactive,
-        ...(item.disabled !== undefined ? { disabled: item.disabled } : {}),
-        ...(item.checked !== undefined ? { checked: item.checked } : {}),
-        ...(item.expanded !== undefined ? { expanded: item.expanded } : {}),
-        ...(item.headingLevel !== undefined ? { headingLevel: item.headingLevel } : {}),
-        fingerprint,
-        path: item.path,
-      };
-      const piece = Buffer.byteLength(JSON.stringify(this.toNode(record)));
+      const piece = Buffer.byteLength(JSON.stringify(materialized.node));
       if (bytes + piece + 1 > args.limits.maxBytes) {
+        if (materialized.created) this.discard(lease, materialized.node.ref);
         truncated = true;
         break;
       }
       bytes += piece + 1;
-      lease.elements.set(ref, record);
-      lease.refsByPath.set(item.path, ref);
-      nodes.push(this.toNode(record));
+      nodes.push(materialized.node);
     }
-    const after = this.host.targetFor(args.resource.resourceId);
-    if (!after) throw new EryaFault('REVISION_CONFLICT');
-    if (
-      after.webContents !== target.webContents ||
-      after.documentRevision !== target.documentRevision
-    )
-      throw new EryaFault('REVISION_CONFLICT');
+    this.ensureCurrent(target);
     lease.lastUsedAt = this.now();
     return {
       resource: args.resource,
@@ -445,6 +491,117 @@ export class WebAutomationService {
       gaps: raw.gaps,
       observedAt: this.now(),
     };
+  }
+
+  async locate(args: EryaWebLocateArgs, context: WebObserveContext): Promise<EryaWebLocateResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const container = args.container ? lease.elements.get(args.container) : undefined;
+    if (args.container && !container) throw new EryaFault('REVISION_CONFLICT');
+    const script = buildWebLocateScript({
+      maxMatches: WEB_LOCATE_MAX_MATCHES,
+      containerPath: container?.path ?? null,
+      locator: args.locator,
+    });
+    const parsed = rawLocateSchema.safeParse(
+      await this.execute(target.webContents, script, context),
+    );
+    if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+    const raw = parsed.data;
+    if (raw.containerMissing) throw new EryaFault('REVISION_CONFLICT');
+    this.ensureCurrent(target);
+    lease.lastUsedAt = this.now();
+    const document = {
+      tabId: target.tabId,
+      origin: target.origin,
+      frameRef: WEB_FRAME_REF,
+      documentRevision: target.documentRevision,
+      captureId: lease.captureId,
+    };
+    if (raw.matchCount === 0)
+      return {
+        resource: args.resource,
+        document,
+        status: 'not_found',
+        matchCount: 0,
+        capped: false,
+      };
+    if (raw.matchCount === 1) {
+      const materialized = this.materialize(lease, raw.matches[0]!);
+      if (!materialized.node) throw new EryaFault('TOOL_FAILED');
+      return {
+        resource: args.resource,
+        document,
+        status: 'unique',
+        matchCount: 1,
+        capped: false,
+        element: materialized.node,
+      };
+    }
+    return {
+      resource: args.resource,
+      document,
+      status: 'ambiguous',
+      matchCount: raw.matchCount,
+      capped: raw.capped,
+      matches: raw.matches.map((item) => ({
+        role: item.role,
+        name: item.name.slice(0, WEB_NAME_MAX_LENGTH),
+        tag: item.tag,
+      })),
+    };
+  }
+
+  /** 元素身份未变时复用引用；路径或指纹变化则换发新引用并废弃旧引用。 */
+  private materialize(
+    lease: WebCaptureLease,
+    item: RawDomNode,
+  ): { node: EryaWebObserveResult['nodes'][number] | null; created: boolean } {
+    const name = item.name.slice(0, WEB_NAME_MAX_LENGTH);
+    const fingerprint = fingerprintOf(item.role, name, item.tag);
+    const reuse = lease.refsByPath.get(item.path);
+    const existing = reuse ? lease.elements.get(reuse) : undefined;
+    if (existing?.fingerprint === fingerprint)
+      return { node: this.toNode(existing), created: false };
+    if (existing) {
+      lease.elements.delete(existing.ref);
+      lease.refsByPath.delete(item.path);
+    }
+    if (lease.elements.size >= WEB_MAX_REFS_PER_CAPTURE) return { node: null, created: false };
+    const ref = `el-${randomBytes(8).toString('hex')}`;
+    const record: WebElementRecord = {
+      ref,
+      role: item.role,
+      name,
+      tag: item.tag,
+      interactive: item.interactive,
+      ...(item.disabled !== undefined ? { disabled: item.disabled } : {}),
+      ...(item.checked !== undefined ? { checked: item.checked } : {}),
+      ...(item.expanded !== undefined ? { expanded: item.expanded } : {}),
+      ...(item.headingLevel !== undefined ? { headingLevel: item.headingLevel } : {}),
+      fingerprint,
+      path: item.path,
+    };
+    lease.elements.set(ref, record);
+    lease.refsByPath.set(item.path, ref);
+    return { node: this.toNode(record), created: true };
+  }
+
+  private discard(lease: WebCaptureLease, ref: string) {
+    const record = lease.elements.get(ref);
+    if (!record) return;
+    lease.elements.delete(ref);
+    if (lease.refsByPath.get(record.path) === ref) lease.refsByPath.delete(record.path);
+  }
+
+  private ensureCurrent(target: WebTargetSnapshot) {
+    const after = this.host.targetFor(target.tabId);
+    if (!after) throw new EryaFault('REVISION_CONFLICT');
+    if (
+      after.webContents !== target.webContents ||
+      after.documentRevision !== target.documentRevision
+    )
+      throw new EryaFault('REVISION_CONFLICT');
   }
 
   private toNode(record: WebElementRecord): EryaWebObserveResult['nodes'][number] {

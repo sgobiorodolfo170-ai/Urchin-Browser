@@ -10,6 +10,7 @@ import {
   taskCreateSchema,
   resourceRefSchema,
   isEryaWriteTool,
+  webLocateResultSchema,
   webObserveResultSchema,
   type EryaResourceRef,
   type EryaProposal,
@@ -160,6 +161,15 @@ export interface EryaPrototypeDomains {
   readPage(ref: EryaResourceRef, signal: AbortSignal): Promise<unknown>;
   observeWeb?(
     args: Extract<EryaProposal, { toolId: 'web.observe' }>['arguments'],
+    context: {
+      taskId: string;
+      workspaceId: string;
+      signal: AbortSignal;
+      deadline: number | null;
+    },
+  ): Promise<unknown>;
+  locateWeb?(
+    args: Extract<EryaProposal, { toolId: 'web.locate' }>['arguments'],
     context: {
       taskId: string;
       workspaceId: string;
@@ -899,13 +909,19 @@ export class EryaPrototypeRuntime {
                         signal: task.controller.signal,
                         deadline: grant.expiresAt,
                       })
-                    : step.proposal.toolId === 'web.locate' ||
-                        step.proposal.toolId === 'web.waitFor'
-                      ? fail('STATE')
-                      : await this.deps.domains.readNote?.(
-                          copy(step.proposal.arguments),
-                          task.controller.signal,
-                        );
+                    : step.proposal.toolId === 'web.locate'
+                      ? await this.deps.domains.locateWeb?.(copy(step.proposal.arguments), {
+                          taskId: task.id,
+                          workspaceId: task.owner.workspaceId,
+                          signal: task.controller.signal,
+                          deadline: grant.expiresAt,
+                        })
+                      : step.proposal.toolId === 'web.waitFor'
+                        ? fail('STATE')
+                        : await this.deps.domains.readNote?.(
+                            copy(step.proposal.arguments),
+                            task.controller.signal,
+                          );
         if (task.cancelled) fail('CANCELLED');
         this.task(handle, id);
         this.resource(task.owner, step.proposal.arguments.resource);
@@ -914,10 +930,12 @@ export class EryaPrototypeRuntime {
         const result =
           step.proposal.toolId === 'web.observe'
             ? webObserveResultSchema.safeParse(raw)
-            : z
-                .object({ resource: resourceRefSchema, text: z.string().max(16000) })
-                .strict()
-                .safeParse(raw);
+            : step.proposal.toolId === 'web.locate'
+              ? webLocateResultSchema.safeParse(raw)
+              : z
+                  .object({ resource: resourceRefSchema, text: z.string().max(16000) })
+                  .strict()
+                  .safeParse(raw);
         if (
           !result.success ||
           hash(result.data.resource) !== hash(step.proposal.arguments.resource)

@@ -557,6 +557,7 @@ export function installEryaPreview(
             ref.resourceType === 'tab' ? pages.resource(ref.resourceId) : target(ref),
           readPage: (ref, signal) => pages.readPage(ref, signal),
           observeWeb: (args, context) => webAutomation.observe(args, context),
+          locateWeb: (args, context) => webAutomation.locate(args, context),
         },
         policy: {
           revision: () => b.group.policy.revision(),

@@ -18,6 +18,7 @@ import {
 } from '../../src/shared/erya-contract';
 import {
   WebAutomationService,
+  buildWebLocateScript,
   buildWebObserveScript,
   type WebAutomationContents,
   type WebAutomationHost,
@@ -912,6 +913,42 @@ function createWebRuntime(script: unknown) {
         observedAt: 1000,
       };
     },
+    locateWeb: async (args, context) => {
+      contexts.push({
+        taskId: context.taskId,
+        workspaceId: context.workspaceId,
+        deadline: context.deadline,
+      });
+      if (during) {
+        during();
+        during = undefined;
+      }
+      if (hang)
+        return new Promise((_resolve, reject) => {
+          context.signal.addEventListener('abort', () => reject(Error('aborted')), { once: true });
+        });
+      return {
+        resource: args.resource,
+        document: {
+          tabId: 'tab-1',
+          origin: 'https://example.invalid',
+          frameRef: 'main',
+          documentRevision: revision,
+          captureId: WEB_CAPTURE,
+        },
+        status: 'unique',
+        matchCount: 1,
+        capped: false,
+        element: {
+          ref: 'el-abcdef1234567890',
+          role: 'button',
+          name: '保存',
+          tag: 'button',
+          interactive: true,
+          disabled: false,
+        },
+      };
+    },
   };
   const runtime = new EryaPrototypeRuntime({
     resolveUi: () => OWNER,
@@ -1138,5 +1175,359 @@ describe('web.observe 运行验收', () => {
       'PERMISSION_DENIED',
     );
     expect(injected.contexts()).toEqual([]);
+  });
+});
+
+interface RawLocated {
+  containerMissing?: boolean;
+  matchCount: number;
+  capped: boolean;
+  matches: RawObservedNode[];
+}
+
+function renderLocated(
+  html: string,
+  locator:
+    { kind: 'role-name'; role: string; name: string } | { kind: 'selector'; selector: string },
+  containerPath: string | null = null,
+): RawLocated {
+  document.body.innerHTML = html;
+  return window.eval(
+    buildWebLocateScript({ maxMatches: 50, containerPath, locator }),
+  ) as RawLocated;
+}
+
+describe('web.locate 固定窄脚本', () => {
+  it('role+name 唯一命中，名称大小写不敏感', () => {
+    const unique = renderLocated('<button>保存</button><button>取消</button>', {
+      kind: 'role-name',
+      role: 'button',
+      name: '保存',
+    });
+    expect(unique.matchCount).toBe(1);
+    expect(unique.capped).toBe(false);
+    expect(unique.matches[0]?.name).toBe('保存');
+    expect(unique.matches[0]?.path).toContain('button:nth-of-type(1)');
+    const insensitive = renderLocated('<button>Save</button>', {
+      kind: 'role-name',
+      role: 'button',
+      name: 'save',
+    });
+    expect(insensitive.matchCount).toBe(1);
+  });
+
+  it('多义返回全部候选，未找到返回 0', () => {
+    const ambiguous = renderLocated('<button>保存</button><button>保存</button>', {
+      kind: 'role-name',
+      role: 'button',
+      name: '保存',
+    });
+    expect(ambiguous.matchCount).toBe(2);
+    expect(ambiguous.matches).toHaveLength(2);
+    const missing = renderLocated('<button>取消</button>', {
+      kind: 'role-name',
+      role: 'button',
+      name: '保存',
+    });
+    expect(missing.matchCount).toBe(0);
+    expect(missing.matches).toEqual([]);
+  });
+
+  it('受控 selector 仅按结构匹配，不跨 Shadow 边界', () => {
+    const byId = renderLocated('<button id="save">保存</button><button>取消</button>', {
+      kind: 'selector',
+      selector: '#save',
+    });
+    expect(byId.matchCount).toBe(1);
+    expect(byId.matches[0]?.tag).toBe('button');
+    const multiple = renderLocated(
+      '<button class="item">A</button><button class="item">B</button>',
+      { kind: 'selector', selector: '.item' },
+    );
+    expect(multiple.matchCount).toBe(2);
+    document.body.innerHTML = '<div id="host"></div><button>外部</button>';
+    const shadow = document.getElementById('host')!.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<button>影子</button>';
+    const structural = window.eval(
+      buildWebLocateScript({
+        maxMatches: 50,
+        containerPath: null,
+        locator: { kind: 'selector', selector: 'button' },
+      }),
+    ) as RawLocated;
+    expect(structural.matchCount).toBe(1);
+    expect(structural.matches[0]?.name).toBe('外部');
+  });
+
+  it('role+name 跳过隐藏元素，容器限定只匹配子树', () => {
+    const hidden = renderLocated(
+      '<div style="display:none"><button>保存</button></div><button>保存</button>',
+      { kind: 'role-name', role: 'button', name: '保存' },
+    );
+    expect(hidden.matchCount).toBe(1);
+    const scoped = renderLocated(
+      '<div><button>保存</button></div><div><button>保存</button></div>',
+      { kind: 'role-name', role: 'button', name: '保存' },
+      'html:nth-of-type(1) > body:nth-of-type(1) > div:nth-of-type(1)',
+    );
+    expect(scoped.matchCount).toBe(1);
+    expect(scoped.matches[0]?.path).toContain('div:nth-of-type(1)');
+  });
+
+  it('遍历开放 Shadow DOM 内的语义元素', () => {
+    document.body.innerHTML = '<div id="host"></div>';
+    const shadow = document.getElementById('host')!.attachShadow({ mode: 'open' });
+    shadow.innerHTML = '<button>影子保存</button>';
+    const result = window.eval(
+      buildWebLocateScript({
+        maxMatches: 50,
+        containerPath: null,
+        locator: { kind: 'role-name', role: 'button', name: '影子保存' },
+      }),
+    ) as RawLocated;
+    expect(result.matchCount).toBe(1);
+    expect(result.matches[0]?.path).toContain('>>>');
+  });
+
+  it('超过 50 个候选时封顶并标记 capped', () => {
+    const many = Array.from({ length: 51 }, (_item, index) => `<button>项${index}</button>`).join(
+      '',
+    );
+    const result = renderLocated(many, { kind: 'selector', selector: 'button' });
+    expect(result.matchCount).toBe(50);
+    expect(result.capped).toBe(true);
+  });
+});
+
+function locateArgs(locator: Record<string, unknown>, overrides: Record<string, unknown> = {}) {
+  return webLocateArgsSchema.parse({ resource: tabRef, locator, ...overrides });
+}
+
+const LOCATE_PATH = 'html:nth-of-type(1) > body:nth-of-type(1) > button:nth-of-type(1)';
+const LOCATE_NODE = {
+  path: LOCATE_PATH,
+  role: 'button',
+  name: '保存',
+  tag: 'button',
+  interactive: true,
+  disabled: false,
+};
+
+describe('WebAutomationService.locate', () => {
+  it('唯一命中返回 ElementRef，多义只返回候选摘要，未找到明确返回', async () => {
+    const fake = createWebHost();
+    const service = new WebAutomationService(fake.host, () => 1000);
+    const locator = { kind: 'role-name', role: 'button', name: '保存' };
+
+    fake.setRaw({ matchCount: 1, capped: false, matches: [LOCATE_NODE] });
+    const unique = await service.locate(locateArgs(locator), observeContext());
+    expect(unique.status).toBe('unique');
+    if (unique.status !== 'unique') throw Error('unexpected');
+    expect(unique.element?.ref).toMatch(/^el-[a-z0-9]{8,40}$/);
+    expect(webLocateResultSchema.safeParse(unique).success).toBe(true);
+
+    fake.setRaw({
+      matchCount: 2,
+      capped: false,
+      matches: [LOCATE_NODE, { ...LOCATE_NODE, path: LOCATE_PATH + ' + 1' }],
+    });
+    const ambiguous = await service.locate(locateArgs(locator), observeContext());
+    expect(ambiguous.status).toBe('ambiguous');
+    if (ambiguous.status !== 'ambiguous') throw Error('unexpected');
+    expect(ambiguous.element).toBeUndefined();
+    expect(ambiguous.matches).toHaveLength(2);
+    expect(ambiguous.matches?.every((item) => !('ref' in item))).toBe(true);
+
+    fake.setRaw({ matchCount: 0, capped: false, matches: [] });
+    const missing = await service.locate(locateArgs(locator), observeContext());
+    expect(missing.status).toBe('not_found');
+    expect(webLocateResultSchema.safeParse(missing).success).toBe(true);
+  });
+
+  it('同一文档同一路径复用已有引用；名称变化换发新引用并废弃旧引用', async () => {
+    const fake = createWebHost();
+    const service = new WebAutomationService(fake.host, () => 1000);
+    fake.setRaw({ nodes: [LOCATE_NODE], truncated: false, gaps: [] });
+    const observed = await service.observe(observeArgs(), observeContext());
+    const captureId = observed.document.captureId;
+    const observeRef = observed.nodes[0]!.ref;
+
+    fake.setRaw({ matchCount: 1, capped: false, matches: [LOCATE_NODE] });
+    const reused = await service.locate(
+      locateArgs({ kind: 'role-name', role: 'button', name: '保存' }, { captureId }),
+      observeContext(),
+    );
+    if (reused.status !== 'unique') throw Error('unexpected');
+    expect(reused.element?.ref).toBe(observeRef);
+
+    fake.setRaw({
+      matchCount: 1,
+      capped: false,
+      matches: [{ ...LOCATE_NODE, name: '提交' }],
+    });
+    const changed = await service.locate(
+      locateArgs({ kind: 'role-name', role: 'button', name: '提交' }, { captureId }),
+      observeContext(),
+    );
+    if (changed.status !== 'unique') throw Error('unexpected');
+    expect(changed.element?.ref).not.toBe(observeRef);
+    await expect(
+      service.observe(observeArgs({ captureId, container: observeRef }), observeContext()),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  });
+
+  it('容器失效、导航与取消都拒绝返回定位结果', async () => {
+    const fake = createWebHost();
+    const service = new WebAutomationService(fake.host, () => 1000);
+    fake.setRaw({ nodes: [], truncated: false, gaps: [] });
+    const observed = await service.observe(observeArgs(), observeContext());
+    const captureId = observed.document.captureId;
+    const locator = { kind: 'role-name', role: 'button', name: '保存' };
+    await expect(
+      service.locate(
+        locateArgs(locator, { captureId, container: 'el-ffffffffffffffff' }),
+        observeContext(),
+      ),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+
+    const navigating = createWebHost();
+    navigating.setRaw({ matchCount: 1, capped: false, matches: [LOCATE_NODE] });
+    navigating.setDuring(() => navigating.bump());
+    const navigatingService = new WebAutomationService(navigating.host, () => 1000);
+    await expect(
+      navigatingService.locate(locateArgs(locator), observeContext()),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+
+    const cancelling = createWebHost();
+    cancelling.hang();
+    const cancellingService = new WebAutomationService(cancelling.host, () => 1000);
+    const controller = new AbortController();
+    const pending = cancellingService.locate(
+      locateArgs(locator),
+      observeContext({ signal: controller.signal }),
+    );
+    await vi.waitFor(() => expect(cancelling.scripts).toHaveLength(1));
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ code: 'CANCELLED' });
+  });
+});
+
+const LOCATE_PROPOSAL = {
+  toolId: 'web.locate' as const,
+  toolVersion: 1 as const,
+  arguments: {
+    resource: WEB_REF,
+    locator: { kind: 'role-name' as const, role: 'button' as const, name: '保存' },
+  },
+};
+
+describe('web.locate 运行验收', () => {
+  it('正常定位完成，deadline 取 grant 到期时间', async () => {
+    const s = createWebRuntime(webPlan(LOCATE_PROPOSAL));
+    const grant = s.grant(['web.locate'], [WEB_REF]);
+    let current = s.task(grant.grantId);
+    current = await s.runtime.plan(s.ui, current.id, current.revision);
+    expect(current.state).toBe('running');
+    current = await s.runtime.runNext(s.ui, current.id, current.revision);
+    expect(current.state).toBe('completed');
+    expect(current.steps[0]!.state).toBe('succeeded');
+    expect(s.contexts()).toEqual([
+      { taskId: current.id, workspaceId: 'workspace', deadline: 20000 },
+    ]);
+  });
+
+  it('未授权、撤权与执行中版本变化都被拒绝', async () => {
+    const denied = createWebRuntime(webPlan(LOCATE_PROPOSAL));
+    const deniedGrant = denied.grant(['web.observe'], [WEB_REF]);
+    let deniedTask = denied.task(deniedGrant.grantId);
+    deniedTask = await denied.runtime.plan(denied.ui, deniedTask.id, deniedTask.revision);
+    expect(deniedTask.state).toBe('failed');
+    expect(denied.runtime.events(denied.ui, deniedTask.id).at(-1)?.code).toBe('PERMISSION_DENIED');
+
+    const revoked = createWebRuntime(webPlan(LOCATE_PROPOSAL));
+    const revokedGrant = revoked.grant(['web.locate'], [WEB_REF]);
+    let revokedTask = revoked.task(revokedGrant.grantId);
+    revokedTask = await revoked.runtime.plan(revoked.ui, revokedTask.id, revokedTask.revision);
+    revoked.runtime.revoke(revoked.ui, revokedGrant.grantId, revokedGrant.revision);
+    await expect(
+      revoked.runtime.runNext(revoked.ui, revokedTask.id, revokedTask.revision),
+    ).rejects.toMatchObject({ code: 'PERMISSION_DENIED' });
+
+    const changed = createWebRuntime(webPlan(LOCATE_PROPOSAL));
+    const changedGrant = changed.grant(['web.locate'], [WEB_REF]);
+    let changedTask = changed.task(changedGrant.grantId);
+    changedTask = await changed.runtime.plan(changed.ui, changedTask.id, changedTask.revision);
+    changed.during(() => changed.bump());
+    changedTask = await changed.runtime.runNext(changed.ui, changedTask.id, changedTask.revision);
+    expect(changedTask.state).toBe('paused');
+    expect(changed.runtime.events(changed.ui, changedTask.id).at(-1)?.code).toBe(
+      'REVISION_CONFLICT',
+    );
+  });
+
+  it('多义结果作为数据完成，不伪造唯一元素', async () => {
+    const s = createWebRuntime(webPlan(LOCATE_PROPOSAL));
+    s.domains.locateWeb = () =>
+      Promise.resolve({
+        resource: WEB_REF,
+        document: {
+          tabId: 'tab-1',
+          origin: 'https://example.invalid',
+          frameRef: 'main',
+          documentRevision: 'rev-1',
+          captureId: WEB_CAPTURE,
+        },
+        status: 'ambiguous',
+        matchCount: 2,
+        capped: false,
+        matches: [
+          { role: 'button', name: '保存', tag: 'button' },
+          { role: 'button', name: '保存', tag: 'button' },
+        ],
+      });
+    const grant = s.grant(['web.locate'], [WEB_REF]);
+    let current = s.task(grant.grantId);
+    current = await s.runtime.plan(s.ui, current.id, current.revision);
+    current = await s.runtime.runNext(s.ui, current.id, current.revision);
+    expect(current.state).toBe('completed');
+    expect(current.steps[0]!.state).toBe('succeeded');
+  });
+
+  it('结果资源伪造按工具失败处理；定位中取消', async () => {
+    const forged = createWebRuntime(webPlan(LOCATE_PROPOSAL));
+    const locate = forged.domains.locateWeb!;
+    forged.domains.locateWeb = async (args, context) => ({
+      ...((await locate(args, context)) as Record<string, unknown>),
+      resource: { ...WEB_REF, resourceId: 'tab-2' },
+    });
+    const forgedGrant = forged.grant(['web.locate'], [WEB_REF]);
+    let forgedTask = forged.task(forgedGrant.grantId);
+    forgedTask = await forged.runtime.plan(forged.ui, forgedTask.id, forgedTask.revision);
+    forgedTask = await forged.runtime.runNext(forged.ui, forgedTask.id, forgedTask.revision);
+    expect(forgedTask.state).toBe('paused');
+    expect(forged.runtime.events(forged.ui, forgedTask.id).at(-1)?.code).toBe('TOOL_FAILED');
+
+    const cancelling = createWebRuntime(webPlan(LOCATE_PROPOSAL));
+    const cancellingGrant = cancelling.grant(['web.locate'], [WEB_REF]);
+    let cancellingTask = cancelling.task(cancellingGrant.grantId);
+    cancellingTask = await cancelling.runtime.plan(
+      cancelling.ui,
+      cancellingTask.id,
+      cancellingTask.revision,
+    );
+    cancelling.hang();
+    const running = cancelling.runtime.runNext(
+      cancelling.ui,
+      cancellingTask.id,
+      cancellingTask.revision,
+    );
+    await vi.waitFor(() => expect(cancelling.contexts()).toHaveLength(1));
+    const live = cancelling.runtime.snapshot(cancelling.ui, cancellingTask.id);
+    expect(cancelling.runtime.cancel(cancelling.ui, cancellingTask.id, live.revision).state).toBe(
+      'cancelled',
+    );
+    const result = await running;
+    expect(result.state).toBe('cancelled');
+    expect(result.steps[0]!.state).toBe('cancelled');
   });
 });

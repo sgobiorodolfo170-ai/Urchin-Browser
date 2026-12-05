@@ -1,0 +1,263 @@
+/**
+ * 二丫原子动作清单检查器（ALL-01）
+ *
+ * 校验 docs/erya(二丫)/assets/action-manifest.json：
+ * - 字段/枚举完整性，actionId 唯一
+ * - 主 IPC 与日历合同通道全覆盖（当前 RPC 面）
+ * - 退役通道不得再出现在当前合同
+ * - 内部 I / 退役行不得注册模型工具
+ * - 覆盖率统计与清单一致
+ *
+ * 默认模式：结构错误即失败；字段级细节（testId/前置后置等）待补齐只警告。
+ * --final：ALL-01 出口门禁——仍有 pending 面、unknown 或未关联 testId 时失败。
+ *
+ * 用法：node scripts/check-erya-actions.mjs [--final]
+ * 退出码：0 通过；1 失败。
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const MANIFEST = 'docs/erya(二丫)/assets/action-manifest.json';
+const IPC_SCHEMA = 'packages/ipc-contract/src/schemas/ipc-schema.ts';
+const CALENDAR_SCHEMA = 'packages/ipc-contract/src/schemas/calendar.ts';
+
+const FINAL = process.argv.includes('--final');
+
+const POLICY = new Set(['R', 'N', 'W', 'H', 'I']);
+const CALL_MODE = new Set(['auto', 'approval', 'handoff', 'internal']);
+const CAPABILITY_STATUS = new Set([
+  'unknown',
+  'planned',
+  'implemented',
+  'verified',
+  'unsupported',
+  'deprecated',
+]);
+const TOOL_STATUS = new Set(['none', 'planned', 'preview', 'registered', 'verified']);
+const COVERAGE = new Set(['included', 'excluded']);
+const SOURCE_KIND = new Set(['rpc', 'rpc-contract', 'rpc-retired']);
+const ORIGIN = new Set(['design-baseline', 'new-2026-12-05', 'retired']);
+const RESOURCE_SCOPE = new Set(['profile', 'workspace', 'window', 'tab', 'unknown']);
+
+const failures = [];
+const warnings = [];
+const fail = (message) => failures.push(message);
+const warn = (message) => warnings.push(message);
+
+function read(rel) {
+  return readFileSync(resolve(repoRoot, rel), 'utf8');
+}
+
+function parseChannels(source) {
+  return [...source.matchAll(/^ {2}'([^']+)': \{/gm)].map((match) => match[1]);
+}
+
+function requireString(action, field, index) {
+  const value = action?.[field];
+  if (typeof value !== 'string' || value.trim() === '') {
+    fail(`actions[${index}] 缺少非空字符串字段 ${field}（${action?.actionId ?? '无 actionId'}）`);
+    return '';
+  }
+  return value;
+}
+
+function checkPath(action, field, index) {
+  const value = requireString(action, field, index);
+  if (!value) return;
+  if (!existsSync(resolve(repoRoot, value))) {
+    fail(`actions[${index}] ${field} 路径不存在: ${value}`);
+  }
+}
+
+function main() {
+  const manifestPath = resolve(repoRoot, MANIFEST);
+  if (!existsSync(manifestPath)) {
+    console.error(`[erya-actions-check] ❌ 清单不存在: ${MANIFEST}`);
+    process.exit(1);
+  }
+
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  if (manifest.schemaVersion !== 1) fail(`schemaVersion 应为 1，实际 ${manifest.schemaVersion}`);
+  if (!Array.isArray(manifest.actions)) {
+    console.error('[erya-actions-check] ❌ actions 不是数组');
+    process.exit(1);
+  }
+
+  const mainChannels = new Set(parseChannels(read(IPC_SCHEMA)));
+  const calendarChannels = new Set(parseChannels(read(CALENDAR_SCHEMA)));
+  const seenActionIds = new Set();
+  const seenChannels = new Map();
+  const coveredMain = new Set();
+  const coveredCalendar = new Set();
+
+  manifest.actions.forEach((action, index) => {
+    const actionId = requireString(action, 'actionId', index);
+    if (actionId) {
+      if (seenActionIds.has(actionId)) fail(`actionId 重复: ${actionId}`);
+      seenActionIds.add(actionId);
+    }
+
+    for (const field of [
+      'name',
+      'domain',
+      'sourceKind',
+      'contract',
+      'channel',
+      'evidence',
+      'decision',
+      'policy',
+      'verificationTemplate',
+      'phase',
+      'callMode',
+      'capabilityStatus',
+      'toolStatus',
+      'coverage',
+    ]) {
+      requireString(action, field, index);
+    }
+    checkPath(action, 'contract', index);
+    checkPath(action, 'evidence', index);
+
+    if (!SOURCE_KIND.has(action.sourceKind))
+      fail(`${actionId}: sourceKind 非法 ${action.sourceKind}`);
+    if (!ORIGIN.has(action.origin)) fail(`${actionId}: origin 非法 ${action.origin}`);
+    if (!POLICY.has(action.policy)) fail(`${actionId}: policy 非法 ${action.policy}`);
+    if (!CALL_MODE.has(action.callMode)) fail(`${actionId}: callMode 非法 ${action.callMode}`);
+    if (!CAPABILITY_STATUS.has(action.capabilityStatus)) {
+      fail(`${actionId}: capabilityStatus 非法 ${action.capabilityStatus}`);
+    }
+    if (!TOOL_STATUS.has(action.toolStatus))
+      fail(`${actionId}: toolStatus 非法 ${action.toolStatus}`);
+    if (!COVERAGE.has(action.coverage)) fail(`${actionId}: coverage 非法 ${action.coverage}`);
+    if (!RESOURCE_SCOPE.has(action.resourceScope)) {
+      fail(`${actionId}: resourceScope 非法 ${action.resourceScope}`);
+    }
+
+    const channelKey = `${action.contract}::${action.channel}`;
+    if (seenChannels.has(channelKey)) {
+      fail(`同一合同通道重复登记: ${channelKey}（${seenChannels.get(channelKey)} / ${actionId}）`);
+    }
+    seenChannels.set(channelKey, actionId);
+
+    if (action.sourceKind === 'rpc') {
+      if (!mainChannels.has(action.channel)) {
+        fail(`${actionId}: sourceKind=rpc 但主 IPC 无通道 ${action.channel}`);
+      } else if (action.capabilityStatus !== 'deprecated') {
+        coveredMain.add(action.channel);
+      }
+    } else if (action.sourceKind === 'rpc-contract') {
+      if (!calendarChannels.has(action.channel)) {
+        fail(`${actionId}: sourceKind=rpc-contract 但日历合同无通道 ${action.channel}`);
+      } else {
+        coveredCalendar.add(action.channel);
+      }
+    } else if (action.sourceKind === 'rpc-retired') {
+      if (mainChannels.has(action.channel) || calendarChannels.has(action.channel)) {
+        fail(`${actionId}: 标记退役但通道仍存在于当前合同: ${action.channel}`);
+      }
+      if (action.capabilityStatus !== 'deprecated') {
+        fail(`${actionId}: 退役行 capabilityStatus 必须为 deprecated`);
+      }
+    }
+
+    if (action.policy === 'I') {
+      if (action.callMode !== 'internal') fail(`${actionId}: 内部 I 行 callMode 必须为 internal`);
+      if (action.toolId !== null) fail(`${actionId}: 内部 I 行不得注册 toolId`);
+      if (action.coverage !== 'excluded') fail(`${actionId}: 内部 I 行必须排除出覆盖分母`);
+    }
+    if (action.capabilityStatus === 'deprecated') {
+      if (action.coverage !== 'excluded') fail(`${actionId}: 退役行必须排除出覆盖分母`);
+      if (!action.exclusionReason) fail(`${actionId}: 退役行必须写明 exclusionReason`);
+      if (action.toolId !== null) fail(`${actionId}: 退役行不得保留 toolId`);
+    }
+    if (action.coverage === 'excluded' && !action.exclusionReason) {
+      fail(`${actionId}: excluded 行必须写明 exclusionReason`);
+    }
+    if (action.coverage === 'included' && action.exclusionReason) {
+      fail(`${actionId}: included 行不应有 exclusionReason`);
+    }
+    if (action.toolId === null) {
+      if (action.toolStatus !== 'none') fail(`${actionId}: toolId=null 时 toolStatus 必须为 none`);
+    } else if (action.toolStatus === 'none') {
+      fail(`${actionId}: 有 toolId 时 toolStatus 不能为 none`);
+    }
+    if (action.currentToolId !== null) {
+      if (!['preview', 'registered', 'verified'].includes(action.toolStatus)) {
+        fail(`${actionId}: 有 currentToolId 时 toolStatus 必须为 preview/registered/verified`);
+      }
+      if (!action.toolId) fail(`${actionId}: 有 currentToolId 时必须有目标 toolId`);
+    }
+    if (action.capabilityStatus === 'verified') {
+      if (!action.testId) fail(`${actionId}: verified 行必须有 testId`);
+      if (!action.lastVerifiedAt) fail(`${actionId}: verified 行必须有 lastVerifiedAt`);
+    }
+
+    if (action.capabilityStatus === 'unknown') warn(`${actionId}: capabilityStatus 仍为 unknown`);
+  });
+
+  for (const channel of mainChannels) {
+    if (!coveredMain.has(channel)) fail(`主 IPC 通道未登记接入决定: ${channel}`);
+  }
+  for (const channel of calendarChannels) {
+    if (!coveredCalendar.has(channel)) fail(`日历合同通道未登记接入决定: ${channel}`);
+  }
+
+  // 覆盖率统计必须与清单一致，防止手工修改后漂移。
+  const included = manifest.actions.filter((action) => action.coverage === 'included');
+  const computed = {
+    totalRows: manifest.actions.length,
+    included: included.length,
+    excluded: manifest.actions.length - included.length,
+    unknown: manifest.actions.filter((action) => action.capabilityStatus === 'unknown').length,
+    verified: manifest.actions.filter((action) => action.capabilityStatus === 'verified').length,
+    handoff: included.filter((action) => action.callMode === 'handoff').length,
+    registeredTools: included.filter((action) => action.toolStatus === 'preview').length,
+    plannedTools: included.filter((action) => action.toolStatus === 'planned').length,
+    noTool: included.filter((action) => action.toolStatus === 'none').length,
+  };
+  for (const [key, value] of Object.entries(computed)) {
+    if (manifest.coverage?.[key] !== value) {
+      fail(`coverage.${key} 统计漂移：清单 ${manifest.coverage?.[key]}，实际 ${value}`);
+    }
+  }
+
+  const pendingSurfaces = manifest.scope?.pending ?? [];
+  if (pendingSurfaces.length > 0) {
+    warn(`仍有待展开面 ${pendingSurfaces.length} 项：${pendingSurfaces.join('；')}`);
+  }
+  const unmapped = manifest.scope?.unmappedRegisteredTools ?? [];
+  if (unmapped.length > 0) {
+    warn(`已登记工具尚未映射 actionId ${unmapped.length} 个：${unmapped.join(', ')}`);
+  }
+  const missingTestCount = included.filter((action) => !action.testId).length;
+  if (missingTestCount > 0) {
+    warn(`尚未关联 testId 的动作 ${missingTestCount} 个（ALL-01 出口前补齐）`);
+  }
+
+  if (FINAL) {
+    if (pendingSurfaces.length > 0) fail('--final：仍存在待展开面，未达到 ALL-01 出口条件');
+    if (computed.unknown > 0) fail(`--final：仍有 unknown 动作 ${computed.unknown} 个`);
+    const missingTest = included.filter((action) => !action.testId);
+    if (missingTest.length > 0) {
+      fail(`--final：仍有 ${missingTest.length} 个动作未关联 testId`);
+    }
+  }
+
+  const summary =
+    `[erya-actions-check] 清单 ${computed.totalRows} 行；` +
+    `主 IPC ${coveredMain.size}/${mainChannels.size}；日历 ${coveredCalendar.size}/${calendarChannels.size}；` +
+    `U=${computed.included}；已登记工具=${computed.registeredTools}；unknown=${computed.unknown}`;
+
+  for (const message of warnings) console.warn(`[erya-actions-check] ⚠ ${message}`);
+  if (failures.length > 0) {
+    console.error(summary);
+    for (const message of failures) console.error(`[erya-actions-check] ❌ ${message}`);
+    console.error(`[erya-actions-check] 失败 ${failures.length} 项`);
+    process.exit(1);
+  }
+  console.log(`${summary} ✅${FINAL ? '（final）' : ''}`);
+}
+
+main();

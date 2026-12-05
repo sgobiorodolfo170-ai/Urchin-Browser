@@ -179,7 +179,7 @@ describe('App (Browser Shell)', () => {
     act(() => onTabEvent({ type: 'focused', snapshot: right }));
     await expectUrl(right.url);
     const rightPane = container.querySelector('[data-pane="right"]');
-    expect(rightPane?.querySelector('[data-pane-focus-ring]')).toHaveClass('z-[80]');
+    expect(rightPane?.querySelector('[data-pane-focus-ring]')).toHaveClass('z-0');
     expect(rightPane).not.toHaveClass('ring-inset');
 
     fireEvent.click(

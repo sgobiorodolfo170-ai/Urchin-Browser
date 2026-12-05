@@ -20,7 +20,7 @@ export interface DoubleTapHandlers {
   readonly onPointerCancel: (e: React.PointerEvent) => void;
 }
 
-/** toggle 回调只需要点击坐标（如 centerSidebarPointer 需要保留指针高度） */
+/** toggle 回调携带点击坐标（供需要按压落点的双击处理使用） */
 export interface DoubleTapPoint {
   readonly clientX: number;
   readonly clientY: number;

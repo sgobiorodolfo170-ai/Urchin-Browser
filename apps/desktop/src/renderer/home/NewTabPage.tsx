@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BookmarkCreateRes, BookmarkListRes, HistoryListRes } from '@urchin/ipc-contract';
 import { Loader2 } from 'lucide-react';
-import { BookmarkListDialog, BROWSER_ICON, SiteFavicon } from '../components/bookmark-list-dialog';
+import { BookmarkListDialog, SiteFavicon } from '../components/bookmark-list-dialog';
 import { displayNameForLocale } from '../../shared/brand';
 import { lookupBuiltinSite } from './site-directory-lookup';
 import { groupSitePages, type SiteGroup } from './site-groups';
@@ -320,7 +320,9 @@ export function NewTabPage({ onNavigate }: NewTabPageProps) {
     // 主页（弹窗放滚动容器外，主页滚动时覆盖层仍钉住本栏可视区）。
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface text-text">
       <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-16 pb-10">
-        <img src={BROWSER_ICON} alt="" className="h-16 w-16 rounded-2xl shadow-lg" />
+        {/* 2026-12-05 用户指令：主图标改用严格裁剪、无光晕白边的球体资源，
+         *  去掉图标周围白边让主页背景色直接透出；球体本身已成型，不再加圆角/投影。 */}
+        <img src="./ball-icon.png" alt="" className="h-16 w-16" />
         <h1 className="mt-3 font-brand text-2xl font-semibold">
           {displayNameForLocale(navigator.language)}
         </h1>

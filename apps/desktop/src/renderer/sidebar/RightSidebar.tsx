@@ -146,8 +146,8 @@ export function RightSidebar({
         <>
           {/* 工作区入口（2026-12-04 用户指令）：展开态与折叠态一致，只显示当前
            *  工作区的一个图标；切换/总览页入口沿用同一 WorkspaceSwitcher 语义。
-           *  行内自动居中已退役（2026-12-04 用户指令），恢复默认靠左排列。 */}
-          <div className="flex h-11 shrink-0 items-center border-b border-border px-2">
+           *  2026-12-05 用户指令：图标在该行居中（撤销此前的靠左排列）。 */}
+          <div className="flex h-11 shrink-0 items-center justify-center border-b border-border px-2">
             <WorkspaceSwitcher
               workspace={workspaces.find((w) => w.id === currentWorkspaceId)}
               mode={switcherMode}
@@ -158,17 +158,18 @@ export function RightSidebar({
             />
           </div>
 
-          {/* 单/双栏布局切换（双栏布局批 2）：工作区选项卡条下方、新建标签上方 */}
+          {/* 单/双栏布局切换（双栏布局批 2）：工作区选项卡条下方、新建标签上方。
+           *  2026-12-05 用户指令：图标放大，按钮 3D 悬浮 + 按压反馈。 */}
           <div className="shrink-0 px-2 pb-1 pt-1">
             <button
               type="button"
-              className="ui-icon-button flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-sm text-text-secondary hover:bg-surface hover:text-text"
+              className="ui-icon-button ui-lift-3d flex w-full items-center justify-center gap-1.5 rounded-md border border-border/60 bg-surface py-1.5 text-sm text-text-secondary shadow-sm hover:text-text"
               onPointerDown={(event) => event.stopPropagation()}
               onClick={onToggleSplit}
               aria-label={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
               title={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
             >
-              <Columns2 className="h-4 w-4" />
+              <Columns2 className="h-5 w-5" />
               {splitEnabled ? '单栏布局' : '双栏布局'}
             </button>
           </div>
@@ -177,7 +178,7 @@ export function RightSidebar({
           <div className="shrink-0 px-2 pb-1 pt-1.5">
             <button
               type="button"
-              className="ui-icon-button flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-sm text-text-secondary hover:bg-surface hover:text-text"
+              className="ui-icon-button ui-press flex w-full items-center justify-center gap-1.5 rounded-md py-1.5 text-sm text-text-secondary hover:bg-surface hover:text-text"
               onClick={onNewTab}
               aria-label="新建标签"
             >
@@ -212,22 +213,23 @@ export function RightSidebar({
             onPointerEnter={onSwitcherPointerEnter}
             onPointerLeave={onSwitcherPointerLeave}
           />
-          {/* 单/双栏布局切换图标（双栏布局批 2）：工作区图标下方、新建标签上方 */}
+          {/* 单/双栏布局切换图标（双栏布局批 2）：工作区图标下方、新建标签上方。
+           *  2026-12-05 用户指令：图标放大，按钮 3D 悬浮 + 按压反馈。 */}
           <button
             type="button"
-            className="ui-icon-button mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text"
+            className="ui-icon-button ui-lift-3d mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border/60 bg-surface text-text-secondary shadow-sm hover:text-text"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={onToggleSplit}
             aria-label={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
             title={splitEnabled ? '切换为单栏布局' : '切换为双栏布局'}
           >
-            <Columns2 className="h-4 w-4" />
+            <Columns2 className="h-5 w-5" />
           </button>
           {/* 新建标签「+」（2026-11-13 用户指令）：置于工作区图标下方、标签图标列上方，
            *  功能与展开态「+ 新建标签」完全一致。虚线边框区别于实底标签图标。 */}
           <button
             type="button"
-            className="ui-icon-button mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-dashed border-border/70 text-text-secondary hover:bg-surface-secondary hover:text-text"
+            className="ui-icon-button ui-press mt-1 flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-dashed border-border/70 text-text-secondary hover:bg-surface-secondary hover:text-text"
             onClick={onNewTab}
             aria-label="新建标签"
             title="新建标签"

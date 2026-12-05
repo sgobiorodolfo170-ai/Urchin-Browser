@@ -53,11 +53,13 @@ describe('computeViewBounds 双栏', () => {
     const left = computeViewBounds({ width: 1280, height: 800 }, 'left');
     const right = computeViewBounds({ width: 1280, height: 800 }, 'right');
     const avail = 1280 - FRAME * 2 - 44 - SPLIT_DIVIDER_WIDTH;
+    // 主进程按 Math.round 分配左栏宽度；分隔线收窄后 avail 可能为奇数，需按取整后的宽度断言
+    const leftPaneWidth = Math.round(avail * 0.5);
 
     expect(left.x).toBe(FRAME + 44 + PANE_FOCUS_RING_WIDTH);
-    expect(left.width).toBe(avail * 0.5 - 44 - PANE_FOCUS_RING_WIDTH);
-    expect(right.x).toBe(FRAME + 44 + avail * 0.5 + SPLIT_DIVIDER_WIDTH + PANE_FOCUS_RING_WIDTH);
-    expect(right.width).toBe(avail * 0.5 - 200 - PANE_FOCUS_RING_WIDTH);
+    expect(left.width).toBe(leftPaneWidth - 44 - PANE_FOCUS_RING_WIDTH);
+    expect(right.x).toBe(FRAME + 44 + leftPaneWidth + SPLIT_DIVIDER_WIDTH + PANE_FOCUS_RING_WIDTH);
+    expect(right.width).toBe(avail - leftPaneWidth - 200 - PANE_FOCUS_RING_WIDTH);
     // 两栏不重叠：右栏起点 = 左栏起点 + 左栏内容宽（含其右侧栏）
     expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
     expect(left.height).toBe(right.height);

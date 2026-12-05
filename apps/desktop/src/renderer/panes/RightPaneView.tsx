@@ -16,7 +16,6 @@ import type { RightSidebarProps } from '../sidebar/RightSidebar';
 import { RIGHT_COLLAPSED, RIGHT_EXPANDED } from '../lib/layout-constants';
 import { useDoubleTap } from '../lib/use-double-tap';
 import { PaneFocusRing } from './PaneFocusRing';
-import { centerSidebarPointer } from './center-sidebar-pointer';
 
 export interface RightPaneViewProps
   extends
@@ -125,45 +124,34 @@ export function RightPaneView(props: RightPaneViewProps) {
     [],
   );
 
-  // 切换本栏右侧栏展开/折叠。事件参数只用到点击坐标（React.MouseEvent 与
-  // 双击检测的普通坐标对象均满足该结构）
-  const handleToggle = useCallback(
-    (point?: { clientX: number; clientY: number }) => {
-      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-      hoverTimerRef.current = null;
-      if (retractTimerRef.current) clearTimeout(retractTimerRef.current);
-      retractTimerRef.current = null;
-      const next = !expanded;
-      setExpanded(next);
-      setHovered(false);
-      setRetracting(false);
-      if (next && point) {
-        centerSidebarPointer(asideRef.current, expandedWidth, point.clientX, point.clientY);
-      }
-    },
-    [expanded, expandedWidth],
-  );
+  // 切换本栏右侧栏展开/折叠（2026-12-05 用户指令：展开时不再自动移动鼠标指针）
+  const handleToggle = useCallback(() => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = null;
+    if (retractTimerRef.current) clearTimeout(retractTimerRef.current);
+    retractTimerRef.current = null;
+    const next = !expanded;
+    setExpanded(next);
+    setHovered(false);
+    setRetracting(false);
+  }, [expanded]);
 
   // 双击本栏右侧栏空白处展开/折叠：自研 pointer 双击检测（与 App 左栏同一机制）。
   // 不用 DOM onDoubleClick 的原因见 lib/double-tap.ts 顶部说明——侧栏同时是拖窗
   // 表面，DOM dblclick 落点容差太紧导致双击丢步。
   const doubleTap = useDoubleTap(handleToggle);
 
-  const handleMouseEnter = useCallback(
-    (event: React.MouseEvent) => {
-      if (expanded || !autoExpand) return;
-      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
-      const expand = () => {
-        hoverTimerRef.current = null;
-        setHovered(true);
-        setRetracting(false);
-        centerSidebarPointer(asideRef.current, expandedWidth, event.clientX, event.clientY);
-      };
-      if (hoverDelay <= 0) expand();
-      else hoverTimerRef.current = setTimeout(expand, hoverDelay);
-    },
-    [autoExpand, expanded, expandedWidth, hoverDelay],
-  );
+  const handleMouseEnter = useCallback(() => {
+    if (expanded || !autoExpand) return;
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    const expand = () => {
+      hoverTimerRef.current = null;
+      setHovered(true);
+      setRetracting(false);
+    };
+    if (hoverDelay <= 0) expand();
+    else hoverTimerRef.current = setTimeout(expand, hoverDelay);
+  }, [autoExpand, expanded, hoverDelay]);
 
   const handleMouseLeave = useCallback(() => {
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
@@ -199,16 +187,13 @@ export function RightPaneView(props: RightPaneViewProps) {
   }, []);
 
   // cards 模式：打开总览页；wheel 模式：展开/折叠本栏右侧栏（不再误触左栏）
-  const handleSwitcherClick = useCallback(
-    (event: React.MouseEvent<HTMLButtonElement>) => {
-      if (rest.switcherMode === 'cards') {
-        onOpenWorkspacesPage?.();
-        return;
-      }
-      handleToggle(event);
-    },
-    [rest.switcherMode, onOpenWorkspacesPage, handleToggle],
-  );
+  const handleSwitcherClick = useCallback(() => {
+    if (rest.switcherMode === 'cards') {
+      onOpenWorkspacesPage?.();
+      return;
+    }
+    handleToggle();
+  }, [rest.switcherMode, onOpenWorkspacesPage, handleToggle]);
 
   return (
     <div

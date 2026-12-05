@@ -58,7 +58,6 @@ import { SPLIT_DIVIDER_WIDTH } from '../shared/pane-layout';
 import type { BrowserShortcutAction } from '../shared/browser-shortcuts';
 import { RightPaneView } from './panes/RightPaneView';
 import { PaneFocusRing } from './panes/PaneFocusRing';
-import { centerSidebarPointer } from './panes/center-sidebar-pointer';
 import {
   BOTTOM_HEIGHT,
   LEFT_COLLAPSED,
@@ -948,30 +947,25 @@ export function App() {
     );
   }, [leftExpandedWidth, leftExpanded, rightExpanded, rightExpandedWidth, notifyLayout]);
 
-  // 切换右侧栏展开/折叠。事件参数只用到点击坐标（悬停展开、双击切换两处传入，
-  // React.MouseEvent 与双击检测的普通坐标对象均满足该结构）
-  const handleToggleRight = useCallback(
-    (point?: { clientX: number; clientY: number }) => {
-      const next = !rightExpanded;
-      setRightExpanded(next);
-      // 手动切换时清除悬停/回弹状态
-      setRightHovered(false);
-      setRightRetracting(false);
-      if (next && point) {
-        centerSidebarPointer(
-          rightAsideRef.current,
-          rightExpandedWidth,
-          point.clientX,
-          point.clientY,
-        );
-      }
-      void notifyLayout(
-        leftExpanded || leftHovered ? leftExpandedWidth : LEFT_COLLAPSED,
-        next ? rightExpandedWidth : RIGHT_COLLAPSED,
-      );
-    },
-    [leftExpandedWidth, leftExpanded, leftHovered, rightExpanded, rightExpandedWidth, notifyLayout],
-  );
+  // 切换右侧栏展开/折叠（2026-12-05 用户指令：展开时不再自动移动鼠标指针）
+  const handleToggleRight = useCallback(() => {
+    const next = !rightExpanded;
+    setRightExpanded(next);
+    // 手动切换时清除悬停/回弹状态
+    setRightHovered(false);
+    setRightRetracting(false);
+    void notifyLayout(
+      leftExpanded || leftHovered ? leftExpandedWidth : LEFT_COLLAPSED,
+      next ? rightExpandedWidth : RIGHT_COLLAPSED,
+    );
+  }, [
+    leftExpandedWidth,
+    leftExpanded,
+    leftHovered,
+    rightExpanded,
+    rightExpandedWidth,
+    notifyLayout,
+  ]);
 
   // 双击右侧边栏空白处：展开/折叠切换（替代已移除的底部折叠/展开按钮）
   // 与悬停自动展开/自动折叠互斥（右侧栏自动展开开关控制后者）
@@ -984,52 +978,43 @@ export function App() {
 
   // 右侧栏悬停展开：仅当栏处于折叠状态（rightExpanded=false）且设置允许自动展开时触发
   // 使用设置中配置的延迟（debug.sidebarHoverDelay），0 = 立即展开
-  const handleRightMouseEnter = useCallback(
-    (event: React.MouseEvent) => {
-      if (rightExpanded || !rightSidebarAutoExpand) return;
-      // TP7：鼠标停在工作区切换器图标上时抑制自动展开（滚轮切换工作区不被打断）
-      if (workspaceAvatarHoverRef.current) return;
-      // 清除上一个未触发的定时器，避免重复展开
-      if (rightHoverTimerRef.current) {
-        clearTimeout(rightHoverTimerRef.current);
+  const handleRightMouseEnter = useCallback(() => {
+    if (rightExpanded || !rightSidebarAutoExpand) return;
+    // TP7：鼠标停在工作区切换器图标上时抑制自动展开（滚轮切换工作区不被打断）
+    if (workspaceAvatarHoverRef.current) return;
+    // 清除上一个未触发的定时器，避免重复展开
+    if (rightHoverTimerRef.current) {
+      clearTimeout(rightHoverTimerRef.current);
+      rightHoverTimerRef.current = null;
+    }
+    const doExpand = (): void => {
+      setRightHovered(true);
+      setRightRetracting(false);
+      // 用拖拽后的实际宽度（而非固定 RIGHT_EXPANDED），否则主进程 BrowserView
+      // 布局宽度与栏显示宽度不一致 → 网页滚动条与分割线间出现空白
+      void notifyLayout(
+        leftExpanded || leftHovered ? leftExpandedWidth : LEFT_COLLAPSED,
+        rightExpandedWidth,
+      );
+    };
+    if (sidebarHoverDelay <= 0) {
+      doExpand();
+    } else {
+      rightHoverTimerRef.current = setTimeout(() => {
         rightHoverTimerRef.current = null;
-      }
-      const doExpand = (): void => {
-        setRightHovered(true);
-        setRightRetracting(false);
-        centerSidebarPointer(
-          rightAsideRef.current,
-          rightExpandedWidth,
-          event.clientX,
-          event.clientY,
-        );
-        // 用拖拽后的实际宽度（而非固定 RIGHT_EXPANDED），否则主进程 BrowserView
-        // 布局宽度与栏显示宽度不一致 → 网页滚动条与分割线间出现空白
-        void notifyLayout(
-          leftExpanded || leftHovered ? leftExpandedWidth : LEFT_COLLAPSED,
-          rightExpandedWidth,
-        );
-      };
-      if (sidebarHoverDelay <= 0) {
         doExpand();
-      } else {
-        rightHoverTimerRef.current = setTimeout(() => {
-          rightHoverTimerRef.current = null;
-          doExpand();
-        }, sidebarHoverDelay);
-      }
-    },
-    [
-      rightExpanded,
-      rightSidebarAutoExpand,
-      leftExpandedWidth,
-      leftExpanded,
-      leftHovered,
-      rightExpandedWidth,
-      notifyLayout,
-      sidebarHoverDelay,
-    ],
-  );
+      }, sidebarHoverDelay);
+    }
+  }, [
+    rightExpanded,
+    rightSidebarAutoExpand,
+    leftExpandedWidth,
+    leftExpanded,
+    leftHovered,
+    rightExpandedWidth,
+    notifyLayout,
+    sidebarHoverDelay,
+  ]);
 
   // 右侧栏离开回弹：折叠状态下鼠标离开时收起，使用带过冲的弹性缓动
   // 若悬停定时器尚未触发（未展开），则取消定时器不展开
@@ -2047,8 +2032,10 @@ export function App() {
           </div>
           {split.enabled && (
             <>
+              {/* 双栏边界线：分隔柱已删，两栏边界重叠为一条 1px 线；
+               *  透明命中带覆盖线左侧 8px，保留按住左右拖动调整栏宽的能力。 */}
               <div
-                className="shrink-0 touch-none cursor-col-resize border-x border-border/60 bg-surface-secondary/50 hover:bg-primary/30"
+                className="relative shrink-0 touch-none cursor-col-resize border-l border-border hover:border-primary/50"
                 style={{ width: SPLIT_DIVIDER_WIDTH }}
                 role="separator"
                 aria-label="调整双栏比例"
@@ -2057,7 +2044,9 @@ export function App() {
                 onPointerUp={handleSplitDividerEnd}
                 onPointerCancel={handleSplitDividerEnd}
                 onLostPointerCapture={handleSplitDividerEnd}
-              />
+              >
+                <div aria-hidden="true" className="absolute inset-y-0 -left-2 right-0 z-10" />
+              </div>
               <div
                 className="flex min-w-0 overflow-hidden"
                 style={{ flex: `${1 - split.ratio} 1 0%` }}

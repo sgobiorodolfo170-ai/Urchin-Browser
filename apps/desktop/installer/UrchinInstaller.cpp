@@ -1,4 +1,5 @@
 // Native NSIS UI: self-drawn installation page with single-line live details.
+// 配色取自应用主图标（暖橙 / 珊瑚 / 琥珀 / 米白），插图为真实功能截图。
 #define UNICODE
 #define _UNICODE
 #include <windows.h>
@@ -20,35 +21,58 @@ static HWND parent, page, nativeBar, panel;
 static RECT originalWindow;
 static LONG_PTR originalFrame;
 static ULONG_PTR gdip;
-static Image* art[4];
+static Image* art[16];
+static Image* brandIcon;
 static InstallProgress progress;
 static int slideIndex, rangeMax = 100, previousPosition;
 static bool finished, awaitingExtractor, paused, active;
 static ULONGLONG lastSlide, detailSince;
 static wchar_t phase[256], detailText[4096];
 static HINSTANCE instance;
-static const wchar_t* artFiles[] = {L"onboarding.png", L"ai-reading.png", L"workspace.png", L"office.png"};
-static const int artIndex[] = {0,1,1,1,2,2,2,1,3,3,3,2,2,2,0,0};
+
+// 截图与页面一一对应：第 N 页用第 N 张图。
+static const wchar_t* artFiles[] = {
+  L"01-home.png", L"02-erya.png", L"03-settings-ai.png", L"04-read.png",
+  L"05-workspaces.png", L"06-split.png", L"07-tabs.png", L"08-clipper.png",
+  L"09-office-home.png", L"10-markdown.png", L"11-docs.png", L"12-bookmarks.png",
+  L"13-notes.png", L"14-devtools.png", L"15-downloads.png", L"16-about.png"
+};
+static const wchar_t* brandFile = L"brand-icon.png";
 static const wchar_t* steps[][3] = {
-  {L"打开感兴趣的网页",L"连接你的 AI 服务",L"建立第一个工作区"},
-  {L"打开一篇文章",L"进入 AI 面板提问",L"回到原文核对要点"},
-  {L"选择 AI 服务",L"填写连接信息",L"选择模型并开始对话"},
-  {L"找到相关资料",L"请 AI 提炼观点",L"逐条核对原始依据"},
-  {L"按项目建立空间",L"整理相关页面",L"切换任务保留现场"},
-  {L"打开参考页面",L"启用双栏对照",L"一边阅读一边整理"},
-  {L"集中相关标签",L"按任务分组整理",L"关闭已完成的页面"},
-  {L"发现有用内容",L"剪藏收集素材",L"保留原始来源"},
-  {L"打开办公文件",L"阅读与编辑内容",L"保存你的工作成果"},
-  {L"写下标题",L"列出关键提纲",L"逐段补充笔记"},
-  {L"打开 PDF 资料",L"双栏放置笔记",L"核对数字与引用"},
-  {L"打开目标网页",L"启动开发者工具",L"检查页面与网络"},
-  {L"选择需要的扩展",L"阅读权限说明",L"验证功能兼容性"},
-  {L"Ctrl + L 地址栏",L"Ctrl + T 新标签",L"Ctrl + F 页内查找"},
-  {L"收藏常用页面",L"集中管理下载",L"给资料起清晰名字"},
-  {L"打开一个网页",L"配置 AI 并提问",L"开始你的探索"}
+  {L"打开常用网站",L"切换工作区",L"新建标签页"},
+  {L"唤起二丫",L"说出你的问题",L"确认后执行"},
+  {L"打开设置",L"填写服务信息",L"选择模型"},
+  {L"打开一篇文章",L"找到关键段落",L"记下你的想法"},
+  {L"新建工作区",L"整理相关标签",L"随时切换回来"},
+  {L"开启双栏",L"左边放参考资料",L"右边写结论"},
+  {L"展开右侧栏",L"看清每个标题",L"切回需要的页面"},
+  {L"打开剪藏面板",L"选择保存方式",L"留下来源链接"},
+  {L"打开文档中心",L"选择文件类型",L"直接开始编辑"},
+  {L"写下标题",L"列出提纲",L"逐段补充内容"},
+  {L"打开 Word 文档",L"直接编辑内容",L"保存你的成果"},
+  {L"打开书签面板",L"按文件夹整理",L"一键回到常去页面"},
+  {L"打开速记",L"写下要点",L"回到刚才的页面"},
+  {L"打开开发者工具",L"定位问题",L"验证修改结果"},
+  {L"打开下载面板",L"查看任务进度",L"打开所在文件夹"},
+  {L"打开设置",L"进入关于页",L"检查更新"}
 };
 static_assert(sizeof(steps) / sizeof(steps[0]) == slideCount, "Every slide needs a guide");
-static_assert(sizeof(artIndex) / sizeof(artIndex[0]) == slideCount, "Every slide needs artwork");
+static_assert(sizeof(artFiles) / sizeof(artFiles[0]) == slideCount, "Every slide needs artwork");
+static_assert(sizeof(art) / sizeof(art[0]) == slideCount, "Artwork slots must match slides");
+
+// 主图标色板（取自 apps/desktop/src/renderer/public/ball-icon.png 采样）。
+static const Color kBg(252, 247, 242);        // 暖米白底
+static const Color kCard(255, 255, 255);
+static const Color kBorder(240, 226, 214);
+static const Color kFrame(232, 217, 204);     // 截图描边
+static const Color kInk(90, 42, 26);          // 深暖棕（标题）
+static const Color kInkSoft(122, 98, 87);     // 正文
+static const Color kMuted(160, 138, 126);     // 次要信息
+static const Color kAccent(238, 122, 60);     // 主橙（进度条 / 当前页）
+static const Color kAccentDeep(217, 98, 43);  // 深橙（百分比 / 序号）
+static const Color kAccentInk(194, 84, 31);   // 橙棕（标签 / 控件）
+static const Color kChip(255, 241, 230);      // 步骤圆点底
+static const Color kTrack(245, 231, 219);     // 进度槽
 
 static void pop(Stack** stack, wchar_t* dest, int capacity) {
   if (!stack || !*stack) { *dest = 0; return; }
@@ -60,6 +84,13 @@ static void text(Graphics& g, const wchar_t* value, float x, float y, float w, f
   Font font(L"Microsoft YaHei UI", size, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
   SolidBrush brush(color); RectF box(x, y, w, h);
   g.DrawString(value, -1, &font, box, nullptr, &brush);
+}
+static void roundRect(GraphicsPath& path, float x, float y, float w, float h, float r) {
+  path.AddArc(x, y, r * 2, r * 2, 180, 90);
+  path.AddArc(x + w - r * 2, y, r * 2, r * 2, 270, 90);
+  path.AddArc(x + w - r * 2, y + h - r * 2, r * 2, r * 2, 0, 90);
+  path.AddArc(x, y + h - r * 2, r * 2, r * 2, 90, 90);
+  path.CloseFigure();
 }
 static void changeSlide(int delta) {
   slideIndex = (slideIndex + delta + slideCount) % slideCount;
@@ -148,45 +179,73 @@ static LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     g.ScaleTransform(rc.right / 980.0f, rc.bottom / 640.0f);
     g.SetSmoothingMode(SmoothingModeAntiAlias);
     g.SetTextRenderingHint(TextRenderingHintClearTypeGridFit);
-    g.Clear(Color(247, 249, 246));
-    SolidBrush white(Color(255, 254, 250)), green(Color(28, 116, 89));
-    Pen border(Color(219, 229, 220)); g.DrawRectangle(&border, 0, 0, 979, 639);
-    g.FillEllipse(&green, 30, 23, 23, 23);
-    text(g, L"U", 34, 22, 20, 26, 17, Color(255, 255, 255), true);
-    text(g, L"顽童浏览器", 65, 23, 180, 28, 19, Color(29, 63, 50), true);
-    text(g, L"URCHIN BROWSER", 230, 30, 210, 20, 10, Color(106, 127, 115));
-    text(g, L"正在安装 · 好奇即将启程", 680, 29, 232, 24, 12, Color(95, 117, 105));
-    text(g, L"—", 939, 23, 28, 28, 17, Color(80, 106, 92));
-    g.FillRectangle(&white, 28, 78, 924, 422);
+    g.Clear(kBg);
+
+    // 标题栏：左上角用应用主图标，缺图时回退橙色圆点。
+    if (brandIcon && brandIcon->GetLastStatus() == Ok) {
+      g.DrawImage(brandIcon, Rect(30, 19, 30, 30));
+    } else {
+      SolidBrush accent(kAccent); g.FillEllipse(&accent, 30, 21, 26, 26);
+      text(g, L"U", 35, 21, 20, 26, 16, Color(255, 255, 255), true);
+    }
+    text(g, L"顽童浏览器", 70, 22, 180, 28, 19, kInk, true);
+    text(g, L"URCHIN BROWSER", 234, 30, 210, 20, 10, kMuted);
+    text(g, L"正在安装 · 好奇即将启程", 680, 29, 232, 24, 12, kInkSoft);
+    text(g, L"—", 939, 23, 28, 28, 17, kAccentInk);
+
+    // 主体卡片
+    GraphicsPath cardPath; roundRect(cardPath, 28, 78, 924, 422, 16);
+    SolidBrush card(kCard); g.FillPath(&card, &cardPath);
+    Pen cardBorder(kBorder); g.DrawPath(&cardBorder, &cardPath);
+
     const Slide& s = slides[slideIndex];
-    Image* picture = art[artIndex[slideIndex]] ? art[artIndex[slideIndex]] : art[0];
-    if (picture && picture->GetLastStatus() == Ok) g.DrawImage(picture, Rect(474, 90, 460, 307));
-    text(g, s.tag, 58, 112, 390, 24, 13, Color(44, 134, 100), true);
-    text(g, s.title, 55, 155, 420, 88, 31, Color(25, 58, 44), true);
-    text(g, s.body, 58, 247, 410, 87, 16, Color(86, 104, 93));
-    text(g, s.tip, 58, 349, 402, 50, 12, Color(85, 126, 105));
+    // 右侧功能截图：等比铺满 + 圆角裁剪 + 细描边（截图比例 16:10，与此框一致）。
+    const float shotX = 464, shotY = 92, shotW = 464, shotH = 290;
+    Image* picture = art[slideIndex] ? art[slideIndex] : art[0];
+    GraphicsPath shotPath; roundRect(shotPath, shotX, shotY, shotW, shotH, 10);
+    if (picture && picture->GetLastStatus() == Ok) {
+      GraphicsState clip = g.Save();
+      g.SetClip(&shotPath);
+      g.DrawImage(picture, Rect((INT)shotX, (INT)shotY, (INT)shotW, (INT)shotH));
+      g.Restore(clip);
+    } else {
+      SolidBrush placeholder(kChip); g.FillPath(&placeholder, &shotPath);
+    }
+    Pen shotFrame(kFrame); g.DrawPath(&shotFrame, &shotPath);
+
+    // 左侧文案
+    text(g, s.tag, 58, 108, 380, 24, 13, kAccentInk, true);
+    text(g, s.title, 55, 146, 392, 88, 29, kInk, true);
+    text(g, s.body, 58, 240, 382, 92, 15, kInkSoft);
+    text(g, s.tip, 58, 342, 382, 44, 12, kAccentInk);
+
+    // 三步引导
     for (int i = 0; i < 3; ++i) {
       int x = 58 + i * 293;
-      SolidBrush light(Color(233, 243, 233)); g.FillEllipse(&light, x, 416, 25, 25);
+      SolidBrush chip(kChip); g.FillEllipse(&chip, x, 416, 25, 25);
       wchar_t n[4]; wsprintfW(n, L"%d", i + 1);
-      text(g, n, (float)x + 8, 419, 20, 22, 12, Color(28, 116, 89), true);
-      text(g, steps[slideIndex][i], (float)x + 36, 419, 242, 30, 13, Color(68, 98, 78));
+      text(g, n, (float)x + 8, 419, 20, 22, 12, kAccentDeep, true);
+      text(g, steps[slideIndex][i], (float)x + 36, 419, 242, 30, 13, kInkSoft);
     }
+
+    // 轮播指示与控件
     for (int i = 0; i < slideCount; ++i) {
-      SolidBrush dot(i == slideIndex ? Color(34, 139, 109) : Color(205, 221, 207));
+      SolidBrush dot(i == slideIndex ? kAccent : Color(236, 220, 208));
       g.FillEllipse(&dot, 61 + i * 15, 474, 5, 5);
     }
     wchar_t counter[32]; wsprintfW(counter, L"%02d / %02d", slideIndex + 1, slideCount);
-    text(g, counter, 325, 466, 110, 22, 12, Color(108, 129, 113));
-    text(g, L"‹", 839, 459, 25, 35, 26, Color(54, 108, 77));
-    text(g, paused ? L"▶" : L"Ⅱ", 878, 469, 25, 22, 12, Color(54, 108, 77));
-    text(g, L"›", 919, 459, 25, 35, 26, Color(54, 108, 77));
-    text(g, phase, 40, 518, 810, 27, 14, Color(48, 91, 65));
+    text(g, counter, 325, 466, 110, 22, 12, kMuted);
+    text(g, L"‹", 839, 459, 25, 35, 26, kAccentInk);
+    text(g, paused ? L"▶" : L"Ⅱ", 878, 469, 25, 22, 12, kAccentInk);
+    text(g, L"›", 919, 459, 25, 35, 26, kAccentInk);
+
+    // 进度区
+    text(g, phase, 40, 518, 810, 27, 14, kInk);
     wchar_t percent[16]; wsprintfW(percent, L"%d%%", progress.shown);
-    text(g, percent, 884, 511, 84, 35, 24, Color(22, 112, 80), true);
-    SolidBrush track(Color(221, 232, 222)); g.FillRectangle(&track, 40, 558, 900, 7);
-    if (progress.shown) g.FillRectangle(&green, 40, 558, 900 * progress.shown / 100, 7);
-    text(g, L"安装详情", 40, 590, 80, 22, 11, Color(115, 133, 120));
+    text(g, percent, 884, 511, 84, 35, 24, kAccentDeep, true);
+    SolidBrush track(kTrack); g.FillRectangle(&track, 40, 558, 900, 7);
+    if (progress.shown) { SolidBrush fill(kAccent); g.FillRectangle(&fill, 40, 558, 900 * progress.shown / 100, 7); }
+    text(g, L"安装详情", 40, 590, 80, 22, 11, kMuted);
     Font font(L"Microsoft YaHei UI", 12, FontStyleRegular, UnitPixel);
     RectF measured; g.MeasureString(detailText, -1, &font, PointF(0, 0), &measured);
     float offset = 0;
@@ -194,10 +253,11 @@ static LRESULT CALLBACK panelProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
       ULONGLONG elapsed = GetTickCount64() - detailSince - 1500;
       offset = (float)((elapsed * 40 / 1000) % (ULONGLONG)(measured.Width + 80));
     }
-    GraphicsState clip = g.Save(); g.SetClip(Rect(126, 584, 814, 30));
-    text(g, detailText, 126 - offset, 589, measured.Width + 15, 24, 12, Color(112, 132, 119));
-    if (offset > 0) text(g, detailText, 126 - offset + measured.Width + 80, 589, measured.Width + 15, 24, 12, Color(112, 132, 119));
-    g.Restore(clip);
+    GraphicsState detailClip = g.Save(); g.SetClip(Rect(126, 584, 814, 30));
+    text(g, detailText, 126 - offset, 589, measured.Width + 15, 24, 12, kInkSoft);
+    if (offset > 0) text(g, detailText, 126 - offset + measured.Width + 80, 589, measured.Width + 15, 24, 12, kInkSoft);
+    g.Restore(detailClip);
+
     Graphics output(dc); output.DrawImage(&buffer, 0, 0);
     EndPaint(hwnd, &ps); return 0;
   }
@@ -218,10 +278,15 @@ extern "C" __declspec(dllexport) void __cdecl Start(HWND hwnd, int, wchar_t*, St
   lstrcpyW(phase, L"正在准备安装，请稍候…");
   GdiplusStartupInput startup;
   if (GdiplusStartup(&gdip, &startup, nullptr) != Ok) return;
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < slideCount; ++i) {
     wchar_t file[1200]; wsprintfW(file, L"%s\\%s", folder, artFiles[i]);
     art[i] = new Image(file);
     if (art[i]->GetLastStatus() != Ok) { delete art[i]; art[i] = nullptr; }
+  }
+  {
+    wchar_t iconPath[1200]; wsprintfW(iconPath, L"%s\\%s", folder, brandFile);
+    brandIcon = new Image(iconPath);
+    if (brandIcon->GetLastStatus() != Ok) { delete brandIcon; brandIcon = nullptr; }
   }
   WNDCLASSW cls = {}; cls.lpfnWndProc = panelProc; cls.hInstance = instance;
   cls.lpszClassName = L"UrchinInstallerPanel"; cls.hCursor = LoadCursor(nullptr, IDC_ARROW);
@@ -249,7 +314,7 @@ extern "C" __declspec(dllexport) void __cdecl Start(HWND hwnd, int, wchar_t*, St
                work.top + (work.bottom - work.top - height) / 2, width, height, SWP_FRAMECHANGED | SWP_NOZORDER);
   RECT client; GetClientRect(parent, &client);
   panel = CreateWindowExW(0, cls.lpszClassName, phase, WS_CHILD | WS_VISIBLE | WS_TABSTOP,
-                         0, 0, client.right, client.bottom, parent, nullptr, instance, nullptr);
+                          0, 0, client.right, client.bottom, parent, nullptr, instance, nullptr);
   if (panel && SetTimer(panel, 1, 120, nullptr)) SetFocus(panel);
   else Stop(nullptr, 0, nullptr, nullptr, nullptr);
 }
@@ -265,7 +330,8 @@ extern "C" __declspec(dllexport) void __cdecl Stop(HWND, int, wchar_t*, Stack**,
   active = false;
   if (panel) { KillTimer(panel, 1); DestroyWindow(panel); panel = nullptr; }
   RemoveWindowSubclass(nativeBar, progressProc, 1);
-  for (int i = 0; i < 4; ++i) { delete art[i]; art[i] = nullptr; }
+  for (int i = 0; i < slideCount; ++i) { delete art[i]; art[i] = nullptr; }
+  delete brandIcon; brandIcon = nullptr;
   GdiplusShutdown(gdip); gdip = 0;
   SetWindowLongPtrW(parent, GWL_STYLE, (GetWindowLongPtrW(parent, GWL_STYLE) & ~(WS_CAPTION | WS_THICKFRAME)) | originalFrame);
   SetWindowPos(parent, nullptr, originalWindow.left, originalWindow.top,

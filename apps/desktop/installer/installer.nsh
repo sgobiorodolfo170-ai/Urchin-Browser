@@ -14,10 +14,25 @@
   Function UrchinShow
     InitPluginsDir
     CreateDirectory "$PLUGINSDIR\urchin-art"
-    File /oname=$PLUGINSDIR\urchin-art\onboarding.png "${URCHIN_INSTALLER_DIR}\onboarding.png"
-    File /oname=$PLUGINSDIR\urchin-art\ai-reading.png "${URCHIN_INSTALLER_DIR}\ai-reading.png"
-    File /oname=$PLUGINSDIR\urchin-art\workspace.png "${URCHIN_INSTALLER_DIR}\workspace.png"
-    File /oname=$PLUGINSDIR\urchin-art\office.png "${URCHIN_INSTALLER_DIR}\office.png"
+    ; 左上角品牌图标：由 scripts/build-installer-ui.ps1 从主图标缩放生成（128×128）。
+    File /oname=$PLUGINSDIR\urchin-art\brand-icon.png "${URCHIN_INSTALLER_DIR}\bin\brand-icon.png"
+    ; 16 张真实功能截图，与 slides.h 的页序一一对应（UrchinInstaller.cpp 的 artFiles）。
+    File /oname=$PLUGINSDIR\urchin-art\01-home.png "${URCHIN_INSTALLER_DIR}\shots\01-home.png"
+    File /oname=$PLUGINSDIR\urchin-art\02-erya.png "${URCHIN_INSTALLER_DIR}\shots\02-erya.png"
+    File /oname=$PLUGINSDIR\urchin-art\03-settings-ai.png "${URCHIN_INSTALLER_DIR}\shots\03-settings-ai.png"
+    File /oname=$PLUGINSDIR\urchin-art\04-read.png "${URCHIN_INSTALLER_DIR}\shots\04-read.png"
+    File /oname=$PLUGINSDIR\urchin-art\05-workspaces.png "${URCHIN_INSTALLER_DIR}\shots\05-workspaces.png"
+    File /oname=$PLUGINSDIR\urchin-art\06-split.png "${URCHIN_INSTALLER_DIR}\shots\06-split.png"
+    File /oname=$PLUGINSDIR\urchin-art\07-tabs.png "${URCHIN_INSTALLER_DIR}\shots\07-tabs.png"
+    File /oname=$PLUGINSDIR\urchin-art\08-clipper.png "${URCHIN_INSTALLER_DIR}\shots\08-clipper.png"
+    File /oname=$PLUGINSDIR\urchin-art\09-office-home.png "${URCHIN_INSTALLER_DIR}\shots\09-office-home.png"
+    File /oname=$PLUGINSDIR\urchin-art\10-markdown.png "${URCHIN_INSTALLER_DIR}\shots\10-markdown.png"
+    File /oname=$PLUGINSDIR\urchin-art\11-docs.png "${URCHIN_INSTALLER_DIR}\shots\11-docs.png"
+    File /oname=$PLUGINSDIR\urchin-art\12-bookmarks.png "${URCHIN_INSTALLER_DIR}\shots\12-bookmarks.png"
+    File /oname=$PLUGINSDIR\urchin-art\13-notes.png "${URCHIN_INSTALLER_DIR}\shots\13-notes.png"
+    File /oname=$PLUGINSDIR\urchin-art\14-devtools.png "${URCHIN_INSTALLER_DIR}\shots\14-devtools.png"
+    File /oname=$PLUGINSDIR\urchin-art\15-downloads.png "${URCHIN_INSTALLER_DIR}\shots\15-downloads.png"
+    File /oname=$PLUGINSDIR\urchin-art\16-about.png "${URCHIN_INSTALLER_DIR}\shots\16-about.png"
     UrchinInstaller::Start /NOUNLOAD "$PLUGINSDIR\urchin-art"
     SetDetailsView show
   FunctionEnd

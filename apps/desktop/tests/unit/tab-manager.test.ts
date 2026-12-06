@@ -788,6 +788,25 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
     expect(mgr.getSnapshot(tab.id)?.frozenSnapshot).toBeUndefined();
   });
 
+  it('冷冻快照：capturePage 不返回时超时降级，不阻塞冻结（2026-12-07）', async () => {
+    vi.useFakeTimers();
+    try {
+      const factory = createMockFactory();
+      const mgr = new TabManager(factory);
+      const tab = mgr.create({ windowId: 1, url: 'https://hang.example/', active: false });
+      const wc = factory._views[0]!._webContents;
+      // 后台/隐藏视图在 Electron 43 下可能永不返回（实测导致 tab.maintenance 超时）
+      wc.capturePage = vi.fn(() => new Promise<never>(() => undefined));
+
+      const pending = mgr.captureSnapshotsForFreeze(1);
+      await vi.advanceTimersByTimeAsync(1_500);
+      await expect(pending).resolves.toBeUndefined();
+      expect(mgr.getSnapshot(tab.id)?.frozenSnapshot).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('工作区解冻同样不加载（2026-12-05）', () => {
     const factory = createMockFactory();
     const mgr = new TabManager(factory);

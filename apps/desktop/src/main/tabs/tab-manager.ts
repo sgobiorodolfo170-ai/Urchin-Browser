@@ -79,6 +79,24 @@ export type LinkOpenBehavior = 'new-tab' | 'current';
 const TAB_EVENT_TRAIL_LIMIT = 16;
 
 /**
+ * 冷冻前占位快照的采集超时（2026-12-07）。
+ *
+ * Electron 43 起，后台/隐藏 WebContentsView 的 capturePage 可能长时间不返回
+ * （实测「一键冷冻」「冷冻工作区」的 tab.maintenance 因此 30s IPC 超时，
+ * 冷冻动作整个失效）。快照只是可选占位图（失败静默降级），绝不能阻塞冷冻
+ * 这条内存维护主链路——超时即按无快照继续。
+ */
+const FREEZE_SNAPSHOT_TIMEOUT_MS = 1_500;
+
+/** 超时哨兵：到点 resolve null，不取消底层调用，只让调用方继续。 */
+function resolveNullAfter(ms: number): Promise<null> {
+  return new Promise<null>((resolve) => {
+    const timer = setTimeout(() => resolve(null), ms);
+    (timer as { unref?: () => void }).unref?.();
+  });
+}
+
+/**
  * 判定导航错误是否为"导航被中断"（ERR_ABORTED）。
  *
  * Electron 在页面自身发起重定向/跳转时会以 ERR_ABORTED (-3) 拒绝上一次
@@ -439,7 +457,11 @@ export class TabManager {
     const tab = this.tabs.get(tabId);
     if (!tab || tab.frozen || tab.released || tab.viewKind !== 'browser') return;
     try {
-      const image = await tab.webContents.capturePage?.();
+      // 超时兜底见 FREEZE_SNAPSHOT_TIMEOUT_MS：后台视图可能永不返回，不能拖住冷冻。
+      const image = await Promise.race([
+        tab.webContents.capturePage?.(),
+        resolveNullAfter(FREEZE_SNAPSHOT_TIMEOUT_MS),
+      ]);
       if (!image || image.isEmpty()) return;
       const size = image.getSize();
       const maxWidth = 720;

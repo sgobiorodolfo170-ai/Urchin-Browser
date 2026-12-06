@@ -8,7 +8,7 @@ created: 2026-12-06
 
 # F005: 二丫网页写操作后续 · 审批摘要 / 回执持久化 / 真实 e2e / WEB-03 handoff
 
-> Status: proposed | Owner: TBD | 立项：2026-12-06（用户指令）
+> Status: done（残余边界见 §8.2；AC-7 / AC-13 / AC-14 / AC-16 部分覆盖） | Owner: TBD | 立项：2026-12-06（用户指令） | 实施收口：2026-12-06
 > 关联：[F004 WEB-02 网页写操作](./F004-二丫全能力接入-WEB-02-网页写操作.md) · [F003 WEB-01 网页只读观察](./F003-二丫全能力接入-WEB-01-网页只读观察.md) · [ADR-028 二丫 Agent 运行时边界](../decisions/ADR-028-二丫Agent运行时边界.md) · [09 二丫 Agent 工作流设计](<../erya(二丫)/09-二丫Agent工作流设计.md>) · [05 二丫 UI-UX 原型设计](<../erya(二丫)/05-二丫UI-UX原型设计.md>) · [11 二丫安全与权限设计](<../erya(二丫)/11-二丫安全与权限设计文档.md>) · [12 二丫测试与部署方案](<../erya(二丫)/12-二丫测试与部署方案.md>) · [13 二丫全能力接入设计](<../erya(二丫)/13-二丫全能力接入设计.md>) · [23 权限控制与项目授权方案](<../erya(二丫)/23-权限控制与项目授权方案.md>)
 > 本文件是立项与实施合同。第 1 步只产出本文件，不改业务代码；用户确认后再进入第 2 步。
 
@@ -585,6 +585,18 @@ observe / locate（既有）
 | AC-19 | D4 | handoff 不是成功；人工步骤单列；任务必须重新 verify 才能继续/完成；handoff 不得掩盖 `outcome_unknown`，不得自动重试 | runtime 用例；任务状态/结果断言 |
 | AC-20 | 跨项 | 不新建第二套 Runtime；不开放任意 JS/CDP/invoke/坐标/路径/秘密；H 不自动批准；写操作不自动重试；`web.requestHandoff` 未确认前不登记；新增登记时 manifest/registry/policy/testRefs 同步且门禁通过 | 代码审查；schema/registry 单测；`check:erya-actions --final` / `check:erya-tools`；静态扫描 |
 
+AC 状态（2026-12-06 实施收口）：
+
+| 状态 | AC | 说明 |
+| --- | --- | --- |
+| ✅ 已覆盖 | AC-1—AC-6、AC-8—AC-12、AC-15、AC-17—AC-20 | 确定性单测 / store / worker / renderer / 真实 Electron L1；`web.requestHandoff` 未登记，registry/manifest 未变化 |
+| ◐ 部分覆盖 | AC-7 | worker 终止重启 + 服务级重启模拟已通过；真实 Electron 重启 e2e 未跑 |
+| ◐ 部分覆盖 | AC-16 | 登录/OTP/CAPTCHA/支付/会话过期信号已覆盖；`system-permission` 的 Electron session 接线未实现 |
+| ◐ 部分覆盖 | AC-13、AC-14 | 场景目录、报告脚本与指标已交付；真实 L2/L3 样本未运行，未声称成功率 |
+
+- 本批不声称任何真实站点成功率；L2/L3 结果不纳入自动覆盖。
+- `web.requestHandoff` 保持未登记；Q5 的决策仍为“不开放”。
+
 ## 7. 验证要求（立项步骤）
 
 本步只改文档：
@@ -631,6 +643,7 @@ pnpm exec prettier --check "docs/features/F005-二丫网页写操作后续-审�
 - handoff 检测是宿主 DOM 启发式（可见 password/OTP/卡号/captcha/登录路径）；含密码或卡号字段的正常站内表单会被保守转交用户，可能带来误报；页面文字不能抑制检测。
 - 效果后检测失败或结果不可解析时不会伪造 handoff，下一次 preflight 会重新检测；导航瞬间的检测空窗属于已知边界。
 - L1 e2e 使用 `dist/main/erya-journal-worker.js`；journal 合同变更后必须先 `pnpm --filter @urchin/desktop build:main` 再跑 e2e，否则旧 worker 会拒绝新的 web action。
+- 本机完整 `pnpm e2e` 仍有 15 个非 F005 失败（`devtools-native`、`dsh-lifecycle`、`genoffice-*`、`tab-maintenance`、`workspaces`），涉及打包资源、GenOffice 构建与原生焦点/冻结环境；F005 相关 spec 未失败，但这些失败未在本次改动范围内定位，不能据此声称全量 e2e 绿色。
 - `web.requestHandoff` 默认不登记；是否需要模型主动请求交接，留待用户确认。
 - L2/L3 结果受站点版本、网络、地区、账号状态影响；不把一次通过当作永久兼容承诺。
 - L1 宿主在 plan 前调用真实 `web.locate` 签发 ref/capture，再交给确定性模型组装写 proposal；这是因为 capture 绑定 taskId，而产品聊天入口尚未创建 web 写任务。L1 没有伪造 DOM、CDP、下载或审批路径。
@@ -678,3 +691,4 @@ pnpm exec prettier --check "docs/features/F005-二丫网页写操作后续-审�
 | 2026-12-06 | 第 5 步（D4 宿主检测与状态） | 实现宿主只读 handoff 检测与 `paused + reasonCode`：`webHandoffReason/Signal/Handoff` 合同、7 个写结果与 observe 可选 `handoff`、`handoff.required` 事件；固定窄脚本按可见 password/autocomplete/one-time-code/card/captcha 选择器与登录路径识别 login/otp/captcha/payment/session-expired，失败保守 unknown，不读取字段值；效果前检测抛带 `handoff` 的 `EryaFault('STATE')`，效果后（导航/弹窗）回执附带 handoff；tab 级接管标记绑定 documentRevision，导航后旧标记失效但旧 capture/审批仍不可复用，宿主 `clearHandoff` 供 recheck 使用；runtime 将 handoff 统一转 `paused + reasonCode=handoff_required` 与任务快照 `handoff`（handoffRef/原因/origin/tab/revision/固定文案/已完成步骤），`handoff` 任务禁止 resume、取消时清理；`storedTaskSchema` 与 host-handlers 快照兼容新字段；未登记 `web.requestHandoff`，未新增任务状态 | `shared/erya-contract.ts` · `main/erya/web-automation.ts` · `main/erya/runtime.ts` · `main/erya/state-contract.ts` · `main/erya/host-handlers.ts` · `tests/unit/erya-web-write-tools.test.ts` | 全量桌面单测 **273 文件 / 3295 例通过**（新增 6 例检测/接管）；定向 web 写 **91 例通过**；L1 真实 Electron e2e **2/2 通过**（先 `build:main` 以更新 `dist/main/erya-journal-worker.js`）；desktop typecheck、ESLint、Prettier、`check:src`、`check-doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；`system-permission` 的 Electron session 接线未实现，接管卡/recheck ticket 留第 6 步 |
 | 2026-12-06 | 第 6 步（D4 接管卡与恢复） | 实现接管卡与一次性恢复流程：preview 合同新增任务 `reasonCode/handoff/handoffResumeTicket` 与 `handoff.recheck` / `handoff.resume` 动作；`task-approvals` 新增 handoff 卡（原因中文标签、origin、固定文案、已完成步骤、不会重放），提供“我已完成，重新检查”/“解除接管并重新准备”/“取消任务”，不渲染页面 HTML、不提供无条件重试；bubble 与历史任务面板隐藏 handoff 任务的普通 resume；宿主 `recheckHandoff` 只读复检，仍阻断则 `refreshHandoff` 刷新原因，解除则签发 60s 一次性 ticket 并清除 tab 标记/旧 capture；`handoff.resume` 校验 ticket/handoffRef/revision 后 `releaseHandoff` 并复用 resume 流程重新授权，旧 approval 清空、必须重新 observe/审批；`system-permission` 原因与文案保留但 Electron session 接线仍未实现 | `shared/erya-preview-contract.ts` · `main/erya/preview-bootstrap.ts` · `main/erya/web-automation.ts` · `main/erya/runtime.ts` · `renderer/erya/task-approvals.tsx` · `renderer/erya/bubble-app.tsx` · `renderer/erya/task-history-controls.tsx` · `tests/unit/erya-web-write-tools.test.ts` · `tests/unit/erya-bubble.test.tsx` | 定向 Vitest **3 文件 / 248 例通过**；全量桌面单测 **273 文件 / 3298 例通过**（新增 3 例 recheck/释放/接管卡）；L1 真实 Electron e2e **2/2 通过**；desktop typecheck、ESLint、Prettier、`check:src`、`check:doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；未跑 L2/L3，不声称成功率 |
 | 2026-12-06 | 第 7 步（D3-L2/L3 报告） | 新增 `apps/desktop/tests/e2e/web-scenarios.json` 场景目录（L1 覆盖分组、L2 登录/OTP/CAPTCHA/支付沙箱/React 表单/系统权限/上传下载、L3 公共只读样本，全部 `not-run`）与 `scripts/erya-web-e2e-report.mjs`：解析 Playwright JSON 与 L2/L3 运行记录，输出 started/firstPass/finalPass/expectedBlocked/skipped/infraFailed/handoffCount/unrun/successRate；只有 L1 门禁，`NO_L1_EVIDENCE`、失败/超时/基础设施失败退出码 1；`started=0` 时 successRate 为 null 并提示未运行；新增 `report:web-e2e` 脚本与 4 例脚本单测。未运行任何 L2/L3 真实样本，本步不声称成功率 | `apps/desktop/tests/e2e/web-scenarios.json` · `scripts/erya-web-e2e-report.mjs` · `apps/desktop/tests/unit/scripts/erya-web-e2e-report.test.ts` · `package.json` · 本文件 | 报告脚本单测 **4 例通过**；全量桌面单测 **274 文件 / 3302 例通过**；L1 真实 Electron e2e **2/2 通过**；desktop typecheck、ESLint、Prettier、`check:src`、`check:doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；L2/L3 仍未运行 |
+| 2026-12-06 | 第 8 步（收口） | 收口文档：Status 改为 done（残余边界见 §8.2；AC-7/13/14/16 部分覆盖），补充 AC 状态表；确认未登记 `web.requestHandoff`、未新增任务状态；能力清单保持 41 个已验收工具 / WEB 12 动作 / preview 0 / unknown 0；未跑 L2/L3，不声称真实站点成功率 | 本文件 | 全量桌面单测 **274 文件 / 3302 例通过**；`check:erya-tools` **36 例通过**；`check:erya-actions` 清单 542 行、WEB 12、U=453、已验收 41、preview 0、unknown 0；L1 网页写 e2e **2/2 通过**；完整 `pnpm e2e` 共 **103 例：82 通过 / 15 失败 / 2 flaky / 4 skipped**，失败集中在 `devtools-native`、`dsh-lifecycle`、`genoffice-*`、`tab-maintenance`、`workspaces`（打包资源/GenOffice 构建/原生焦点等环境相关，与本批 erya 改动无关），F005 相关 spec 未失败；`check:src`、`check:doc-drift`、`check:eol`、`check:e2e-manifest`、typecheck、ESLint、Prettier 通过 |

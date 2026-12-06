@@ -341,27 +341,31 @@ export function installEryaPreview(
     const tab = ctx.tabManager.getTab(Number(tabId));
     return tab?.viewKind === 'browser' ? (tab.webContents as WebContents) : null;
   };
-  const webAutomation = new WebAutomationService({
-    profileId: profile,
-    targetFor: (tabId) => pages.document(tabId),
-    tabsInWindow: (windowId) =>
-      ctx.tabManager
-        .query({ windowId: Number(windowId) })
-        .filter((tab) => tab.viewKind === 'browser' && tab.url)
-        .flatMap((tab) => {
-          try {
-            const url = new URL(tab.url);
-            return ['http:', 'https:'].includes(url.protocol)
-              ? [{ tabId: String(tab.id), origin: url.origin }]
-              : [];
-          } catch {
-            return [];
-          }
-        }),
-    dialog: createWebDialogAdapter(webDebugger, webContentsFor),
-    upload: createWebUploadAdapter(webDebugger, webContentsFor),
-    downloads: createWebDownloadAdapter(() => ctx.downloadManager?.list() ?? []),
-  });
+  const webAutomation = new WebAutomationService(
+    {
+      profileId: profile,
+      targetFor: (tabId) => pages.document(tabId),
+      tabsInWindow: (windowId) =>
+        ctx.tabManager
+          .query({ windowId: Number(windowId) })
+          .filter((tab) => tab.viewKind === 'browser' && tab.url)
+          .flatMap((tab) => {
+            try {
+              const url = new URL(tab.url);
+              return ['http:', 'https:'].includes(url.protocol)
+                ? [{ tabId: String(tab.id), origin: url.origin }]
+                : [];
+            } catch {
+              return [];
+            }
+          }),
+      dialog: createWebDialogAdapter(webDebugger, webContentsFor),
+      upload: createWebUploadAdapter(webDebugger, webContentsFor),
+      downloads: createWebDownloadAdapter(() => ctx.downloadManager?.list() ?? []),
+    },
+    Date.now,
+    () => worker(),
+  );
   const persistence = new SqliteBookmarkPersistence(ctx.storageLayer!.mainStore);
   const notebookService = ctx.settingsManager ? new NotebookDomain(ctx.settingsManager) : null;
   const availableNotebooks = () => {
@@ -623,6 +627,12 @@ export function installEryaPreview(
               deadline: context.deadline,
               operationId,
               authorize,
+              owner: {
+                profileId: owner.profileId,
+                workspaceId: owner.workspaceId,
+                actorId: owner.actorId,
+                windowId: owner.windowId,
+              },
               ...(context.expectedContextDigest
                 ? { expectedContextDigest: context.expectedContextDigest }
                 : {}),
@@ -644,6 +654,7 @@ export function installEryaPreview(
             return Promise.reject(Error('PERMISSION_DENIED'));
           },
           findWebReceipt: (operationId) => Promise.resolve(webAutomation.findReceipt(operationId)),
+          findWebOutcome: (operationId, owner) => webAutomation.findOutcome(operationId, owner),
           verifyWeb: (receipt, proposal) => {
             if (proposal.toolId === 'web.click')
               return webAutomation.verifyClick(receipt, proposal.arguments);

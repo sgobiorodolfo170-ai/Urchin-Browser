@@ -35,6 +35,8 @@ import {
   runtimeStateSchema,
   type RuntimeState,
 } from './state-contract';
+import type { JournalOwner } from './owner-contract';
+import type { WebJournalOutcome } from './web-journal-contract';
 
 export type EryaPrincipal = z.infer<typeof principalSchema>;
 export interface EryaResource {
@@ -251,9 +253,11 @@ export interface EryaPrototypeDomains {
       workspaceId: string;
       deadline: number | null;
       expectedContextDigest?: string;
+      owner?: JournalOwner;
     },
   ): Promise<unknown>;
   findWebReceipt?(operationId: string): Promise<unknown>;
+  findWebOutcome?(operationId: string, owner: JournalOwner): Promise<WebJournalOutcome>;
   verifyWeb?(receipt: EryaReceipt, proposal: WebWriteProposal): Promise<boolean>;
   /** 适配器必须在同一临界区执行CAS、业务写入及operationId回执。 */
   createBookmark(
@@ -817,6 +821,14 @@ export class EryaPrototypeRuntime {
     this.sameOwner(task.owner, grant.owner);
     return grant;
   }
+  private journalOwner(owner: EryaPrincipal): JournalOwner {
+    return {
+      profileId: owner.profileId,
+      workspaceId: owner.workspaceId,
+      actorId: owner.actorId,
+      windowId: owner.windowId,
+    };
+  }
   private binding(task: Task, step: Step, grant: Grant, contextDigest?: string) {
     const parts: unknown[] = [
       task.id,
@@ -1146,6 +1158,7 @@ export class EryaPrototypeRuntime {
                         taskId: task.id,
                         workspaceId: task.owner.workspaceId,
                         deadline: grant.expiresAt,
+                        owner: this.journalOwner(task.owner),
                         ...(step.approval?.contextDigest
                           ? { expectedContextDigest: step.approval.contextDigest }
                           : {}),
@@ -1357,41 +1370,59 @@ export class EryaPrototypeRuntime {
       fail('STATE');
     task.busy = true;
     try {
-      const raw = isMail(step.proposal)
-        ? await this.deps.domains.findMailReceipt?.(
-            step.operationId!,
-            copy(step.proposal) as MailWrite,
-          )
-        : isCalendar(step.proposal)
-          ? await this.deps.domains.findCalendarReceipt?.(
+      let raw: unknown;
+      if (isWebWrite(step.proposal) && this.deps.domains.findWebOutcome) {
+        const outcome = await this.deps.domains.findWebOutcome(
+          step.operationId!,
+          this.journalOwner(task.owner),
+        );
+        if (outcome.kind === 'not_started') {
+          step.state = 'failed';
+          task.state = 'paused';
+          this.event(task, 'task.state_changed', step, 'TOOL_FAILED');
+          return this.snapshot(handle, id);
+        }
+        if (outcome.kind !== 'committed') fail('OUTCOME_UNKNOWN');
+        raw = outcome.receipt;
+      } else
+        raw = isMail(step.proposal)
+          ? await this.deps.domains.findMailReceipt?.(
               step.operationId!,
-              copy(step.proposal) as CalendarWrite,
+              copy(step.proposal) as MailWrite,
             )
-          : isNotebookWrite(step.proposal)
-            ? await this.deps.domains.findNotebookReceipt?.(step.operationId!, copy(step.proposal))
-            : isCanvasWrite(step.proposal)
-              ? await this.deps.domains.findStickyReceipt?.(
+          : isCalendar(step.proposal)
+            ? await this.deps.domains.findCalendarReceipt?.(
+                step.operationId!,
+                copy(step.proposal) as CalendarWrite,
+              )
+            : isNotebookWrite(step.proposal)
+              ? await this.deps.domains.findNotebookReceipt?.(
                   step.operationId!,
-                  copy(step.proposal.arguments),
+                  copy(step.proposal),
                 )
-              : isWebWrite(step.proposal)
-                ? await this.deps.domains.findWebReceipt?.(step.operationId!)
-                : step.proposal.toolId === 'bookmark.create'
-                  ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
-                  : step.proposal.toolId === 'task.create' ||
-                      step.proposal.toolId === 'task.update' ||
-                      step.proposal.toolId === 'task.complete'
-                    ? await this.deps.domains.findTaskItemReceipt?.(
-                        step.operationId!,
-                        copy(step.proposal.arguments),
-                      )
-                    : step.proposal.toolId === 'note.create' ||
-                        step.proposal.toolId === 'note.update'
-                      ? await this.deps.domains.findNoteReceipt?.(
+              : isCanvasWrite(step.proposal)
+                ? await this.deps.domains.findStickyReceipt?.(
+                    step.operationId!,
+                    copy(step.proposal.arguments),
+                  )
+                : isWebWrite(step.proposal)
+                  ? await this.deps.domains.findWebReceipt?.(step.operationId!)
+                  : step.proposal.toolId === 'bookmark.create'
+                    ? await this.deps.domains.findBookmarkReceipt(step.operationId!)
+                    : step.proposal.toolId === 'task.create' ||
+                        step.proposal.toolId === 'task.update' ||
+                        step.proposal.toolId === 'task.complete'
+                      ? await this.deps.domains.findTaskItemReceipt?.(
                           step.operationId!,
                           copy(step.proposal.arguments),
                         )
-                      : fail('PERMISSION_DENIED');
+                      : step.proposal.toolId === 'note.create' ||
+                          step.proposal.toolId === 'note.update'
+                        ? await this.deps.domains.findNoteReceipt?.(
+                            step.operationId!,
+                            copy(step.proposal.arguments),
+                          )
+                        : fail('PERMISSION_DENIED');
       this.task(handle, id);
       const receipt = this.receipt(raw, step);
       if ((await this.verifyWrite(step, receipt)) !== true) fail('OUTCOME_UNKNOWN');

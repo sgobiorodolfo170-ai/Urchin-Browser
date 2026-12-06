@@ -16,6 +16,7 @@ import { createEryaBookmarkDomain } from '../../src/main/erya/bookmark-domain';
 import { EryaPrototypeRuntime } from '../../src/main/erya/runtime';
 import { FakeEryaModel } from '../../src/main/erya/fake-model';
 import type { OperationJournal, JournalOwner } from '../../src/main/erya/journal-contract';
+import { webJournalRecordSchema } from '../../src/main/erya/web-journal-contract';
 const owner: JournalOwner = {
   profileId: 'profile',
   workspaceId: 'workspace',
@@ -531,6 +532,63 @@ describe('Erya journal worker', () => {
         next.request({ action: 'prepare', intent: { ...intent, requestHash: 'b'.repeat(64) } }),
       ).rejects.toThrow('IDEMPOTENCY_CONFLICT');
       expect(await next.request({ action: 'prepare', intent })).toHaveLength(1);
+    } finally {
+      await next.close();
+    }
+  });
+  it('persists web write receipts through worker termination and scopes owners', async () => {
+    const path = join(root, 'web.db');
+    const operationId = randomUUID();
+    const intent = {
+      operationId,
+      owner,
+      taskId: 'task-1',
+      workspaceId: owner.workspaceId,
+      toolId: 'web.click' as const,
+      documentBefore: {
+        tabId: 'tab-1',
+        origin: 'https://example.invalid',
+        frameRef: 'main' as const,
+        documentRevision: 'rev-1',
+      },
+      targetDigest: 'd'.repeat(64),
+      createdAt: Date.now(),
+      expiresAt: Date.now() + 86400000,
+    };
+    const first = new EryaJournalClient(
+      new Worker(entry, { workerData: { path, profileId: owner.profileId } }),
+    );
+    const prepared = await first.prepare(intent);
+    expect(prepared.phase).toBe('prepared');
+    const started = await first.markEffectStarted(operationId, owner);
+    await first.commit(
+      webJournalRecordSchema.parse({
+        ...started,
+        phase: 'committed',
+        receipt: {
+          operationId,
+          resourceId: 'tab-1',
+          beforeRevision: 'rev-1',
+          afterRevision: 'w1-abcd',
+        },
+        status: 'applied',
+        result: { status: 'applied' },
+        updatedAt: started.updatedAt + 1,
+      }),
+    );
+    await first.close();
+    const next = new EryaJournalClient(
+      new Worker(entry, { workerData: { path, profileId: owner.profileId } }),
+    );
+    try {
+      const restored = await next.get(operationId, owner);
+      expect(restored?.phase).toBe('committed');
+      expect(restored?.receipt?.afterRevision).toBe('w1-abcd');
+      await expect(next.get(operationId, { ...owner, windowId: 'other' })).rejects.toThrow(
+        'PERMISSION_DENIED',
+      );
+      expect(await next.sweep(Date.now())).toEqual({ deleted: 0 });
+      await expect(next.get(randomUUID(), owner)).resolves.toBeNull();
     } finally {
       await next.close();
     }

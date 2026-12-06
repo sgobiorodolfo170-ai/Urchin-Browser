@@ -15,6 +15,13 @@ import {
   webGapKindSchema,
   webRoleSchema,
   webUploadFileSchema,
+  webClickResultSchema,
+  webExpectDownloadResultSchema,
+  webFillResultSchema,
+  webHandleDialogResultSchema,
+  webSelectResultSchema,
+  webUploadResultSchema,
+  webSubmitResultSchema,
   type WebApprovalRiskReason,
   type WebApprovalSummary,
   type EryaResourceRef,
@@ -44,6 +51,14 @@ import {
   type EryaWebWaitForResult,
 } from '../../shared/erya-contract';
 import { canonical, EryaFault, type EryaReceipt, type WebWriteProposal } from './runtime';
+import type { JournalOwner } from './owner-contract';
+import {
+  WEB_RECEIPT_TTL_MS,
+  type WebJournalIntent,
+  type WebJournalOutcome,
+  type WebJournalPort,
+  type WebJournalRecord,
+} from './web-journal-contract';
 
 export const WEB_FRAME_REF = 'main' as const;
 
@@ -206,6 +221,8 @@ export interface WebWriteContext extends WebObserveContext {
   readonly authorize: () => void;
   /** 审批期 contextDigest；存在时执行前必须复算一致。 */
   readonly expectedContextDigest?: string;
+  /** 持久化 web journal 的 owner；生产 web 写必须提供。 */
+  readonly owner?: JournalOwner;
 }
 
 /** 宿主审批摘要与绑定值；只用于可信 UI 与 binding，不返回模型。 */
@@ -262,6 +279,10 @@ interface WebSubmitJournalEntry extends WebElementJournalBase {
   /** 只存摘要，不存字段值。 */
   readonly formDigest: string;
   readonly signature: string;
+  readonly actionOrigin: string;
+  readonly method: string;
+  readonly enctype: string;
+  readonly fieldCount: number;
   readonly submitter?: WebElementRecord;
 }
 type WebWriteJournalEntry =
@@ -1664,10 +1685,12 @@ export class WebAutomationService {
   private readonly captures = new Map<string, WebCaptureLease>();
   private readonly journal = new Map<string, WebWriteJournalEntry>();
   private readonly effectRevisions = new Map<string, number>();
+  private readonly degraded = new Set<string>();
 
   constructor(
     private readonly host: WebAutomationHost,
     private readonly now: () => number = Date.now,
+    private readonly journalPort?: () => Promise<WebJournalPort>,
   ) {}
 
   async observe(
@@ -2386,6 +2409,7 @@ export class WebAutomationService {
       context.expectedContextDigest,
     );
 
+    await this.prepareJournal('web.click', context, target, { record });
     const tabsBefore = new Set(
       (this.host.tabsInWindow?.(target.windowId) ?? []).map((tab) => tab.tabId),
     );
@@ -2395,7 +2419,7 @@ export class WebAutomationService {
     let dialog: WebDialogSnapshot | null = null;
     try {
       if (watch && !(await watch.ready)) throw new EryaFault('STATE');
-      context.authorize();
+      await this.authorizeJournal(context);
       if (watch) {
         const scriptOutcome = this.execute(
           target.webContents,
@@ -2446,7 +2470,7 @@ export class WebAutomationService {
         receipt,
         observedAt: this.now(),
       };
-      this.recordJournal({
+      const entry: WebClickJournalEntry = {
         toolId: 'web.click',
         receipt,
         result,
@@ -2454,7 +2478,9 @@ export class WebAutomationService {
         taskId: context.taskId,
         workspaceId: context.workspaceId,
         createdAt: this.now(),
-      });
+      };
+      this.recordJournal(entry);
+      await this.commitJournal(entry, context, target);
       return result;
     }
 
@@ -2491,7 +2517,7 @@ export class WebAutomationService {
         observedAt: this.now(),
         ...(effect.openedTab ? { openedTab: effect.openedTab } : {}),
       };
-      this.recordJournal({
+      const entry: WebClickJournalEntry = {
         toolId: 'web.click',
         receipt,
         result,
@@ -2499,7 +2525,9 @@ export class WebAutomationService {
         taskId: context.taskId,
         workspaceId: context.workspaceId,
         createdAt: this.now(),
-      });
+      };
+      this.recordJournal(entry);
+      await this.commitJournal(entry, context, target, effect.navigated);
       return result;
     }
     if (effect.openedTab) {
@@ -2516,7 +2544,7 @@ export class WebAutomationService {
         receipt,
         observedAt: this.now(),
       };
-      this.recordJournal({
+      const entry: WebClickJournalEntry = {
         toolId: 'web.click',
         receipt,
         result,
@@ -2524,7 +2552,9 @@ export class WebAutomationService {
         taskId: context.taskId,
         workspaceId: context.workspaceId,
         createdAt: this.now(),
-      });
+      };
+      this.recordJournal(entry);
+      await this.commitJournal(entry, context, target);
       lease.lastUsedAt = this.now();
       return result;
     }
@@ -2572,7 +2602,7 @@ export class WebAutomationService {
       receipt,
       observedAt: this.now(),
     };
-    this.recordJournal({
+    const entry: WebClickJournalEntry = {
       toolId: 'web.click',
       receipt,
       result,
@@ -2580,7 +2610,9 @@ export class WebAutomationService {
       taskId: context.taskId,
       workspaceId: context.workspaceId,
       createdAt: this.now(),
-    });
+    };
+    this.recordJournal(entry);
+    await this.commitJournal(entry, context, target);
     lease.lastUsedAt = this.now();
     return result;
   }
@@ -2628,7 +2660,11 @@ export class WebAutomationService {
       ),
       context.expectedContextDigest,
     );
-    context.authorize();
+    await this.prepareJournal('web.fill', context, target, {
+      record,
+      fill: { expectedHash: textHash(args.text), expectedLength: args.text.length },
+    });
+    await this.authorizeJournal(context);
 
     const parsed = rawFillSchema.safeParse(
       await this.execute(
@@ -2655,7 +2691,7 @@ export class WebAutomationService {
       receipt,
       observedAt: this.now(),
     };
-    this.recordJournal({
+    const entry: WebFillJournalEntry = {
       toolId: 'web.fill',
       receipt,
       result,
@@ -2665,7 +2701,9 @@ export class WebAutomationService {
       taskId: context.taskId,
       workspaceId: context.workspaceId,
       createdAt: this.now(),
-    });
+    };
+    this.recordJournal(entry);
+    await this.commitJournal(entry, context, target);
     lease.lastUsedAt = this.now();
     return result;
   }
@@ -2740,7 +2778,11 @@ export class WebAutomationService {
       ),
       context.expectedContextDigest,
     );
-    context.authorize();
+    await this.prepareJournal('web.select', context, target, {
+      record,
+      select: { expectedValue, ...(expectedLabel ? { expectedLabel } : {}) },
+    });
+    await this.authorizeJournal(context);
 
     const parsed = rawSelectSchema.safeParse(
       await this.execute(
@@ -2776,7 +2818,7 @@ export class WebAutomationService {
       receipt,
       observedAt: this.now(),
     };
-    this.recordJournal({
+    const entry: WebSelectJournalEntry = {
       toolId: 'web.select',
       receipt,
       result,
@@ -2786,7 +2828,9 @@ export class WebAutomationService {
       taskId: context.taskId,
       workspaceId: context.workspaceId,
       createdAt: this.now(),
-    });
+    };
+    this.recordJournal(entry);
+    await this.commitJournal(entry, context, target);
     lease.lastUsedAt = this.now();
     return result;
   }
@@ -2991,8 +3035,10 @@ export class WebAutomationService {
       ),
       context.expectedContextDigest,
     );
-
-    context.authorize();
+    await this.prepareJournal('web.handleDialog', context, target, {
+      dialog,
+    });
+    await this.authorizeJournal(context);
     let closed = false;
     try {
       closed = await adapter.handle(target.tabId, dialog.dialogRef, args.decision);
@@ -3032,7 +3078,7 @@ export class WebAutomationService {
       receipt,
       observedAt: this.now(),
     };
-    this.recordJournal({
+    const entry: WebDialogJournalEntry = {
       toolId: 'web.handleDialog',
       receipt,
       result,
@@ -3041,7 +3087,9 @@ export class WebAutomationService {
       taskId: context.taskId,
       workspaceId: context.workspaceId,
       createdAt: this.now(),
-    });
+    };
+    this.recordJournal(entry);
+    await this.commitJournal(entry, context, target, navigated ? after : undefined);
     return result;
   }
 
@@ -3111,7 +3159,8 @@ export class WebAutomationService {
 
     let markerCleared = false;
     try {
-      context.authorize();
+      await this.prepareJournal('web.upload', context, target, { record });
+      await this.authorizeJournal(context);
       let attached = false;
       try {
         attached = await adapter.setFiles(target.tabId, marker, picked);
@@ -3165,7 +3214,7 @@ export class WebAutomationService {
         receipt,
         observedAt: this.now(),
       };
-      this.recordJournal({
+      const entry: WebUploadJournalEntry = {
         toolId: 'web.upload',
         receipt,
         result,
@@ -3174,7 +3223,9 @@ export class WebAutomationService {
         taskId: context.taskId,
         workspaceId: context.workspaceId,
         createdAt: this.now(),
-      });
+      };
+      this.recordJournal(entry);
+      await this.commitJournal(entry, context, target);
       lease.lastUsedAt = this.now();
       return result;
     } finally {
@@ -3232,7 +3283,8 @@ export class WebAutomationService {
     );
 
     const baseline = new Set(adapter.list().map((item) => item.downloadId));
-    context.authorize();
+    await this.prepareJournal('web.expectDownload', context, target, { record });
+    await this.authorizeJournal(context);
     try {
       await this.execute(
         target.webContents,
@@ -3277,7 +3329,7 @@ export class WebAutomationService {
       receipt,
       observedAt: this.now(),
     };
-    this.recordJournal({
+    const entry: WebDownloadJournalEntry = {
       toolId: 'web.expectDownload',
       receipt,
       result,
@@ -3286,7 +3338,9 @@ export class WebAutomationService {
       taskId: context.taskId,
       workspaceId: context.workspaceId,
       createdAt: this.now(),
-    });
+    };
+    this.recordJournal(entry);
+    await this.commitJournal(entry, context, target);
     lease.lastUsedAt = this.now();
     return result;
   }
@@ -3333,10 +3387,22 @@ export class WebAutomationService {
     if (recheck.signature !== probe.signature) throw new EryaFault('REVISION_CONFLICT');
     this.ensureCurrent(target);
 
+    await this.prepareJournal('web.submitApproved', context, target, {
+      record: formRecord,
+      ...(submitterRecord ? { submitter: submitterRecord } : {}),
+      submit: {
+        formDigest: probe.digest,
+        signature: probe.signature,
+        actionOrigin: action.origin,
+        method: probe.method,
+        enctype: probe.enctype,
+        fieldCount: probe.fieldCount,
+      },
+    });
     const watch = this.beginDialogWatch(target.tabId);
     try {
       if (watch && !(await watch.ready)) throw new EryaFault('STATE');
-      context.authorize();
+      await this.authorizeJournal(context);
       let raw: unknown;
       let dialog: WebDialogSnapshot | null = null;
       if (watch) {
@@ -3370,10 +3436,19 @@ export class WebAutomationService {
         }
       }
       if (dialog)
-        return this.finishSubmit(args, target, lease, formRecord, submitterRecord, context, probe, {
-          status: 'dialog_open',
-          dialog,
-        });
+        return await this.finishSubmit(
+          args,
+          target,
+          lease,
+          formRecord,
+          submitterRecord,
+          context,
+          probe,
+          {
+            status: 'dialog_open',
+            dialog,
+          },
+        );
       const parsed = rawSubmitExecuteSchema.safeParse(raw);
       if (!parsed.success) throw new EryaFault('TOOL_FAILED');
       const data = parsed.data;
@@ -3390,18 +3465,45 @@ export class WebAutomationService {
         context,
       );
       if (effect.dialog)
-        return this.finishSubmit(args, target, lease, formRecord, submitterRecord, context, probe, {
-          status: 'dialog_open',
-          dialog: effect.dialog,
-        });
+        return await this.finishSubmit(
+          args,
+          target,
+          lease,
+          formRecord,
+          submitterRecord,
+          context,
+          probe,
+          {
+            status: 'dialog_open',
+            dialog: effect.dialog,
+          },
+        );
       if (effect.navigated)
-        return this.finishSubmit(args, target, lease, formRecord, submitterRecord, context, probe, {
-          status: 'submitted',
-          navigated: effect.navigated,
-        });
-      return this.finishSubmit(args, target, lease, formRecord, submitterRecord, context, probe, {
-        status: effect.observed ? 'submitted' : 'no_effect',
-      });
+        return await this.finishSubmit(
+          args,
+          target,
+          lease,
+          formRecord,
+          submitterRecord,
+          context,
+          probe,
+          {
+            status: 'submitted',
+            navigated: effect.navigated,
+          },
+        );
+      return await this.finishSubmit(
+        args,
+        target,
+        lease,
+        formRecord,
+        submitterRecord,
+        context,
+        probe,
+        {
+          status: effect.observed ? 'submitted' : 'no_effect',
+        },
+      );
     } finally {
       watch?.cancel();
     }
@@ -3579,20 +3681,27 @@ export class WebAutomationService {
     };
   }
 
-  private finishSubmit(
+  private async finishSubmit(
     args: EryaWebSubmitArgs,
     target: WebTargetSnapshot,
     lease: WebCaptureLease,
     formRecord: WebElementRecord,
     submitterRecord: WebElementRecord | undefined,
     context: WebWriteContext,
-    probe: { readonly signature: string; readonly digest: string },
+    probe: {
+      readonly signature: string;
+      readonly digest: string;
+      readonly action: string;
+      readonly method: string;
+      readonly enctype: string;
+      readonly fieldCount: number;
+    },
     outcome: {
       readonly status: EryaWebSubmitResult['status'];
       readonly navigated?: WebTargetSnapshot;
       readonly dialog?: WebDialogSnapshot;
     },
-  ): EryaWebSubmitResult {
+  ): Promise<EryaWebSubmitResult> {
     if (outcome.navigated) this.captures.delete(lease.captureId);
     const receipt = this.writeReceipt(
       context.operationId,
@@ -3618,18 +3727,24 @@ export class WebAutomationService {
       receipt,
       observedAt: this.now(),
     };
-    this.recordJournal({
+    const entry: WebSubmitJournalEntry = {
       toolId: 'web.submitApproved',
       receipt,
       result,
       record: formRecord,
       formDigest: probe.digest,
       signature: probe.signature,
+      actionOrigin: new URL(probe.action).origin,
+      method: probe.method,
+      enctype: probe.enctype,
+      fieldCount: probe.fieldCount,
       ...(submitterRecord ? { submitter: submitterRecord } : {}),
       taskId: context.taskId,
       workspaceId: context.workspaceId,
       createdAt: this.now(),
-    });
+    };
+    this.recordJournal(entry);
+    await this.commitJournal(entry, context, target, outcome.navigated);
     return result;
   }
 
@@ -3875,6 +3990,324 @@ export class WebAutomationService {
       const first = this.journal.keys().next().value;
       if (!first) break;
       this.journal.delete(first);
+    }
+  }
+
+  isJournalDegraded(operationId: string) {
+    return this.degraded.has(operationId);
+  }
+
+  async findOutcome(operationId: string, owner?: JournalOwner): Promise<WebJournalOutcome> {
+    const memory = this.journal.get(operationId);
+    if (memory) return { kind: 'committed', receipt: { ...memory.receipt } };
+    if (!this.journalPort) return { kind: 'missing' };
+    if (!owner) throw new EryaFault('STATE');
+    const record = await (await this.journalPort()).get(operationId, owner);
+    if (!record) return { kind: 'missing' };
+    if (record.phase === 'committed' && record.receipt) {
+      this.hydrate(record);
+      return { kind: 'committed', receipt: { ...record.receipt } };
+    }
+    if (record.phase === 'prepared' && record.effectStarted) return { kind: 'effect_started' };
+    if (record.phase === 'prepared' || record.phase === 'aborted') return { kind: 'not_started' };
+    return { kind: 'missing' };
+  }
+
+  private hydrate(record: WebJournalRecord) {
+    if (!record.receipt || record.result === undefined) return false;
+    const base = {
+      receipt: record.receipt,
+      taskId: record.taskId,
+      workspaceId: record.workspaceId,
+      createdAt: record.createdAt,
+    };
+    let entry: WebWriteJournalEntry;
+    if (record.toolId === 'web.click') {
+      const parsed = webClickResultSchema.safeParse(record.result);
+      if (!parsed.success || !record.record) return false;
+      entry = { ...base, toolId: 'web.click', record: record.record, result: parsed.data };
+    } else if (record.toolId === 'web.fill') {
+      const parsed = webFillResultSchema.safeParse(record.result);
+      if (!parsed.success || !record.record || !record.fill) return false;
+      entry = {
+        ...base,
+        toolId: 'web.fill',
+        record: record.record,
+        result: parsed.data,
+        expectedHash: record.fill.expectedHash,
+        expectedLength: record.fill.expectedLength,
+      };
+    } else if (record.toolId === 'web.select') {
+      const parsed = webSelectResultSchema.safeParse(record.result);
+      if (!parsed.success || !record.record || !record.select) return false;
+      entry = {
+        ...base,
+        toolId: 'web.select',
+        record: record.record,
+        result: parsed.data,
+        expectedValue: record.select.expectedValue,
+        ...(record.select.expectedLabel ? { expectedLabel: record.select.expectedLabel } : {}),
+      };
+    } else if (record.toolId === 'web.handleDialog') {
+      const parsed = webHandleDialogResultSchema.safeParse(record.result);
+      if (!parsed.success || !record.dialog?.decision) return false;
+      entry = {
+        ...base,
+        toolId: 'web.handleDialog',
+        result: parsed.data,
+        dialog: {
+          dialogRef: record.dialog.dialogRef,
+          type: record.dialog.type,
+          message: record.dialog.message,
+        },
+        decision: record.dialog.decision,
+      };
+    } else if (record.toolId === 'web.upload') {
+      const parsed = webUploadResultSchema.safeParse(record.result);
+      if (!parsed.success || !record.record) return false;
+      entry = {
+        ...base,
+        toolId: 'web.upload',
+        record: record.record,
+        result: parsed.data,
+        files: record.upload?.files ?? parsed.data.files ?? [],
+      };
+    } else if (record.toolId === 'web.expectDownload') {
+      const parsed = webExpectDownloadResultSchema.safeParse(record.result);
+      if (!parsed.success || !record.record || !record.download) return false;
+      entry = {
+        ...base,
+        toolId: 'web.expectDownload',
+        record: record.record,
+        result: parsed.data,
+        download: record.download,
+      };
+    } else {
+      const parsed = webSubmitResultSchema.safeParse(record.result);
+      if (!parsed.success || !record.record || !record.submit) return false;
+      entry = {
+        ...base,
+        toolId: 'web.submitApproved',
+        record: record.record,
+        result: parsed.data,
+        formDigest: record.submit.formDigest,
+        signature: record.submit.signature,
+        actionOrigin: record.submit.actionOrigin,
+        method: record.submit.method,
+        enctype: record.submit.enctype,
+        fieldCount: record.submit.fieldCount,
+        ...(record.submitter ? { submitter: record.submitter } : {}),
+      };
+    }
+    this.recordJournal(entry);
+    return true;
+  }
+
+  private digestTarget(record?: WebElementRecord, dialog?: WebDialogSnapshot) {
+    return createHash('sha256')
+      .update(
+        canonical(
+          record
+            ? {
+                path: record.path,
+                fingerprint: record.fingerprint,
+                role: record.role,
+                name: record.name,
+                tag: record.tag,
+              }
+            : dialog
+              ? {
+                  dialogRef: dialog.dialogRef,
+                  type: dialog.type,
+                  message: dialog.message,
+                }
+              : {},
+        ),
+      )
+      .digest('hex');
+  }
+
+  private async prepareJournal(
+    toolId: WebWriteProposal['toolId'],
+    context: WebWriteContext,
+    target: WebPageTarget,
+    evidence: {
+      record?: WebElementRecord;
+      submitter?: WebElementRecord;
+      dialog?: WebDialogSnapshot;
+      fill?: WebJournalIntent['fill'];
+      select?: WebJournalIntent['select'];
+      submit?: WebJournalIntent['submit'];
+    },
+  ) {
+    if (!this.journalPort) return;
+    if (!context.owner) throw new EryaFault('STATE');
+    const port = await this.journalPort();
+    const intent: WebJournalIntent = {
+      operationId: context.operationId,
+      owner: context.owner,
+      taskId: context.taskId,
+      workspaceId: context.workspaceId,
+      toolId,
+      documentBefore: {
+        tabId: target.tabId,
+        origin: target.origin,
+        frameRef: WEB_FRAME_REF,
+        documentRevision: target.documentRevision,
+      },
+      targetDigest: this.digestTarget(evidence.record, evidence.dialog),
+      ...evidence,
+      createdAt: this.now(),
+      expiresAt: this.now() + WEB_RECEIPT_TTL_MS,
+    };
+    const prepared = await port.prepare(intent);
+    if (prepared.phase !== 'prepared') throw new EryaFault('STATE');
+    try {
+      const started = await port.markEffectStarted(context.operationId, context.owner);
+      if (started.phase !== 'prepared' || !started.effectStarted)
+        throw new EryaFault('OUTCOME_UNKNOWN');
+    } catch (error) {
+      await this.abortJournal(context, error);
+      throw error;
+    }
+  }
+
+  private async authorizeJournal(context: WebWriteContext) {
+    try {
+      context.authorize();
+    } catch (error) {
+      await this.abortJournal(context, error);
+      throw error;
+    }
+  }
+
+  private async abortJournal(context: WebWriteContext, error: unknown) {
+    if (!this.journalPort || !context.owner) return;
+    const code =
+      error instanceof EryaFault
+        ? error.code
+        : error instanceof Error
+          ? error.message
+          : 'TOOL_FAILED';
+    try {
+      await (
+        await this.journalPort()
+      ).abort(context.operationId, context.owner, code.slice(0, 64) || 'TOOL_FAILED');
+    } catch {
+      /* 失败关闭：保留 prepared；重启按未执行/unknown 保守处理。 */
+    }
+  }
+
+  private async commitJournal(
+    entry: WebWriteJournalEntry,
+    context: WebWriteContext,
+    target: WebPageTarget,
+    documentAfter?: WebPageTarget,
+  ) {
+    if (!this.journalPort || !context.owner) return;
+    const status: WebJournalRecord['status'] =
+      entry.toolId === 'web.click'
+        ? entry.result.status === 'navigated'
+          ? 'navigated'
+          : entry.result.status === 'opened_tab'
+            ? 'opened_tab'
+            : entry.result.status === 'dialog_open'
+              ? 'dialog_open'
+              : 'applied'
+        : entry.toolId === 'web.expectDownload'
+          ? 'download_started'
+          : entry.toolId === 'web.submitApproved'
+            ? entry.result.status === 'dialog_open'
+              ? 'dialog_open'
+              : entry.result.navigated
+                ? 'navigated'
+                : entry.result.status === 'submitted'
+                  ? 'applied'
+                  : 'unknown'
+            : 'applied';
+    const record = {
+      v: 1 as const,
+      operationId: entry.receipt.operationId,
+      owner: context.owner,
+      taskId: entry.taskId,
+      workspaceId: entry.workspaceId,
+      toolId: entry.toolId,
+      phase: 'committed' as const,
+      effectStarted: true,
+      receipt: entry.receipt,
+      status,
+      documentBefore: {
+        tabId: target.tabId,
+        origin: target.origin,
+        frameRef: WEB_FRAME_REF,
+        documentRevision: target.documentRevision,
+      },
+      ...(documentAfter
+        ? {
+            documentAfter: {
+              tabId: documentAfter.tabId,
+              origin: documentAfter.origin,
+              frameRef: WEB_FRAME_REF,
+              documentRevision: documentAfter.documentRevision,
+            },
+          }
+        : {}),
+      targetDigest: this.digestTarget(
+        'record' in entry ? entry.record : undefined,
+        'dialog' in entry ? entry.dialog : undefined,
+      ),
+      result: entry.result,
+      ...('record' in entry ? { record: entry.record } : {}),
+      ...('submitter' in entry && entry.submitter ? { submitter: entry.submitter } : {}),
+      ...(entry.toolId === 'web.fill'
+        ? { fill: { expectedHash: entry.expectedHash, expectedLength: entry.expectedLength } }
+        : {}),
+      ...(entry.toolId === 'web.select'
+        ? {
+            select: {
+              expectedValue: entry.expectedValue,
+              ...(entry.expectedLabel ? { expectedLabel: entry.expectedLabel } : {}),
+            },
+          }
+        : {}),
+      ...(entry.toolId === 'web.handleDialog'
+        ? {
+            dialog: {
+              dialogRef: entry.dialog.dialogRef,
+              type: entry.dialog.type,
+              message: entry.dialog.message,
+              decision: entry.decision,
+            },
+          }
+        : {}),
+      ...(entry.toolId === 'web.upload'
+        ? {
+            upload: {
+              files: entry.files.map((file) => ({ name: file.name, size: file.size })),
+            },
+          }
+        : {}),
+      ...(entry.toolId === 'web.expectDownload' ? { download: entry.download } : {}),
+      ...(entry.toolId === 'web.submitApproved'
+        ? {
+            submit: {
+              formDigest: entry.formDigest,
+              signature: entry.signature,
+              actionOrigin: entry.actionOrigin,
+              method: entry.method,
+              enctype: entry.enctype,
+              fieldCount: entry.fieldCount,
+            },
+          }
+        : {}),
+      createdAt: entry.createdAt,
+      updatedAt: this.now(),
+      expiresAt: this.now() + WEB_RECEIPT_TTL_MS,
+    };
+    try {
+      await (await this.journalPort()).commit(record);
+    } catch {
+      this.degraded.add(entry.receipt.operationId);
     }
   }
 

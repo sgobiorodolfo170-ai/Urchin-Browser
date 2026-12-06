@@ -50,10 +50,19 @@ import {
   type WebTabSummary,
 } from '../../src/main/erya/web-automation';
 import {
+  EryaFault,
   EryaPrototypeRuntime,
   type EryaPrototypeDomains,
   type WebWriteProposal,
 } from '../../src/main/erya/runtime';
+import type { JournalOwner } from '../../src/main/erya/owner-contract';
+import {
+  webJournalRecordSchema,
+  type WebJournalIntent,
+  type WebJournalOutcome,
+  type WebJournalPort,
+  type WebJournalRecord,
+} from '../../src/main/erya/web-journal-contract';
 import { FakeEryaModel } from '../../src/main/erya/fake-model';
 
 /** WEB-02 写操作的 schema/登记/点击验收（F004 第 2–3 步）。 */
@@ -1491,10 +1500,12 @@ function createWebClickRuntime(
   script: unknown,
   behavior: 'ok' | 'pre-effect-fail' | 'verify-fail' = 'ok',
   approvalContext?: () => Promise<WebApprovalContext>,
+  outcomeKind: 'committed' | 'effect_started' | 'not_started' = 'committed',
 ) {
   const receipts = new Map<string, ClickReceipt>();
   const writes: string[] = [];
   const executionContexts: (string | undefined)[] = [];
+  const outcomeOwners: JournalOwner[] = [];
   let verifyResult = behavior !== 'verify-fail';
   let verifyCalls = 0;
   const current = {
@@ -1541,6 +1552,13 @@ function createWebClickRuntime(
       });
     },
     findWebReceipt: (operationId) => Promise.resolve(receipts.get(operationId) ?? null),
+    findWebOutcome: (operationId, owner): Promise<WebJournalOutcome> => {
+      outcomeOwners.push(owner);
+      if (outcomeKind === 'effect_started') return Promise.resolve({ kind: 'effect_started' });
+      if (outcomeKind === 'not_started') return Promise.resolve({ kind: 'not_started' });
+      const receipt = receipts.get(operationId);
+      return Promise.resolve(receipt ? { kind: 'committed', receipt } : { kind: 'missing' });
+    },
     verifyWeb: () => {
       verifyCalls += 1;
       return Promise.resolve(verifyResult);
@@ -1600,6 +1618,7 @@ function createWebClickRuntime(
     approve: (approval: { id: string; revision: number }) => decide(approval, 'approve'),
     writes: () => [...writes],
     executionContexts: () => [...executionContexts],
+    outcomeOwners: () => [...outcomeOwners],
     verifyCalls: () => verifyCalls,
     passVerify: () => {
       verifyResult = true;
@@ -1611,8 +1630,9 @@ async function awaitingClick(
   script: unknown,
   behavior?: 'ok' | 'pre-effect-fail' | 'verify-fail',
   approvalContext?: () => Promise<WebApprovalContext>,
+  outcomeKind?: 'committed' | 'effect_started' | 'not_started',
 ) {
-  const fixture = createWebClickRuntime(script, behavior, approvalContext);
+  const fixture = createWebClickRuntime(script, behavior, approvalContext, outcomeKind);
   const grant = fixture.grant();
   let current = fixture.task(grant.grantId);
   current = await fixture.runtime.plan(fixture.ui, current.id, current.revision);
@@ -1984,6 +2004,315 @@ describe('web.click 运行时写路径', () => {
     );
     expect(reconciled.steps[0]!.state).toBe('succeeded');
     expect(reconciled.state).toBe('completed');
+  });
+
+  it('reconcile 通过持久化 outcome 取证，并携带任务 owner', async () => {
+    const fixture = await awaitingClick(clickPlan, 'verify-fail');
+    const approved = fixture.approve(fixture.approval);
+    const unknown = await fixture.runtime.runNext(fixture.ui, fixture.taskId, approved.revision);
+    expect(fixture.outcomeOwners()).toHaveLength(0);
+    fixture.passVerify();
+    const reconciled = await fixture.runtime.reconcile(
+      fixture.ui,
+      fixture.taskId,
+      unknown.revision,
+    );
+    expect(reconciled.steps[0]!.state).toBe('succeeded');
+    expect(fixture.outcomeOwners()).toEqual([
+      {
+        profileId: OWNER.profileId,
+        workspaceId: OWNER.workspaceId,
+        actorId: OWNER.actorId,
+        windowId: OWNER.windowId,
+      },
+    ]);
+  });
+
+  it('回执停在 effect_started 时保持 outcome_unknown，不重放点击', async () => {
+    const fixture = await awaitingClick(clickPlan, 'verify-fail', undefined, 'effect_started');
+    const approved = fixture.approve(fixture.approval);
+    const unknown = await fixture.runtime.runNext(fixture.ui, fixture.taskId, approved.revision);
+    expect(unknown.steps[0]!.state).toBe('outcome_unknown');
+    const paused = await fixture.runtime.reconcile(fixture.ui, fixture.taskId, unknown.revision);
+    expect(paused.state).toBe('paused');
+    expect(paused.steps[0]!.state).toBe('outcome_unknown');
+    expect(fixture.writes()).toHaveLength(1);
+    expect(fixture.verifyCalls()).toBe(1);
+  });
+
+  it('回执确认未执行时 reconcile 记为 failed 并暂停', async () => {
+    const fixture = await awaitingClick(clickPlan, 'verify-fail', undefined, 'not_started');
+    const approved = fixture.approve(fixture.approval);
+    const unknown = await fixture.runtime.runNext(fixture.ui, fixture.taskId, approved.revision);
+    expect(unknown.steps[0]!.state).toBe('outcome_unknown');
+    const paused = await fixture.runtime.reconcile(fixture.ui, fixture.taskId, unknown.revision);
+    expect(paused.state).toBe('paused');
+    expect(paused.steps[0]!.state).toBe('failed');
+    expect(fixture.verifyCalls()).toBe(1);
+  });
+});
+
+const journalOwner: JournalOwner = {
+  profileId: 'profile',
+  workspaceId: 'workspace',
+  actorId: 'actor',
+  windowId: 'window',
+};
+
+function createWebJournalPort() {
+  const records = new Map<string, WebJournalRecord>();
+  const calls: string[] = [];
+  const commits: WebJournalRecord[] = [];
+  let commitFails = false;
+  const port: WebJournalPort = {
+    prepare: (intent: WebJournalIntent) => {
+      calls.push('prepare');
+      const record = webJournalRecordSchema.parse({
+        v: 1,
+        operationId: intent.operationId,
+        owner: intent.owner,
+        taskId: intent.taskId,
+        workspaceId: intent.workspaceId,
+        toolId: intent.toolId,
+        phase: 'prepared',
+        effectStarted: false,
+        receipt: null,
+        status: 'unknown',
+        documentBefore: intent.documentBefore,
+        targetDigest: intent.targetDigest,
+        ...(intent.record ? { record: intent.record } : {}),
+        ...(intent.submitter ? { submitter: intent.submitter } : {}),
+        ...(intent.fill ? { fill: intent.fill } : {}),
+        ...(intent.select ? { select: intent.select } : {}),
+        ...(intent.dialog ? { dialog: intent.dialog } : {}),
+        ...(intent.submit ? { submit: intent.submit } : {}),
+        createdAt: intent.createdAt,
+        updatedAt: intent.createdAt,
+        expiresAt: intent.expiresAt,
+      });
+      records.set(record.operationId, record);
+      return Promise.resolve(record);
+    },
+    markEffectStarted: (operationId) => {
+      calls.push('effectStarted');
+      const prior = records.get(operationId);
+      if (!prior) return Promise.reject(Error('PERMISSION_DENIED'));
+      const record = webJournalRecordSchema.parse({
+        ...prior,
+        effectStarted: true,
+        updatedAt: prior.updatedAt + 1,
+      });
+      records.set(operationId, record);
+      return Promise.resolve(record);
+    },
+    commit: (record) => {
+      calls.push('commit');
+      if (commitFails) return Promise.reject(Error('TOOL_FAILED'));
+      commits.push(record);
+      records.set(record.operationId, record);
+      return Promise.resolve(record);
+    },
+    abort: (operationId, _owner, reason) => {
+      calls.push(`abort:${reason}`);
+      const prior = records.get(operationId);
+      if (!prior) return Promise.reject(Error('PERMISSION_DENIED'));
+      const record = webJournalRecordSchema.parse({
+        ...prior,
+        phase: 'aborted',
+        effectStarted: false,
+        errorCode: reason,
+        updatedAt: prior.updatedAt + 1,
+      });
+      records.set(operationId, record);
+      return Promise.resolve(record);
+    },
+    get: (operationId) => {
+      calls.push('get');
+      return Promise.resolve(records.get(operationId) ?? null);
+    },
+    sweep: () => Promise.resolve({ deleted: 0 }),
+  };
+  return {
+    port,
+    calls,
+    commits,
+    records,
+    failCommit: () => {
+      commitFails = true;
+    },
+  };
+}
+
+function journalService(host: WebAutomationHost, journal: ReturnType<typeof createWebJournalPort>) {
+  return new WebAutomationService(host, Date.now, () => Promise.resolve(journal.port));
+}
+
+describe('web 写回执持久化（D2）', () => {
+  it('点击按 prepare → effectStarted → authorize → commit 顺序写入回执', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk, clickExecuteOk);
+    const journal = createWebJournalPort();
+    const service = journalService(fake.host, journal);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const context = {
+      ...clickContext(),
+      owner: journalOwner,
+      authorize: () => {
+        journal.calls.push('authorize');
+      },
+    };
+    const args = webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 });
+    const result = await service.click(args, context);
+    expect(result.status).toBe('applied');
+    expect(journal.calls).toEqual(['prepare', 'effectStarted', 'authorize', 'commit']);
+    expect(journal.commits).toHaveLength(1);
+    expect(journal.commits[0]).toMatchObject({
+      operationId: context.operationId,
+      toolId: 'web.click',
+      phase: 'committed',
+      effectStarted: true,
+      status: 'applied',
+    });
+    expect(journal.commits[0]!.receipt).toEqual(result.receipt);
+    expect(service.isJournalDegraded(context.operationId)).toBe(false);
+  });
+
+  it('fill 回执只记录期望摘要，不落库填入原文', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(fillPreflight, fillExecute);
+    const journal = createWebJournalPort();
+    const service = journalService(fake.host, journal);
+    const { ref, captureId } = await prepareNode(service, fake, fillNode);
+    const context = {
+      ...clickContext(),
+      owner: journalOwner,
+      authorize: () => {
+        journal.calls.push('authorize');
+      },
+    };
+    const args = webFillArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      ref,
+      text: 'a@b.invalid',
+    });
+    const result = await service.fill(args, context);
+    expect(result.status).toBe('filled');
+    expect(journal.calls).toEqual(['prepare', 'effectStarted', 'authorize', 'commit']);
+    const record = journal.commits[0]!;
+    expect(record.toolId).toBe('web.fill');
+    expect(record.fill?.expectedHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(record.fill?.expectedLength).toBe(11);
+    expect(JSON.stringify(record)).not.toContain('a@b.invalid');
+  });
+
+  it('授权失败时在效果前 abort，不写 commit', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk);
+    const journal = createWebJournalPort();
+    const service = journalService(fake.host, journal);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const context = {
+      ...clickContext(),
+      owner: journalOwner,
+      authorize: () => {
+        throw new EryaFault('TOOL_FAILED');
+      },
+    };
+    await expect(
+      service.click(
+        webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 }),
+        context,
+      ),
+    ).rejects.toMatchObject({ code: 'TOOL_FAILED' });
+    expect(journal.calls).toEqual(['prepare', 'effectStarted', 'abort:TOOL_FAILED']);
+    expect(journal.commits).toHaveLength(0);
+  });
+
+  it('回执落库失败不改判已成功的效果，只标记降级', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk, clickExecuteOk);
+    const journal = createWebJournalPort();
+    journal.failCommit();
+    const service = journalService(fake.host, journal);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const context = { ...clickContext(), owner: journalOwner };
+    const result = await service.click(
+      webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 }),
+      context,
+    );
+    expect(result.status).toBe('applied');
+    expect(service.isJournalDegraded(context.operationId)).toBe(true);
+    expect(service.findReceipt(context.operationId)).toEqual(result.receipt);
+  });
+
+  it('重启后从已提交回执恢复核验，不重复点击', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk, clickExecuteOk);
+    const journal = createWebJournalPort();
+    const service = journalService(fake.host, journal);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const context = { ...clickContext(), owner: journalOwner };
+    const args = webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 });
+    const result = await service.click(args, context);
+    expect(fake.scripts).toHaveLength(3);
+
+    const restarted = journalService(fake.host, journal);
+    expect(await restarted.findOutcome(context.operationId, journalOwner)).toEqual({
+      kind: 'committed',
+      receipt: result.receipt,
+    });
+    fake.queueRaw(clickPreflightOk);
+    expect(await restarted.verifyClick(result.receipt!, args)).toBe(true);
+    expect(fake.scripts).toHaveLength(4);
+  });
+
+  it('findOutcome 区分 effect_started、未执行与缺失', async () => {
+    const fake = createClickHost();
+    const journal = createWebJournalPort();
+    const service = journalService(fake.host, journal);
+    const started = '5f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e';
+    await journal.port.prepare({
+      operationId: started,
+      owner: journalOwner,
+      taskId: 'task-1',
+      workspaceId: journalOwner.workspaceId,
+      toolId: 'web.click',
+      documentBefore: {
+        tabId: 'tab-1',
+        origin: 'https://example.invalid',
+        frameRef: 'main',
+        documentRevision: 'rev-1',
+      },
+      targetDigest: 'a'.repeat(64),
+      createdAt: 1,
+      expiresAt: 1000,
+    });
+    await journal.port.markEffectStarted(started, journalOwner);
+    expect(await service.findOutcome(started, journalOwner)).toEqual({ kind: 'effect_started' });
+
+    const aborted = '6f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e';
+    await journal.port.prepare({
+      operationId: aborted,
+      owner: journalOwner,
+      taskId: 'task-1',
+      workspaceId: journalOwner.workspaceId,
+      toolId: 'web.click',
+      documentBefore: {
+        tabId: 'tab-1',
+        origin: 'https://example.invalid',
+        frameRef: 'main',
+        documentRevision: 'rev-1',
+      },
+      targetDigest: 'a'.repeat(64),
+      createdAt: 1,
+      expiresAt: 1000,
+    });
+    await journal.port.abort(aborted, journalOwner, 'STATE');
+    expect(await service.findOutcome(aborted, journalOwner)).toEqual({ kind: 'not_started' });
+    expect(await service.findOutcome('7f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e', journalOwner)).toEqual(
+      { kind: 'missing' },
+    );
   });
 });
 

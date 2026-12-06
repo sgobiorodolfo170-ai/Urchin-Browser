@@ -18,6 +18,11 @@ import {
   type EryaConversationSummary,
 } from '../../shared/erya-chat';
 import { journalOwnerSchema, type JournalOwner } from './owner-contract';
+import {
+  webJournalActionSchema,
+  webJournalRecordSchema,
+  type WebJournalRecord,
+} from './web-journal-contract';
 export { journalOwnerSchema, type JournalOwner };
 export const operationIntentSchema = z
   .object({
@@ -89,6 +94,7 @@ export const journalRequestSchema = z
       sessionActionSchema,
       recoveryActionSchema,
       conversationActionSchema,
+      webJournalActionSchema,
     ]),
   })
   .strict();
@@ -101,6 +107,9 @@ interface JournalSuccessResponse {
   recovery?: RecoveryResult;
   conversations?: EryaConversationSummary[];
   conversation?: ConversationRecord | null;
+  webRecord?: WebJournalRecord | null;
+  webRecords?: WebJournalRecord[];
+  webDeleted?: number;
 }
 interface JournalFailureResponse {
   version: 1;
@@ -129,6 +138,9 @@ export const journalResponseSchema: z.ZodType<JournalResponse, z.ZodTypeDef, unk
         recovery: recoveryResultSchema.optional(),
         conversations: z.array(eryaConversationSummarySchema).max(100).optional(),
         conversation: conversationRecordSchema.nullable().optional(),
+        webRecord: webJournalRecordSchema.nullable().optional(),
+        webRecords: z.array(webJournalRecordSchema).max(100).optional(),
+        webDeleted: z.number().int().nonnegative().optional(),
       })
       .strict(),
     z

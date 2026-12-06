@@ -2,9 +2,11 @@ import type { MessagePort } from 'node:worker_threads';
 import {
   journalRequestSchema,
   journalResponseSchema,
+  type JournalAction,
   type JournalResponse,
 } from './journal-contract';
 import type { EryaJournalStore } from './journal-store';
+import type { WebJournalAction } from './web-journal-contract';
 /** 每条消息独立校验；只返回固定错误，不转发SQL、路径或原始异常。 */
 export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
   port.on('message', (raw: unknown) => {
@@ -17,8 +19,29 @@ export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
     const request = parsed.data;
     let response: JournalResponse;
     try {
-      response =
-        request.payload.action === 'recovery.list' || request.payload.action === 'recovery.claim'
+      const isWeb = request.payload.action.startsWith('web.');
+      response = isWeb
+        ? (() => {
+            const result = store.web(request.payload as WebJournalAction);
+            if (result === null)
+              return { version: 1, id: request.id, ok: true, records: [], webRecord: null };
+            return 'deleted' in result
+              ? {
+                  version: 1,
+                  id: request.id,
+                  ok: true,
+                  records: [],
+                  webDeleted: result.deleted,
+                }
+              : {
+                  version: 1,
+                  id: request.id,
+                  ok: true,
+                  records: [],
+                  webRecord: result,
+                };
+          })()
+        : request.payload.action === 'recovery.list' || request.payload.action === 'recovery.claim'
           ? {
               version: 1,
               id: request.id,
@@ -56,7 +79,12 @@ export function serveEryaJournal(port: MessagePort, store: EryaJournalStore) {
                     conversation: store.conversation(request.payload) as
                       import('./conversation-contract').ConversationRecord | null,
                   }
-                : { version: 1, id: request.id, ok: true, records: store.handle(request.payload) };
+                : {
+                    version: 1,
+                    id: request.id,
+                    ok: true,
+                    records: store.handle(request.payload as JournalAction),
+                  };
     } catch (error) {
       const code = error instanceof Error ? error.message : '';
       const allowed = [

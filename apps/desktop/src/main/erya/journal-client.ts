@@ -16,9 +16,17 @@ import {
   type ConversationRecord,
   type ConversationSummary,
 } from './conversation-contract';
+import {
+  webJournalRecordSchema,
+  type WebJournalAction,
+  type WebJournalIntent,
+  type WebJournalPort,
+  type WebJournalRecord,
+} from './web-journal-contract';
+import type { JournalOwner } from './owner-contract';
 type Success = Extract<JournalResponse, { ok: true }>;
 /** 有界请求/超时/退出即失败关闭；写入超时不自动重发。宿主必须在退出时close。 */
-export class EryaJournalClient implements OperationJournal, SessionPersistence {
+export class EryaJournalClient implements OperationJournal, SessionPersistence, WebJournalPort {
   private failed = false;
   private readonly pending = new Map<
     string,
@@ -95,6 +103,54 @@ export class EryaJournalClient implements OperationJournal, SessionPersistence {
     }
     return result.conversations.map((item) => ({ ...item }));
   }
+  async prepare(intent: WebJournalIntent): Promise<WebJournalRecord> {
+    const result = await this.exchange({ action: 'web.prepare', intent });
+    if (!result.webRecord) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return webJournalRecordSchema.parse(result.webRecord);
+  }
+  async markEffectStarted(operationId: string, owner: JournalOwner): Promise<WebJournalRecord> {
+    const result = await this.exchange({ action: 'web.effectStarted', operationId, owner });
+    if (!result.webRecord) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return webJournalRecordSchema.parse(result.webRecord);
+  }
+  async commit(record: WebJournalRecord): Promise<WebJournalRecord> {
+    const result = await this.exchange({ action: 'web.commit', record });
+    if (!result.webRecord) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return webJournalRecordSchema.parse(result.webRecord);
+  }
+  async abort(operationId: string, owner: JournalOwner, reason: string): Promise<WebJournalRecord> {
+    const result = await this.exchange({ action: 'web.abort', operationId, owner, reason });
+    if (!result.webRecord) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return webJournalRecordSchema.parse(result.webRecord);
+  }
+  async get(operationId: string, owner: JournalOwner): Promise<WebJournalRecord | null> {
+    const result = await this.exchange({ action: 'web.get', operationId, owner });
+    if (result.webRecord === undefined) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return result.webRecord ? webJournalRecordSchema.parse(result.webRecord) : null;
+  }
+  async sweep(now: number): Promise<{ deleted: number }> {
+    const result = await this.exchange({ action: 'web.sweep', now });
+    if (result.webDeleted === undefined) {
+      this.fail();
+      throw Error('OUTCOME_UNKNOWN');
+    }
+    return { deleted: result.webDeleted };
+  }
   async conversation(
     action: Exclude<ConversationAction, { action: 'conversation.list' }>,
   ): Promise<ConversationRecord | null> {
@@ -114,7 +170,7 @@ export class EryaJournalClient implements OperationJournal, SessionPersistence {
     return result.conversation ? conversationRecordSchema.parse(result.conversation) : null;
   }
   private exchange(
-    action: JournalAction | SessionAction | RecoveryAction | ConversationAction,
+    action: JournalAction | SessionAction | RecoveryAction | ConversationAction | WebJournalAction,
   ): Promise<Success> {
     if (this.failed || this.pending.size >= 16) return Promise.reject(Error('TOOL_FAILED'));
     const request = journalRequestSchema.parse({ version: 1, id: randomUUID(), payload: action });

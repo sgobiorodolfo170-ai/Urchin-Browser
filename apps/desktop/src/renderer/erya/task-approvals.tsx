@@ -1,4 +1,8 @@
-import { MailApprovalPreview, CalendarApprovalPreview } from './collaboration-preview';
+import {
+  MailApprovalPreview,
+  CalendarApprovalPreview,
+  WebApprovalPreview,
+} from './collaboration-preview';
 import { useState } from 'react';
 import type { EryaPreviewData, EryaPreviewRequest } from '../../shared/erya-preview-contract';
 import { preview, previewError } from './preview-client';
@@ -23,6 +27,7 @@ const approvalAction = (kind?: string) =>
       calendar: '提交以下日程改动',
       'mail-draft': '保存以下本地邮件草稿',
       'mail-send': '发送以下已保存草稿',
+      web: '执行以下网页操作',
     }) as Record<string, string>
   )[kind ?? ''] ?? '创建以下书签';
 export function EryaTaskApprovals({
@@ -84,6 +89,7 @@ export function EryaTaskApprovals({
                 {task.approval.kind === 'calendar' && (
                   <CalendarApprovalPreview approval={task.approval} />
                 )}
+                {task.approval.kind === 'web' && <WebApprovalPreview approval={task.approval} />}
                 {['mail-send', 'mail-draft'].includes(task.approval.kind ?? '') && (
                   <MailApprovalPreview
                     approval={task.approval}
@@ -179,7 +185,7 @@ export function EryaTaskApprovals({
                   </>
                 )}
                 {task.approval.kind &&
-                  !['canvas-layout', 'calendar', 'mail-draft', 'mail-send'].includes(
+                  !['canvas-layout', 'calendar', 'mail-draft', 'mail-send', 'web'].includes(
                     task.approval.kind,
                   ) && (
                     <pre
@@ -208,33 +214,35 @@ export function EryaTaskApprovals({
                       })
                     }
                   >
-                    {task.approval.kind === 'mail-send'
-                      ? '确认发送此完整草稿'
-                      : task.approval.kind === 'mail-draft'
-                        ? '确认保存本地草稿'
-                        : task.approval.kind === 'calendar'
-                          ? '确认日程改动'
-                          : task.approval.kind === 'notebook-create'
-                            ? '确认创建笔记本'
-                            : task.approval.kind === 'notebook-rename'
-                              ? '确认改名笔记本'
-                              : task.approval.kind === 'canvas-layout'
-                                ? '确认批量移动所选便签'
-                                : task.approval.kind === 'sticky-summary'
-                                  ? '确认创建总结便签'
-                                  : task.approval.kind?.startsWith('sticky-')
-                                    ? '确认提交便签改动'
-                                    : task.approval.kind === 'task-update'
-                                      ? '确认修改任务文本'
-                                      : task.approval.kind === 'task-complete'
-                                        ? '确认切换完成状态'
-                                        : task.approval.kind === 'task'
-                                          ? '确认创建任务'
-                                          : task.approval.kind === 'note-update'
-                                            ? '确认修改笔记'
-                                            : task.approval.kind === 'note'
-                                              ? '确认创建笔记'
-                                              : '确认创建书签'}
+                    {task.approval.kind === 'web'
+                      ? '确认执行此网页操作'
+                      : task.approval.kind === 'mail-send'
+                        ? '确认发送此完整草稿'
+                        : task.approval.kind === 'mail-draft'
+                          ? '确认保存本地草稿'
+                          : task.approval.kind === 'calendar'
+                            ? '确认日程改动'
+                            : task.approval.kind === 'notebook-create'
+                              ? '确认创建笔记本'
+                              : task.approval.kind === 'notebook-rename'
+                                ? '确认改名笔记本'
+                                : task.approval.kind === 'canvas-layout'
+                                  ? '确认批量移动所选便签'
+                                  : task.approval.kind === 'sticky-summary'
+                                    ? '确认创建总结便签'
+                                    : task.approval.kind?.startsWith('sticky-')
+                                      ? '确认提交便签改动'
+                                      : task.approval.kind === 'task-update'
+                                        ? '确认修改任务文本'
+                                        : task.approval.kind === 'task-complete'
+                                          ? '确认切换完成状态'
+                                          : task.approval.kind === 'task'
+                                            ? '确认创建任务'
+                                            : task.approval.kind === 'note-update'
+                                              ? '确认修改笔记'
+                                              : task.approval.kind === 'note'
+                                                ? '确认创建笔记'
+                                                : '确认创建书签'}
                   </button>
                   <button
                     disabled={busy}

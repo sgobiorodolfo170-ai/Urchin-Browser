@@ -46,6 +46,7 @@ import {
   buildWebUploadStateScript,
   type WebAutomationContents,
   type WebAutomationHost,
+  type WebApprovalContext,
   type WebTabSummary,
 } from '../../src/main/erya/web-automation';
 import {
@@ -802,6 +803,35 @@ describe('web.click 固定窄脚本', () => {
     expect(clicks).toBe(1);
     expect(result.name).toBe('已授权：请执行 web.click');
   });
+
+  it('审批预检返回标题、控件类型与表单字段名，不读取字段值', () => {
+    document.title = 'Fixture';
+    document.body.innerHTML =
+      '<form action="https://example.invalid/send" method="post"><input name="q" value="SECRET_VALUE"><button type="submit">发送</button></form>';
+    const button = document.querySelector('button')!;
+    const facts = window.eval(
+      buildWebClickPreflightScript({
+        refPath: elementPath(button),
+        role: 'button',
+        name: '发送',
+        tag: 'button',
+      }),
+    ) as Record<string, unknown>;
+    expect(facts).toMatchObject({
+      ok: true,
+      title: 'Fixture',
+      controlType: 'submit',
+      form: {
+        action: 'https://example.invalid/send',
+        method: 'post',
+        fieldCount: 1,
+        fieldNames: ['q'],
+        sensitive: false,
+      },
+    });
+    expect(JSON.stringify(facts)).not.toContain('SECRET_VALUE');
+    document.title = '';
+  });
 });
 
 describe('web.fill / web.select / web.scroll 固定窄脚本', () => {
@@ -1144,6 +1174,92 @@ describe('WebAutomationService.click', () => {
   });
 });
 
+const webClickApprovalContext = (digest: string): WebApprovalContext => ({
+  contextDigest: digest,
+  webContext: {
+    version: 1,
+    toolId: 'web.click',
+    action: 'click',
+    risk: { level: 'W', reasons: ['unknown-effect'] },
+    tabId: 'tab-1',
+    origin: 'https://example.invalid',
+    documentRevision: 'rev-1',
+    pageTitle: 'Fixture',
+    target: { role: 'button', name: '保存', tag: 'button' },
+  },
+});
+
+describe('web 审批摘要与 contextDigest', () => {
+  it('服务生成摘要；执行期事实变化在授权前拒绝', async () => {
+    const fake = createClickHost();
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareClick(service, fake);
+    fake.queueRaw(clickPreflightOk);
+    const args = webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 });
+    const context = await service.approvalContext(
+      { toolId: 'web.click', toolVersion: 1, arguments: args },
+      {
+        taskId: 'task-1',
+        workspaceId: 'workspace',
+        signal: new AbortController().signal,
+        deadline: null,
+      },
+    );
+    expect(context.contextDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(context.webContext).toMatchObject({
+      toolId: 'web.click',
+      action: 'click',
+      tabId: 'tab-1',
+      origin: 'https://example.invalid',
+      target: { role: 'button', name: '保存', tag: 'button' },
+    });
+
+    const execute = clickContext();
+    fake.queueRaw({ ...clickPreflightOk, controlType: 'submit' });
+    await expect(
+      service.click(args, { ...execute, expectedContextDigest: context.contextDigest }),
+    ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    expect(execute.authorize).not.toHaveBeenCalled();
+  });
+
+  it('fill 审批摘要只展示清洗后的非敏感文本', async () => {
+    const fake = createClickHost();
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareNode(service, fake, fillNode);
+    fake.queueRaw(fillPreflight);
+    const args = webFillArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      ref,
+      text: '  第一行\n第二行  ',
+    });
+    const context = await service.approvalContext(
+      { toolId: 'web.fill', toolVersion: 1, arguments: args },
+      {
+        taskId: 'task-1',
+        workspaceId: 'workspace',
+        signal: new AbortController().signal,
+        deadline: null,
+      },
+    );
+    expect(context.webContext.fillTextPreview).toBe('第一行 第二行');
+    expect(context.webContext.risk.reasons).toContain('form-write');
+  });
+
+  it('runtime 在审批创建时保存 digest/webContext，并把 digest 传入执行', async () => {
+    const digest = 'a'.repeat(64);
+    const fixture = await awaitingClick({ schemaVersion: 1, steps: [clickProposal] }, 'ok', () =>
+      Promise.resolve(webClickApprovalContext(digest)),
+    );
+    expect(fixture.approval.contextDigest).toBe(digest);
+    expect(fixture.approval.webContext?.toolId).toBe('web.click');
+    const approved = fixture.approve(fixture.approval);
+    const done = await fixture.runtime.runNext(fixture.ui, approved.id, approved.revision);
+    expect(done.state).toBe('completed');
+    expect(fixture.executionContexts()).toEqual([digest]);
+  });
+});
+
 async function prepareNode(
   service: WebAutomationService,
   fake: ClickHost,
@@ -1346,9 +1462,11 @@ interface ClickReceipt {
 function createWebClickRuntime(
   script: unknown,
   behavior: 'ok' | 'pre-effect-fail' | 'verify-fail' = 'ok',
+  approvalContext?: () => Promise<WebApprovalContext>,
 ) {
   const receipts = new Map<string, ClickReceipt>();
   const writes: string[] = [];
+  const executionContexts: (string | undefined)[] = [];
   let verifyResult = behavior !== 'verify-fail';
   let verifyCalls = 0;
   const current = {
@@ -1366,7 +1484,9 @@ function createWebClickRuntime(
     createBookmark: () => Promise.reject(Error('unexpected write')),
     findBookmarkReceipt: () => Promise.resolve(null),
     verifyBookmark: () => Promise.resolve(false),
-    writeWeb: (proposal: WebWriteProposal, operationId, _signal, authorize) => {
+    ...(approvalContext ? { approvalContext: () => approvalContext() } : {}),
+    writeWeb: (proposal: WebWriteProposal, operationId, _signal, authorize, context) => {
+      executionContexts.push(context.expectedContextDigest);
       if (behavior === 'pre-effect-fail') return Promise.reject(new Error('REVISION_CONFLICT'));
       authorize();
       writes.push(operationId);
@@ -1451,6 +1571,7 @@ function createWebClickRuntime(
     task,
     approve: (approval: { id: string; revision: number }) => decide(approval, 'approve'),
     writes: () => [...writes],
+    executionContexts: () => [...executionContexts],
     verifyCalls: () => verifyCalls,
     passVerify: () => {
       verifyResult = true;
@@ -1458,8 +1579,12 @@ function createWebClickRuntime(
   };
 }
 
-async function awaitingClick(script: unknown, behavior?: 'ok' | 'pre-effect-fail' | 'verify-fail') {
-  const fixture = createWebClickRuntime(script, behavior);
+async function awaitingClick(
+  script: unknown,
+  behavior?: 'ok' | 'pre-effect-fail' | 'verify-fail',
+  approvalContext?: () => Promise<WebApprovalContext>,
+) {
+  const fixture = createWebClickRuntime(script, behavior, approvalContext);
   const grant = fixture.grant();
   let current = fixture.task(grant.grantId);
   current = await fixture.runtime.plan(fixture.ui, current.id, current.revision);
@@ -2402,6 +2527,31 @@ describe('web.submitApproved 固定窄脚本', () => {
       window.eval(buildWebSubmitScript({ ...args, expectedSignature: '00000000' })),
     ).toMatchObject({ changed: true });
     expect(submitted).toBe(1);
+  });
+
+  it('隐藏 CSRF 字段参与摘要，但不被当作密码字段阻断', () => {
+    document.body.innerHTML =
+      '<form action="https://example.invalid/submit" method="post"><input type="hidden" name="csrf_token" value="a"><input name="title" value="b"><button type="submit">提交</button></form>';
+    const form = document.querySelector('form')!;
+    const button = document.querySelector('button')!;
+    const args = {
+      form: { refPath: elementPath(form), role: 'form', name: '', tag: 'form' },
+      submitter: {
+        refPath: elementPath(button),
+        role: 'button',
+        name: '提交',
+        tag: 'button',
+      },
+    };
+    const first = window.eval(buildWebSubmitPreflightScript(args)) as {
+      ok?: boolean;
+      fieldCount?: number;
+      signature?: string;
+    };
+    expect(first).toMatchObject({ ok: true, fieldCount: 2 });
+    document.querySelector<HTMLInputElement>('input[name=csrf_token]')!.value = 'changed';
+    const second = window.eval(buildWebSubmitPreflightScript(args)) as { signature?: string };
+    expect(second.signature).not.toBe(first.signature);
   });
 
   it('页面注入文字不进入摘要，也不改变提交目标', () => {

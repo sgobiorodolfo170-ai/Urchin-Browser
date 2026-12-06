@@ -641,6 +641,100 @@ export const eryaOperationReceiptSchema = z
 
 /** WEB-02 网页写操作：只接受宿主签发的 ElementRef 与 captureId。 */
 export const webDialogRefSchema = z.string().regex(/^dlg-[a-z0-9]{8,40}$/);
+/** 审批卡展示用风险原因；全部由宿主推导，页面文字只能作为输入信号。 */
+export const webApprovalRiskReasonSchema = z.enum([
+  'submit-form',
+  'form-write',
+  'navigate',
+  'open-tab',
+  'cross-origin',
+  'download',
+  'upload',
+  'dialog',
+  'sensitive-field',
+  'high-impact',
+  'unknown-effect',
+]);
+export const webApprovalTargetSchema = z
+  .object({
+    role: webRoleSchema,
+    name: z.string().max(120),
+    tag: z.string().max(32),
+    controlType: z.string().max(32).optional(),
+    checked: z.enum(['true', 'false', 'mixed']).optional(),
+  })
+  .strict();
+export const webApprovalDestinationSchema = z
+  .object({ origin: webOriginSchema, path: z.string().max(160) })
+  .strict();
+export const webApprovalFormSchema = z
+  .object({
+    origin: webOriginSchema,
+    path: z.string().max(160).optional(),
+    method: z.enum(['get', 'post']).optional(),
+    enctype: z.string().max(64).optional(),
+    fieldCount: z.number().int().min(0).max(50),
+    fieldNames: z.array(z.string().max(120)).max(20),
+    sensitive: z.boolean().optional(),
+  })
+  .strict();
+export const webApprovalDialogSchema = z
+  .object({
+    type: z.enum(['alert', 'confirm', 'prompt', 'beforeunload']),
+    messagePreview: z.string().max(160),
+    decision: z.enum(['accept', 'dismiss']).optional(),
+  })
+  .strict();
+export const webApprovalUploadSchema = z
+  .object({ accept: z.string().max(160).optional(), multiple: z.boolean() })
+  .strict();
+export const webApprovalDownloadSchema = z
+  .object({ filenamePreview: z.string().max(160).optional() })
+  .strict();
+/** 审批期宿主摘要；digest 单独存放，不把页面正文/字段值纳入。 */
+export const webApprovalSummarySchema = z
+  .object({
+    version: z.literal(1),
+    toolId: z.enum([
+      'web.click',
+      'web.fill',
+      'web.select',
+      'web.handleDialog',
+      'web.upload',
+      'web.expectDownload',
+      'web.submitApproved',
+    ]),
+    action: z.enum([
+      'click',
+      'fill',
+      'select',
+      'handle-dialog',
+      'upload',
+      'expect-download',
+      'submit',
+    ]),
+    risk: z
+      .object({
+        level: z.enum(['W', 'H']),
+        reasons: z.array(webApprovalRiskReasonSchema).min(1).max(8),
+      })
+      .strict(),
+    tabId: id,
+    origin: webOriginSchema,
+    documentRevision: id,
+    pageTitle: z.string().max(120),
+    target: webApprovalTargetSchema.optional(),
+    /** 仅非敏感 fill 文本用于审批确认；不进 journal/日志。 */
+    fillTextPreview: z.string().max(200).optional(),
+    destination: webApprovalDestinationSchema.optional(),
+    form: webApprovalFormSchema.optional(),
+    dialog: webApprovalDialogSchema.optional(),
+    upload: webApprovalUploadSchema.optional(),
+    download: webApprovalDownloadSchema.optional(),
+  })
+  .strict();
+export type WebApprovalSummary = z.infer<typeof webApprovalSummarySchema>;
+export type WebApprovalRiskReason = z.infer<typeof webApprovalRiskReasonSchema>;
 export const webBlockedReasonSchema = z.enum([
   'stale-target',
   'sensitive-field',

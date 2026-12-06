@@ -57,9 +57,10 @@ import {
   mailDraftInputSchema,
   stickyGeometrySchema,
   selectedStickyListContextSchema,
+  type WebApprovalSummary,
 } from '../../shared/erya-contract';
 import { EryaPreviewWindows } from './preview-windows';
-import type { EryaPrincipal } from './runtime';
+import type { EryaPrincipal, WebWriteProposal } from './runtime';
 import { EryaModelSettingsStore } from './model-settings';
 import { EryaNetworkModel } from './network-model';
 import { EryaChatSession, type EryaChatOptions } from './chat-session';
@@ -78,6 +79,30 @@ import type { z } from 'zod';
 import type { memorySelectionSchema } from '../../shared/erya-memory';
 import { SecretStoreImpl } from '../storage/secret-store';
 import { ElectronSafeStorage } from '../storage/electron-safe-storage';
+const webApprovalActionOf = (toolId: WebWriteProposal['toolId']): WebApprovalSummary['action'] =>
+  toolId === 'web.click'
+    ? 'click'
+    : toolId === 'web.fill'
+      ? 'fill'
+      : toolId === 'web.select'
+        ? 'select'
+        : toolId === 'web.handleDialog'
+          ? 'handle-dialog'
+          : toolId === 'web.upload'
+            ? 'upload'
+            : toolId === 'web.expectDownload'
+              ? 'expect-download'
+              : 'submit';
+const webApprovalTitleOf = (action: WebApprovalSummary['action']) =>
+  ({
+    click: '确认点击网页元素',
+    fill: '确认填写网页字段',
+    select: '确认选择网页选项',
+    'handle-dialog': '确认处理网页弹窗',
+    upload: '确认选择并附加文件',
+    'expect-download': '确认触发网页下载',
+    submit: '确认提交网页表单',
+  })[action];
 interface Group {
   policy: EryaPolicy;
   autoTasks: Set<string>;
@@ -589,6 +614,7 @@ export function installEryaPreview(
           waitWeb: (args, context) => webAutomation.waitFor(args, context),
           scrollWeb: (args, context) => webAutomation.scroll(args, context),
           verifyWebPage: (args, context) => webAutomation.verifyPage(args, context),
+          approvalContext: (proposal, context) => webAutomation.approvalContext(proposal, context),
           writeWeb: (proposal, operationId, signal, authorize, context) => {
             const writeContext = {
               taskId: context.taskId,
@@ -597,6 +623,9 @@ export function installEryaPreview(
               deadline: context.deadline,
               operationId,
               authorize,
+              ...(context.expectedContextDigest
+                ? { expectedContextDigest: context.expectedContextDigest }
+                : {}),
             };
             if (proposal.toolId === 'web.click')
               return webAutomation.click(proposal.arguments, writeContext);
@@ -2041,7 +2070,78 @@ export function installEryaPreview(
                                           )
                                           ?.title.slice(0, 512) ?? '文件夹已变化',
                                     }
-                                  : null,
+                                  : step?.proposal.toolId.startsWith('web.') && step.approval
+                                    ? (() => {
+                                        if (
+                                          windows.owner(b.sender)?.role !== 'assistant' &&
+                                          !isComposer(b)
+                                        )
+                                          return null;
+                                        const p = step.proposal as WebWriteProposal;
+                                        const approval = step.approval;
+                                        const live = pages.document(
+                                          p.arguments.resource.resourceId,
+                                        );
+                                        const webDetails: WebApprovalSummary =
+                                          approval.webContext ?? {
+                                            version: 1,
+                                            toolId: p.toolId,
+                                            action: webApprovalActionOf(p.toolId),
+                                            risk: {
+                                              level:
+                                                p.toolId === 'web.upload' ||
+                                                p.toolId === 'web.submitApproved'
+                                                  ? 'H'
+                                                  : 'W',
+                                              reasons: ['unknown-effect'],
+                                            },
+                                            tabId: p.arguments.resource.resourceId,
+                                            origin: live?.origin ?? 'https://invalid.invalid',
+                                            documentRevision:
+                                              live?.documentRevision ?? `missing-${step.id}`,
+                                            pageTitle: '页面上下文不可用',
+                                          };
+                                        const grant = state?.grants.find(
+                                          (g) => g.id === approval.grantId,
+                                        );
+                                        const valid =
+                                          !!grant &&
+                                          !grant.revoked &&
+                                          (grant.expiresAt === null ||
+                                            grant.expiresAt > Date.now()) &&
+                                          grant.revision === approval.grantRevision &&
+                                          grant.tools.includes(p.toolId) &&
+                                          grant.resources.some(
+                                            (ref) =>
+                                              JSON.stringify(ref) ===
+                                              JSON.stringify(p.arguments.resource),
+                                          ) &&
+                                          !!approval.contextDigest &&
+                                          !!approval.webContext &&
+                                          !!live &&
+                                          live.origin === webDetails.origin &&
+                                          live.documentRevision === webDetails.documentRevision;
+                                        return {
+                                          id: approval.id,
+                                          revision: approval.revision,
+                                          kind: 'web' as const,
+                                          title: webApprovalTitleOf(webDetails.action),
+                                          content: '',
+                                          folder: '网页',
+                                          url: webDetails.origin,
+                                          valid,
+                                          webDetails,
+                                          ...(approval.contextDigest
+                                            ? {
+                                                contextDigestShort: approval.contextDigest.slice(
+                                                  0,
+                                                  8,
+                                                ),
+                                              }
+                                            : {}),
+                                        };
+                                      })()
+                                    : null,
           };
         }),
       ),

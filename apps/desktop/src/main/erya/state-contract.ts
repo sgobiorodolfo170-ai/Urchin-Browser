@@ -9,6 +9,7 @@ import {
   eryaEventSchema,
   validNoteSequence,
   isEryaWriteTool,
+  webApprovalSummarySchema,
 } from '../../shared/erya-contract';
 import { bookmarkReceiptSchema } from '../bookmarks/approved-create';
 const id = z.string().min(1).max(80);
@@ -28,8 +29,12 @@ export const storedApprovalSchema = z
     grantId: id,
     grantRevision: revision,
     consumed: z.boolean(),
+    /** web 写审批的页面上下文绑定；非 web 审批保持缺失。 */
+    contextDigest: digest.optional(),
+    webContext: webApprovalSummarySchema.optional(),
   })
-  .strict();
+  .strict()
+  .refine((approval) => !approval.contextDigest || !!approval.webContext);
 export const storedStepSchema = z
   .object({
     id,

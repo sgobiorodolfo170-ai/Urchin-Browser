@@ -127,6 +127,125 @@ function EventFields({ event }: { event: CalendarEventInput }) {
     </>
   );
 }
+const webActionNames: Record<string, string> = {
+  click: '点击网页元素',
+  fill: '填写网页字段',
+  select: '选择网页选项',
+  'handle-dialog': '处理网页弹窗',
+  upload: '选择并附加文件',
+  'expect-download': '触发网页下载',
+  submit: '提交网页表单',
+};
+const webRiskReasonNames: Record<string, string> = {
+  'submit-form': '可能提交表单',
+  'form-write': '可能修改表单字段',
+  navigate: '可能导航到其他页面',
+  'open-tab': '可能打开新标签',
+  'cross-origin': '可能前往其他站点',
+  download: '可能触发下载',
+  upload: '可能向站点上传文件',
+  dialog: '可能处理网页弹窗',
+  'sensitive-field': '表单含敏感字段',
+  'high-impact': '目标可能是支付/删除/发送等高影响操作',
+  'unknown-effect': '页面效果无法完全预判',
+};
+export function WebApprovalPreview({ approval }: { approval: Approval }) {
+  const details = approval.webDetails;
+  if (!details) return null;
+  return (
+    <section aria-label="网页操作审批详情" style={{ overflowWrap: 'anywhere' }}>
+      <dl>
+        <dt>操作</dt>
+        <dd>{webActionNames[details.action] ?? details.action}</dd>
+        <dt>风险</dt>
+        <dd>{details.risk.level === 'H' ? '高风险，需逐次确认' : '常规写操作'}</dd>
+        <dt>风险原因</dt>
+        <dd>
+          {details.risk.reasons.map((reason) => webRiskReasonNames[reason] ?? reason).join('；')}
+        </dd>
+        <dt>页面</dt>
+        <dd>{details.origin}</dd>
+        <dt>页面标题（页面自称，仅供参考）</dt>
+        <dd>{details.pageTitle || '（无）'}</dd>
+        {details.target && (
+          <>
+            <dt>目标</dt>
+            <dd>
+              {details.target.role} · {details.target.name || '（无名称）'}
+              {details.target.controlType ? ` · ${details.target.controlType}` : ''}
+            </dd>
+          </>
+        )}
+        {details.destination && (
+          <>
+            <dt>目标地址</dt>
+            <dd>
+              {details.destination.origin}
+              {details.destination.path}
+            </dd>
+          </>
+        )}
+        {details.fillTextPreview && (
+          <>
+            <dt>拟填写文本（仅本次确认）</dt>
+            <dd>
+              <q>{details.fillTextPreview}</q>
+            </dd>
+          </>
+        )}
+        {details.form && (
+          <>
+            <dt>表单</dt>
+            <dd>
+              {details.form.method ? `${details.form.method.toUpperCase()} ` : ''}
+              {details.form.origin}
+              {details.form.path ?? ''} · {details.form.fieldCount} 个字段
+            </dd>
+            <dt>字段</dt>
+            <dd>{details.form.fieldNames.join('；') || '（无命名字段）'}</dd>
+            {details.form.sensitive && <p>表单含敏感字段，执行时会交给用户处理。</p>}
+          </>
+        )}
+        {details.dialog && (
+          <>
+            <dt>弹窗类型</dt>
+            <dd>{details.dialog.type}</dd>
+            <dt>弹窗内容（页面自称）</dt>
+            <dd>
+              <q>{details.dialog.messagePreview || '（空）'}</q>
+            </dd>
+            <dt>拟处理</dt>
+            <dd>{details.dialog.decision === 'dismiss' ? '关闭弹窗' : '接受弹窗'}</dd>
+          </>
+        )}
+        {details.upload && (
+          <>
+            <dt>文件控件</dt>
+            <dd>
+              {details.upload.multiple ? '允许多文件' : '单文件'}
+              {details.upload.accept ? `；接受：${details.upload.accept}` : ''}
+            </dd>
+          </>
+        )}
+        {details.download && (
+          <>
+            <dt>下载目标</dt>
+            <dd>
+              {details.download.filenamePreview?.trim()
+                ? details.download.filenamePreview
+                : '（未命名）'}
+            </dd>
+          </>
+        )}
+      </dl>
+      {!approval.valid && <p role="alert">页面或授权已变化，不能继续批准。请重新观察并审批。</p>}
+      <p>本次操作不会自动重试；结果未知时只能核查回执或重新规划。</p>
+      {approval.contextDigestShort && (
+        <p>上下文指纹：{approval.contextDigestShort}（仅用于核对，不构成安全承诺）</p>
+      )}
+    </section>
+  );
+}
 export function CalendarApprovalPreview({ approval }: { approval: Approval }) {
   const details = approval.calendarDetails;
   if (!approval.valid || !details) return null;

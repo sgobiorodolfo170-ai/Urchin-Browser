@@ -72,6 +72,46 @@ describe('Erya distinct role bubbles', () => {
     expect(screen.queryByText(/longImplementation/)).not.toBeInTheDocument();
     expect(screen.getByLabelText('回复要点').textContent.length).toBeLessThan(280);
   });
+  it('renders web approval summary and keeps page text inert', () => {
+    const snapshot = data();
+    snapshot.tasks[0]!.approval = {
+      ...snapshot.tasks[0]!.approval!,
+      kind: 'web',
+      title: '确认点击网页元素',
+      folder: '网页',
+      url: 'https://example.invalid',
+      content: '',
+      valid: true,
+      contextDigestShort: 'abcdef12',
+      webDetails: {
+        version: 1,
+        toolId: 'web.click',
+        action: 'click',
+        risk: { level: 'W', reasons: ['navigate', 'sensitive-field'] },
+        tabId: 'tab-1',
+        origin: 'https://example.invalid',
+        documentRevision: 'rev-1',
+        pageTitle: '<script>alert(1)</script> 页面',
+        target: { role: 'button', name: '提交 <img src=x>', tag: 'button', controlType: 'submit' },
+        destination: { origin: 'https://example.invalid', path: '/next' },
+        form: {
+          origin: 'https://example.invalid',
+          path: '/next',
+          method: 'post',
+          fieldCount: 1,
+          fieldNames: ['q'],
+          sensitive: true,
+        },
+      },
+    };
+    render(<EryaTaskApprovals data={snapshot} onChange={() => undefined} />);
+    expect(screen.getByLabelText('网页操作审批详情')).toBeInTheDocument();
+    expect(screen.getByText('<script>alert(1)</script> 页面')).toBeInTheDocument();
+    expect(screen.getByText('提交 <img src=x>', { exact: false })).toBeInTheDocument();
+    expect(screen.getByText(/本次操作不会自动重试/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '确认执行此网页操作' })).toBeEnabled();
+  });
+
   it.each([true, false])(
     'requires independent batch layout approval and disables stale cards: %s',
     async (valid) => {

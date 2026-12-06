@@ -26,6 +26,7 @@ import {
   type EryaProposal,
   type EryaErrorCode,
   type EryaEvent,
+  type WebApprovalSummary,
 } from '../../shared/erya-contract';
 import { parseEryaModelPlan, toolDefinition } from './registry';
 import { bookmarkReceiptSchema as receiptSchema } from '../bookmarks/approved-create';
@@ -229,12 +230,28 @@ export interface EryaPrototypeDomains {
       deadline: number | null;
     },
   ): Promise<unknown>;
+  /** 审批前只读解析 web 写目标；不产生效果，不调用 authorize。 */
+  approvalContext?(
+    proposal: WebWriteProposal,
+    context: {
+      taskId: string;
+      workspaceId: string;
+      owner: EryaPrincipal;
+      signal: AbortSignal;
+      deadline: number | null;
+    },
+  ): Promise<{ contextDigest: string; webContext: WebApprovalSummary }>;
   writeWeb?(
     proposal: WebWriteProposal,
     operationId: string,
     signal: AbortSignal,
     authorize: () => void,
-    context: { taskId: string; workspaceId: string; deadline: number | null },
+    context: {
+      taskId: string;
+      workspaceId: string;
+      deadline: number | null;
+      expectedContextDigest?: string;
+    },
   ): Promise<unknown>;
   findWebReceipt?(operationId: string): Promise<unknown>;
   verifyWeb?(receipt: EryaReceipt, proposal: WebWriteProposal): Promise<boolean>;
@@ -276,7 +293,7 @@ function fail(code: EryaErrorCode): never {
   throw new EryaFault(code);
 }
 const copy = <T>(value: T): T => structuredClone(value);
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
   if (value && typeof value === 'object')
     return (
@@ -306,6 +323,9 @@ export interface Approval {
   grantId: string;
   grantRevision: number;
   consumed: boolean;
+  /** web 写审批的页面上下文摘要与绑定值；非 web 审批不设置。 */
+  contextDigest?: string;
+  webContext?: WebApprovalSummary;
 }
 export interface Step {
   id: string;
@@ -797,8 +817,8 @@ export class EryaPrototypeRuntime {
     this.sameOwner(task.owner, grant.owner);
     return grant;
   }
-  private binding(task: Task, step: Step, grant: Grant) {
-    return hash([
+  private binding(task: Task, step: Step, grant: Grant, contextDigest?: string) {
+    const parts: unknown[] = [
       task.id,
       step.id,
       task.owner,
@@ -808,7 +828,15 @@ export class EryaPrototypeRuntime {
       grant.id,
       grant.revision,
       this.deps.policy?.revision(),
-    ]);
+    ];
+    if (isWebWrite(step.proposal)) {
+      const digest = contextDigest ?? step.approval?.contextDigest;
+      if (!digest) {
+        // 旧测试域可以不提供 approvalContext；生产 web 写审批必须带 digest。
+        if (this.deps.domains.approvalContext) fail('REVISION_CONFLICT');
+      } else parts.push(digest);
+    }
+    return hash(parts);
   }
   decide(handle: Handle, raw: unknown) {
     const { actor, payload } = this.request(handle, raw, approvalDecisionSchema);
@@ -866,17 +894,52 @@ export class EryaPrototypeRuntime {
     if (task.calls >= task.input.budget.maxToolCalls) fail('BUDGET_EXCEEDED');
     if (toolDefinition(step.proposal.toolId).access === 'write') {
       for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
+      let webApproval: { contextDigest: string; webContext: WebApprovalSummary } | undefined;
+      if (isWebWrite(step.proposal) && this.deps.domains.approvalContext) {
+        task.busy = true;
+        try {
+          webApproval = await this.deps.domains.approvalContext(copy(step.proposal), {
+            taskId: task.id,
+            workspaceId: task.owner.workspaceId,
+            owner: copy(task.owner),
+            signal: new AbortController().signal,
+            deadline:
+              grant.expiresAt === null
+                ? this.deps.now() + 3000
+                : Math.min(grant.expiresAt, this.deps.now() + 3000),
+          });
+          this.task(handle, id);
+          if (task.cancelled) fail('CANCELLED');
+          this.resource(task.owner, step.proposal.arguments.resource);
+          this.grantStillValid(grant);
+        } catch (error) {
+          task.state = task.cancelled ? 'cancelled' : 'paused';
+          step.state = task.cancelled ? 'cancelled' : 'failed';
+          this.event(
+            task,
+            'task.state_changed',
+            step,
+            error instanceof EryaFault ? error.code : 'TOOL_FAILED',
+          );
+          throw error;
+        } finally {
+          task.busy = false;
+        }
+      }
       if (!step.approval) {
         step.approval = {
           id: randomUUID(),
           revision: 1,
           decision: 'pending',
-          binding: this.binding(task, step, grant),
+          binding: this.binding(task, step, grant, webApproval?.contextDigest),
           grantId: grant.id,
           grantRevision: grant.revision,
           expiresAt:
             grant.expiresAt === null ? null : Math.min(this.deps.now() + 600000, grant.expiresAt),
           consumed: false,
+          ...(webApproval
+            ? { contextDigest: webApproval.contextDigest, webContext: webApproval.webContext }
+            : {}),
         };
         let automatic = false;
         try {
@@ -1083,6 +1146,9 @@ export class EryaPrototypeRuntime {
                         taskId: task.id,
                         workspaceId: task.owner.workspaceId,
                         deadline: grant.expiresAt,
+                        ...(step.approval?.contextDigest
+                          ? { expectedContextDigest: step.approval.contextDigest }
+                          : {}),
                       },
                     )
                   : step.proposal.toolId === 'bookmark.create'

@@ -15,6 +15,8 @@ import {
   webGapKindSchema,
   webRoleSchema,
   webUploadFileSchema,
+  type WebApprovalRiskReason,
+  type WebApprovalSummary,
   type EryaResourceRef,
   type EryaWebLocateArgs,
   type EryaWebLocateResult,
@@ -41,7 +43,7 @@ import {
   type EryaWebWaitForArgs,
   type EryaWebWaitForResult,
 } from '../../shared/erya-contract';
-import { EryaFault, type EryaReceipt } from './runtime';
+import { canonical, EryaFault, type EryaReceipt, type WebWriteProposal } from './runtime';
 
 export const WEB_FRAME_REF = 'main' as const;
 
@@ -202,6 +204,14 @@ export interface WebWriteContext extends WebObserveContext {
   readonly operationId: string;
   /** 复检通过、即将产生效果前由 runtime 注入；用于区分「未执行」与 outcome_unknown。 */
   readonly authorize: () => void;
+  /** 审批期 contextDigest；存在时执行前必须复算一致。 */
+  readonly expectedContextDigest?: string;
+}
+
+/** 宿主审批摘要与绑定值；只用于可信 UI 与 binding，不返回模型。 */
+export interface WebApprovalContext {
+  readonly contextDigest: string;
+  readonly webContext: WebApprovalSummary;
 }
 
 interface WebJournalBase {
@@ -320,6 +330,34 @@ const rawWaitProbeSchema = z
 type RawWaitProbe = z.infer<typeof rawWaitProbeSchema>;
 
 const rawClickCheckedSchema = z.enum(['true', 'false', 'mixed']).nullable().optional();
+const rawApprovalFormSchema = z
+  .object({
+    action: z.string().max(2048),
+    method: z.string().max(16),
+    enctype: z.string().max(64),
+    fieldCount: z.number().int().min(0).max(WEB_SUBMIT_MAX_FIELDS),
+    fieldNames: z.array(z.string().max(120)).max(20),
+    sensitive: z.boolean().optional(),
+  })
+  .strict();
+const rawApprovalFactsShape = {
+  title: z.string().max(300).optional(),
+  controlType: z.string().max(32).optional(),
+  targetAttr: z.string().max(16).optional(),
+  href: z.string().max(2048).optional(),
+  accept: z.string().max(160).optional(),
+  multiple: z.boolean().optional(),
+  form: rawApprovalFormSchema.optional(),
+};
+interface RawApprovalFacts {
+  title?: string;
+  controlType?: string;
+  targetAttr?: string;
+  href?: string;
+  accept?: string;
+  multiple?: boolean;
+  form?: z.infer<typeof rawApprovalFormSchema>;
+}
 const rawClickPreflightSchema = z
   .object({
     missing: z.boolean().optional(),
@@ -329,6 +367,7 @@ const rawClickPreflightSchema = z
     checked: rawClickCheckedSchema,
     expanded: z.boolean().nullable().optional(),
     disabled: z.boolean().optional(),
+    ...rawApprovalFactsShape,
   })
   .strict();
 const rawClickSchema = z
@@ -371,6 +410,7 @@ const rawFillPreflightSchema = z
     inputType: z.string().max(32).optional(),
     maxLength: z.number().int().min(-1).max(1000000).optional(),
     currentLength: z.number().int().min(0).max(1000000).optional(),
+    ...rawApprovalFactsShape,
   })
   .strict();
 const rawFillSchema = z
@@ -410,6 +450,7 @@ const rawSelectPreflightSchema = z
     targetIndex: z.number().int().min(0).max(10000).optional(),
     targetValue: z.string().max(200).optional(),
     targetLabel: z.string().max(200).optional(),
+    ...rawApprovalFactsShape,
   })
   .strict();
 const rawSelectSchema = z
@@ -463,7 +504,7 @@ const rawUploadPreflightSchema = z
     stale: z.boolean().optional(),
     blocked: webBlockedReasonSchema.optional(),
     ok: z.boolean().optional(),
-    multiple: z.boolean().optional(),
+    ...rawApprovalFactsShape,
   })
   .strict();
 const rawUploadMarkSchema = z
@@ -509,6 +550,7 @@ const rawSubmitProbeSchema = z
       .regex(/^[0-9a-f]{8}$/)
       .optional(),
     submitter: z.boolean().optional(),
+    title: z.string().max(300).optional(),
   })
   .strict();
 const rawSubmitExecuteSchema = z
@@ -727,6 +769,62 @@ function webDomPrelude(): string {
   };`;
 }
 
+/** 审批期只读事实：标题、控件类型、链接/表单目标；不读取字段值。 */
+function webApprovalFacts(): string {
+  return `  const approvalFactsOf = (el) => {
+    const tag = el.tagName.toLowerCase();
+    const type = tag === 'input'
+      ? String(el.getAttribute('type') || 'text').toLowerCase()
+      : tag === 'button'
+        ? String(el.type || 'submit').toLowerCase()
+        : tag === 'select'
+          ? (el.multiple === true ? 'select-multiple' : 'select-one')
+          : tag;
+    const href = (tag === 'a' || tag === 'area') ? String(el.href || '').slice(0, 2048) : '';
+    const targetAttr = String(el.getAttribute('target') || '').slice(0, 16);
+    const form = el.form && el.form.tagName && el.form.tagName.toLowerCase() === 'form' ? el.form : null;
+    let formInfo = null;
+    if (form) {
+      const fieldNames = [];
+      let fieldCount = 0;
+      let sensitive = false;
+      const controls = form.elements;
+      for (let index = 0; index < controls.length; index += 1) {
+        const control = controls[index];
+        const controlTag = control && control.tagName ? control.tagName.toLowerCase() : '';
+        if (controlTag !== 'input' && controlTag !== 'select' && controlTag !== 'textarea') continue;
+        const fieldName = String(control.name || '').slice(0, 120);
+        if (!fieldName) continue;
+        fieldCount += 1;
+        if (fieldNames.length < 20) fieldNames.push(fieldName);
+        const controlType = controlTag === 'input'
+          ? String(control.getAttribute('type') || 'text').toLowerCase()
+          : controlTag;
+        const auto = String(control.getAttribute('autocomplete') || '').toLowerCase();
+        const hint = [control.getAttribute('name'), control.id, control.getAttribute('aria-label')].filter(Boolean).join(' ');
+        if (controlType !== 'hidden' && (controlType === 'password' || /(^|\\s)(current-password|new-password|one-time-code|cc-number|cc-csc)(\\s|$)/.test(auto) || /(pass(word)?|pwd|otp|one.?time|cvv|cvc|card.?number|secret|token|credential)/i.test(hint))) sensitive = true;
+      }
+      formInfo = {
+        action: String(form.action || location.href).slice(0, 2048),
+        method: String(form.method || 'get').toLowerCase().slice(0, 16),
+        enctype: String(form.enctype || 'application/x-www-form-urlencoded').slice(0, 64),
+        fieldCount: Math.min(fieldCount, ${WEB_SUBMIT_MAX_FIELDS}),
+        fieldNames: fieldNames,
+        sensitive: sensitive,
+      };
+    }
+    return {
+      title: String(document.title || '').slice(0, 300),
+      controlType: String(type || '').slice(0, 32),
+      targetAttr: targetAttr,
+      href: href,
+      accept: tag === 'input' && type === 'file' ? String(el.getAttribute('accept') || '').slice(0, 160) : '',
+      multiple: el.multiple === true,
+      form: formInfo,
+    };
+  };`;
+}
+
 export interface WebClickTargetArgs {
   readonly refPath: string;
   readonly role: string;
@@ -739,6 +837,7 @@ export function buildWebClickPreflightScript(args: WebClickTargetArgs): string {
   return `(() => {
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
+${webApprovalFacts()}
   const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
   if (!el || !el.isConnected) return { missing: true };
   const role = roleOf(el);
@@ -755,6 +854,7 @@ ${webDomPrelude()}
     checked: checked === undefined ? null : checked,
     expanded: expanded === undefined ? null : expanded,
     disabled: false,
+    ...approvalFactsOf(el),
   };
 })()`;
 }
@@ -857,13 +957,14 @@ export function buildWebUploadPreflightScript(args: WebClickTargetArgs): string 
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
 ${webFileGuard()}
+${webApprovalFacts()}
   const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
   if (!el || !el.isConnected) return { missing: true };
   const role = roleOf(el);
   const name = role ? nameOf(el, role) : '';
   const tag = el.tagName.toLowerCase();
   if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
-  return fileInputOf(el);
+  return { ...fileInputOf(el), ...approvalFactsOf(el) };
 })()`;
 }
 
@@ -939,9 +1040,10 @@ function webSubmitPrelude(): string {
     return hash.toString(16).padStart(8, '0');
   };
   const sensitiveField = (type, auto, hint) =>
-    type === 'password' ||
-    /(^|\\s)(current-password|new-password|one-time-code|cc-number|cc-csc)(\\s|$)/.test(auto) ||
-    /(pass(word)?|pwd|otp|one.?time|cvv|cvc|card.?number)/i.test(hint);
+    type !== 'hidden' &&
+    (type === 'password' ||
+      /(^|\\s)(current-password|new-password|one-time-code|cc-number|cc-csc)(\\s|$)/.test(auto) ||
+      /(pass(word)?|pwd|otp|one.?time|cvv|cvc|card.?number)/i.test(hint));
   const targetOf = (spec) => {
     const el = spec && spec.refPath ? resolvePath(spec.refPath) : null;
     if (!el || !el.isConnected) return { missing: true };
@@ -1032,7 +1134,10 @@ ${webSubmitPrelude()}
   if (found.blocked) return { blocked: found.blocked };
   const info = signatureOf(found.form);
   if (info.blocked) return { blocked: info.blocked };
-  return Object.assign({}, info, { submitter: !!ARGS.submitter });
+  return Object.assign({}, info, {
+    submitter: !!ARGS.submitter,
+    title: String(document.title || '').slice(0, 300),
+  });
 })()`;
 }
 
@@ -1112,13 +1217,14 @@ export function buildWebFillPreflightScript(args: WebClickTargetArgs): string {
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
 ${webFieldGuard()}
+${webApprovalFacts()}
   const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
   if (!el || !el.isConnected) return { missing: true };
   const role = roleOf(el);
   const name = role ? nameOf(el, role) : '';
   const tag = el.tagName.toLowerCase();
   if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
-  return fieldInfoOf(el);
+  return { ...fieldInfoOf(el), ...approvalFactsOf(el) };
 })()`;
 }
 
@@ -1179,6 +1285,7 @@ export function buildWebSelectPreflightScript(
   return `(() => {
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
+${webApprovalFacts()}
   const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
   if (!el || !el.isConnected) return { missing: true };
   const role = roleOf(el);
@@ -1195,6 +1302,7 @@ ${webDomPrelude()}
     selectedIndex: el.selectedIndex,
     selectedValue: selected ? String(selected.value).slice(0, 200) : '',
     selectedLabel: selected ? String(selected.label || selected.textContent || '').trim().slice(0, 200) : '',
+    ...approvalFactsOf(el),
   };
   if (matches.length === 0) return { blocked: 'stale-target', ...base };
   if (matches.length > 1) return { blocked: 'not-unique', ...base };
@@ -1514,6 +1622,43 @@ const fingerprintOf = (role: string, name: string, tag: string) =>
   createHash('sha256').update(`${role}\n${name}\n${tag}`).digest('hex');
 /** fill 回执只保存文本摘要，不保存原文。 */
 const textHash = (value: string) => createHash('sha256').update(value).digest('hex');
+const approvalHash = (value: string) => createHash('sha256').update(value).digest('hex');
+/** 页面文本进入审批摘要前统一截断、折叠空白并去除控制字符。 */
+const approvalText = (value: string | undefined, max: number) => {
+  if (!value) return '';
+  let cleaned = '';
+  for (const char of value) {
+    const code = char.charCodeAt(0);
+    if (code < 32 && code !== 9 && code !== 10 && code !== 13) continue;
+    if (code === 127 || (code >= 128 && code <= 159)) continue;
+    cleaned += char;
+  }
+  return cleaned.replace(/\s+/g, ' ').trim().slice(0, max);
+};
+const approvalUrl = (raw: string | undefined): { origin: string; path: string } | null => {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return null;
+    return { origin: url.origin, path: (url.pathname || '/').slice(0, 160) };
+  } catch {
+    return null;
+  }
+};
+const approvalActionOf = (toolId: WebWriteProposal['toolId']): WebApprovalSummary['action'] =>
+  toolId === 'web.click'
+    ? 'click'
+    : toolId === 'web.fill'
+      ? 'fill'
+      : toolId === 'web.select'
+        ? 'select'
+        : toolId === 'web.handleDialog'
+          ? 'handle-dialog'
+          : toolId === 'web.upload'
+            ? 'upload'
+            : toolId === 'web.expectDownload'
+              ? 'expect-download'
+              : 'submit';
 
 export class WebAutomationService {
   private readonly captures = new Map<string, WebCaptureLease>();
@@ -1754,6 +1899,455 @@ export class WebAutomationService {
     };
   }
 
+  /** 审批前只读解析目标并生成摘要；不产生效果，不调用 authorize。 */
+  async approvalContext(
+    proposal: WebWriteProposal,
+    context: WebObserveContext,
+  ): Promise<WebApprovalContext> {
+    const target = this.resolveTarget(proposal.arguments.resource, context.workspaceId);
+    if (proposal.toolId === 'web.click') {
+      const args = proposal.arguments;
+      const lease = this.leaseFor(target, context.taskId, args.captureId);
+      const record = this.requireRecord(lease, args.ref);
+      this.assertNoDialog(target.tabId);
+      const parsed = rawClickPreflightSchema.safeParse(
+        await this.execute(
+          target.webContents,
+          buildWebClickPreflightScript(this.elementArgs(record)),
+          context,
+          WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        ),
+      );
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      this.assertApprovalProbe(parsed.data);
+      this.ensureCurrent(target);
+      return this.buildElementApproval(proposal, target, record, parsed.data);
+    }
+    if (proposal.toolId === 'web.fill') {
+      const args = proposal.arguments;
+      const lease = this.leaseFor(target, context.taskId, args.captureId);
+      const record = this.requireRecord(lease, args.ref);
+      this.assertNoDialog(target.tabId);
+      const parsed = rawFillPreflightSchema.safeParse(
+        await this.execute(
+          target.webContents,
+          buildWebFillPreflightScript(this.elementArgs(record)),
+          context,
+          WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        ),
+      );
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      this.assertApprovalProbe(parsed.data);
+      if (!parsed.data.kind) throw new EryaFault('TOOL_FAILED');
+      this.ensureCurrent(target);
+      return this.buildElementApproval(proposal, target, record, parsed.data);
+    }
+    if (proposal.toolId === 'web.select') {
+      const args = proposal.arguments;
+      const lease = this.leaseFor(target, context.taskId, args.captureId);
+      const record = this.requireRecord(lease, args.ref);
+      this.assertNoDialog(target.tabId);
+      const parsed = rawSelectPreflightSchema.safeParse(
+        await this.execute(
+          target.webContents,
+          buildWebSelectPreflightScript({ ...this.elementArgs(record), option: args.option }),
+          context,
+          WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        ),
+      );
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      this.assertApprovalProbe(parsed.data);
+      if (
+        parsed.data.targetIndex === undefined ||
+        parsed.data.targetValue === undefined ||
+        parsed.data.targetLabel === undefined
+      )
+        throw new EryaFault('TOOL_FAILED');
+      this.ensureCurrent(target);
+      return this.buildElementApproval(proposal, target, record, parsed.data);
+    }
+    if (proposal.toolId === 'web.handleDialog') {
+      const args = proposal.arguments;
+      this.leaseFor(target, context.taskId, args.captureId);
+      const adapter = this.host.dialog;
+      if (!adapter) throw new EryaFault('STATE');
+      const pending = adapter.pending(target.tabId);
+      if (!pending) throw new EryaFault('REVISION_CONFLICT');
+      const parsed = webDialogSnapshotSchema.safeParse(pending);
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      if (parsed.data.dialogRef !== args.dialogRef) throw new EryaFault('REVISION_CONFLICT');
+      if (parsed.data.type === 'prompt') throw new EryaFault('STATE');
+      this.ensureCurrent(target);
+      return this.buildDialogApproval(proposal, target, parsed.data, args.decision);
+    }
+    if (proposal.toolId === 'web.upload') {
+      const args = proposal.arguments;
+      const lease = this.leaseFor(target, context.taskId, args.captureId);
+      const record = this.requireRecord(lease, args.ref);
+      this.assertNoDialog(target.tabId);
+      const parsed = rawUploadPreflightSchema.safeParse(
+        await this.execute(
+          target.webContents,
+          buildWebUploadPreflightScript(this.elementArgs(record)),
+          context,
+          WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        ),
+      );
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      this.assertApprovalProbe(parsed.data);
+      if (parsed.data.multiple === undefined) throw new EryaFault('TOOL_FAILED');
+      this.ensureCurrent(target);
+      return this.buildElementApproval(proposal, target, record, parsed.data);
+    }
+    if (proposal.toolId === 'web.expectDownload') {
+      const args = proposal.arguments;
+      const lease = this.leaseFor(target, context.taskId, args.captureId);
+      const record = this.requireRecord(lease, args.ref);
+      this.assertNoDialog(target.tabId);
+      const parsed = rawClickPreflightSchema.safeParse(
+        await this.execute(
+          target.webContents,
+          buildWebClickPreflightScript(this.elementArgs(record)),
+          context,
+          WEB_CLICK_SCRIPT_TIMEOUT_MS,
+        ),
+      );
+      if (!parsed.success) throw new EryaFault('TOOL_FAILED');
+      this.assertApprovalProbe(parsed.data);
+      this.ensureCurrent(target);
+      return this.buildElementApproval(proposal, target, record, parsed.data);
+    }
+    if (proposal.toolId === 'web.submitApproved') {
+      const args = proposal.arguments;
+      const lease = this.leaseFor(target, context.taskId, args.captureId);
+      const formRecord = this.requireRecord(lease, args.formRef);
+      if (formRecord.tag !== 'form') throw new EryaFault('STATE');
+      const submitterRecord = args.submitterRef
+        ? this.requireRecord(lease, args.submitterRef)
+        : undefined;
+      this.assertNoDialog(target.tabId);
+      const probe = await this.probeSubmit(
+        target,
+        {
+          form: this.elementArgs(formRecord),
+          submitter: submitterRecord ? this.elementArgs(submitterRecord) : null,
+        },
+        context,
+      );
+      const action = approvalUrl(probe.action);
+      if (action?.origin !== target.origin || !['get', 'post'].includes(probe.method))
+        throw new EryaFault('STATE');
+      this.ensureCurrent(target);
+      return this.buildSubmitApproval(proposal, target, formRecord, probe);
+    }
+    throw new EryaFault('PERMISSION_DENIED');
+  }
+
+  private requireRecord(lease: WebCaptureLease, ref: string): WebElementRecord {
+    const record = lease.elements.get(ref);
+    if (!record) throw new EryaFault('REVISION_CONFLICT');
+    return record;
+  }
+
+  private assertApprovalProbe(data: {
+    missing?: boolean;
+    stale?: boolean;
+    blocked?: unknown;
+    ok?: boolean;
+  }) {
+    if (data.missing || data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (data.blocked) throw new EryaFault('STATE');
+    if (data.ok !== true) throw new EryaFault('TOOL_FAILED');
+  }
+
+  private approvalRisk(
+    proposal: WebWriteProposal,
+    target: WebTargetSnapshot,
+    input: {
+      controlType?: string;
+      targetAttr?: string;
+      href?: string;
+      name?: string;
+      form?: RawApprovalFacts['form'];
+      dialogType?: WebDialogSnapshot['type'];
+    },
+  ): WebApprovalSummary['risk'] {
+    const reasons = new Set<WebApprovalRiskReason>();
+    let level: 'W' | 'H' =
+      proposal.toolId === 'web.upload' || proposal.toolId === 'web.submitApproved' ? 'H' : 'W';
+    if (proposal.toolId === 'web.fill' || proposal.toolId === 'web.select')
+      reasons.add('form-write');
+    if (proposal.toolId === 'web.handleDialog') {
+      reasons.add('dialog');
+      if (input.dialogType === 'beforeunload') level = 'H';
+    }
+    if (proposal.toolId === 'web.upload') reasons.add('upload');
+    if (proposal.toolId === 'web.expectDownload') {
+      reasons.add('download');
+      if (input.targetAttr === '_blank') {
+        level = 'H';
+        reasons.add('open-tab');
+      }
+    }
+    if (proposal.toolId === 'web.submitApproved') reasons.add('submit-form');
+    if (proposal.toolId === 'web.click') {
+      reasons.add('unknown-effect');
+      if (input.controlType === 'submit' || input.controlType === 'image') {
+        level = 'H';
+        reasons.add('submit-form');
+      }
+      const destination = approvalUrl(input.href);
+      if (destination) {
+        reasons.add('navigate');
+        if (destination.origin !== target.origin) {
+          level = 'H';
+          reasons.add('cross-origin');
+        }
+      }
+      if (input.targetAttr === '_blank') {
+        level = 'H';
+        reasons.add('open-tab');
+      }
+      if (
+        input.name &&
+        /(支付|付款|购买|删除|发送|授权|pay|payment|delete|send|authorize)/i.test(input.name)
+      ) {
+        level = 'H';
+        reasons.add('high-impact');
+      }
+    }
+    if (input.form?.sensitive) reasons.add('sensitive-field');
+    if (reasons.size === 0) reasons.add('unknown-effect');
+    return { level, reasons: [...reasons].slice(0, 8) };
+  }
+
+  private approvalFormSummary(
+    form: NonNullable<RawApprovalFacts['form']>,
+    destination: { origin: string; path: string },
+  ): NonNullable<WebApprovalSummary['form']> {
+    return {
+      origin: destination.origin,
+      path: destination.path,
+      ...(['get', 'post'].includes(form.method) ? { method: form.method as 'get' | 'post' } : {}),
+      enctype: form.enctype.slice(0, 64),
+      fieldCount: Math.min(form.fieldCount, 50),
+      fieldNames: form.fieldNames
+        .slice(0, 20)
+        .map((name) => approvalText(name, 120))
+        .filter((name) => name.length > 0),
+      ...(form.sensitive !== undefined ? { sensitive: form.sensitive } : {}),
+    };
+  }
+
+  private buildElementApproval(
+    proposal: WebWriteProposal,
+    target: WebTargetSnapshot,
+    record: WebElementRecord,
+    facts: RawApprovalFacts,
+  ): WebApprovalContext {
+    const form = facts.form;
+    const destination = approvalUrl(facts.href);
+    const formDestination = form ? approvalUrl(form.action) : null;
+    const risk = this.approvalRisk(proposal, target, {
+      controlType: facts.controlType,
+      targetAttr: facts.targetAttr,
+      href: facts.href,
+      name: record.name,
+      form,
+    });
+    const summary: WebApprovalSummary = {
+      version: 1,
+      toolId: proposal.toolId,
+      action: approvalActionOf(proposal.toolId),
+      risk,
+      tabId: target.tabId,
+      origin: target.origin,
+      documentRevision: target.documentRevision,
+      pageTitle: approvalText(facts.title, 120),
+      target: {
+        role: record.role,
+        name: approvalText(record.name, 120),
+        tag: record.tag,
+        ...(facts.controlType ? { controlType: facts.controlType.slice(0, 32) } : {}),
+        ...(record.checked ? { checked: record.checked } : {}),
+      },
+      ...(destination ? { destination } : {}),
+      ...(proposal.toolId === 'web.fill'
+        ? { fillTextPreview: approvalText(proposal.arguments.text, 200) }
+        : {}),
+      ...(form && formDestination ? { form: this.approvalFormSummary(form, formDestination) } : {}),
+      ...(proposal.toolId === 'web.upload'
+        ? {
+            upload: {
+              ...(facts.accept ? { accept: approvalText(facts.accept, 160) } : {}),
+              multiple: facts.multiple === true,
+            },
+          }
+        : {}),
+      ...(proposal.toolId === 'web.expectDownload'
+        ? { download: { filenamePreview: approvalText(record.name, 160) } }
+        : {}),
+    };
+    const digestFacts = {
+      v: 1,
+      toolId: proposal.toolId,
+      action: summary.action,
+      tabId: target.tabId,
+      origin: target.origin,
+      documentRevision: target.documentRevision,
+      targetDigest: approvalHash(
+        canonical({
+          path: record.path,
+          fingerprint: record.fingerprint,
+          role: record.role,
+          name: record.name,
+          tag: record.tag,
+        }),
+      ),
+      ...(facts.href ? { destinationUrlHash: approvalHash(facts.href) } : {}),
+      ...(form
+        ? {
+            formActionHash: approvalHash(form.action),
+            form: {
+              actionOrigin: formDestination?.origin,
+              method: form.method,
+              enctype: form.enctype,
+              fieldCount: form.fieldCount,
+              fieldNames: form.fieldNames,
+              sensitive: form.sensitive,
+            },
+          }
+        : {}),
+      ...(proposal.toolId === 'web.upload'
+        ? { upload: { accept: facts.accept ?? '', multiple: facts.multiple === true } }
+        : {}),
+      ...(proposal.toolId === 'web.expectDownload'
+        ? { downloadNameHash: approvalHash(record.name) }
+        : {}),
+      risk,
+    };
+    return { contextDigest: approvalHash(canonical(digestFacts)), webContext: summary };
+  }
+
+  private buildDialogApproval(
+    proposal: WebWriteProposal,
+    target: WebTargetSnapshot,
+    dialog: WebDialogSnapshot,
+    decision: 'accept' | 'dismiss',
+  ): WebApprovalContext {
+    const risk = this.approvalRisk(proposal, target, { dialogType: dialog.type });
+    const summary: WebApprovalSummary = {
+      version: 1,
+      toolId: 'web.handleDialog',
+      action: 'handle-dialog',
+      risk,
+      tabId: target.tabId,
+      origin: target.origin,
+      documentRevision: target.documentRevision,
+      pageTitle: '',
+      dialog: {
+        type: dialog.type,
+        messagePreview: approvalText(dialog.message, 160),
+        decision,
+      },
+    };
+    const digestFacts = {
+      v: 1,
+      toolId: proposal.toolId,
+      action: summary.action,
+      tabId: target.tabId,
+      origin: target.origin,
+      documentRevision: target.documentRevision,
+      dialog: {
+        dialogRef: dialog.dialogRef,
+        type: dialog.type,
+        messageHash: approvalHash(dialog.message),
+        decision,
+      },
+      risk,
+    };
+    return { contextDigest: approvalHash(canonical(digestFacts)), webContext: summary };
+  }
+
+  private buildSubmitApproval(
+    proposal: WebWriteProposal,
+    target: WebTargetSnapshot,
+    formRecord: WebElementRecord,
+    probe: {
+      readonly signature: string;
+      readonly action: string;
+      readonly method: string;
+      readonly enctype: string;
+      readonly fieldCount: number;
+      readonly fieldNames: readonly string[];
+      readonly digest: string;
+      readonly title: string;
+    },
+  ): WebApprovalContext {
+    const destination = approvalUrl(probe.action);
+    if (!destination) throw new EryaFault('TOOL_FAILED');
+    const form: NonNullable<RawApprovalFacts['form']> = {
+      action: probe.action,
+      method: probe.method,
+      enctype: probe.enctype,
+      fieldCount: probe.fieldCount,
+      fieldNames: [...probe.fieldNames],
+      sensitive: false,
+    };
+    const risk = this.approvalRisk(proposal, target, { controlType: 'submit', form });
+    const summary: WebApprovalSummary = {
+      version: 1,
+      toolId: 'web.submitApproved',
+      action: 'submit',
+      risk,
+      tabId: target.tabId,
+      origin: target.origin,
+      documentRevision: target.documentRevision,
+      pageTitle: approvalText(probe.title, 120),
+      target: {
+        role: formRecord.role,
+        name: approvalText(formRecord.name, 120),
+        tag: formRecord.tag,
+        controlType: 'form',
+      },
+      destination,
+      form: this.approvalFormSummary(form, destination),
+    };
+    const digestFacts = {
+      v: 1,
+      toolId: proposal.toolId,
+      action: summary.action,
+      tabId: target.tabId,
+      origin: target.origin,
+      documentRevision: target.documentRevision,
+      targetDigest: approvalHash(
+        canonical({
+          path: formRecord.path,
+          fingerprint: formRecord.fingerprint,
+          role: formRecord.role,
+          name: formRecord.name,
+          tag: formRecord.tag,
+        }),
+      ),
+      formActionHash: approvalHash(probe.action),
+      formDigest: probe.digest,
+      signature: probe.signature,
+      form: {
+        actionOrigin: destination.origin,
+        method: probe.method,
+        enctype: probe.enctype,
+        fieldCount: probe.fieldCount,
+        fieldNames: probe.fieldNames,
+      },
+      risk,
+    };
+    return { contextDigest: approvalHash(canonical(digestFacts)), webContext: summary };
+  }
+
+  private assertApprovalDigest(current: WebApprovalContext, expected?: string) {
+    if (expected && current.contextDigest !== expected) throw new EryaFault('REVISION_CONFLICT');
+  }
+
   async click(args: EryaWebClickArgs, context: WebWriteContext): Promise<EryaWebClickResult> {
     const target = this.resolveTarget(args.resource, context.workspaceId);
     const lease = this.leaseFor(target, context.taskId, args.captureId);
@@ -1782,6 +2376,15 @@ export class WebAutomationService {
     if (preflight.data.blocked) throw new EryaFault('STATE');
     if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
     this.ensureCurrent(target);
+    this.assertApprovalDigest(
+      this.buildElementApproval(
+        { toolId: 'web.click', toolVersion: 1, arguments: args },
+        target,
+        record,
+        preflight.data,
+      ),
+      context.expectedContextDigest,
+    );
 
     const tabsBefore = new Set(
       (this.host.tabsInWindow?.(target.windowId) ?? []).map((tab) => tab.tabId),
@@ -2016,6 +2619,15 @@ export class WebAutomationService {
     )
       throw new EryaFault('STATE');
     this.ensureCurrent(target);
+    this.assertApprovalDigest(
+      this.buildElementApproval(
+        { toolId: 'web.fill', toolVersion: 1, arguments: args },
+        target,
+        record,
+        preflight.data,
+      ),
+      context.expectedContextDigest,
+    );
     context.authorize();
 
     const parsed = rawFillSchema.safeParse(
@@ -2119,6 +2731,15 @@ export class WebAutomationService {
     const expectedValue = preflight.data.targetValue;
     const expectedLabel = preflight.data.targetLabel;
     this.ensureCurrent(target);
+    this.assertApprovalDigest(
+      this.buildElementApproval(
+        { toolId: 'web.select', toolVersion: 1, arguments: args },
+        target,
+        record,
+        preflight.data,
+      ),
+      context.expectedContextDigest,
+    );
     context.authorize();
 
     const parsed = rawSelectSchema.safeParse(
@@ -2361,6 +2982,15 @@ export class WebAutomationService {
     if (dialog.dialogRef !== args.dialogRef) throw new EryaFault('REVISION_CONFLICT');
     if (dialog.type === 'prompt') throw new EryaFault('STATE');
     this.ensureCurrent(target);
+    this.assertApprovalDigest(
+      this.buildDialogApproval(
+        { toolId: 'web.handleDialog', toolVersion: 1, arguments: args },
+        target,
+        dialog,
+        args.decision,
+      ),
+      context.expectedContextDigest,
+    );
 
     context.authorize();
     let closed = false;
@@ -2440,6 +3070,15 @@ export class WebAutomationService {
     if (preflight.data.blocked) throw new EryaFault('STATE');
     if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
     this.ensureCurrent(target);
+    this.assertApprovalDigest(
+      this.buildElementApproval(
+        { toolId: 'web.upload', toolVersion: 1, arguments: args },
+        target,
+        record,
+        preflight.data,
+      ),
+      context.expectedContextDigest,
+    );
 
     let picked: readonly WebPickedFile[] | null = null;
     try {
@@ -2582,6 +3221,15 @@ export class WebAutomationService {
     if (preflight.data.blocked) throw new EryaFault('STATE');
     if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
     this.ensureCurrent(target);
+    this.assertApprovalDigest(
+      this.buildElementApproval(
+        { toolId: 'web.expectDownload', toolVersion: 1, arguments: args },
+        target,
+        record,
+        preflight.data,
+      ),
+      context.expectedContextDigest,
+    );
 
     const baseline = new Set(adapter.list().map((item) => item.downloadId));
     context.authorize();
@@ -2670,6 +3318,15 @@ export class WebAutomationService {
       throw new EryaFault('STATE');
     if (!['get', 'post'].includes(probe.method)) throw new EryaFault('STATE');
     this.ensureCurrent(target);
+    this.assertApprovalDigest(
+      this.buildSubmitApproval(
+        { toolId: 'web.submitApproved', toolVersion: 1, arguments: args },
+        target,
+        formRecord,
+        probe,
+      ),
+      context.expectedContextDigest,
+    );
 
     // 审批前再算一次摘要，参数在审批窗口内变化即拒绝。
     const recheck = await this.probeSubmit(target, scriptArgs, context);
@@ -2865,14 +3522,16 @@ export class WebAutomationService {
   private async probeSubmit(
     target: WebTargetSnapshot,
     scriptArgs: WebSubmitScriptArgs,
-    context: WebWriteContext,
+    context: WebObserveContext,
   ): Promise<{
     readonly signature: string;
     readonly action: string;
     readonly method: string;
     readonly enctype: string;
     readonly fieldCount: number;
+    readonly fieldNames: readonly string[];
     readonly digest: string;
+    readonly title: string;
   }> {
     const parsed = rawSubmitProbeSchema.safeParse(
       await this.execute(
@@ -2914,7 +3573,9 @@ export class WebAutomationService {
       method: data.method,
       enctype: data.enctype,
       fieldCount: data.fieldCount,
+      fieldNames: data.fields.map((field) => field.name),
       digest,
+      title: data.title ?? '',
     };
   }
 

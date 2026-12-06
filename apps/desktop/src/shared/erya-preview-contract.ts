@@ -13,6 +13,7 @@ import {
   mailSourceRefSchema,
   mailDraftInputSchema,
   toolIdSchema,
+  webApprovalSummarySchema,
 } from './erya-contract';
 import { workflowInputSchema, workflowSchema } from './erya-workflow';
 import { modelSettingsSchema } from './erya-model-settings';
@@ -580,7 +581,13 @@ export const eryaPreviewDataSchema = z
                     'canvas-layout',
                     'notebook-create',
                     'notebook-rename',
+                    'web',
                   ])
+                  .optional(),
+                webDetails: webApprovalSummarySchema.optional(),
+                contextDigestShort: z
+                  .string()
+                  .regex(/^[a-f0-9]{8}$/)
                   .optional(),
                 mailDetails: z
                   .object({
@@ -623,6 +630,7 @@ export const eryaPreviewDataSchema = z
                   a.mailDetails !== undefined,
               )
               .refine((a) => !a.valid || a.kind !== 'calendar' || a.calendarDetails !== undefined)
+              .refine((a) => a.kind !== 'web' || a.webDetails !== undefined)
               .refine(
                 (approval) =>
                   approval.kind !== 'canvas-layout' ||

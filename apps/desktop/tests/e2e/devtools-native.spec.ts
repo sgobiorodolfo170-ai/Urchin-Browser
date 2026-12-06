@@ -6,6 +6,34 @@ import { mkdtempSync, writeFileSync, readdirSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
+/**
+ * 让目标 webContents 真正获得键盘焦点。
+ *
+ * Windows 前台锁会拒绝普通 focus（前一实例被 taskkill 后尤其明显）；steal 是
+ * Electron 为「必须拿到前台」的自动化场景提供的显式通道。标签页跑在
+ * WebContentsView 里，`BrowserWindow.fromWebContents` 拿不到宿主窗口——必须从
+ * contentView.children 反查并聚焦宿主，否则多窗口场景下目标页可能永远不获焦。
+ */
+async function focusWebContents(app: ElectronApplication, id: number): Promise<void> {
+  await app.evaluate(({ app: electronApp, BrowserWindow, webContents }, wcId) => {
+    electronApp.focus({ steal: true });
+    const wc = webContents.fromId(wcId);
+    const owner = BrowserWindow.getAllWindows().find((win) =>
+      win.contentView.children.some((child) => {
+        try {
+          return (child as unknown as { webContents?: unknown }).webContents === wc;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    owner?.show();
+    owner?.moveTop();
+    owner?.focus();
+    wc?.focus();
+  }, id);
+}
+
 async function input(app: ElectronApplication, id: number, nativeTool = false): Promise<void> {
   if (nativeTool) {
     // isDevToolsOpened 可早于前端脚本完成；输入必须等待该窗口的键盘适配就绪。
@@ -34,24 +62,21 @@ async function input(app: ElectronApplication, id: number, nativeTool = false): 
       .then((consumed) => expect(consumed).toBe(true));
     return;
   }
-  await app.evaluate(({ app, BrowserWindow, webContents }, wcId) => {
-    // Windows 前台锁会拒绝普通 focus（前一实例被 taskkill 后尤其明显）；
-    // steal 是 Electron 为“必须拿到前台”的测试/自动化场景提供的显式通道。
-    app.focus({ steal: true });
-    const wc = webContents.fromId(wcId);
-    const win = wc ? BrowserWindow.fromWebContents(wc) : null;
-    win?.show();
-    win?.focus();
-    wc?.focus();
-  }, id);
+  await focusWebContents(app, id);
   const focusDeadline = Date.now() + 10_000;
   let focused = false;
+  let lastAttempt = Date.now();
   while (Date.now() < focusDeadline) {
     focused = await app.evaluate(
       ({ webContents }, wcId) => webContents.fromId(wcId)?.isFocused() ?? false,
       id,
     );
     if (focused) break;
+    // 前台锁可能在首轮拒绝：每 500ms 重试一次（换窗口/换标签后焦点会被带走）。
+    if (Date.now() - lastAttempt >= 500) {
+      lastAttempt = Date.now();
+      await focusWebContents(app, id);
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (!focused) {

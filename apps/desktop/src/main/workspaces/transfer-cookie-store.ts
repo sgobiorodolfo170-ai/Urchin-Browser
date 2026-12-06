@@ -128,7 +128,11 @@ export function openTransferCookieStore(session: Session): TransferCookieStore {
     },
     flush: () => session.cookies.flushStore(),
     close() {
-      if (!contents.isDestroyed()) contents.close();
+      // 必须经 view 取 webContents：view 若不可达会被 GC 回收并连带销毁其
+      // webContents，调试目标随机关闭（实测 "target closed while handling
+      // command"，移交在删除分区 Cookie 时误判残留）。此处的引用同时让 view
+      // 在整个 store 生命周期内保持强可达。
+      if (!view.webContents.isDestroyed()) view.webContents.close();
     },
   };
 }

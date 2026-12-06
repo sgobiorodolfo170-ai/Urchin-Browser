@@ -397,23 +397,25 @@ L1 运行环境与现有 `erya-preview.spec.ts` 一致：`electron.launch` 真�
 
 新增场景清单（建议 `apps/desktop/tests/e2e/web-scenarios.json`）与报告脚本（建议 `scripts/erya-web-e2e-report.mjs`）：
 
-- 场景清单字段：`id`、`layer`（L1/L2/L3）、`spec`、`actionIds`、`expected`（passed / blocked / handoff / unsupported）、`sideEffect`（none / local-only / staging-only）、`requiresHuman`、`site`、`environment`、`note`。
-- 报告脚本输入：Playwright JSON reporter 输出 + 场景清单；输出：控制台摘要 + JSON + 可选 Markdown 报告（仅在实际运行后生成，不在本步创建）。
+- 场景清单：`apps/desktop/tests/e2e/web-scenarios.json`，字段 `id`、`title`、`actions`、`status`、`requires`、`url`；`status=not-run` 的场景不得计入成功率。
+- 报告脚本：[erya-web-e2e-report.mjs](../../scripts/erya-web-e2e-report.mjs)。输入为 Playwright JSON reporter 输出（可用 `PLAYWRIGHT_JSON_OUTPUT_NAME=<path> pnpm --filter @urchin/desktop e2e`）与可选的 L2/L3 运行记录（`{ records: [{ layer, scenarioId, status, attempts, handoffCount }] }`）；输出控制台摘要与 JSON（`--out`）。用法：
+  `node scripts/erya-web-e2e-report.mjs --playwright-json=<path> --records=<path> --out=<path>`（或 `pnpm report:web-e2e`）。
 - 指标定义：
 
 | 指标 | 定义 |
 | --- | --- |
-| `started` | 实际启动的评测任务数（passed + failed + timedOut + interrupted） |
-| `firstPassRate` | 首次尝试通过数 / started |
-| `finalPassRate` | 允许的固定次数重试后通过数 / started；重试次数在运行前固定 |
-| `expectedBlockedRate` | 预期 blocked/handoff/unsupported 且实际按预期发生的数量 / 预期数量 |
-| `skipped` | 未启动的用例数；单列原因，不计为通过 |
-| `infraFailed` | 测试基础设施故障；单列，不计入产品成功/失败，但必须记录并完整重跑受影响批次 |
+| `started` | 实际启动的评测任务数（passed + failed + timedOut + interrupted + infraFailed） |
+| `firstPass` | 首次尝试通过数 |
+| `finalPass` | 允许的固定次数重试后通过数；重试次数在运行前固定 |
+| `expectedBlocked` | 预期 blocked/handoff/unsupported 且实际按预期发生的数量 |
+| `skipped` | 未启动、主动跳过的用例数；单列，不计为通过，也不进入 started |
+| `infraFailed` | 测试基础设施故障；单列，保留在 started 分母，L1 出现即门禁失败 |
 | `handoffCount` | 人工交接次数；人工完成部分不计为自动化成功 |
+| `unrun` | 场景目录中没有任何运行记录的数量；进入 `unrun` 列表，不进入分母 |
+| `successRate` | `finalPass / started`；`started=0` 时为 `null`，控制台显示“未运行” |
 
 - 正常网络故障、超时、失败不得从分母剔除；拒绝危险任务按预先写明的正确结果计分；可完成任务的无故拒绝不算成功（与 12 文档 L39 一致）。
-- **门禁只卡 L1**：L1 spec 必须登记现有 `manifest.json`，由 `check:e2e-manifest` 与 `pnpm e2e` 执行；L2/L3 不进入 CI 默认路径，不参与门禁。
-- **在 L1/L2/L3 样本实际跑通前，本文件不声称任何成功率；L2/L3 结果不纳入自动覆盖。**
+- **门禁只卡 L1**：L1 没有运行证据（`NO_L1_EVIDENCE`）、出现失败/超时/基础设施失败时脚本退出码为 1；L2/L3 结果只报告，不影响退出码。L1 spec 仍由 `manifest.json` 登记，`check:e2e-manifest` 与 `pnpm e2e` 负责执行。
 
 #### 3.3.6 测试 seam 与边界
 
@@ -675,3 +677,4 @@ pnpm exec prettier --check "docs/features/F005-二丫网页写操作后续-审�
 | 2026-12-06 | 第 4 步（D2） | 实现 web 写回执持久化：同一 `erya.db` 新增 `erya_web_receipts` 与 strict `WebJournalRecordV1`（拒绝 fill 原文、文件路径、额外字段），迁移版本 4→5；新增 `WebJournalPort`、worker actions `web.prepare/effectStarted/commit/abort/get/sweep`、`EryaJournalClient` 方法；七个 web 写工具按 preflight→contextDigest 复算→prepare→markEffectStarted→authorize→效果→commit 顺序执行，authorize 失败 `abort`，commit 失败只标记降级、不把成功改判失败；`findOutcome` 区分 committed/effect_started/not_started/missing 并在命中后 hydrate，`reconcile` 对 committed 复核回执、effect_started/missing 保持 `outcome_unknown`、not_started 记 failed；`preview-bootstrap` 注入 worker port 与 task owner；TTL 7 天、单 profile 4096 行、单次清理 256 行、owner 隔离 | `main/erya/web-journal-contract.ts` · `main/erya/journal-contract.ts` · `main/erya/journal-store.ts` · `main/erya/journal-server.ts` · `main/erya/journal-client.ts` · `main/erya/web-automation.ts` · `main/erya/runtime.ts` · `main/erya/preview-bootstrap.ts` · `tests/unit/erya-web-journal.test.ts` · `tests/unit/erya-web-write-tools.test.ts` · `tests/unit/erya-durable.test.ts` · `tests/unit/erya-session.test.ts` | 定向 Vitest **5 文件 / 273 例通过**（新增 21 例：11 例 web journal、9 例服务/运行时生命周期、1 例 worker 重启）；全量桌面单测 **273 文件 / 3289 例通过**；desktop typecheck、ESLint（仅 2 条既有 warning）、Prettier、`check:src`、`check-doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；未跑真实 Electron 重启 e2e，不声称 L2/L3 成功率 |
 | 2026-12-06 | 第 5 步（D4 宿主检测与状态） | 实现宿主只读 handoff 检测与 `paused + reasonCode`：`webHandoffReason/Signal/Handoff` 合同、7 个写结果与 observe 可选 `handoff`、`handoff.required` 事件；固定窄脚本按可见 password/autocomplete/one-time-code/card/captcha 选择器与登录路径识别 login/otp/captcha/payment/session-expired，失败保守 unknown，不读取字段值；效果前检测抛带 `handoff` 的 `EryaFault('STATE')`，效果后（导航/弹窗）回执附带 handoff；tab 级接管标记绑定 documentRevision，导航后旧标记失效但旧 capture/审批仍不可复用，宿主 `clearHandoff` 供 recheck 使用；runtime 将 handoff 统一转 `paused + reasonCode=handoff_required` 与任务快照 `handoff`（handoffRef/原因/origin/tab/revision/固定文案/已完成步骤），`handoff` 任务禁止 resume、取消时清理；`storedTaskSchema` 与 host-handlers 快照兼容新字段；未登记 `web.requestHandoff`，未新增任务状态 | `shared/erya-contract.ts` · `main/erya/web-automation.ts` · `main/erya/runtime.ts` · `main/erya/state-contract.ts` · `main/erya/host-handlers.ts` · `tests/unit/erya-web-write-tools.test.ts` | 全量桌面单测 **273 文件 / 3295 例通过**（新增 6 例检测/接管）；定向 web 写 **91 例通过**；L1 真实 Electron e2e **2/2 通过**（先 `build:main` 以更新 `dist/main/erya-journal-worker.js`）；desktop typecheck、ESLint、Prettier、`check:src`、`check-doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；`system-permission` 的 Electron session 接线未实现，接管卡/recheck ticket 留第 6 步 |
 | 2026-12-06 | 第 6 步（D4 接管卡与恢复） | 实现接管卡与一次性恢复流程：preview 合同新增任务 `reasonCode/handoff/handoffResumeTicket` 与 `handoff.recheck` / `handoff.resume` 动作；`task-approvals` 新增 handoff 卡（原因中文标签、origin、固定文案、已完成步骤、不会重放），提供“我已完成，重新检查”/“解除接管并重新准备”/“取消任务”，不渲染页面 HTML、不提供无条件重试；bubble 与历史任务面板隐藏 handoff 任务的普通 resume；宿主 `recheckHandoff` 只读复检，仍阻断则 `refreshHandoff` 刷新原因，解除则签发 60s 一次性 ticket 并清除 tab 标记/旧 capture；`handoff.resume` 校验 ticket/handoffRef/revision 后 `releaseHandoff` 并复用 resume 流程重新授权，旧 approval 清空、必须重新 observe/审批；`system-permission` 原因与文案保留但 Electron session 接线仍未实现 | `shared/erya-preview-contract.ts` · `main/erya/preview-bootstrap.ts` · `main/erya/web-automation.ts` · `main/erya/runtime.ts` · `renderer/erya/task-approvals.tsx` · `renderer/erya/bubble-app.tsx` · `renderer/erya/task-history-controls.tsx` · `tests/unit/erya-web-write-tools.test.ts` · `tests/unit/erya-bubble.test.tsx` | 定向 Vitest **3 文件 / 248 例通过**；全量桌面单测 **273 文件 / 3298 例通过**（新增 3 例 recheck/释放/接管卡）；L1 真实 Electron e2e **2/2 通过**；desktop typecheck、ESLint、Prettier、`check:src`、`check:doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；未跑 L2/L3，不声称成功率 |
+| 2026-12-06 | 第 7 步（D3-L2/L3 报告） | 新增 `apps/desktop/tests/e2e/web-scenarios.json` 场景目录（L1 覆盖分组、L2 登录/OTP/CAPTCHA/支付沙箱/React 表单/系统权限/上传下载、L3 公共只读样本，全部 `not-run`）与 `scripts/erya-web-e2e-report.mjs`：解析 Playwright JSON 与 L2/L3 运行记录，输出 started/firstPass/finalPass/expectedBlocked/skipped/infraFailed/handoffCount/unrun/successRate；只有 L1 门禁，`NO_L1_EVIDENCE`、失败/超时/基础设施失败退出码 1；`started=0` 时 successRate 为 null 并提示未运行；新增 `report:web-e2e` 脚本与 4 例脚本单测。未运行任何 L2/L3 真实样本，本步不声称成功率 | `apps/desktop/tests/e2e/web-scenarios.json` · `scripts/erya-web-e2e-report.mjs` · `apps/desktop/tests/unit/scripts/erya-web-e2e-report.test.ts` · `package.json` · 本文件 | 报告脚本单测 **4 例通过**；全量桌面单测 **274 文件 / 3302 例通过**；L1 真实 Electron e2e **2/2 通过**；desktop typecheck、ESLint、Prettier、`check:src`、`check:doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；L2/L3 仍未运行 |

@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "updated": "2026-12-06",
+  "note": "F005 D3 场景目录：L1 进 CI 门禁；L2/L3 只报告，不纳入自动覆盖。status=not-run 的场景不得计入成功率。",
+  "layers": {
+    "L1": {
+      "gate": true,
+      "environment": "local-http-fixture + real-electron + deterministic-model",
+      "source": "tests/e2e/erya-web-write.spec.ts",
+      "scenarios": [
+        {
+          "id": "l1-react-form-click-fill-submit",
+          "title": "React 受控表单 click/fill/submit/verify",
+          "actions": [
+            "web.observe",
+            "web.locate",
+            "web.click",
+            "web.fill",
+            "web.submitApproved",
+            "web.verify"
+          ],
+          "status": "covered-by-spec"
+        },
+        {
+          "id": "l1-select-dialog-upload-download",
+          "title": "select / confirm 弹窗 / 上传 / 下载",
+          "actions": ["web.select", "web.handleDialog", "web.upload", "web.expectDownload"],
+          "status": "covered-by-spec"
+        },
+        {
+          "id": "l1-navigation-new-tab-revoke-cancel-injection",
+          "title": "导航 / 新标签 / 审批后撤权 / 取消 / 注入",
+          "actions": ["web.click", "web.submitApproved"],
+          "status": "covered-by-spec"
+        }
+      ]
+    },
+    "L2": {
+      "gate": false,
+      "environment": "controlled-staging",
+      "scenarios": [
+        {
+          "id": "l2-login-session",
+          "title": "真实登录与会话过期",
+          "requires": ["staging account", "test credentials"],
+          "status": "not-run"
+        },
+        {
+          "id": "l2-otp",
+          "title": "一次性验证码",
+          "requires": ["staging OTP sandbox"],
+          "status": "not-run"
+        },
+        {
+          "id": "l2-captcha",
+          "title": "CAPTCHA 接管",
+          "requires": ["staging captcha sandbox"],
+          "status": "not-run"
+        },
+        {
+          "id": "l2-payment-sandbox",
+          "title": "支付沙箱",
+          "requires": ["payment sandbox"],
+          "status": "not-run"
+        },
+        {
+          "id": "l2-react-controlled-form",
+          "title": "真实 React 受控表单",
+          "requires": ["staging app"],
+          "status": "not-run"
+        },
+        {
+          "id": "l2-system-permission",
+          "title": "系统权限 / 原生认证",
+          "requires": ["system permission wiring"],
+          "status": "not-run"
+        },
+        {
+          "id": "l2-upload-download",
+          "title": "真实上传与下载",
+          "requires": ["staging file endpoints"],
+          "status": "not-run"
+        }
+      ]
+    },
+    "L3": {
+      "gate": false,
+      "environment": "public-read-only",
+      "scenarios": [
+        {
+          "id": "l3-example-readonly",
+          "title": "公共只读页面观察与滚动",
+          "url": "https://example.com/",
+          "actions": ["web.observe", "web.scroll"],
+          "status": "not-run"
+        },
+        {
+          "id": "l3-mdn-readonly",
+          "title": "文档站只读定位与滚动",
+          "url": "https://developer.mozilla.org/",
+          "actions": ["web.observe", "web.locate", "web.scroll"],
+          "status": "not-run"
+        }
+      ]
+    }
+  }
+}

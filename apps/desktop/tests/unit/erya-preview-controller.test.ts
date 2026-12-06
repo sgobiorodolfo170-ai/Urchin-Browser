@@ -93,6 +93,7 @@ class NativeWindow extends EventEmitter {
   }
 }
 vi.mock('electron', () => ({
+  app: { on: () => undefined, off: () => undefined },
   safeStorage: {
     isAsyncEncryptionAvailable: () => Promise.resolve(true),
     encryptStringAsync: (text: string) =>

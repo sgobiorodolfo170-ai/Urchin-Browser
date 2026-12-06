@@ -194,6 +194,10 @@ export interface WebAutomationHost {
   dialog?: WebDialogAdapter;
   upload?: WebUploadAdapter;
   downloads?: WebDownloadAdapter;
+  /** 宿主已拦截的系统权限请求；存在时该 tab 的 web 工具一律转 handoff。 */
+  permissionHandoff?(tabId: string): WebHandoffReason | null;
+  /** recheck 时清除旧的系统权限请求标记；页面 DOM 仍会重新检测。 */
+  clearPermissionHandoff?(tabId: string): void;
 }
 
 /** 不透明元素引用的宿主侧记录；path 与 fingerprint 永不返回模型。 */
@@ -4490,6 +4494,9 @@ export class WebAutomationService {
       target.origin !== handoff.origin
     )
       return { status: 'unavailable' };
+    // 用户点击“我已完成”后清除旧的权限请求标记；页面若仍需要权限会再次请求。
+    if (this.host.permissionHandoff?.(target.tabId))
+      this.host.clearPermissionHandoff?.(target.tabId);
     let parsed;
     try {
       parsed = rawHandoffProbeSchema.safeParse(
@@ -4554,6 +4561,13 @@ export class WebAutomationService {
     target: WebTargetSnapshot,
     context: WebObserveContext,
   ): Promise<WebHandoffSignal | null> {
+    const permission = this.host.permissionHandoff?.(target.tabId);
+    if (permission) {
+      const signal = this.handoffSignal(target, permission);
+      this.handoffs.set(target.tabId, signal);
+      this.invalidateCaptures(target.tabId);
+      return signal;
+    }
     let parsed;
     try {
       parsed = rawHandoffProbeSchema.safeParse(
@@ -4732,6 +4746,8 @@ export class WebAutomationService {
     )
       throw new EryaFault('REVISION_CONFLICT');
     this.assertNoHandoff(target);
+    const permission = this.host.permissionHandoff?.(target.tabId);
+    if (permission) this.enterHandoff(target, permission);
     return target;
   }
 

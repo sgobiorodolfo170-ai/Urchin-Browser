@@ -5,9 +5,12 @@ import { getEryaCapabilities } from '../../shared/erya-tool-registry';
 /** 本地收藏预览。普通启动只登记固定入口；数据库/worker/角色窗口均按用户动作惰性创建。 */
 import {
   BrowserWindow,
+  app,
   ipcMain,
   nativeTheme,
+  type Event as ElectronEvent,
   type IpcMainInvokeEvent,
+  type Session,
   type WebContents,
 } from 'electron';
 import { join } from 'node:path';
@@ -58,6 +61,7 @@ import {
   stickyGeometrySchema,
   selectedStickyListContextSchema,
   type WebApprovalSummary,
+  type WebHandoffReason,
 } from '../../shared/erya-contract';
 import { EryaPreviewWindows } from './preview-windows';
 import type { EryaPrincipal, WebWriteProposal } from './runtime';
@@ -346,10 +350,45 @@ export function installEryaPreview(
     const tab = ctx.tabManager.getTab(Number(tabId));
     return tab?.viewKind === 'browser' ? (tab.webContents as WebContents) : null;
   };
+  /** 系统权限请求只记录、不自动授予；仅对被二丫观察过的 tab 生效，其他 tab 保持原行为。 */
+  const permissionHandoffs = new Map<string, WebHandoffReason>();
+  const tabIdByContents = new Map<number, string>();
+  const watchedSessions = new Set<Session>();
+  const permissionHandler = (
+    contents: WebContents,
+    _permission: string,
+    callback: (granted: boolean) => void,
+  ) => {
+    const tabId = tabIdByContents.get(contents.id);
+    if (!tabId) {
+      callback(true);
+      return;
+    }
+    permissionHandoffs.set(tabId, 'system-permission');
+    callback(false);
+  };
+  const watchPermissions = (tabId: string, contents: WebContents) => {
+    tabIdByContents.set(contents.id, tabId);
+    const session = contents.session;
+    if (watchedSessions.has(session)) return;
+    watchedSessions.add(session);
+    session.setPermissionRequestHandler(permissionHandler);
+  };
+  const onLogin = (event: ElectronEvent, contents: WebContents) => {
+    const tabId = contents ? tabIdByContents.get(contents.id) : undefined;
+    if (!tabId) return;
+    event.preventDefault();
+    permissionHandoffs.set(tabId, 'system-permission');
+  };
+  app.on('login', onLogin);
   const webAutomation = new WebAutomationService(
     {
       profileId: profile,
-      targetFor: (tabId) => pages.document(tabId),
+      targetFor: (tabId) => {
+        const contents = webContentsFor(tabId);
+        if (contents) watchPermissions(tabId, contents);
+        return pages.document(tabId);
+      },
       tabsInWindow: (windowId) =>
         ctx.tabManager
           .query({ windowId: Number(windowId) })
@@ -367,6 +406,10 @@ export function installEryaPreview(
       dialog: createWebDialogAdapter(webDebugger, webContentsFor),
       upload: createWebUploadAdapter(webDebugger, webContentsFor),
       downloads: createWebDownloadAdapter(() => ctx.downloadManager?.list() ?? []),
+      permissionHandoff: (tabId) => permissionHandoffs.get(tabId) ?? null,
+      clearPermissionHandoff: (tabId) => {
+        permissionHandoffs.delete(tabId);
+      },
     },
     Date.now,
     () => worker(),
@@ -3690,6 +3733,8 @@ export function installEryaPreview(
   ipcMain.handle('erya.preview', handle);
   return async () => {
     closed = true;
+    app.off('login', onLogin);
+    for (const session of watchedSessions) session.setPermissionRequestHandler(null);
     ctx.windowManager.off('window-closed', closeOwner);
     ipcMain.removeHandler('erya.preview');
     for (const g of groups.values()) {

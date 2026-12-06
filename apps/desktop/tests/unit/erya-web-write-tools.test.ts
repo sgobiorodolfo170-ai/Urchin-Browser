@@ -1505,10 +1505,21 @@ const HANDOFF_SIGNAL = {
   documentRevision: 'rev-1',
   message: '需要你登录后继续',
 };
+const PERMISSION_SIGNAL = {
+  ...HANDOFF_SIGNAL,
+  reason: 'system-permission' as const,
+  message: '需要你授予系统权限',
+};
 
 function createWebClickRuntime(
   script: unknown,
-  behavior: 'ok' | 'pre-effect-fail' | 'verify-fail' | 'handoff-pre' | 'handoff-post' = 'ok',
+  behavior:
+    | 'ok'
+    | 'pre-effect-fail'
+    | 'verify-fail'
+    | 'handoff-pre'
+    | 'handoff-post'
+    | 'permission-pre' = 'ok',
   approvalContext?: () => Promise<WebApprovalContext>,
   outcomeKind: 'committed' | 'effect_started' | 'not_started' = 'committed',
 ) {
@@ -1538,6 +1549,8 @@ function createWebClickRuntime(
       executionContexts.push(context.expectedContextDigest);
       if (behavior === 'pre-effect-fail') return Promise.reject(new Error('REVISION_CONFLICT'));
       if (behavior === 'handoff-pre') return Promise.reject(new EryaFault('STATE', HANDOFF_SIGNAL));
+      if (behavior === 'permission-pre')
+        return Promise.reject(new EryaFault('STATE', PERMISSION_SIGNAL));
       authorize();
       writes.push(operationId);
       const receipt: ClickReceipt = {
@@ -1640,7 +1653,8 @@ function createWebClickRuntime(
 
 async function awaitingClick(
   script: unknown,
-  behavior?: 'ok' | 'pre-effect-fail' | 'verify-fail' | 'handoff-pre' | 'handoff-post',
+  behavior?:
+    'ok' | 'pre-effect-fail' | 'verify-fail' | 'handoff-pre' | 'handoff-post' | 'permission-pre',
   approvalContext?: () => Promise<WebApprovalContext>,
   outcomeKind?: 'committed' | 'effect_started' | 'not_started',
 ) {
@@ -2107,6 +2121,20 @@ describe('web.click 运行时写路径', () => {
     );
   });
 
+  it('系统权限 handoff 同样转 paused + reasonCode，不记 outcome_unknown', async () => {
+    const fixture = await awaitingClick(clickPlan, 'permission-pre');
+    const approved = fixture.approve(fixture.approval);
+    const done = await fixture.runtime.runNext(fixture.ui, fixture.taskId, approved.revision);
+    expect(done.state).toBe('paused');
+    expect(done.steps[0]!.state).toBe('failed');
+    expect(done.reasonCode).toBe('handoff_required');
+    expect(done.handoff).toMatchObject({
+      reason: 'system-permission',
+      message: '需要你授予系统权限',
+    });
+    expect(fixture.writes()).toHaveLength(0);
+  });
+
   it('recheck 可刷新接管原因；解除后 resume 重新准备并清空旧审批', async () => {
     const fixture = await awaitingClick(clickPlan, 'handoff-pre');
     const approved = fixture.approve(fixture.approval);
@@ -2528,6 +2556,45 @@ describe('web handoff 宿主检测与接管', () => {
     await expect(
       service.recheckHandoff({ ...signal, tabId: 'tab-missing' }, recheckContext),
     ).resolves.toEqual({ status: 'unavailable' });
+  });
+
+  it('宿主系统权限请求转 handoff；recheck 清除旧标记后以页面检测为准', async () => {
+    const fake = createClickHost();
+    let pending: 'system-permission' | null = 'system-permission';
+    let cleared = 0;
+    const service = new WebAutomationService({
+      ...fake.host,
+      permissionHandoff: () => pending,
+      clearPermissionHandoff: () => {
+        pending = null;
+        cleared += 1;
+      },
+    });
+    const context = clickContext();
+    await expect(
+      service.observe(webObserveArgsSchema.parse({ resource: tabRef }), {
+        taskId: 'task-1',
+        workspaceId: 'workspace',
+        signal: context.signal,
+        deadline: null,
+      }),
+    ).rejects.toMatchObject({
+      code: 'STATE',
+      handoff: { reason: 'system-permission', message: '需要你授予系统权限' },
+    });
+    const signal = service.handoffFor('tab-1')!;
+    expect(signal.reason).toBe('system-permission');
+    fake.queueRaw({ reason: null });
+    await expect(
+      service.recheckHandoff(signal, {
+        taskId: 'task-1',
+        workspaceId: 'workspace',
+        signal: context.signal,
+        deadline: null,
+      }),
+    ).resolves.toEqual({ status: 'cleared' });
+    expect(cleared).toBe(1);
+    expect(service.handoffFor('tab-1')).toBeNull();
   });
 });
 

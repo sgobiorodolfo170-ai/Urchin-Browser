@@ -825,3 +825,72 @@ test('L1 网页写：真实 Electron React 表单/秘密排除/上传/下载', a
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test('L1 网页写：真实 Electron 重启后从持久化回执恢复，不重放', async () => {
+  test.setTimeout(240_000);
+  if (!fixture) throw Error('fixture-required');
+  const root = temporaryFixtureRoot('erya-web-write-restart-');
+  const uploadFile = join(root, 'fixture-upload.txt');
+  writeFileSync(uploadFile, 'fixture-upload');
+  const server = await startWebFixtureServer(fixture.reactJs);
+  const options = {
+    appPath,
+    build: fixture,
+    root,
+    base: server.base,
+    workerPath,
+    uiPath: join(fixture.rootDir, 'ui.html'),
+    uploadFile,
+  };
+  let first: LaunchedWebFixture | undefined;
+  let second: LaunchedWebFixture | undefined;
+  try {
+    first = await launchWebFixture(options);
+    const created = await createTask(
+      first,
+      'restart-click',
+      ['web.click'],
+      [{ kind: 'role-name', role: 'checkbox', name: '订阅通知' }],
+    );
+    let task = await planTask(first, created.task, [
+      step('web.click', {
+        resource: created.tabRef,
+        captureId: created.captureId,
+        ref: created.observations[0]?.element?.ref,
+        expectedEffect: 'toggle',
+        timeoutMs: 3000,
+      }),
+    ]);
+    task = await drive(first, task);
+    expect(task.state).toBe('completed');
+    const step0 = task.steps[0]!;
+    const operationId = step0.operationId!;
+    const receipt = step0.receipt as { afterRevision?: string } | undefined;
+    expect(operationId).toBeTruthy();
+    expect(receipt?.afterRevision).toBeTruthy();
+    await first.app.close();
+    first = undefined;
+
+    second = await launchWebFixture(options);
+    const outcome = (await second.invoke('web.outcome', { operationId })) as {
+      kind: string;
+      receipt?: { operationId: string; afterRevision: string };
+    };
+    expect(outcome.kind).toBe('committed');
+    expect(outcome.receipt?.operationId).toBe(operationId);
+    expect(outcome.receipt?.afterRevision).toBe(receipt?.afterRevision);
+    // 页面已重载，旧 ElementRef/capture 不可复用；核验按当前文档返回布尔值，且不会重放写入。
+    const verified = await second.invoke('web.verifyReceipt', {
+      receipt: outcome.receipt,
+      proposal: step0.proposal,
+    });
+    expect(typeof verified).toBe('boolean');
+    const results = (await second.invoke('results')) as FixtureResults;
+    expect(Object.keys(results.writes)).toHaveLength(0);
+  } finally {
+    if (first) await first.app.close();
+    if (second) await second.app.close();
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

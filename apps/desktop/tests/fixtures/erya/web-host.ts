@@ -177,23 +177,30 @@ async function start() {
     downloadManager: downloads,
   });
   const downloadAdapter = createWebDownloadAdapter(() => downloads.list());
-  const web = new WebAutomationService({
-    profileId: () => profileId,
-    targetFor: (tabId) => pageDomain.document(tabId),
-    tabsInWindow: (windowId) =>
-      [...tabs.entries()].flatMap(([tabId, tab]) => {
-        if (tab.windowId !== windowId || tab.window.isDestroyed()) return [];
-        try {
-          const url = new URL(tab.window.webContents.getURL());
-          return ['http:', 'https:'].includes(url.protocol) ? [{ tabId, origin: url.origin }] : [];
-        } catch {
-          return [];
-        }
-      }),
-    dialog,
-    upload,
-    downloads: downloadAdapter,
-  });
+  const journal = EryaJournalClient.open(workerPath!, root, profileId);
+  const web = new WebAutomationService(
+    {
+      profileId: () => profileId,
+      targetFor: (tabId) => pageDomain.document(tabId),
+      tabsInWindow: (windowId) =>
+        [...tabs.entries()].flatMap(([tabId, tab]) => {
+          if (tab.windowId !== windowId || tab.window.isDestroyed()) return [];
+          try {
+            const url = new URL(tab.window.webContents.getURL());
+            return ['http:', 'https:'].includes(url.protocol)
+              ? [{ tabId, origin: url.origin }]
+              : [];
+          } catch {
+            return [];
+          }
+        }),
+      dialog,
+      upload,
+      downloads: downloadAdapter,
+    },
+    Date.now,
+    () => Promise.resolve(journal),
+  );
 
   const writeResults = new Map<string, unknown>();
   const readResults: Record<string, unknown> = {};
@@ -207,13 +214,18 @@ async function start() {
       return plan;
     },
   };
-  const journal = EryaJournalClient.open(workerPath!, root, profileId);
   const owner = {
     kind: 'erya-ui' as const,
     actorId: 'web-e2e-actor',
     profileId,
     workspaceId: 'workspace',
     windowId: '1',
+  };
+  const journalOwner = {
+    actorId: owner.actorId,
+    profileId: owner.profileId,
+    workspaceId: owner.workspaceId,
+    windowId: owner.windowId,
   };
   const dispatchWrite = (
     proposal: WebWriteProposal,
@@ -225,6 +237,7 @@ async function start() {
       workspaceId: string;
       deadline: number | null;
       expectedContextDigest?: string;
+      owner?: { profileId: string; workspaceId: string; actorId: string; windowId: string };
     },
   ) => {
     const writeContext = {
@@ -234,6 +247,7 @@ async function start() {
       deadline: context.deadline,
       operationId,
       authorize,
+      ...(context.owner ? { owner: context.owner } : {}),
       ...(context.expectedContextDigest
         ? { expectedContextDigest: context.expectedContextDigest }
         : {}),
@@ -312,6 +326,7 @@ async function start() {
           return result;
         },
         findWebReceipt: async (operationId) => web.findReceipt(operationId),
+        findWebOutcome: (operationId, owner) => web.findOutcome(operationId, owner),
         verifyWeb: async (receipt, proposal) => verifyWeb(receipt, proposal),
       },
       model,
@@ -483,6 +498,17 @@ async function start() {
       return session.command((runtime) =>
         runtime.reconcile(uiHandle, String(request.taskId), Number(request.expectedRevision)),
       );
+    }
+    if (action === 'web.outcome') {
+      const operationId = typeof request.operationId === 'string' ? request.operationId : '';
+      if (!operationId) throw new EryaFault('VALIDATION');
+      return web.findOutcome(operationId, journalOwner);
+    }
+    if (action === 'web.verifyReceipt') {
+      const receipt = request.receipt as Parameters<typeof verifyWeb>[0];
+      const proposal = request.proposal as Parameters<typeof verifyWeb>[1];
+      if (!receipt || !proposal) throw new EryaFault('VALIDATION');
+      return verifyWeb(receipt, proposal);
     }
     if (action === 'results')
       return { reads: readResults, writes: Object.fromEntries(writeResults) };

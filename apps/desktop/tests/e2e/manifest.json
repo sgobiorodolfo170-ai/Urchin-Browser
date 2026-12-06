@@ -602,6 +602,22 @@
       "note": "真实产品：移除旧折叠卡片后的对话与会话几何；项目授权后直接读取日历、操作便签和完成邮件联动；无重复授权卡及完整会话任务恢复；权限复选与撤权、只读零写入、有限批量、真实IMAP/SMTP和风险发送审批。"
     },
     {
+      "spec": "erya-web-write.spec.ts",
+      "area": "二丫网页写操作",
+      "tests": 2,
+      "durationSec": 120,
+      "triggers": [
+        "apps/desktop/src/main/erya/**",
+        "apps/desktop/src/shared/erya-contract.ts",
+        "apps/desktop/tests/fixtures/erya/**",
+        "apps/desktop/tests/e2e/erya-web-write.spec.ts"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "F005 L1：真实 Electron + 本地 HTTP fixture + 确定性模型；真实 debugger 弹窗/上传 CDP/will-download/React 受控表单；覆盖 click/fill/select/dialog/upload/download/submit/verify、导航/新标签/撤权/版本变化/取消/注入/秘密排除；重启对账待 D2"
+    },
+    {
       "spec": "mail-links.spec.ts",
       "area": "邮箱",
       "tests": 1,

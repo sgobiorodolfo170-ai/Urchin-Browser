@@ -548,7 +548,7 @@ observe / locate（既有）
 ## 6. Acceptance Criteria
 
 > 状态均为“待实施/待验收”；只有实际运行证据才能改为 done。真实站点未跑前不得把 L2/L3 结果写入 AC 通过。
-> 第 2 步完成后，AC-1—AC-5 的确定性单测部分已覆盖（审批摘要/`contextDigest`/执行前复算/不可信文本/秘密排除），但真实 Electron、持久化与 handoff 场景分别留待后续步骤，不提前把 F005 标为 done。
+> 第 2 步完成后，AC-1—AC-5 的确定性单测部分已覆盖（审批摘要/`contextDigest`/执行前复算/不可信文本/秘密排除）；第 3 步完成后，AC-11 的 L1 场景已由真实 Electron e2e 覆盖，AC-12 的导航/新标签/撤权/版本变化/取消/注入已覆盖，重启 reconcile 留 D2 后补充；真实 Electron、持久化与 handoff 场景分别留待后续步骤，不提前把 F005 标为 done。
 
 | AC | 交付 | 内容 | 验证/证据 |
 | --- | --- | --- | --- |
@@ -617,6 +617,9 @@ pnpm exec prettier --check "docs/features/F005-二丫网页写操作后续-审�
 - journal 持久化不加密（沿用 `erya.db` 现有边界）；DOM path/name/文件名可能驻留宿主 DB，但不含秘密/内容/本地路径。
 - `web.requestHandoff` 默认不登记；是否需要模型主动请求交接，留待用户确认。
 - L2/L3 结果受站点版本、网络、地区、账号状态影响；不把一次通过当作永久兼容承诺。
+- L1 宿主在 plan 前调用真实 `web.locate` 签发 ref/capture，再交给确定性模型组装写 proposal；这是因为 capture 绑定 taskId，而产品聊天入口尚未创建 web 写任务。L1 没有伪造 DOM、CDP、下载或审批路径。
+- `prompt` 弹窗在无焦点自动化环境无法稳定打开；L1 只覆盖 `confirm` 与 `web.handleDialog`，`prompt` 交用户/handoff 由 F004 单测覆盖并留 D4 接管流程验证。
+- L1 的重启场景尚未加入：当前 web 回执仍是进程内 Map，重启对账必须等 D2 持久化完成后实现。
 
 ## 9. Open Questions（待确认决策点）
 
@@ -654,3 +657,4 @@ pnpm exec prettier --check "docs/features/F005-二丫网页写操作后续-审�
 | --- | --- | --- | --- | --- |
 | 2026-12-06 | 第 1 步（立项） | 立项 F005：确定 D1 审批摘要 + contextDigest、D2 `erya_web_receipts` + WebJournalPort、D3 L1/L2/L3 分层与成功率统计、D4 paused + handoff_required / 接管卡 / 恢复重查；记录 20 条 AC、风险、未覆盖边界与待确认决策；未改业务代码 | 本文件 | `node scripts/check-doc-drift.mjs`、`node scripts/check-eol.mjs`、Prettier 检查本文件；无代码变更，未运行构建/测试 |
 | 2026-12-06 | 第 2 步（D1） | 实现审批摘要与 `contextDigest`：新增 `webApprovalSummarySchema`、`Approval.contextDigest/webContext`、审批前只读 `approvalContext`、web binding 追加 digest、执行前复算、preview `web` 审批分支与 `WebApprovalPreview` 卡片；web 标题/目标/链接/表单/弹窗/上传/下载事实只做宿主清洗后展示，页面文本按 React 文本节点渲染；普通 fill 文本只在审批卡截断预览，不进 journal/日志；隐藏 CSRF 字段参与 form 摘要但不按密码字段阻断；新增审批摘要/服务/runtime/渲染测试 | `shared/erya-contract.ts` · `shared/erya-preview-contract.ts` · `main/erya/state-contract.ts` · `main/erya/runtime.ts` · `main/erya/web-automation.ts` · `main/erya/preview-bootstrap.ts` · `renderer/erya/collaboration-preview.tsx` · `renderer/erya/task-approvals.tsx` · `renderer/erya/bubble-app.tsx` · `tests/unit/erya-web-write-tools.test.ts` · `tests/unit/erya-bubble.test.tsx` | 全量桌面单测 **272 文件 / 3267 例通过**（新增 6 例）；定向 web 写 75 例、审批渲染 19 例通过；desktop typecheck、ESLint、Prettier、`check:src` 通过；本步仍未跑真实 Electron e2e |
+| 2026-12-06 | 第 3 步（D3-L1） | 新增真实 Electron 网页写 e2e：本地 HTTP fixture、真实 React 受控表单、真实 `webContents.debugger` 弹窗/上传 CDP/`will-download`/DownloadManager、确定性模型与真实 runtime 审批/回执/核验；覆盖 observe/locate/click/fill/select/confirm-dialog/upload/download/submit/verify、同文档 toggle、导航、新标签、审批后链接目标变化、撤权、取消、版本变化、注入/伪造 ref/密码字段排除；修复 preflight `form:null` 被 strict schema 拒绝导致非表单控件审批上下文 `TOOL_FAILED`；L1 由宿主预观察签发 ref/capture（capture 绑定 task），没有伪造 DOM/CDP/下载；prompt 无焦点环境无法稳定打开，留 D4；重启对账待 D2 | `tests/e2e/erya-web-write.spec.ts` · `tests/e2e/helpers/erya-web-fixture.ts` · `tests/fixtures/erya/web-host.ts` · `tests/fixtures/erya/web-preload.ts` · `tests/e2e/manifest.json` · `main/erya/web-automation.ts` · `tests/unit/erya-web-write-tools.test.ts` | 定向 e2e **2/2 通过**（真实 Electron）；web 写单测 **76 例通过**；全量桌面单测 **272 文件 / 3268 例通过**；desktop typecheck、ESLint、Prettier、`check:src`、`check:e2e-manifest`（40 条）、`check:eol` 通过；未跑 L2/L3，不声称成功率 |

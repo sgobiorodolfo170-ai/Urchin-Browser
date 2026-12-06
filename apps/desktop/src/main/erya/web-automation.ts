@@ -347,7 +347,7 @@ const rawApprovalFactsShape = {
   href: z.string().max(2048).optional(),
   accept: z.string().max(160).optional(),
   multiple: z.boolean().optional(),
-  form: rawApprovalFormSchema.optional(),
+  form: rawApprovalFormSchema.nullable().optional(),
 };
 interface RawApprovalFacts {
   title?: string;
@@ -356,7 +356,7 @@ interface RawApprovalFacts {
   href?: string;
   accept?: string;
   multiple?: boolean;
-  form?: z.infer<typeof rawApprovalFormSchema>;
+  form?: z.infer<typeof rawApprovalFormSchema> | null;
 }
 const rawClickPreflightSchema = z
   .object({

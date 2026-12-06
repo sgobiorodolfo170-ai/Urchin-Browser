@@ -1222,6 +1222,34 @@ describe('web 审批摘要与 contextDigest', () => {
     expect(execute.authorize).not.toHaveBeenCalled();
   });
 
+  it('preflight 的 form 为 null 时仍可生成审批摘要（不在表单内的控件）', async () => {
+    const fake = createClickHost();
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareClick(service, fake);
+    fake.queueRaw({
+      ...clickPreflightOk,
+      title: 'Fixture',
+      controlType: 'button',
+      targetAttr: '',
+      href: '',
+      accept: '',
+      multiple: false,
+      form: null,
+    });
+    const args = webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 });
+    const context = await service.approvalContext(
+      { toolId: 'web.click', toolVersion: 1, arguments: args },
+      {
+        taskId: 'task-1',
+        workspaceId: 'workspace',
+        signal: new AbortController().signal,
+        deadline: null,
+      },
+    );
+    expect(context.webContext.form).toBeUndefined();
+    expect(context.webContext.target?.name).toBe('保存');
+  });
+
   it('fill 审批摘要只展示清洗后的非敏感文本', async () => {
     const fake = createClickHost();
     const service = new WebAutomationService(fake.host);

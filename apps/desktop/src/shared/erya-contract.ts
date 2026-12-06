@@ -754,6 +754,39 @@ export const webDocumentSnapshotSchema = z
     documentRevision: id,
   })
   .strict();
+/** F005 D4：宿主只读检测到的接管原因；不是任务状态，也不能由页面文字自行满足。 */
+export const webHandoffReasonSchema = z.enum([
+  'login-required',
+  'otp-required',
+  'captcha-required',
+  'payment-required',
+  'system-permission',
+  'session-expired',
+  'unknown',
+]);
+export type WebHandoffReason = z.infer<typeof webHandoffReasonSchema>;
+export const webHandoffSignalSchema = z
+  .object({
+    version: z.literal(1),
+    reason: webHandoffReasonSchema,
+    origin: webOriginSchema,
+    tabId: id,
+    documentRevision: id,
+    message: z.string().min(1).max(200),
+  })
+  .strict();
+export type WebHandoffSignal = z.infer<typeof webHandoffSignalSchema>;
+/** 任务快照中的接管状态；resume 前必须通过宿主 recheck 并重新观察/审批。 */
+export const webHandoffSchema = webHandoffSignalSchema
+  .extend({
+    handoffRef: z.string().uuid(),
+    createdAt: z.number().int().nonnegative(),
+    expiresAt: z.number().int().nonnegative(),
+    completedStepCount: z.number().int().nonnegative(),
+    resumeAllowed: z.boolean(),
+  })
+  .strict();
+export type WebHandoff = z.infer<typeof webHandoffSchema>;
 export const webDialogSnapshotSchema = z
   .object({
     dialogRef: webDialogRefSchema,
@@ -783,6 +816,7 @@ export const webClickResultSchema = z
     dialog: webDialogSnapshotSchema.optional(),
     blockedReason: webBlockedReasonSchema.optional(),
     receipt: eryaOperationReceiptSchema.optional(),
+    handoff: webHandoffSignalSchema.optional(),
     observedAt: z.number().int().nonnegative(),
   })
   .strict()
@@ -813,6 +847,7 @@ export const webFillResultSchema = z
     matched: z.boolean().optional(),
     blockedReason: webBlockedReasonSchema.optional(),
     receipt: eryaOperationReceiptSchema.optional(),
+    handoff: webHandoffSignalSchema.optional(),
     observedAt: z.number().int().nonnegative(),
   })
   .strict()
@@ -845,6 +880,7 @@ export const webSelectResultSchema = z
     optionCount: z.number().int().min(0).max(10000),
     blockedReason: webBlockedReasonSchema.optional(),
     receipt: eryaOperationReceiptSchema.optional(),
+    handoff: webHandoffSignalSchema.optional(),
     observedAt: z.number().int().nonnegative(),
   })
   .strict()
@@ -917,6 +953,7 @@ export const webHandleDialogResultSchema = z
     documentAfter: webDocumentSnapshotSchema.optional(),
     blockedReason: webBlockedReasonSchema.optional(),
     receipt: eryaOperationReceiptSchema.optional(),
+    handoff: webHandoffSignalSchema.optional(),
     observedAt: z.number().int().nonnegative(),
   })
   .strict()
@@ -950,6 +987,7 @@ export const webUploadResultSchema = z
     fileCount: z.number().int().min(0).max(10),
     blockedReason: webBlockedReasonSchema.optional(),
     receipt: eryaOperationReceiptSchema.optional(),
+    handoff: webHandoffSignalSchema.optional(),
     observedAt: z.number().int().nonnegative(),
   })
   .strict()
@@ -986,6 +1024,7 @@ export const webExpectDownloadResultSchema = z
     download: webDownloadSnapshotSchema.optional(),
     blockedReason: webBlockedReasonSchema.optional(),
     receipt: eryaOperationReceiptSchema.optional(),
+    handoff: webHandoffSignalSchema.optional(),
     observedAt: z.number().int().nonnegative(),
   })
   .strict()
@@ -1011,6 +1050,7 @@ export const webSubmitResultSchema = z
     dialog: webDialogSnapshotSchema.optional(),
     blockedReason: webBlockedReasonSchema.optional(),
     receipt: eryaOperationReceiptSchema.optional(),
+    handoff: webHandoffSignalSchema.optional(),
     observedAt: z.number().int().nonnegative(),
   })
   .strict()
@@ -1550,6 +1590,7 @@ export const eryaEventSchema = z
       'step.started',
       'step.verified',
       'step.outcome_unknown',
+      'handoff.required',
     ]),
     state: taskStateSchema,
     stepId: id.optional(),

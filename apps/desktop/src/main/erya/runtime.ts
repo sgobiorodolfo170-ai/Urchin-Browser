@@ -22,11 +22,14 @@ import {
   webSubmitResultSchema,
   webVerifyResultSchema,
   webWaitForResultSchema,
+  webHandoffSignalSchema,
   type EryaResourceRef,
   type EryaProposal,
   type EryaErrorCode,
   type EryaEvent,
   type WebApprovalSummary,
+  type WebHandoff,
+  type WebHandoffSignal,
 } from '../../shared/erya-contract';
 import { parseEryaModelPlan, toolDefinition } from './registry';
 import { bookmarkReceiptSchema as receiptSchema } from '../bookmarks/approved-create';
@@ -288,7 +291,11 @@ export interface EryaPrototypeModel {
   ): Promise<unknown>;
 }
 export class EryaFault extends Error {
-  constructor(readonly code: EryaErrorCode) {
+  constructor(
+    readonly code: EryaErrorCode,
+    /** 仅 web 接管：宿主检测到的只读信号；不来自模型或页面文字。 */
+    readonly handoff?: WebHandoffSignal,
+  ) {
     super(code);
     this.name = 'EryaFault';
   }
@@ -365,6 +372,9 @@ interface Task {
   cancelled: boolean;
   controller?: AbortController;
   approvalHistory?: { stepId: string; approval: Approval }[];
+  /** handoff_required 不是第十种状态：始终与 state=paused 同时出现。 */
+  reasonCode?: 'handoff_required';
+  handoff?: WebHandoff;
 }
 type Handle = object;
 
@@ -455,6 +465,7 @@ export class EryaPrototypeRuntime {
       task.busy ||
       task.cancelled ||
       task.state !== 'paused' ||
+      task.reasonCode === 'handoff_required' ||
       task.steps.some((s) => s.state === 'outcome_unknown')
     )
       fail('STATE');
@@ -642,6 +653,25 @@ export class EryaPrototypeRuntime {
       }),
     );
   }
+  /** handoff 不是任务状态：统一转 paused + reasonCode，并要求重新观察/审批后才能继续。 */
+  private enterHandoff(task: Task, signal: WebHandoffSignal) {
+    task.state = 'paused';
+    task.reasonCode = 'handoff_required';
+    task.handoff = {
+      ...signal,
+      handoffRef: randomUUID(),
+      createdAt: this.deps.now(),
+      expiresAt: this.deps.now() + 3600000,
+      completedStepCount: task.steps.filter((step) => step.state === 'succeeded').length,
+      resumeAllowed: true,
+    };
+    this.event(task, 'handoff.required');
+  }
+  private webHandoffOf(raw: unknown): WebHandoffSignal | undefined {
+    if (!raw || typeof raw !== 'object' || !('handoff' in raw)) return undefined;
+    const parsed = webHandoffSignalSchema.safeParse(raw.handoff);
+    return parsed.success ? parsed.data : undefined;
+  }
   snapshot(handle: Handle, id: string) {
     const task = this.task(handle, id);
     return this.view(task);
@@ -656,6 +686,8 @@ export class EryaPrototypeRuntime {
       cancelRequested: task.cancelled,
       steps: task.steps,
       latestSequence: task.events.length,
+      ...(task.reasonCode ? { reasonCode: task.reasonCode } : {}),
+      ...(task.handoff ? { handoff: task.handoff } : {}),
     });
   }
   events(handle: Handle, id: string, afterSequence = 0) {
@@ -933,6 +965,7 @@ export class EryaPrototypeRuntime {
             step,
             error instanceof EryaFault ? error.code : 'TOOL_FAILED',
           );
+          if (error instanceof EryaFault && error.handoff) this.enterHandoff(task, error.handoff);
           throw error;
         } finally {
           task.busy = false;
@@ -998,6 +1031,7 @@ export class EryaPrototypeRuntime {
     task.controller = new AbortController();
     this.event(task, 'step.started', step);
     let effectStarted = false;
+    let writeResult: unknown;
     try {
       if (this.deps.beforeEffect) await this.deps.beforeEffect();
       this.task(handle, id);
@@ -1189,6 +1223,7 @@ export class EryaPrototypeRuntime {
                             authorize,
                           )
                         : fail('PERMISSION_DENIED');
+        writeResult = raw;
         step.receipt = this.receipt(
           isWebWrite(step.proposal) ? this.webReceipt(raw, step) : raw,
           step,
@@ -1205,6 +1240,8 @@ export class EryaPrototypeRuntime {
           ? 'completed'
           : 'running';
       this.event(task, 'step.verified', step);
+      const handoff = this.webHandoffOf(writeResult);
+      if (handoff) this.enterHandoff(task, handoff);
     } catch (error) {
       if (isEryaWriteTool(step.proposal.toolId)) {
         if (step.proposal.toolId.startsWith('web.') && !effectStarted) {
@@ -1216,6 +1253,7 @@ export class EryaPrototypeRuntime {
             step,
             error instanceof EryaFault ? error.code : 'TOOL_FAILED',
           );
+          if (error instanceof EryaFault && error.handoff) this.enterHandoff(task, error.handoff);
         } else {
           step.state = 'outcome_unknown';
           task.state = 'paused';
@@ -1230,6 +1268,7 @@ export class EryaPrototypeRuntime {
           step,
           error instanceof EryaFault ? error.code : 'TOOL_FAILED',
         );
+        if (error instanceof EryaFault && error.handoff) this.enterHandoff(task, error.handoff);
       }
     } finally {
       task.busy = false;
@@ -1339,6 +1378,8 @@ export class EryaPrototypeRuntime {
     task.cancelled = true;
     task.controller?.abort();
     task.state = 'cancelled';
+    delete task.reasonCode;
+    delete task.handoff;
     this.event(task, 'task.state_changed');
     return this.snapshot(handle, id);
   }

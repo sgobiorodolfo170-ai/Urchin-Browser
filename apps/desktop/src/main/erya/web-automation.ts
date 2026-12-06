@@ -13,6 +13,8 @@ import {
   webDialogSnapshotSchema,
   webDownloadSnapshotSchema,
   webGapKindSchema,
+  webHandoffReasonSchema,
+  webHandoffSignalSchema,
   webRoleSchema,
   webUploadFileSchema,
   webClickResultSchema,
@@ -24,6 +26,8 @@ import {
   webSubmitResultSchema,
   type WebApprovalRiskReason,
   type WebApprovalSummary,
+  type WebHandoffReason,
+  type WebHandoffSignal,
   type EryaResourceRef,
   type EryaWebLocateArgs,
   type EryaWebLocateResult,
@@ -90,6 +94,17 @@ const WEB_JOURNAL_MAX = 256;
 /** 弹窗等待与 beforeunload 关闭后的导航观察上限。 */
 export const WEB_DIALOG_WATCH_MAX_MS = 8000;
 export const WEB_DIALOG_SETTLE_MAX_MS = 1000;
+/** 效果后接管检测上限；失败不伪造成功，下一次工具调用会重新检测。 */
+export const WEB_HANDOFF_PROBE_TIMEOUT_MS = 2000;
+const WEB_HANDOFF_MESSAGES: Record<WebHandoffReason, string> = {
+  'login-required': '需要你登录后继续',
+  'otp-required': '需要你输入一次性验证码',
+  'captcha-required': '需要你完成人机验证',
+  'payment-required': '需要你本人完成支付',
+  'system-permission': '需要你授予系统权限',
+  'session-expired': '登录状态已过期，需要你重新登录',
+  unknown: '需要你接管网页后继续',
+};
 /** 上传文件数上限与下载轮询步长。 */
 export const WEB_UPLOAD_MAX_FILES = 10;
 const WEB_UPLOAD_MARKER_PREFIX = 'u-';
@@ -312,6 +327,7 @@ type RawDomNode = z.infer<typeof rawDomNodeSchema>;
 const rawObserveSchema = z
   .object({
     containerMissing: z.boolean().optional(),
+    handoff: webHandoffReasonSchema.nullable().optional(),
     nodes: z.array(rawDomNodeSchema).max(WEB_MAX_NODES),
     truncated: z.boolean(),
     gaps: z
@@ -385,6 +401,7 @@ const rawClickPreflightSchema = z
     stale: z.boolean().optional(),
     blocked: webBlockedReasonSchema.optional(),
     ok: z.boolean().optional(),
+    handoff: webHandoffReasonSchema.nullable().optional(),
     checked: rawClickCheckedSchema,
     expanded: z.boolean().nullable().optional(),
     disabled: z.boolean().optional(),
@@ -427,6 +444,7 @@ const rawFillPreflightSchema = z
     stale: z.boolean().optional(),
     blocked: webBlockedReasonSchema.optional(),
     ok: z.boolean().optional(),
+    handoff: webHandoffReasonSchema.nullable().optional(),
     kind: z.enum(['input', 'textarea']).optional(),
     inputType: z.string().max(32).optional(),
     maxLength: z.number().int().min(-1).max(1000000).optional(),
@@ -464,6 +482,7 @@ const rawSelectPreflightSchema = z
     stale: z.boolean().optional(),
     blocked: webBlockedReasonSchema.optional(),
     ok: z.boolean().optional(),
+    handoff: webHandoffReasonSchema.nullable().optional(),
     selectedIndex: z.number().int().min(-1).max(10000).optional(),
     optionCount: z.number().int().min(0).max(10000).optional(),
     selectedValue: z.string().max(200).optional(),
@@ -525,6 +544,7 @@ const rawUploadPreflightSchema = z
     stale: z.boolean().optional(),
     blocked: webBlockedReasonSchema.optional(),
     ok: z.boolean().optional(),
+    handoff: webHandoffReasonSchema.nullable().optional(),
     ...rawApprovalFactsShape,
   })
   .strict();
@@ -561,6 +581,7 @@ const rawSubmitProbeSchema = z
     stale: z.boolean().optional(),
     blocked: webBlockedReasonSchema.optional(),
     ok: z.boolean().optional(),
+    handoff: webHandoffReasonSchema.nullable().optional(),
     action: z.string().max(2048).optional(),
     method: z.string().max(16).optional(),
     enctype: z.string().max(64).optional(),
@@ -614,6 +635,7 @@ const rawVerifyTextSchema = z
     readyState: z.enum(['loading', 'interactive', 'complete']),
   })
   .strict();
+const rawHandoffProbeSchema = z.object({ reason: webHandoffReasonSchema.nullable() }).strict();
 
 /** observe 与 locate 共用的固定 DOM 语义助手，保证 role/name 判定一致。 */
 function webDomPrelude(): string {
@@ -853,11 +875,56 @@ export interface WebClickTargetArgs {
   readonly tag: string;
 }
 
+/** 宿主只读接管检测：只看固定选择器/属性，不读取字段值；页面文字不能抑制。 */
+function webHandoffProbe(): string {
+  return `  const handoffReasonOf = () => {
+    try {
+      const visibleNodes = (selector) => {
+        let nodes = [];
+        try { nodes = Array.from(document.querySelectorAll(selector)); } catch (error) { return []; }
+        const found = [];
+        for (const node of nodes) {
+          if (found.length >= 20) break;
+          if (node && node.nodeType === 1 && isVisible(node)) found.push(node);
+        }
+        return found;
+      };
+      const hintOf = (el) => [el.getAttribute('name'), el.id, el.getAttribute('aria-label'), el.getAttribute('placeholder')].filter(Boolean).join(' ').toLowerCase();
+      const captcha = visibleNodes('[data-sitekey], .g-recaptcha, .h-captcha, .cf-turnstile, iframe[src*="recaptcha"], iframe[src*="hcaptcha"], iframe[src*="turnstile"], iframe[src*="geetest"]');
+      if (captcha.length) return 'captcha-required';
+      const inputs = visibleNodes('input').filter((el) => String(el.getAttribute('type') || 'text').toLowerCase() !== 'hidden');
+      const otp = inputs.find((el) => {
+        const auto = String(el.getAttribute('autocomplete') || '').toLowerCase();
+        const hint = hintOf(el);
+        return auto === 'one-time-code' || /(otp|one.?time|verification.?code|验证码|校验码)/.test(hint) || (String(el.getAttribute('inputmode') || '').toLowerCase() === 'numeric' && /(code|otp|验证码)/.test(hint));
+      });
+      if (otp) return 'otp-required';
+      const payment = inputs.find((el) => {
+        const auto = String(el.getAttribute('autocomplete') || '').toLowerCase();
+        return ['cc-number','cc-csc','cc-exp','cc-exp-month','cc-exp-year'].includes(auto) || /(card.?number|cvv|cvc|credit.?card|卡号|有效期|安全码)/.test(hintOf(el));
+      });
+      if (payment) return 'payment-required';
+      const password = inputs.find((el) => {
+        const auto = String(el.getAttribute('autocomplete') || '').toLowerCase();
+        return String(el.getAttribute('type') || '').toLowerCase() === 'password' || auto === 'current-password' || auto === 'new-password';
+      });
+      if (password) return 'login-required';
+      const path = String(location.pathname || '') + ' ' + String(location.search || '');
+      if (/(expired|reauth)/i.test(path)) return 'session-expired';
+      if (/(^|\\/)(login|signin|sign-in|log-in|auth|sso)(\\/|$)/i.test(String(location.pathname || ''))) return 'login-required';
+      return null;
+    } catch (error) {
+      return 'unknown';
+    }
+  };`;
+}
+
 /** 点击前复检：路径、指纹、可见与可用；不产生任何效果。 */
 export function buildWebClickPreflightScript(args: WebClickTargetArgs): string {
   return `(() => {
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
+${webHandoffProbe()}
 ${webApprovalFacts()}
   const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
   if (!el || !el.isConnected) return { missing: true };
@@ -872,6 +939,7 @@ ${webApprovalFacts()}
   const expanded = expandedOf(el);
   return {
     ok: true,
+    handoff: handoffReasonOf(),
     checked: checked === undefined ? null : checked,
     expanded: expanded === undefined ? null : expanded,
     disabled: false,
@@ -977,6 +1045,7 @@ export function buildWebUploadPreflightScript(args: WebClickTargetArgs): string 
   return `(() => {
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
+${webHandoffProbe()}
 ${webFileGuard()}
 ${webApprovalFacts()}
   const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
@@ -985,7 +1054,7 @@ ${webApprovalFacts()}
   const name = role ? nameOf(el, role) : '';
   const tag = el.tagName.toLowerCase();
   if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
-  return { ...fileInputOf(el), ...approvalFactsOf(el) };
+  return { handoff: handoffReasonOf(), ...fileInputOf(el), ...approvalFactsOf(el) };
 })()`;
 }
 
@@ -1149,6 +1218,7 @@ export function buildWebSubmitPreflightScript(args: WebSubmitScriptArgs): string
   return `(() => {
   const ARGS = ${JSON.stringify(args)};
 ${webSubmitPrelude()}
+${webHandoffProbe()}
   const found = formOf(ARGS);
   if (found.missing) return { missing: true };
   if (found.stale) return { stale: true };
@@ -1156,6 +1226,7 @@ ${webSubmitPrelude()}
   const info = signatureOf(found.form);
   if (info.blocked) return { blocked: info.blocked };
   return Object.assign({}, info, {
+    handoff: handoffReasonOf(),
     submitter: !!ARGS.submitter,
     title: String(document.title || '').slice(0, 300),
   });
@@ -1237,6 +1308,7 @@ export function buildWebFillPreflightScript(args: WebClickTargetArgs): string {
   return `(() => {
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
+${webHandoffProbe()}
 ${webFieldGuard()}
 ${webApprovalFacts()}
   const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
@@ -1245,7 +1317,7 @@ ${webApprovalFacts()}
   const name = role ? nameOf(el, role) : '';
   const tag = el.tagName.toLowerCase();
   if (role !== ARGS.role || name !== ARGS.name || tag !== ARGS.tag) return { stale: true };
-  return { ...fieldInfoOf(el), ...approvalFactsOf(el) };
+  return { handoff: handoffReasonOf(), ...fieldInfoOf(el), ...approvalFactsOf(el) };
 })()`;
 }
 
@@ -1306,6 +1378,7 @@ export function buildWebSelectPreflightScript(
   return `(() => {
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
+${webHandoffProbe()}
 ${webApprovalFacts()}
   const el = ARGS.refPath ? resolvePath(ARGS.refPath) : null;
   if (!el || !el.isConnected) return { missing: true };
@@ -1319,6 +1392,7 @@ ${webApprovalFacts()}
   const matches = options.filter((option) => ARGS.option.kind === 'value' ? String(option.value) === ARGS.option.value : String(option.label || option.textContent || '').trim() === ARGS.option.label);
   const selected = options[el.selectedIndex] || null;
   const base = {
+    handoff: handoffReasonOf(),
     optionCount: options.length,
     selectedIndex: el.selectedIndex,
     selectedValue: selected ? String(selected.value).slice(0, 200) : '',
@@ -1472,10 +1546,11 @@ export function buildWebObserveScript(args: {
   return `(() => {
   const ARGS = ${JSON.stringify(args)};
 ${webDomPrelude()}
+${webHandoffProbe()}
   const container = ARGS.containerPath ? resolvePath(ARGS.containerPath) : null;
-  if (ARGS.containerPath && !container) return { containerMissing: true, nodes: [], truncated: false, gaps: [] };
+  if (ARGS.containerPath && !container) return { containerMissing: true, handoff: handoffReasonOf(), nodes: [], truncated: false, gaps: [] };
   const root = container || document.body || document.documentElement;
-  if (!root) return { nodes: [], truncated: false, gaps: [] };
+  if (!root) return { handoff: handoffReasonOf(), nodes: [], truncated: false, gaps: [] };
   const contentType = String(document.contentType || '').toLowerCase();
   const gaps = {'iframe-same-origin': 0, 'iframe-cross-origin': 0, canvas: 0, 'pdf-viewer': contentType.indexOf('pdf') >= 0 ? 1 : 0};
   const nodes = [];
@@ -1521,15 +1596,23 @@ ${webDomPrelude()}
   }
   const outGaps = [];
   for (const key of Object.keys(gaps)) if (gaps[key] > 0) outGaps.push({ kind: key, count: gaps[key] });
-  return { nodes: nodes, truncated: truncated, gaps: outGaps };
+  return { handoff: handoffReasonOf(), nodes: nodes, truncated: truncated, gaps: outGaps };
+})()`;
+}
+
+/** 效果后只读检测：导航到登录/验证码/支付页时交给用户，不自动继续。 */
+export function buildWebHandoffProbeScript(): string {
+  return `(() => {
+${webDomPrelude()}
+${webHandoffProbe()}
+  return { reason: handoffReasonOf() };
 })()`;
 }
 
 /**
  * 固定定位脚本：按 role+name 或受控 selector 查找，最多返回 50 个候选；
  * 多义时由服务层丢弃路径与引用，只保留 role/name/tag 摘要。
- */
-export function buildWebLocateScript(args: {
+ */ export function buildWebLocateScript(args: {
   maxMatches: number;
   containerPath: string | null;
   locator:
@@ -1686,6 +1769,8 @@ export class WebAutomationService {
   private readonly journal = new Map<string, WebWriteJournalEntry>();
   private readonly effectRevisions = new Map<string, number>();
   private readonly degraded = new Set<string>();
+  /** tab 级接管标记：检测到后该 tab 的自动读写全部拒绝，直到宿主 recheck 清除。 */
+  private readonly handoffs = new Map<string, WebHandoffSignal>();
 
   constructor(
     private readonly host: WebAutomationHost,
@@ -1712,6 +1797,7 @@ export class WebAutomationService {
     if (!parsed.success) throw new EryaFault('TOOL_FAILED');
     const raw = parsed.data;
     if (raw.containerMissing) throw new EryaFault('REVISION_CONFLICT');
+    if (raw.handoff) this.enterHandoff(target, raw.handoff);
     const nodes: EryaWebObserveResult['nodes'] = [];
     let truncated = raw.truncated;
     let bytes = 2;
@@ -1942,7 +2028,7 @@ export class WebAutomationService {
         ),
       );
       if (!parsed.success) throw new EryaFault('TOOL_FAILED');
-      this.assertApprovalProbe(parsed.data);
+      this.assertApprovalProbe(target, parsed.data);
       this.ensureCurrent(target);
       return this.buildElementApproval(proposal, target, record, parsed.data);
     }
@@ -1960,7 +2046,7 @@ export class WebAutomationService {
         ),
       );
       if (!parsed.success) throw new EryaFault('TOOL_FAILED');
-      this.assertApprovalProbe(parsed.data);
+      this.assertApprovalProbe(target, parsed.data);
       if (!parsed.data.kind) throw new EryaFault('TOOL_FAILED');
       this.ensureCurrent(target);
       return this.buildElementApproval(proposal, target, record, parsed.data);
@@ -1979,7 +2065,7 @@ export class WebAutomationService {
         ),
       );
       if (!parsed.success) throw new EryaFault('TOOL_FAILED');
-      this.assertApprovalProbe(parsed.data);
+      this.assertApprovalProbe(target, parsed.data);
       if (
         parsed.data.targetIndex === undefined ||
         parsed.data.targetValue === undefined ||
@@ -2017,7 +2103,7 @@ export class WebAutomationService {
         ),
       );
       if (!parsed.success) throw new EryaFault('TOOL_FAILED');
-      this.assertApprovalProbe(parsed.data);
+      this.assertApprovalProbe(target, parsed.data);
       if (parsed.data.multiple === undefined) throw new EryaFault('TOOL_FAILED');
       this.ensureCurrent(target);
       return this.buildElementApproval(proposal, target, record, parsed.data);
@@ -2036,7 +2122,7 @@ export class WebAutomationService {
         ),
       );
       if (!parsed.success) throw new EryaFault('TOOL_FAILED');
-      this.assertApprovalProbe(parsed.data);
+      this.assertApprovalProbe(target, parsed.data);
       this.ensureCurrent(target);
       return this.buildElementApproval(proposal, target, record, parsed.data);
     }
@@ -2057,6 +2143,7 @@ export class WebAutomationService {
         },
         context,
       );
+      if (probe.handoff) this.enterHandoff(target, probe.handoff);
       const action = approvalUrl(probe.action);
       if (action?.origin !== target.origin || !['get', 'post'].includes(probe.method))
         throw new EryaFault('STATE');
@@ -2072,13 +2159,18 @@ export class WebAutomationService {
     return record;
   }
 
-  private assertApprovalProbe(data: {
-    missing?: boolean;
-    stale?: boolean;
-    blocked?: unknown;
-    ok?: boolean;
-  }) {
+  private assertApprovalProbe(
+    target: WebPageTarget,
+    data: {
+      missing?: boolean;
+      stale?: boolean;
+      blocked?: unknown;
+      ok?: boolean;
+      handoff?: WebHandoffReason | null;
+    },
+  ) {
     if (data.missing || data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (data.handoff) this.enterHandoff(target, data.handoff);
     if (data.blocked) throw new EryaFault('STATE');
     if (data.ok !== true) throw new EryaFault('TOOL_FAILED');
   }
@@ -2398,6 +2490,7 @@ export class WebAutomationService {
     if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
     if (preflight.data.blocked) throw new EryaFault('STATE');
     if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
+    if (preflight.data.handoff) this.enterHandoff(target, preflight.data.handoff);
     this.ensureCurrent(target);
     this.assertApprovalDigest(
       this.buildElementApproval(
@@ -2498,6 +2591,7 @@ export class WebAutomationService {
     );
     if (effect.navigated) {
       this.captures.delete(lease.captureId);
+      const handoff = await this.probeHandoff(effect.navigated, context);
       const receipt = this.writeReceipt(
         context.operationId,
         target,
@@ -2516,6 +2610,7 @@ export class WebAutomationService {
         receipt,
         observedAt: this.now(),
         ...(effect.openedTab ? { openedTab: effect.openedTab } : {}),
+        ...(handoff ? { handoff } : {}),
       };
       const entry: WebClickJournalEntry = {
         toolId: 'web.click',
@@ -2635,6 +2730,8 @@ export class WebAutomationService {
     );
     if (!preflight.success) throw new EryaFault('TOOL_FAILED');
     if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.handoff) this.enterHandoff(target, preflight.data.handoff);
+    if (preflight.data.blocked === 'sensitive-field') this.enterHandoff(target, 'unknown');
     if (preflight.data.blocked) throw new EryaFault('STATE');
     if (preflight.data.ok !== true || !preflight.data.kind) throw new EryaFault('TOOL_FAILED');
     if (preflight.data.kind === 'input' && /[\r\n]/.test(args.text)) throw new EryaFault('STATE');
@@ -2758,6 +2855,7 @@ export class WebAutomationService {
     );
     if (!preflight.success) throw new EryaFault('TOOL_FAILED');
     if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.handoff) this.enterHandoff(target, preflight.data.handoff);
     if (preflight.data.blocked) throw new EryaFault('STATE');
     if (
       preflight.data.ok !== true ||
@@ -3054,6 +3152,7 @@ export class WebAutomationService {
     if (!after) throw new EryaFault('TOOL_FAILED');
     const navigated = after.documentRevision !== target.documentRevision;
     if (navigated) this.captures.delete(lease.captureId);
+    const handoff = navigated ? await this.probeHandoff(after, context) : null;
     const receipt = this.writeReceipt(
       context.operationId,
       target,
@@ -3077,6 +3176,7 @@ export class WebAutomationService {
         : {}),
       receipt,
       observedAt: this.now(),
+      ...(handoff ? { handoff } : {}),
     };
     const entry: WebDialogJournalEntry = {
       toolId: 'web.handleDialog',
@@ -3115,6 +3215,7 @@ export class WebAutomationService {
     );
     if (!preflight.success) throw new EryaFault('TOOL_FAILED');
     if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.handoff) this.enterHandoff(target, preflight.data.handoff);
     if (preflight.data.blocked) throw new EryaFault('STATE');
     if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
     this.ensureCurrent(target);
@@ -3269,6 +3370,7 @@ export class WebAutomationService {
     );
     if (!preflight.success) throw new EryaFault('TOOL_FAILED');
     if (preflight.data.missing || preflight.data.stale) throw new EryaFault('REVISION_CONFLICT');
+    if (preflight.data.handoff) this.enterHandoff(target, preflight.data.handoff);
     if (preflight.data.blocked) throw new EryaFault('STATE');
     if (preflight.data.ok !== true) throw new EryaFault('TOOL_FAILED');
     this.ensureCurrent(target);
@@ -3361,6 +3463,7 @@ export class WebAutomationService {
       submitter: submitterRecord ? this.elementArgs(submitterRecord) : null,
     };
     const probe = await this.probeSubmit(target, scriptArgs, context);
+    if (probe.handoff) this.enterHandoff(target, probe.handoff);
     let action: URL;
     try {
       action = new URL(probe.action);
@@ -3634,6 +3737,7 @@ export class WebAutomationService {
     readonly fieldNames: readonly string[];
     readonly digest: string;
     readonly title: string;
+    readonly handoff: WebHandoffReason | null;
   }> {
     const parsed = rawSubmitProbeSchema.safeParse(
       await this.execute(
@@ -3678,6 +3782,7 @@ export class WebAutomationService {
       fieldNames: data.fields.map((field) => field.name),
       digest,
       title: data.title ?? '',
+      handoff: data.handoff ?? null,
     };
   }
 
@@ -3703,6 +3808,7 @@ export class WebAutomationService {
     },
   ): Promise<EryaWebSubmitResult> {
     if (outcome.navigated) this.captures.delete(lease.captureId);
+    const handoff = outcome.navigated ? await this.probeHandoff(outcome.navigated, context) : null;
     const receipt = this.writeReceipt(
       context.operationId,
       target,
@@ -3726,6 +3832,7 @@ export class WebAutomationService {
       ...(outcome.dialog ? { dialog: outcome.dialog } : {}),
       receipt,
       observedAt: this.now(),
+      ...(handoff ? { handoff } : {}),
     };
     const entry: WebSubmitJournalEntry = {
       toolId: 'web.submitApproved',
@@ -4358,6 +4465,68 @@ export class WebAutomationService {
     if (pending) throw new EryaFault('STATE');
   }
 
+  /** 宿主 recheck 确认障碍解除后清除接管标记；旧 capture/审批仍需失效。 */
+  clearHandoff(tabId: string) {
+    this.handoffs.delete(tabId);
+  }
+
+  handoffFor(tabId: string) {
+    return this.handoffs.get(tabId) ?? null;
+  }
+
+  private handoffSignal(target: WebPageTarget, reason: WebHandoffReason): WebHandoffSignal {
+    return webHandoffSignalSchema.parse({
+      version: 1,
+      reason,
+      origin: target.origin,
+      tabId: target.tabId,
+      documentRevision: target.documentRevision,
+      message: WEB_HANDOFF_MESSAGES[reason],
+    });
+  }
+
+  /** 效果前检测到接管：不产生效果，抛带 handoff 的 STATE；由 runtime 转 paused+reasonCode。 */
+  private enterHandoff(target: WebPageTarget, reason: WebHandoffReason): never {
+    const signal = this.handoffSignal(target, reason);
+    this.handoffs.set(target.tabId, signal);
+    throw new EryaFault('STATE', signal);
+  }
+
+  private assertNoHandoff(target: WebPageTarget) {
+    const signal = this.handoffs.get(target.tabId);
+    if (!signal) return;
+    // 导航后旧接管绑定失效：新文档必须重新检测；旧 capture/审批仍不可复用。
+    if (signal.documentRevision !== target.documentRevision) {
+      this.handoffs.delete(target.tabId);
+      return;
+    }
+    throw new EryaFault('STATE', signal);
+  }
+
+  /** 效果后只读检测；脚本失败或结果不可解析时不伪造 handoff，下一次工具调用会重新检测。 */
+  private async probeHandoff(
+    target: WebTargetSnapshot,
+    context: WebObserveContext,
+  ): Promise<WebHandoffSignal | null> {
+    let parsed;
+    try {
+      parsed = rawHandoffProbeSchema.safeParse(
+        await this.execute(
+          target.webContents,
+          buildWebHandoffProbeScript(),
+          context,
+          WEB_HANDOFF_PROBE_TIMEOUT_MS,
+        ),
+      );
+    } catch {
+      return null;
+    }
+    if (!parsed.success || !parsed.data.reason) return null;
+    const signal = this.handoffSignal(target, parsed.data.reason);
+    this.handoffs.set(target.tabId, signal);
+    return signal;
+  }
+
   /** 点击前预置弹窗监听；监听未就绪时禁止产生点击效果。 */
   private beginDialogWatch(tabId: string): {
     event: Promise<WebDialogSnapshot | null>;
@@ -4515,6 +4684,7 @@ export class WebAutomationService {
       target.resource.resourceRevision !== resource.resourceRevision
     )
       throw new EryaFault('REVISION_CONFLICT');
+    this.assertNoHandoff(target);
     return target;
   }
 

@@ -34,6 +34,7 @@ import {
   buildWebFillPreflightScript,
   buildWebFillScript,
   buildWebFillStateScript,
+  buildWebHandoffProbeScript,
   buildWebScrollScript,
   buildWebSelectPreflightScript,
   buildWebSelectScript,
@@ -1496,9 +1497,18 @@ interface ClickReceipt {
   afterRevision: string;
 }
 
+const HANDOFF_SIGNAL = {
+  version: 1 as const,
+  reason: 'login-required' as const,
+  origin: 'https://example.invalid',
+  tabId: 'tab-1',
+  documentRevision: 'rev-1',
+  message: '需要你登录后继续',
+};
+
 function createWebClickRuntime(
   script: unknown,
-  behavior: 'ok' | 'pre-effect-fail' | 'verify-fail' = 'ok',
+  behavior: 'ok' | 'pre-effect-fail' | 'verify-fail' | 'handoff-pre' | 'handoff-post' = 'ok',
   approvalContext?: () => Promise<WebApprovalContext>,
   outcomeKind: 'committed' | 'effect_started' | 'not_started' = 'committed',
 ) {
@@ -1527,6 +1537,7 @@ function createWebClickRuntime(
     writeWeb: (proposal: WebWriteProposal, operationId, _signal, authorize, context) => {
       executionContexts.push(context.expectedContextDigest);
       if (behavior === 'pre-effect-fail') return Promise.reject(new Error('REVISION_CONFLICT'));
+      if (behavior === 'handoff-pre') return Promise.reject(new EryaFault('STATE', HANDOFF_SIGNAL));
       authorize();
       writes.push(operationId);
       const receipt: ClickReceipt = {
@@ -1549,6 +1560,7 @@ function createWebClickRuntime(
         effect: 'none',
         receipt,
         observedAt: 1,
+        ...(behavior === 'handoff-post' ? { handoff: HANDOFF_SIGNAL } : {}),
       });
     },
     findWebReceipt: (operationId) => Promise.resolve(receipts.get(operationId) ?? null),
@@ -1628,7 +1640,7 @@ function createWebClickRuntime(
 
 async function awaitingClick(
   script: unknown,
-  behavior?: 'ok' | 'pre-effect-fail' | 'verify-fail',
+  behavior?: 'ok' | 'pre-effect-fail' | 'verify-fail' | 'handoff-pre' | 'handoff-post',
   approvalContext?: () => Promise<WebApprovalContext>,
   outcomeKind?: 'committed' | 'effect_started' | 'not_started',
 ) {
@@ -2050,6 +2062,50 @@ describe('web.click 运行时写路径', () => {
     expect(paused.steps[0]!.state).toBe('failed');
     expect(fixture.verifyCalls()).toBe(1);
   });
+
+  it('效果前 handoff 记为 failed + paused + reasonCode，不记 outcome_unknown', async () => {
+    const fixture = await awaitingClick(clickPlan, 'handoff-pre');
+    const approved = fixture.approve(fixture.approval);
+    const done = await fixture.runtime.runNext(fixture.ui, fixture.taskId, approved.revision);
+    expect(done.state).toBe('paused');
+    expect(done.steps[0]!.state).toBe('failed');
+    expect(done.reasonCode).toBe('handoff_required');
+    expect(done.handoff).toMatchObject({
+      reason: 'login-required',
+      origin: 'https://example.invalid',
+      tabId: 'tab-1',
+      message: '需要你登录后继续',
+      completedStepCount: 0,
+      resumeAllowed: true,
+    });
+    expect(fixture.writes()).toHaveLength(0);
+    expect(fixture.runtime.exportState().tasks[0]!.handoff?.reason).toBe('login-required');
+    expect(
+      fixture.runtime
+        .events(fixture.ui, fixture.taskId)
+        .some((event) => event.type === 'handoff.required'),
+    ).toBe(true);
+    const snapshot = fixture.runtime.snapshot(fixture.ui, fixture.taskId);
+    expect(() => fixture.runtime.resume(fixture.ui, fixture.taskId, snapshot.revision, [])).toThrow(
+      'STATE',
+    );
+  });
+
+  it('效果后 handoff 保留已核验回执，但任务暂停且不继续', async () => {
+    const fixture = await awaitingClick(clickPlan, 'handoff-post');
+    const approved = fixture.approve(fixture.approval);
+    const done = await fixture.runtime.runNext(fixture.ui, fixture.taskId, approved.revision);
+    expect(done.steps[0]!.state).toBe('succeeded');
+    expect(done.steps[0]!.receipt).toBeDefined();
+    expect(done.state).toBe('paused');
+    expect(done.reasonCode).toBe('handoff_required');
+    expect(done.handoff?.reason).toBe('login-required');
+    expect(done.handoff?.completedStepCount).toBe(1);
+    expect(fixture.verifyCalls()).toBe(1);
+    expect(fixture.runtime.events(fixture.ui, fixture.taskId).at(-1)?.type).toBe(
+      'handoff.required',
+    );
+  });
 });
 
 const journalOwner: JournalOwner = {
@@ -2313,6 +2369,93 @@ describe('web 写回执持久化（D2）', () => {
     expect(await service.findOutcome('7f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e', journalOwner)).toEqual(
       { kind: 'missing' },
     );
+  });
+});
+
+describe('web handoff 宿主检测与接管', () => {
+  it('固定检测脚本识别登录/验证码/支付/验证码 iframe，且不读取字段值', () => {
+    const probe = buildWebHandoffProbeScript();
+    expect(probe).not.toContain('.value');
+    document.body.innerHTML = '<input type="password" aria-label="密码" value="secret">';
+    expect(window.eval(probe)).toEqual({ reason: 'login-required' });
+    document.body.innerHTML = '<input autocomplete="one-time-code" aria-label="验证码">';
+    expect(window.eval(probe)).toEqual({ reason: 'otp-required' });
+    document.body.innerHTML = '<input autocomplete="cc-number" aria-label="卡号">';
+    expect(window.eval(probe)).toEqual({ reason: 'payment-required' });
+    document.body.innerHTML = '<div data-sitekey="site-key"></div>';
+    expect(window.eval(probe)).toEqual({ reason: 'captcha-required' });
+    document.body.innerHTML = '<button>保存</button>';
+    expect(window.eval(probe)).toEqual({ reason: null });
+  });
+
+  it('复检检测到 handoff 时在授权前暂停，后续工具被拒绝，清除后才恢复', async () => {
+    const fake = createClickHost();
+    fake.queueRaw({ ...clickPreflightOk, handoff: 'login-required' });
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const context = clickContext();
+    const args = webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 });
+    await expect(service.click(args, context)).rejects.toMatchObject({
+      code: 'STATE',
+      handoff: { reason: 'login-required', message: '需要你登录后继续' },
+    });
+    expect(context.authorize).not.toHaveBeenCalled();
+    expect(service.handoffFor('tab-1')?.reason).toBe('login-required');
+    await expect(
+      service.observe(webObserveArgsSchema.parse({ resource: tabRef }), {
+        taskId: 'task-1',
+        workspaceId: 'workspace',
+        signal: new AbortController().signal,
+        deadline: null,
+      }),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    service.clearHandoff('tab-1');
+    fake.queueFirst({ nodes: [clickNode], truncated: false, gaps: [] });
+    await expect(
+      service.observe(webObserveArgsSchema.parse({ resource: tabRef }), {
+        taskId: 'task-1',
+        workspaceId: 'workspace',
+        signal: new AbortController().signal,
+        deadline: null,
+      }),
+    ).resolves.toMatchObject({ nodes: [{ name: '保存' }] });
+  });
+
+  it('敏感字段在授权前转交用户，不产生写入', async () => {
+    const fake = createClickHost();
+    fake.queueRaw({ blocked: 'sensitive-field' });
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareNode(service, fake, fillNode);
+    const context = clickContext();
+    await expect(
+      service.fill(
+        webFillArgsSchema.parse({ resource: tabRef, captureId, ref, text: 'secret' }),
+        context,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE', handoff: { reason: 'unknown' } });
+    expect(context.authorize).not.toHaveBeenCalled();
+    expect(service.handoffFor('tab-1')?.reason).toBe('unknown');
+  });
+
+  it('导航到登录页时保留回执并附带 handoff', async () => {
+    const fake = createClickHost();
+    fake.queueRaw(clickPreflightOk, clickExecuteOk, { reason: 'login-required' });
+    fake.navigateOnExecute();
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const args = webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 500 });
+    const result = await service.click(args, clickContext());
+    expect(result.status).toBe('navigated');
+    expect(result.receipt).toBeDefined();
+    expect(result.handoff).toEqual({
+      version: 1,
+      reason: 'login-required',
+      origin: 'https://example.invalid',
+      tabId: 'tab-1',
+      documentRevision: 'rev-2',
+      message: '需要你登录后继续',
+    });
+    expect(service.handoffFor('tab-1')?.documentRevision).toBe('rev-2');
   });
 });
 

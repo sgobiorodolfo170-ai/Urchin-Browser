@@ -10,6 +10,7 @@ import {
   validNoteSequence,
   isEryaWriteTool,
   webApprovalSummarySchema,
+  webHandoffSchema,
 } from '../../shared/erya-contract';
 import { bookmarkReceiptSchema } from '../bookmarks/approved-create';
 const id = z.string().min(1).max(80);
@@ -72,6 +73,8 @@ export const storedTaskSchema = z
     modelCalls: z.number().int().nonnegative(),
     busy: z.boolean(),
     cancelled: z.boolean(),
+    reasonCode: z.literal('handoff_required').optional(),
+    handoff: webHandoffSchema.optional(),
     approvalHistory: z
       .array(z.object({ stepId: id, approval: storedApprovalSchema }).strict())
       .max(64)
@@ -106,6 +109,11 @@ export const runtimeStateSchema = z
     for (const g of state.grants) check(g.used <= g.maxToolCalls);
     for (const t of state.tasks) {
       check(t.calls <= t.input.budget.maxToolCalls && t.modelCalls <= t.input.budget.maxModelCalls);
+      check(
+        t.reasonCode
+          ? t.reasonCode === 'handoff_required' && t.state === 'paused' && !!t.handoff
+          : !t.handoff,
+      );
       check(new Set(t.steps.map((s) => s.id)).size === t.steps.length);
       check(
         t.state !== 'completed' ||

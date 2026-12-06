@@ -6,6 +6,7 @@ import {
   eryaErrorCodeSchema,
   eryaEventSchema,
   taskStateSchema,
+  webHandoffSchema,
 } from '../../shared/erya-contract';
 import { storedStepSchema, type EryaPrincipal } from './state-contract';
 import { EryaFault } from './runtime';
@@ -25,6 +26,8 @@ const snapshot = z
     cancelRequested: z.boolean(),
     steps: z.array(storedStepSchema).max(8),
     latestSequence: z.number().int().nonnegative(),
+    reasonCode: z.literal('handoff_required').optional(),
+    handoff: webHandoffSchema.optional(),
   })
   .strict();
 const resultSchema = z.union([

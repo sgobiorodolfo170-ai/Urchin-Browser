@@ -2106,6 +2106,44 @@ describe('web.click 运行时写路径', () => {
       'handoff.required',
     );
   });
+
+  it('recheck 可刷新接管原因；解除后 resume 重新准备并清空旧审批', async () => {
+    const fixture = await awaitingClick(clickPlan, 'handoff-pre');
+    const approved = fixture.approve(fixture.approval);
+    const done = await fixture.runtime.runNext(fixture.ui, fixture.taskId, approved.revision);
+    const handoffRef = done.handoff!.handoffRef;
+    const refreshed = fixture.runtime.refreshHandoff(fixture.ui, fixture.taskId, done.revision, {
+      ...HANDOFF_SIGNAL,
+      reason: 'payment-required',
+      message: '需要你本人完成支付',
+    });
+    expect(refreshed.state).toBe('paused');
+    expect(refreshed.handoff?.reason).toBe('payment-required');
+    expect(refreshed.reasonCode).toBe('handoff_required');
+    expect(() =>
+      fixture.runtime.releaseHandoff(
+        fixture.ui,
+        fixture.taskId,
+        refreshed.revision,
+        '9f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
+      ),
+    ).toThrow('PERMISSION_DENIED');
+    const released = fixture.runtime.releaseHandoff(
+      fixture.ui,
+      fixture.taskId,
+      refreshed.revision,
+      handoffRef,
+    );
+    expect(released.reasonCode).toBeUndefined();
+    expect(released.handoff).toBeUndefined();
+    expect(released.state).toBe('paused');
+    const resumed = fixture.runtime.resume(fixture.ui, fixture.taskId, released.revision, [
+      fixture.grant().grantId,
+    ]);
+    expect(resumed.state).toBe('running');
+    expect(resumed.steps[0]!.state).toBe('prepared');
+    expect(resumed.steps[0]!.approval).toBeUndefined();
+  });
 });
 
 const journalOwner: JournalOwner = {
@@ -2456,6 +2494,40 @@ describe('web handoff 宿主检测与接管', () => {
       message: '需要你登录后继续',
     });
     expect(service.handoffFor('tab-1')?.documentRevision).toBe('rev-2');
+  });
+
+  it('recheck 只读复检：仍阻断返回 blocked，解除后清除标记，目标不可用不伪造成功', async () => {
+    const fake = createClickHost();
+    fake.queueRaw({ ...clickPreflightOk, handoff: 'login-required' });
+    const service = new WebAutomationService(fake.host);
+    const { ref, captureId } = await prepareClick(service, fake);
+    const context = clickContext();
+    await expect(
+      service.click(
+        webClickArgsSchema.parse({ resource: tabRef, captureId, ref, timeoutMs: 100 }),
+        context,
+      ),
+    ).rejects.toMatchObject({ code: 'STATE' });
+    const signal = service.handoffFor('tab-1')!;
+    const recheckContext = {
+      taskId: 'task-1',
+      workspaceId: 'workspace',
+      signal: new AbortController().signal,
+      deadline: null,
+    };
+    fake.queueRaw({ reason: 'login-required' });
+    await expect(service.recheckHandoff(signal, recheckContext)).resolves.toMatchObject({
+      status: 'blocked',
+      signal: { reason: 'login-required' },
+    });
+    fake.queueRaw({ reason: null });
+    await expect(service.recheckHandoff(signal, recheckContext)).resolves.toEqual({
+      status: 'cleared',
+    });
+    expect(service.handoffFor('tab-1')).toBeNull();
+    await expect(
+      service.recheckHandoff({ ...signal, tabId: 'tab-missing' }, recheckContext),
+    ).resolves.toEqual({ status: 'unavailable' });
   });
 });
 

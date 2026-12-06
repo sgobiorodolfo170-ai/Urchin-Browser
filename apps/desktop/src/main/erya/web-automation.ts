@@ -4474,6 +4474,51 @@ export class WebAutomationService {
     return this.handoffs.get(tabId) ?? null;
   }
 
+  /** 用户点击“我已完成”后由宿主重新只读检测；不自动输入、不重放效果。 */
+  async recheckHandoff(
+    handoff: WebHandoffSignal,
+    context: WebObserveContext,
+  ): Promise<
+    | { readonly status: 'cleared' }
+    | { readonly status: 'blocked'; readonly signal: WebHandoffSignal }
+    | { readonly status: 'unavailable' }
+  > {
+    const target = this.host.targetFor(handoff.tabId);
+    if (
+      target?.profileId !== this.host.profileId() ||
+      target.workspaceId !== context.workspaceId ||
+      target.origin !== handoff.origin
+    )
+      return { status: 'unavailable' };
+    let parsed;
+    try {
+      parsed = rawHandoffProbeSchema.safeParse(
+        await this.execute(
+          target.webContents,
+          buildWebHandoffProbeScript(),
+          context,
+          WEB_HANDOFF_PROBE_TIMEOUT_MS,
+        ),
+      );
+    } catch {
+      return { status: 'unavailable' };
+    }
+    if (!parsed.success) return { status: 'unavailable' };
+    if (!parsed.data.reason) {
+      this.clearHandoff(target.tabId);
+      this.invalidateCaptures(target.tabId);
+      return { status: 'cleared' };
+    }
+    const signal = this.handoffSignal(target, parsed.data.reason);
+    this.handoffs.set(target.tabId, signal);
+    return { status: 'blocked', signal };
+  }
+
+  private invalidateCaptures(tabId: string) {
+    for (const [id, lease] of this.captures)
+      if (lease.target.tabId === tabId) this.captures.delete(id);
+  }
+
   private handoffSignal(target: WebPageTarget, reason: WebHandoffReason): WebHandoffSignal {
     return webHandoffSignalSchema.parse({
       version: 1,
@@ -4489,6 +4534,7 @@ export class WebAutomationService {
   private enterHandoff(target: WebPageTarget, reason: WebHandoffReason): never {
     const signal = this.handoffSignal(target, reason);
     this.handoffs.set(target.tabId, signal);
+    this.invalidateCaptures(target.tabId);
     throw new EryaFault('STATE', signal);
   }
 
@@ -4524,6 +4570,7 @@ export class WebAutomationService {
     if (!parsed.success || !parsed.data.reason) return null;
     const signal = this.handoffSignal(target, parsed.data.reason);
     this.handoffs.set(target.tabId, signal);
+    this.invalidateCaptures(target.tabId);
     return signal;
   }
 

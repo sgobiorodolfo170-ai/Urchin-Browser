@@ -112,6 +112,65 @@ describe('Erya distinct role bubbles', () => {
     expect(screen.getByRole('button', { name: '确认执行此网页操作' })).toBeEnabled();
   });
 
+  it('renders handoff card with recheck/ticket resume and no approval buttons', async () => {
+    const snapshot = data();
+    const handoffRef = crypto.randomUUID();
+    snapshot.tasks = [
+      {
+        id: 'task-handoff',
+        goal: '登录后继续',
+        state: 'paused',
+        revision: 9,
+        unknown: false,
+        approval: null,
+        reasonCode: 'handoff_required',
+        handoff: {
+          version: 1,
+          handoffRef,
+          reason: 'login-required',
+          origin: 'https://example.invalid',
+          tabId: 'tab-1',
+          documentRevision: 'rev-2',
+          message: '需要你登录后继续',
+          createdAt: 1,
+          expiresAt: 2,
+          completedStepCount: 0,
+          resumeAllowed: true,
+        },
+      },
+    ];
+    const invoke = vi.fn().mockResolvedValue({ ok: true, data: snapshot });
+    Object.defineProperty(window, 'urchin', { value: { erya: invoke }, configurable: true });
+    render(<EryaTaskApprovals data={snapshot} onChange={() => undefined} />);
+    expect(screen.getByLabelText('网页接管')).toBeInTheDocument();
+    expect(screen.getByText('需要你接管网页：需要登录')).toBeInTheDocument();
+    expect(screen.getByText('需要你登录后继续')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '确认执行此网页操作' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '我已完成，重新检查' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'handoff.recheck', handoffRef }),
+      ),
+    );
+    cleanup();
+    const ticketId = crypto.randomUUID();
+    render(
+      <EryaTaskApprovals
+        data={{
+          ...snapshot,
+          tasks: [{ ...snapshot.tasks[0]!, handoffResumeTicket: { ticketId, expiresAt: 3 } }],
+        }}
+        onChange={() => undefined}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '解除接管并重新准备' }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'handoff.resume', ticketId }),
+      ),
+    );
+  });
+
   it.each([true, false])(
     'requires independent batch layout approval and disables stale cards: %s',
     async (valid) => {

@@ -475,7 +475,7 @@ L1 运行环境与现有 `erya-preview.spec.ts` 一致：`electron.launch` 真�
 
 - 新增 `EryaHandoffCard`（可放在 `task-approvals.tsx` 同目录/同渲染入口），条件：`task.state === 'paused' && task.reasonCode === 'handoff_required'`。
 - 展示：原因中文标签（登录/验证码/支付/系统权限/会话过期）、站点 origin、标签、已完成步骤数、已完成部分不会重放、请在网页中手动完成、恢复条件。
-- 按钮：`我已完成，重新检查` / `取消任务`；不提供无条件“一键重试”，不提供自动登录/自动支付/自动验证码按钮。
+- 按钮：`我已完成，重新检查`；复检解除后显示 `解除接管并重新准备`（消费一次性 ticket）/ `取消任务`；不提供无条件“一键重试”，不提供自动登录/自动支付/自动验证码按钮。
 - 卡片与页面文本隔离：页面标题/消息只作为不可信文本展示，不能生成按钮/链接/审批；不自动聚焦、不遮挡网页关键操作。
 - 用户隐藏卡片后仍保留未处理标记，任务保持 paused，不因计时超时转 completed（05 L146、09 L161）。
 
@@ -487,7 +487,7 @@ L1 运行环境与现有 `erya-preview.spec.ts` 一致：`electron.launch` 真�
   → 只读 handoff probe（有界 deadline；不自动输入）
   → 仍检测到障碍：更新 handoff revision/expiresAt，保持 paused
   → 障碍已解除：签发一次性 handoff resume ticket（60s，绑定 task/handoffRef/documentRevision）
-  → runtime.resume 消费 ticket：重置未成功步骤的 approval、清空旧 capture/ElementRef、要求新 grant
+  → 宿主消费 ticket：runtime.releaseHandoff 清除接管标记，再按既有 resume 流程重置未成功步骤的 approval、清空旧 capture/ElementRef、要求新 grant
   → 模型必须重新 observe/locate，再提出新 proposal + 新审批
 ```
 
@@ -558,7 +558,7 @@ observe / locate（既有）
 ## 6. Acceptance Criteria
 
 > 状态均为“待实施/待验收”；只有实际运行证据才能改为 done。真实站点未跑前不得把 L2/L3 结果写入 AC 通过。
-> 第 2 步完成后，AC-1—AC-5 的确定性单测部分已覆盖（审批摘要/`contextDigest`/执行前复算/不可信文本/秘密排除）；第 3 步完成后，AC-11 的 L1 场景已由真实 Electron e2e 覆盖，AC-12 的导航/新标签/撤权/版本变化/取消/注入已覆盖，重启 reconcile 留 D2 后补充；第 4 步完成后，AC-6、AC-8、AC-9、AC-10 已由 store/服务/worker 确定性用例覆盖，AC-7 的“重启后查 committed 并 reconcile、不重放”已由 worker 集成测试与服务级重启模拟覆盖，真实 Electron 重启 e2e 仍留待后续；第 5 步完成后，AC-16 的登录/OTP/验证码/支付/会话过期信号与 AC-19 已由脚本/服务/runtime 用例覆盖，AC-17 的“接管后拒绝读写、秘密不进入模型/事件/日志”已由服务级与状态用例覆盖；`system-permission` 仅保留原因与宿主入口，Electron session 权限接线尚未实现，留待后续；真实 Electron、持久化与 handoff 场景分别留待后续步骤，不提前把 F005 标为 done。
+> 第 2 步完成后，AC-1—AC-5 的确定性单测部分已覆盖（审批摘要/`contextDigest`/执行前复算/不可信文本/秘密排除）；第 3 步完成后，AC-11 的 L1 场景已由真实 Electron e2e 覆盖，AC-12 的导航/新标签/撤权/版本变化/取消/注入已覆盖，重启 reconcile 留 D2 后补充；第 4 步完成后，AC-6、AC-8、AC-9、AC-10 已由 store/服务/worker 确定性用例覆盖，AC-7 的“重启后查 committed 并 reconcile、不重放”已由 worker 集成测试与服务级重启模拟覆盖，真实 Electron 重启 e2e 仍留待后续；第 5 步完成后，AC-16 的登录/OTP/验证码/支付/会话过期信号与 AC-19 已由脚本/服务/runtime 用例覆盖，AC-17 的“接管后拒绝读写、秘密不进入模型/事件/日志”已由服务级与状态用例覆盖；第 6 步完成后，AC-18 的接管卡、recheck、一次性 ticket、解除后重新授权与旧引用失效已由 renderer/runtime 用例覆盖；`system-permission` 仅保留原因与宿主入口，Electron session 权限接线尚未实现，留待后续；真实 Electron 重启 e2e 与 L2/L3 仍留待后续，不提前把 F005 标为 done。
 
 | AC | 交付 | 内容 | 验证/证据 |
 | --- | --- | --- | --- |
@@ -625,7 +625,7 @@ pnpm exec prettier --check "docs/features/F005-二丫网页写操作后续-审�
 - 原生文件选择器在 L1 需要测试 seam；若不做，upload 只能 L2 手动，L1 该场景 skip 且不算通过。
 - 真实 React 受控表单/第三方站点控件以 L2 为准；L1 的 React fixture 只证明最小受控输入模式。
 - journal 持久化不加密（沿用 `erya.db` 现有边界）；DOM path/name/文件名可能驻留宿主 DB，但不含秘密/内容/本地路径。
-- `system-permission` 的 Electron `session` 权限请求/原生认证检测尚未接线：当前只有 reason、固定文案与宿主清除入口，生产触发留待后续；接管卡与 recheck ticket 也未实现（第 6 步）。
+- `system-permission` 的 Electron `session` 权限请求/原生认证检测尚未接线：当前只有 reason、固定文案与宿主入口，生产触发留待后续；接管卡、recheck 与一次性 ticket 已实现，但系统权限场景没有真实 Electron 证据。
 - handoff 检测是宿主 DOM 启发式（可见 password/OTP/卡号/captcha/登录路径）；含密码或卡号字段的正常站内表单会被保守转交用户，可能带来误报；页面文字不能抑制检测。
 - 效果后检测失败或结果不可解析时不会伪造 handoff，下一次 preflight 会重新检测；导航瞬间的检测空窗属于已知边界。
 - L1 e2e 使用 `dist/main/erya-journal-worker.js`；journal 合同变更后必须先 `pnpm --filter @urchin/desktop build:main` 再跑 e2e，否则旧 worker 会拒绝新的 web action。
@@ -674,3 +674,4 @@ pnpm exec prettier --check "docs/features/F005-二丫网页写操作后续-审�
 | 2026-12-06 | 第 3 步（D3-L1） | 新增真实 Electron 网页写 e2e：本地 HTTP fixture、真实 React 受控表单、真实 `webContents.debugger` 弹窗/上传 CDP/`will-download`/DownloadManager、确定性模型与真实 runtime 审批/回执/核验；覆盖 observe/locate/click/fill/select/confirm-dialog/upload/download/submit/verify、同文档 toggle、导航、新标签、审批后链接目标变化、撤权、取消、版本变化、注入/伪造 ref/密码字段排除；修复 preflight `form:null` 被 strict schema 拒绝导致非表单控件审批上下文 `TOOL_FAILED`；L1 由宿主预观察签发 ref/capture（capture 绑定 task），没有伪造 DOM/CDP/下载；prompt 无焦点环境无法稳定打开，留 D4；重启对账待 D2 | `tests/e2e/erya-web-write.spec.ts` · `tests/e2e/helpers/erya-web-fixture.ts` · `tests/fixtures/erya/web-host.ts` · `tests/fixtures/erya/web-preload.ts` · `tests/e2e/manifest.json` · `main/erya/web-automation.ts` · `tests/unit/erya-web-write-tools.test.ts` | 定向 e2e **2/2 通过**（真实 Electron）；web 写单测 **76 例通过**；全量桌面单测 **272 文件 / 3268 例通过**；desktop typecheck、ESLint、Prettier、`check:src`、`check:e2e-manifest`（40 条）、`check:eol` 通过；未跑 L2/L3，不声称成功率 |
 | 2026-12-06 | 第 4 步（D2） | 实现 web 写回执持久化：同一 `erya.db` 新增 `erya_web_receipts` 与 strict `WebJournalRecordV1`（拒绝 fill 原文、文件路径、额外字段），迁移版本 4→5；新增 `WebJournalPort`、worker actions `web.prepare/effectStarted/commit/abort/get/sweep`、`EryaJournalClient` 方法；七个 web 写工具按 preflight→contextDigest 复算→prepare→markEffectStarted→authorize→效果→commit 顺序执行，authorize 失败 `abort`，commit 失败只标记降级、不把成功改判失败；`findOutcome` 区分 committed/effect_started/not_started/missing 并在命中后 hydrate，`reconcile` 对 committed 复核回执、effect_started/missing 保持 `outcome_unknown`、not_started 记 failed；`preview-bootstrap` 注入 worker port 与 task owner；TTL 7 天、单 profile 4096 行、单次清理 256 行、owner 隔离 | `main/erya/web-journal-contract.ts` · `main/erya/journal-contract.ts` · `main/erya/journal-store.ts` · `main/erya/journal-server.ts` · `main/erya/journal-client.ts` · `main/erya/web-automation.ts` · `main/erya/runtime.ts` · `main/erya/preview-bootstrap.ts` · `tests/unit/erya-web-journal.test.ts` · `tests/unit/erya-web-write-tools.test.ts` · `tests/unit/erya-durable.test.ts` · `tests/unit/erya-session.test.ts` | 定向 Vitest **5 文件 / 273 例通过**（新增 21 例：11 例 web journal、9 例服务/运行时生命周期、1 例 worker 重启）；全量桌面单测 **273 文件 / 3289 例通过**；desktop typecheck、ESLint（仅 2 条既有 warning）、Prettier、`check:src`、`check-doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；未跑真实 Electron 重启 e2e，不声称 L2/L3 成功率 |
 | 2026-12-06 | 第 5 步（D4 宿主检测与状态） | 实现宿主只读 handoff 检测与 `paused + reasonCode`：`webHandoffReason/Signal/Handoff` 合同、7 个写结果与 observe 可选 `handoff`、`handoff.required` 事件；固定窄脚本按可见 password/autocomplete/one-time-code/card/captcha 选择器与登录路径识别 login/otp/captcha/payment/session-expired，失败保守 unknown，不读取字段值；效果前检测抛带 `handoff` 的 `EryaFault('STATE')`，效果后（导航/弹窗）回执附带 handoff；tab 级接管标记绑定 documentRevision，导航后旧标记失效但旧 capture/审批仍不可复用，宿主 `clearHandoff` 供 recheck 使用；runtime 将 handoff 统一转 `paused + reasonCode=handoff_required` 与任务快照 `handoff`（handoffRef/原因/origin/tab/revision/固定文案/已完成步骤），`handoff` 任务禁止 resume、取消时清理；`storedTaskSchema` 与 host-handlers 快照兼容新字段；未登记 `web.requestHandoff`，未新增任务状态 | `shared/erya-contract.ts` · `main/erya/web-automation.ts` · `main/erya/runtime.ts` · `main/erya/state-contract.ts` · `main/erya/host-handlers.ts` · `tests/unit/erya-web-write-tools.test.ts` | 全量桌面单测 **273 文件 / 3295 例通过**（新增 6 例检测/接管）；定向 web 写 **91 例通过**；L1 真实 Electron e2e **2/2 通过**（先 `build:main` 以更新 `dist/main/erya-journal-worker.js`）；desktop typecheck、ESLint、Prettier、`check:src`、`check-doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；`system-permission` 的 Electron session 接线未实现，接管卡/recheck ticket 留第 6 步 |
+| 2026-12-06 | 第 6 步（D4 接管卡与恢复） | 实现接管卡与一次性恢复流程：preview 合同新增任务 `reasonCode/handoff/handoffResumeTicket` 与 `handoff.recheck` / `handoff.resume` 动作；`task-approvals` 新增 handoff 卡（原因中文标签、origin、固定文案、已完成步骤、不会重放），提供“我已完成，重新检查”/“解除接管并重新准备”/“取消任务”，不渲染页面 HTML、不提供无条件重试；bubble 与历史任务面板隐藏 handoff 任务的普通 resume；宿主 `recheckHandoff` 只读复检，仍阻断则 `refreshHandoff` 刷新原因，解除则签发 60s 一次性 ticket 并清除 tab 标记/旧 capture；`handoff.resume` 校验 ticket/handoffRef/revision 后 `releaseHandoff` 并复用 resume 流程重新授权，旧 approval 清空、必须重新 observe/审批；`system-permission` 原因与文案保留但 Electron session 接线仍未实现 | `shared/erya-preview-contract.ts` · `main/erya/preview-bootstrap.ts` · `main/erya/web-automation.ts` · `main/erya/runtime.ts` · `renderer/erya/task-approvals.tsx` · `renderer/erya/bubble-app.tsx` · `renderer/erya/task-history-controls.tsx` · `tests/unit/erya-web-write-tools.test.ts` · `tests/unit/erya-bubble.test.tsx` | 定向 Vitest **3 文件 / 248 例通过**；全量桌面单测 **273 文件 / 3298 例通过**（新增 3 例 recheck/释放/接管卡）；L1 真实 Electron e2e **2/2 通过**；desktop typecheck、ESLint、Prettier、`check:src`、`check:doc-drift`、`check:eol`、`check:e2e-manifest`（40 条）通过；未跑 L2/L3，不声称成功率 |

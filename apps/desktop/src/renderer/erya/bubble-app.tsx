@@ -168,43 +168,46 @@ export function EryaBubble() {
           <article className="erya-message" key={task.id}>
             <>
               <strong role="status">
-                {task.state === 'completed' && task.layoutResult
-                  ? '已批量布局并核验'
-                  : task.state === 'awaiting_approval' && task.approval?.kind === 'web'
-                    ? '请核对网页操作'
-                    : task.state === 'awaiting_approval' && task.approval?.kind === 'canvas-layout'
-                      ? '请核对所选便签布局'
+                {task.reasonCode === 'handoff_required'
+                  ? '需要你接管网页'
+                  : task.state === 'completed' && task.layoutResult
+                    ? '已批量布局并核验'
+                    : task.state === 'awaiting_approval' && task.approval?.kind === 'web'
+                      ? '请核对网页操作'
                       : task.state === 'awaiting_approval' &&
-                          task.approval?.kind === 'sticky-summary'
-                        ? '请核对来源并创建总结便签'
+                          task.approval?.kind === 'canvas-layout'
+                        ? '请核对所选便签布局'
                         : task.state === 'awaiting_approval' &&
-                            task.approval?.kind?.startsWith('sticky-')
-                          ? '请核对文字便签改动'
-                          : task.state === 'completed' && task.stickyResult
-                            ? '已保存文字便签并核验'
-                            : task.state === 'completed' && task.taskItemChanged
-                              ? task.taskItemChanged.action === 'task.update'
-                                ? '已修改任务并核验'
-                                : '已更新任务完成状态并核验'
-                              : task.state === 'completed' && task.taskItemResult
-                                ? '已创建任务并核验'
-                                : task.state === 'awaiting_approval' &&
-                                    task.approval?.kind === 'task'
-                                  ? '请确认创建任务'
-                                  : task.state === 'completed' && task.noteUpdated
-                                    ? '已修改笔记并核验'
-                                    : task.state === 'completed' && task.noteCreated
-                                      ? '已创建笔记并核验'
-                                      : task.state === 'awaiting_approval' &&
-                                          task.approval?.kind === 'note-update'
-                                        ? '请核对笔记修改'
+                            task.approval?.kind === 'sticky-summary'
+                          ? '请核对来源并创建总结便签'
+                          : task.state === 'awaiting_approval' &&
+                              task.approval?.kind?.startsWith('sticky-')
+                            ? '请核对文字便签改动'
+                            : task.state === 'completed' && task.stickyResult
+                              ? '已保存文字便签并核验'
+                              : task.state === 'completed' && task.taskItemChanged
+                                ? task.taskItemChanged.action === 'task.update'
+                                  ? '已修改任务并核验'
+                                  : '已更新任务完成状态并核验'
+                                : task.state === 'completed' && task.taskItemResult
+                                  ? '已创建任务并核验'
+                                  : task.state === 'awaiting_approval' &&
+                                      task.approval?.kind === 'task'
+                                    ? '请确认创建任务'
+                                    : task.state === 'completed' && task.noteUpdated
+                                      ? '已修改笔记并核验'
+                                      : task.state === 'completed' && task.noteCreated
+                                        ? '已创建笔记并核验'
                                         : task.state === 'awaiting_approval' &&
-                                            task.approval?.kind === 'note'
-                                          ? '请确认创建笔记'
-                                          : task.state === 'completed' &&
-                                              task.bookmarkCreated === false
-                                            ? '任务已完成并核验'
-                                            : (labels[task.state] ?? task.state)}
+                                            task.approval?.kind === 'note-update'
+                                          ? '请核对笔记修改'
+                                          : task.state === 'awaiting_approval' &&
+                                              task.approval?.kind === 'note'
+                                            ? '请确认创建笔记'
+                                            : task.state === 'completed' &&
+                                                task.bookmarkCreated === false
+                                              ? '任务已完成并核验'
+                                              : (labels[task.state] ?? task.state)}
               </strong>
               {task.noteResult && (
                 <p>
@@ -291,32 +294,41 @@ export function EryaBubble() {
                   </button>
                 </>
               )}
-              {task.state === 'paused' && !task.unknown && (
-                <>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={consent}
-                      onChange={(e) => setConsent(e.target.checked)}
-                    />
-                    重新授权本任务绑定的剩余网页、所选笔记读取及操作，模型外发和写入仍需另行确认
-                  </label>
-                  <button
-                    disabled={busy || !consent}
-                    onClick={() =>
-                      void act({
-                        action: 'resume',
-                        workspaceId: data!.workspaceId,
-                        taskId: task.id,
-                        expectedRevision: task.revision,
-                        consent: true,
-                      })
-                    }
-                  >
-                    重新授权并准备
-                  </button>
-                </>
+              {task.reasonCode === 'handoff_required' && (
+                <p role="status">
+                  {task.handoff?.message ?? '需要你接管网页'}
+                  {task.handoff ? `（${task.handoff.completedStepCount} 步已完成）` : ''}
+                  。请在状态栏接管卡中完成网页操作后重新检查。
+                </p>
               )}
+              {task.state === 'paused' &&
+                !task.unknown &&
+                task.reasonCode !== 'handoff_required' && (
+                  <>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={consent}
+                        onChange={(e) => setConsent(e.target.checked)}
+                      />
+                      重新授权本任务绑定的剩余网页、所选笔记读取及操作，模型外发和写入仍需另行确认
+                    </label>
+                    <button
+                      disabled={busy || !consent}
+                      onClick={() =>
+                        void act({
+                          action: 'resume',
+                          workspaceId: data!.workspaceId,
+                          taskId: task.id,
+                          expectedRevision: task.revision,
+                          consent: true,
+                        })
+                      }
+                    >
+                      重新授权并准备
+                    </button>
+                  </>
+                )}
               {!['completed', 'cancelled', 'failed'].includes(task.state) && (
                 <button
                   className="erya-stop"

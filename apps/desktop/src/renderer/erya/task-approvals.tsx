@@ -30,6 +30,15 @@ const approvalAction = (kind?: string) =>
       web: '执行以下网页操作',
     }) as Record<string, string>
   )[kind ?? ''] ?? '创建以下书签';
+const handoffReasonLabel: Record<string, string> = {
+  'login-required': '需要登录',
+  'otp-required': '需要一次性验证码',
+  'captcha-required': '需要人机验证',
+  'payment-required': '需要本人支付',
+  'system-permission': '需要系统权限',
+  'session-expired': '登录已过期',
+  unknown: '需要接管网页',
+};
 export function EryaTaskApprovals({
   data,
   onChange,
@@ -72,6 +81,68 @@ export function EryaTaskApprovals({
           </button>
         </section>
       )}
+      {data.tasks
+        .filter((task) => task.reasonCode === 'handoff_required' && task.handoff)
+        .map((task) => (
+          <section key={`handoff-${task.id}`} aria-label="网页接管">
+            <div className="erya-approval">
+              <p>需要你接管网页：{handoffReasonLabel[task.handoff!.reason]}</p>
+              <p className="erya-url">{task.handoff!.origin}</p>
+              <p>{task.handoff!.message}</p>
+              <p>
+                已完成 {task.handoff!.completedStepCount} 步，已完成部分不会重放；
+                请在网页中手动完成后再重新检查。
+              </p>
+              <div className="erya-actions">
+                {!task.handoffResumeTicket ? (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void act({
+                        action: 'handoff.recheck',
+                        workspaceId: data.workspaceId,
+                        taskId: task.id,
+                        expectedRevision: task.revision,
+                        handoffRef: task.handoff!.handoffRef,
+                      })
+                    }
+                  >
+                    我已完成，重新检查
+                  </button>
+                ) : (
+                  <button
+                    disabled={busy}
+                    onClick={() =>
+                      void act({
+                        action: 'handoff.resume',
+                        workspaceId: data.workspaceId,
+                        taskId: task.id,
+                        expectedRevision: task.revision,
+                        handoffRef: task.handoff!.handoffRef,
+                        ticketId: task.handoffResumeTicket!.ticketId,
+                      })
+                    }
+                  >
+                    解除接管并重新准备
+                  </button>
+                )}
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void act({
+                      action: 'cancel',
+                      workspaceId: data.workspaceId,
+                      taskId: task.id,
+                      expectedRevision: task.revision,
+                    })
+                  }
+                >
+                  取消任务
+                </button>
+              </div>
+            </div>
+          </section>
+        ))}
       {data.tasks
         .filter((task) => task.state === 'awaiting_approval' && task.approval)
         .map((task) => (

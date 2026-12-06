@@ -14,6 +14,7 @@ import {
   mailDraftInputSchema,
   toolIdSchema,
   webApprovalSummarySchema,
+  webHandoffSchema,
 } from './erya-contract';
 import { workflowInputSchema, workflowSchema } from './erya-workflow';
 import { modelSettingsSchema } from './erya-model-settings';
@@ -329,6 +330,21 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
+      action: z.literal('handoff.recheck'),
+      ...task,
+      handoffRef: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('handoff.resume'),
+      ...task,
+      handoffRef: z.string().uuid(),
+      ticketId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('claim'),
       ...scope,
       sessionId: z.string().uuid(),
@@ -511,6 +527,12 @@ export const eryaPreviewDataSchema = z
             state: taskStateSchema,
             revision: rev,
             unknown: z.boolean(),
+            reasonCode: z.literal('handoff_required').optional(),
+            handoff: webHandoffSchema.optional(),
+            handoffResumeTicket: z
+              .object({ ticketId: z.string().uuid(), expiresAt: z.number().int().nonnegative() })
+              .strict()
+              .optional(),
             bookmarkCreated: z.boolean().optional(),
             noteCreated: z.boolean().optional(),
             noteUpdated: z.boolean().optional(),

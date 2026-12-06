@@ -53,18 +53,20 @@ export function EryaTaskHistoryControls({
         <div key={task.id}>
           <p>
             {task.goal} ·{' '}
-            {task.unknown
-              ? '结果未知，请先核查原回执'
-              : ((
-                  {
-                    draft: '已接收',
-                    planning: '正在准备',
-                    running: '正在执行',
-                    paused: '已暂停',
-                    awaiting_approval: '等待确认',
-                    verifying: '正在核验',
-                  } as Record<string, string>
-                )[task.state] ?? task.state)}
+            {task.reasonCode === 'handoff_required'
+              ? '需要你接管网页'
+              : task.unknown
+                ? '结果未知，请先核查原回执'
+                : ((
+                    {
+                      draft: '已接收',
+                      planning: '正在准备',
+                      running: '正在执行',
+                      paused: '已暂停',
+                      awaiting_approval: '等待确认',
+                      verifying: '正在核验',
+                    } as Record<string, string>
+                  )[task.state] ?? task.state)}
           </p>
           {task.unknown && (
             <button
@@ -82,7 +84,45 @@ export function EryaTaskHistoryControls({
               核查原回执
             </button>
           )}
-          {task.state === 'paused' && !task.unknown && (
+          {task.reasonCode === 'handoff_required' && task.handoff && (
+            <>
+              {!task.handoffResumeTicket ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void act({
+                      action: 'handoff.recheck',
+                      workspaceId: data.workspaceId,
+                      taskId: task.id,
+                      expectedRevision: task.revision,
+                      handoffRef: task.handoff!.handoffRef,
+                    })
+                  }
+                >
+                  我已完成，重新检查
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void act({
+                      action: 'handoff.resume',
+                      workspaceId: data.workspaceId,
+                      taskId: task.id,
+                      expectedRevision: task.revision,
+                      handoffRef: task.handoff!.handoffRef,
+                      ticketId: task.handoffResumeTicket!.ticketId,
+                    })
+                  }
+                >
+                  解除接管并重新准备
+                </button>
+              )}
+            </>
+          )}
+          {task.state === 'paused' && !task.unknown && task.reasonCode !== 'handoff_required' && (
             <button
               type="button"
               disabled={busy}

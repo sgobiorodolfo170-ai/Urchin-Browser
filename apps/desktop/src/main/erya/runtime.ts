@@ -458,6 +458,36 @@ export class EryaPrototypeRuntime {
       task.controller?.abort();
     }
   }
+  /** 宿主 recheck 仍有障碍：刷新原因/文档版本，保持 paused，不改变已发生效果。 */
+  refreshHandoff(handle: Handle, id: string, revision: number, signal: WebHandoffSignal) {
+    const task = this.task(handle, id);
+    this.revision(task, revision);
+    if (task.reasonCode !== 'handoff_required' || !task.handoff) fail('STATE');
+    task.handoff = {
+      ...task.handoff,
+      reason: signal.reason,
+      message: signal.message,
+      origin: signal.origin,
+      tabId: signal.tabId,
+      documentRevision: signal.documentRevision,
+      expiresAt: this.deps.now() + 3600000,
+    };
+    task.state = 'paused';
+    this.event(task, 'task.state_changed');
+    return this.snapshot(handle, id);
+  }
+  /** 宿主 recheck 确认障碍解除：清除接管标记，仍保持 paused，必须重新授权/审批。 */
+  releaseHandoff(handle: Handle, id: string, revision: number, handoffRef: string) {
+    const task = this.task(handle, id);
+    this.revision(task, revision);
+    if (task.reasonCode !== 'handoff_required' || task.handoff?.handoffRef !== handoffRef)
+      fail('PERMISSION_DENIED');
+    delete task.reasonCode;
+    delete task.handoff;
+    task.state = 'paused';
+    this.event(task, 'task.state_changed');
+    return this.snapshot(handle, id);
+  }
   resume(handle: Handle, id: string, revision: number, grantIds: string[]) {
     const task = this.task(handle, id);
     this.revision(task, revision);

@@ -135,6 +135,11 @@ export function installEryaPreview(
   options: { rendererDir: string; preload: string; worker: string; devUrl?: string },
 ) {
   const groups = new Map<string, Group>();
+  /** 一次性 handoff 恢复票据：仅宿主内存，绑定 task/handoffRef，60s 过期。 */
+  const handoffTickets = new Map<
+    string,
+    { ticketId: string; handoffRef: string; expiresAt: number }
+  >();
   const activeWorkspaces = new Map<number, string>();
   const internalEvents = new WeakMap<object, string>();
   const workflowKeys = new Map<string, string>();
@@ -1354,6 +1359,18 @@ export function installEryaPreview(
             state: t.state,
             revision: t.revision,
             unknown: t.steps.some((s) => s.state === 'outcome_unknown'),
+            ...(t.reasonCode ? { reasonCode: t.reasonCode } : {}),
+            ...(t.handoff ? { handoff: t.handoff } : {}),
+            ...(() => {
+              const ticket = handoffTickets.get(t.id);
+              return ticket &&
+                ticket.handoffRef === t.handoff?.handoffRef &&
+                ticket.expiresAt > Date.now()
+                ? {
+                    handoffResumeTicket: { ticketId: ticket.ticketId, expiresAt: ticket.expiresAt },
+                  }
+                : {};
+            })(),
             bookmarkCreated: t.steps.some(
               (s) => s.proposal.toolId === 'bookmark.create' && s.state === 'succeeded',
             ),
@@ -3451,7 +3468,15 @@ export function installEryaPreview(
         await windows.show(b.parentId);
       }
       if (
-        ['approve', 'reject', 'cancel', 'reconcile', 'resume'].includes(req.action) &&
+        [
+          'approve',
+          'reject',
+          'cancel',
+          'reconcile',
+          'resume',
+          'handoff.recheck',
+          'handoff.resume',
+        ].includes(req.action) &&
         'taskId' in req
       ) {
         const s = b.group.session;
@@ -3463,6 +3488,29 @@ export function installEryaPreview(
           await s.command(async (r) => {
             if (req.action === 'reconcile') {
               await r.reconcile(ui, req.taskId, req.expectedRevision);
+              return;
+            }
+            if (req.action === 'handoff.recheck') {
+              const task = r.exportState().tasks.find((t) => t.id === req.taskId);
+              if (task?.reasonCode !== 'handoff_required' || !task.handoff) throw Error('STATE');
+              if (task.revision !== req.expectedRevision) throw Error('REVISION_CONFLICT');
+              if (task.handoff.handoffRef !== req.handoffRef) throw Error('PERMISSION_DENIED');
+              const recheck = await webAutomation.recheckHandoff(task.handoff, {
+                taskId: task.id,
+                workspaceId: b.owner.workspaceId,
+                signal: new AbortController().signal,
+                deadline: Date.now() + 3000,
+              });
+              if (recheck.status === 'blocked') {
+                r.refreshHandoff(ui, task.id, req.expectedRevision, recheck.signal);
+                return;
+              }
+              if (recheck.status === 'unavailable') return;
+              handoffTickets.set(task.id, {
+                ticketId: randomUUID(),
+                handoffRef: task.handoff.handoffRef,
+                expiresAt: Date.now() + 60000,
+              });
               return;
             }
             if (req.action === 'approve' || req.action === 'reject') {
@@ -3490,18 +3538,16 @@ export function installEryaPreview(
               if (req.action === 'approve') await r.runNext(ui, task.id, task.revision);
               return;
             }
-            if (req.action === 'resume') {
-              const task = r.exportState().tasks.find((t) => t.id === req.taskId);
-              if (!task) throw Error('PERMISSION_DENIED');
+            const resumeTask = async (task: ReturnType<typeof r.exportState>['tasks'][number]) => {
+              const policyRevision = 'policyRevision' in req ? req.policyRevision : undefined;
               if (!task.input.modelRevision && !supportedGoal(task.input.goal))
                 throw Error('UNSUPPORTED_GOAL');
-              if (req.policyRevision) {
-                if (req.policyRevision !== b.group.policy.revision())
-                  throw Error('REVISION_CONFLICT');
+              if (policyRevision) {
+                if (policyRevision !== b.group.policy.revision()) throw Error('REVISION_CONFLICT');
                 b.group.policy.begin(task.id);
                 b.group.autoTasks.add(task.id);
               }
-              b.group.planningPolicyRevision = req.policyRevision;
+              b.group.planningPolicyRevision = policyRevision;
               b.group.planningLive = () => !!resolve(b);
               const g = r.createGrant(ui, {
                 schemaVersion: 1,
@@ -3595,12 +3641,39 @@ export function installEryaPreview(
                     },
                   })
                 : undefined;
-              let next = r.resume(ui, req.taskId, req.expectedRevision, [
+              let next = r.resume(ui, task.id, task.revision, [
                 g.grantId,
                 ...(sourceGrant ? [sourceGrant.grantId] : []),
               ]);
               if (next.state === 'draft') next = await r.plan(ui, next.id, next.revision);
               while (next.state === 'running') next = await r.runNext(ui, next.id, next.revision);
+            };
+            if (req.action === 'resume') {
+              const task = r.exportState().tasks.find((t) => t.id === req.taskId);
+              if (!task) throw Error('PERMISSION_DENIED');
+              if (task.revision !== req.expectedRevision) throw Error('REVISION_CONFLICT');
+              await resumeTask(task);
+              return;
+            }
+            if (req.action === 'handoff.resume') {
+              const task = r.exportState().tasks.find((t) => t.id === req.taskId);
+              if (task?.reasonCode !== 'handoff_required' || !task.handoff) throw Error('STATE');
+              if (task.revision !== req.expectedRevision) throw Error('REVISION_CONFLICT');
+              if (task.handoff.handoffRef !== req.handoffRef) throw Error('PERMISSION_DENIED');
+              const ticket = handoffTickets.get(task.id);
+              handoffTickets.delete(task.id);
+              if (
+                !ticket?.ticketId ||
+                ticket.ticketId !== req.ticketId ||
+                ticket.handoffRef !== req.handoffRef ||
+                ticket.expiresAt <= Date.now()
+              )
+                throw Error('REVISION_CONFLICT');
+              r.releaseHandoff(ui, task.id, req.expectedRevision, req.handoffRef);
+              const released = r.exportState().tasks.find((t) => t.id === req.taskId);
+              if (!released) throw Error('STATE');
+              await resumeTask(released);
+              return;
             }
           });
       }

@@ -119,17 +119,16 @@ import { initLogFile } from './logs';
 
 const log = createLogger('main');
 
-// 品牌 exe 的 isPackaged 纠正（`pnpm start` 经 scripts/electron-binary.mjs 复制
+// 开发态 isPackaged 纠正（`pnpm start` 经 scripts/electron-binary.mjs 复制
 // electron.exe → UrchinBrowser.exe 并注入应用图标，见该脚本注释）：
-// Electron 以可执行文件名判定是否已打包（非 electron.exe 即 true）。改名后
-// GenOffice 会去 process.resourcesPath/genoffice 找产物、数据目录等也会走打包
-// 分支。dev 默认应用（process.defaultApp=true）下把字段纠正回 false，保持与
-// 原 electron.exe 完全一致的运行时语义；真正打包的 exe（defaultApp=false）不受影响。
-if (
-  process.platform === 'win32' &&
-  process.defaultApp &&
-  basename(process.execPath).toLowerCase() !== 'electron.exe'
-) {
+// Electron 以可执行文件名/启动形态判定是否已打包——改名 exe 即报 true；
+// Electron 43 起即便可执行文件名为 electron.exe，以应用目录启动
+// （`electron .`，process.defaultApp=true）也报 true。dev 下若沿用该值，
+// GenOffice 会去 process.resourcesPath/genoffice 找产物、便携 Node 去
+// resources/node 找 node.exe、数据目录走打包分支，全部落空。因此在
+// process.defaultApp=true 时统一纠正回 false，保持「未打包」运行时语义；
+// 真正打包的 exe（defaultApp=false）不受影响。
+if (process.defaultApp === true) {
   Object.defineProperty(app, 'isPackaged', { value: false, configurable: true });
 }
 

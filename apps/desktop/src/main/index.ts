@@ -284,7 +284,7 @@ const tabManager = new TabManager((workspaceId) =>
 
 /**
  * 全局应用上下文：把 performCleanup / registerIpcHandlers 闭包引用的可变
- * 状态打包成显式对象（docs/refactor-plan-p2.md §1.2），后续拆分到独立文件
+ * 状态打包成显式对象（docs/archive/refactor-plan-p2-清单-2026-11-04.md §1.2），后续拆分到独立文件
  * 时只移动函数体并传入 ctx。字段语义与初始化时序见 bootstrap/app-context.ts。
  *
  * ctx.historyManager 等 8 个字段原先为 `let x!: T`（确信赋值断言），在

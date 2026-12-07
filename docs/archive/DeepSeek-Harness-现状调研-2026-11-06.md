@@ -3,7 +3,7 @@
 > 状态：调研完成，备查 · 调研日期：2026-10-30
 > 范围：`vendor/deepseek-harness`、`apps/desktop/src/main/deepseek-harness`、`apps/pi-web` 中的 DSH 残留、构建与打包链路
 > 方法：静态源码阅读 + 构建/打包产物核查 + npm registry / GitHub tag 查询。除特别标注外，未做真实 Electron 运行时验证；涉及运行行为的结论均标注「静态分析」。
-> 关联：[03-技术栈](./03-技术栈.md) §3、[pi-web-评估](./pi-web-评估.md)、[pi-web-host-对接实施清单](./pi-web-host-对接实施清单.md) §3-5、`CHANGELOG.md` 的 dev.118 / dev.123、[ADR-016](./decisions/ADR-016-vendor-dsh移出版本控制.md)（2026-11-06 起 vendor 已移出版本控制）
+> 关联：[03-技术栈](../03-技术栈.md) §3、[pi-web-评估](../pi-web-评估.md)、[pi-web-host-对接实施清单](./pi-web-host-对接实施-清单-2026-11-10.md) §3-5、`CHANGELOG.md` 的 dev.118 / dev.123、[ADR-016](../decisions/ADR-016-vendor-dsh移出版本控制.md)（2026-11-06 起 vendor 已移出版本控制）
 > 维护提示：本文是 2026-10-30 的快照，版本以 `package.json` / `pnpm-lock.yaml` 为准，体积为本次实测值；代码行号会随迭代漂移，引用前先复核。
 
 ---
@@ -86,8 +86,8 @@ Renderer handleOpenDeepSeekHarness
 
 同步历史：
 
-- dev.118：`0.2.0-rc.2 -> 0.2.1-rc.2`，整树替换 + 依赖安装 + 完整构建（[CHANGELOG](../CHANGELOG.md) `dev.118`）。
-- dev.123：`0.2.1-rc.2 -> 0.2.1-rc.3`，整树替换 + 构建 + 根依赖/lockfile 更新（[CHANGELOG](../CHANGELOG.md) `dev.123`）。
+- dev.118：`0.2.0-rc.2 -> 0.2.1-rc.2`，整树替换 + 依赖安装 + 完整构建（[CHANGELOG](../../CHANGELOG.md) `dev.118`）。
+- dev.123：`0.2.1-rc.2 -> 0.2.1-rc.3`，整树替换 + 构建 + 根依赖/lockfile 更新（[CHANGELOG](../../CHANGELOG.md) `dev.123`）。
 - dev.123 当时记录「rc.4 已发布但 GitHub 尚无 tag，无法干净同步」；该结论在 2026-10-30 已不成立，rc.4/rc.5 tag 均可拉取。
 
 同步成本：
@@ -143,8 +143,8 @@ Renderer handleOpenDeepSeekHarness
 - 根/桌面 `node_modules` 中都没有 `@deepseek-ai/dsh-sdk-jsonrpc-server`；该路径若要运行，需要全局安装或显式注入运行时树。
 - 代码注释与回退值仍停留在旧版本：`dsh 0.1.1-rc.2`（`dsh-client.ts` / `dsh-sessions.ts` 文件头），`runtime-root.mjs` 的 `FALLBACK_DSH_VERSION` 为 `0.2.1-rc.2`。
 - `apps/pi-web/src/host-bridge.ts:375-385` 固定上报 `engine: 'pi'`、`engines: []`；`packages/pi-web-host` 源码中没有 engine 概念。
-- [pi-web-host-对接实施清单](./pi-web-host-对接实施清单.md) §3-5 已明确标注「DSH 引擎桥接：后端缺失」。
-- AOCI 索引中没有 `apps/pi-web/server/dsh/*` 或 `packages/pi-web-host` 条目。（历史注记：AOCI 已于 2026-11-10 整体移除，见 [事实登记表 F11](./事实登记表.md)）
+- [pi-web-host-对接实施清单](./pi-web-host-对接实施-清单-2026-11-10.md) §3-5 已明确标注「DSH 引擎桥接：后端缺失」。
+- AOCI 索引中没有 `apps/pi-web/server/dsh/*` 或 `packages/pi-web-host` 条目。（历史注记：AOCI 已于 2026-11-10 整体移除，见 [事实登记表 F11](../事实登记表.md)）
 
 结论：这是从上游 pi-web-ui 继承、尚未接入 Urchin 阶段 2 的代码，与桌面启动器是两条互不相关的 DSH 路径。保留会造成「看起来已接入」的误导和维护负担。
 
@@ -206,7 +206,7 @@ Renderer handleOpenDeepSeekHarness
 - 每次升级涉及整树替换、独立 pnpm 安装、完整构建、根依赖/lockfile 更新、打包验证，缺少 runbook 和版本漂移门禁。
 - 建议：先评估 rc.4/rc.5 的 breaking change，再把同步步骤脚本化，并在 `check:docs` 或 CI 增加「vendor 版本 == 桌面依赖版本 == lockfile 版本」校验。
 
-> ✅ 2026-11-06 状态更新：「同步步骤脚本化 + 三源版本校验」已交付（[ADR-016](./decisions/ADR-016-vendor-dsh移出版本控制.md)：`pnpm sync:dsh` + `pnpm check:dsh` 接入 verify，硬门禁 G17）；**rc.4/rc.5 的 breaking change 评估与升级本身仍待做**。
+> ✅ 2026-11-06 状态更新：「同步步骤脚本化 + 三源版本校验」已交付（[ADR-016](../decisions/ADR-016-vendor-dsh移出版本控制.md)：`pnpm sync:dsh` + `pnpm check:dsh` 接入 verify，硬门禁 G17）；**rc.4/rc.5 的 breaking change 评估与升级本身仍待做**。
 
 ### 7.3 中高：bearer token 写入日志
 
@@ -237,7 +237,7 @@ Renderer handleOpenDeepSeekHarness
 - 打包 unpacked 1.79GB，`@deepseek-ai` 1.11GB；安装包 618.7MB。
 - 建议：量化 DSH 对 unpacked 的贡献，评估收窄 `asarUnpack`、裁剪包内 docs/tests/source map，或改为按需下载运行时。
 
-> ✅ 2026-11-06 状态更新（仓库重量维度）：vendor 整树已移出版本控制（[ADR-016](./decisions/ADR-016-vendor-dsh移出版本控制.md)，`pnpm sync:dsh` 按需拉取），主仓库 tracked 内容 -127MB / -16,324 文件；**打包态体积治理**（asarUnpack 收窄 / 包内裁剪）仍待评估。
+> ✅ 2026-11-06 状态更新（仓库重量维度）：vendor 整树已移出版本控制（[ADR-016](../decisions/ADR-016-vendor-dsh移出版本控制.md)，`pnpm sync:dsh` 按需拉取），主仓库 tracked 内容 -127MB / -16,324 文件；**打包态体积治理**（asarUnpack 收窄 / 包内裁剪）仍待评估。
 
 ### 7.7 低：无模块级更新路径
 
@@ -300,12 +300,12 @@ git ls-files vendor/deepseek-harness | Measure-Object -Line
 ## 十、后续维护约定
 
 - 升级 DSH 时，同步更新本文的版本、体积、上游 latest/tag 三项；若问题状态变化，更新 §七。
-- 本文不复制 AGENTS / 技术栈中的规范事实；覆盖率、命令、卡点等以对应真源为准（见 [事实登记表](./事实登记表.md)）。
+- 本文不复制 AGENTS / 技术栈中的规范事实；覆盖率、命令、卡点等以对应真源为准（见 [事实登记表](../事实登记表.md)）。
 - 7.1 修复后，应把「按 origin 匹配」写入 `tab-lifecycle` 测试名，避免回归。
 
 ---
 
-## 十一、P2-13 处置：vendor 移出版本控制（2026-11-06，[ADR-016](./decisions/ADR-016-vendor-dsh移出版本控制.md)）
+## 十一、P2-13 处置：vendor 移出版本控制（2026-11-06，[ADR-016](../decisions/ADR-016-vendor-dsh移出版本控制.md)）
 
 本节记录用户决策（四选一：A 维持现状 / B submodule / **C 脚本拉取+移出（采纳）** / D 裁剪保留）。**本文前十个章节为 2026-10-30 快照，其中涉及「vendor git tracked 16,324 文件 / 约 126.9MB」的事实自本日起失效**：
 

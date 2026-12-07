@@ -1,6 +1,6 @@
 # pi-web 重建台账
 
-> 建立：2026-11-08 · 性质：执行台账（裁剪清单 / 进度 / 决策）· 关联：[pi-web-评估](./pi-web-评估.md) · [pi-web-host-对接实施清单](./pi-web-host-对接实施清单.md) · [ADR-013](./decisions/ADR-013-pi阶段2自研前端与托管服务.md) · [ADR-015](./decisions/ADR-015-pi服务常驻与入口收口.md)
+> 建立：2026-11-08 · 性质：执行台账（裁剪清单 / 进度 / 决策）· 关联：[pi-web-评估](./pi-web-评估.md) · [pi-web-host-对接实施清单](./archive/pi-web-host-对接实施-清单-2026-11-10.md) · [ADR-013](./decisions/ADR-013-pi阶段2自研前端与托管服务.md) · [ADR-015](./decisions/ADR-015-pi服务常驻与入口收口.md)
 > 上游对照库：`G:\pj\github\pi-web-ui`，基线版本 **0.118.0**（路径与版本登记见 [事实登记表 F9](./事实登记表.md)）
 
 ## 一、目标

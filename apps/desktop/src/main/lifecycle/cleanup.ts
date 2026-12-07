@@ -1,7 +1,7 @@
 /**
  * 退出清理流程 · 进程退出前释放所有原生资源
  *
- * 依据：docs/refactor-plan-p2.md §1.1（P2 拆分规划 Session 1 步骤 2）。
+ * 依据：docs/archive/refactor-plan-p2-清单-2026-11-04.md §1.1（P2 拆分规划 Session 1 步骤 2）。
  * 从 index.ts 提取：函数体原本闭包引用 index.ts 的模块级 let，Step 1 已把这些
  * 状态收进 AppContext；这里只需显式接收 ctx，不再依赖 index.ts 作用域。
  */

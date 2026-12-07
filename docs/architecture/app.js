@@ -347,7 +347,7 @@ A.gaps = [
     doc: 'docs/04 模块表 M13 标「✓（demo）」；docs/03 目录树仍列 packages/ai-extension 与 packages/summary-agent',
     real: '两个包目录均不存在；AI助手与pi切割整改报告记录「包已删」，tsconfig 别名同步移除',
     fix: 'M13 状态改「已退役（2026-10-30 切割）」；目录树删两行，补 apps/pi-web 与 packages/pi-web-host',
-    c: 'docs/AI助手与pi切割整改报告.md:48',
+    c: 'docs/archive/AI助手与pi切割整改-报告-2026-11-01.md:48',
   },
   {
     sev: 'mid', n: 'Orchestrator 归属描述三种口径（文档侧已收口）',

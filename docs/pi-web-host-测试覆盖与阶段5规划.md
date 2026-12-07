@@ -1,7 +1,7 @@
 # pi-web-host 测试覆盖与阶段 5 规划
 
 > 创建：2026-10-31 · 基于 glm-5.2 Loop 1-34 的完整审计
-> 关联：[pi-web-host-对接实施清单](./pi-web-host-对接实施清单.md) · [AI助手与pi切割整改报告](./AI助手与pi切割整改报告.md)
+> 关联：[pi-web-host-对接实施清单](./archive/pi-web-host-对接实施-清单-2026-11-10.md) · [AI助手与pi切割整改报告](./archive/AI助手与pi切割整改-报告-2026-11-01.md)
 
 ## 一、测试覆盖现状
 

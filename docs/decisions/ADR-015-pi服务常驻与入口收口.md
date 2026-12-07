@@ -2,7 +2,7 @@
 
 > 状态：Accepted · 决策日：2026-11-02 · 关联：[ADR-013](./ADR-013-pi阶段2自研前端与托管服务.md) PH6（生命周期/入口部分由本 ADR 取代）
 > 影响范围：pi 模块服务生命周期、入口交互、协议路由命名、utility 进程内存占用
-> 依据：用户指令（2026-11-02 讨论）+ [AI助手与pi切割整改报告](../AI助手与pi切割整改报告.md)（`ai.*` 命名空间已释放给未来原生 AI 助手）
+> 依据：用户指令（2026-11-02 讨论）+ [AI助手与pi切割整改报告](../archive/AI助手与pi切割整改-报告-2026-11-01.md)（`ai.*` 命名空间已释放给未来原生 AI 助手）
 
 ## 决策
 
@@ -10,7 +10,7 @@ pi 托管服务（piWebHost）从「标签生命周期绑定」改为**应用级
 
 1. **服务常驻**：首次点 pi 按钮按需启动（`piWebHost.launch` 幂等），服务活到应用退出（`performCleanup` 调 `dispose`）。关闭 pi 聊天标签**不停服务**。
 2. **删除启动器页**：移除 `urchin://ai` 启动器中间页（`PiWebLauncherView`）。点 pi 按钮 = 确保服务运行 → 直接打开 pi-web-host 托管的 `http://127.0.0.1:<port>` 聊天标签。无 toggle 关闭语义。
-3. **释放 `urchin://ai`**：`urchin://ai` 协议路由不再被 pi 占用，预留给未来原生 AI 助手（与 [整改报告](../AI助手与pi切割整改报告.md) §4.1「`ai.*` 命名空间释放」对齐——设置键与 URL 路由均不再被 pi 使用）。
+3. **释放 `urchin://ai`**：`urchin://ai` 协议路由不再被 pi 占用，预留给未来原生 AI 助手（与 [整改报告](../archive/AI助手与pi切割整改-报告-2026-11-01.md) §4.1「`ai.*` 命名空间释放」对齐——设置键与 URL 路由均不再被 pi 使用）。
 4. **侧栏 π 按钮状态灯**：绿(运行) / 黄(启动中) / 红(故障) / 熄灭(未启动)。无手动启停入口（服务常驻，用户不需手动控制）。
 5. **origin 匹配**：标签复用与 favicon 钉定统一按 origin（protocol+host+port）匹配，根治 token 丢失 / URL 变化导致的失配。
 6. **B1 懒加载**：`packages/pi-web-host/src/server.ts` 将 pi SDK（agent-bridge）、node-pty（terminal）、ssh2（ssh-client）从静态 import 改为**动态 import**，使常驻服务空闲时不加载这些重模块，压低内存。

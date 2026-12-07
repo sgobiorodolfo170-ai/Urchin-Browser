@@ -140,7 +140,7 @@ P1 全清（最后一个 P1-11 渲染层 logger 已于 2026-11-06 交付）。P2
 
 **全部审查项收口**。原计划外剩余 1 项已交付：
 
-- **P2-13**（✅ 2026-11-06）：vendor/deepseek-harness 整树（16,324 文件 / 127MB）按用户授权方案 C 移出版本控制，`pnpm sync:dsh` 脚本化同步 + `pnpm check:dsh` 三源门禁（G17），决策与 runbook 见 [ADR-016](./decisions/ADR-016-vendor-dsh移出版本控制.md)。
+- **P2-13**（✅ 2026-11-06）：vendor/deepseek-harness 整树（16,324 文件 / 127MB）按用户授权方案 C 移出版本控制，`pnpm sync:dsh` 脚本化同步 + `pnpm check:dsh` 三源门禁（G17），决策与 runbook 见 [ADR-016](../decisions/ADR-016-vendor-dsh移出版本控制.md)。
 
 > 批次 5.2 子项（冷启动性能测试）已于 2026-11-06 交付：**P95=1147ms（NFR 3000ms PASS）、p50=1020ms 与 v0.1 基线 1011ms 持平**，拆分无退化；副产重修 perf.ps1 两处 bug（见批次 4.3 备注）。P1-11 渲染层 logger（`401b006f`）、P2-16 CSP img-src（`33c443c8`）亦已交付。
 
@@ -197,8 +197,8 @@ P1 全清（最后一个 P1-11 渲染层 logger 已于 2026-11-06 交付）。P2
 
 | 资料 | 位置 | 说明 |
 |------|------|------|
-| 本进度文档 | `docs/code-review-progress.md` | 你正在读的这份 |
-| P2 拆分蓝图 | `docs/refactor-plan-p2.md` | 已完成，可作参考 |
+| 本进度文档 | `docs/archive/code-review-progress-台账-2026-11-06.md` | 你正在读的这份 |
+| P2 拆分蓝图 | `docs/archive/refactor-plan-p2-清单-2026-11-04.md` | 已完成，可作参考 |
 | 当前代码状态 | git 最新提交（见 §六 表尾） | 直接读文件 |
 | 工作流规则 | `AGENTS.md` | verify + E2E + 构建启动 |
 
@@ -209,5 +209,5 @@ P1 全清（最后一个 P1-11 渲染层 logger 已于 2026-11-06 交付）。P2
 ### 二期可选（非阻塞）
 
 - P2-7 残余：AppContext 晚期初始化占位重构（8 处 `undefined as unknown as X` → builder 模式）；其余 16 处为 vendor 适配/动态导入等合法模式
-- DSH 相关（不属代码审查项，见 [ADR-016](./decisions/ADR-016-vendor-dsh移出版本控制.md) 边界说明）：调研 §7.1 生命周期缺陷复现、§7.3 token 日志脱敏、rc.4/rc.5 升级评估、`apps/pi-web/server/dsh` 休眠代码处置
+- DSH 相关（不属代码审查项，见 [ADR-016](../decisions/ADR-016-vendor-dsh移出版本控制.md) 边界说明）：调研 §7.1 生命周期缺陷复现、§7.3 token 日志脱敏、rc.4/rc.5 升级评估、`apps/pi-web/server/dsh` 休眠代码处置
 - 其余未列举 P3 极低优先级项

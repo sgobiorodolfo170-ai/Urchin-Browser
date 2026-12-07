@@ -12,7 +12,7 @@
  * 与 `src/pi-shims.d.ts` 的分工：
  * - `src/pi-shims.d.ts` 是 legacy 时期的最小宽签名（`any`），承担 `agent-bridge.ts` 的四个工具工厂；
  * - 本文件按包拆分，为 `src/pi-server` 提供**按 vendor 源码核对过的精确形状**，
- *   逐批补全（见 docs/pi-server-typecheck-清单-2026-11-09.md 的 B1–B3）。
+ *   逐批补全（见 docs/archive/pi-server-typecheck-清单-2026-11-09.md 的 B1–B3）。
  * 两者是合并关系（`declare module` 声明合并），互不覆盖。
  *
  * 形状来源（逐字核对，勿凭记忆改）：

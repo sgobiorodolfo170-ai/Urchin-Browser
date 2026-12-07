@@ -4,7 +4,7 @@ import type { NativeDevtoolsInstallation } from '../devtools';
 /**
  * AppContext · 主进程全局状态容器
  *
- * 依据：docs/refactor-plan-p2.md §1.1-1.2（P2 拆分规划 Session 1）
+ * 依据：docs/archive/refactor-plan-p2-清单-2026-11-04.md §1.1-1.2（P2 拆分规划 Session 1）
  * 设计理由：performCleanup 与 registerIpcHandlers 原先闭包引用 index.ts 的
  * 31 个模块级 let + 2 个顶层常量。拆分到独立文件（lifecycle/cleanup.ts、
  * bootstrap/handlers.ts）前，必须先把这些可变状态打包成显式传递的上下文

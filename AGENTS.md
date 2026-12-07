@@ -615,7 +615,7 @@ adapted_for: Urchin-Browser
 > **G19 已退休（2026-11-09）**：原「pi-server 独立类型程序 0 错误」门禁（`pnpm typecheck:pi-server` + CI `Typecheck pi-server`）。
 > 同日把 `src/pi-server` + `tests/pi-server` 并回主 `tsconfig.json` 后（3 处 TS2742 以显式返回类型解决），
 > 主 `pnpm typecheck` 已覆盖同一批 399 个文件，G19 与 G1 完全重叠：保留只会让 verify/CI 多编译一遍并且多两处配置要同步。
-> 退休后 **G1（类型安全）就是 pi-server 的唯一类型门禁**；历史账本见 [docs/pi-server-typecheck-清单](docs/pi-server-typecheck-清单-2026-11-09.md)。
+> 退休后 **G1（类型安全）就是 pi-server 的唯一类型门禁**；历史账本见 [docs/pi-server-typecheck-清单](docs/archive/pi-server-typecheck-清单-2026-11-09.md)。
 
 > **登记规则**：新增 MUST 时先在此表补一行并写明判定命令；无法给出判定命令的，不得标 MUST。当前 20 条中 15 条完全自动化、3 条人判、2 条流程约束——人判项是后续自动化的候选池。
 

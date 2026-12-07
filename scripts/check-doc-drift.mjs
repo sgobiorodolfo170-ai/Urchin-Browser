@@ -48,12 +48,10 @@ const TRUTH_SOURCE = 'docs/03-技术栈.md';
 const INDEX_FILE = 'docs/文档索引.md';
 
 /**
- * R7 豁免：
- * - 索引自身是「链接 collectors」，不需要链接自己
- * - SOP.md 被 .git/info/exclude 本地排除（不在版本控制、干净 clone 不可见），
- *   既不能进索引（否则 CI 死链），也不该被判孤儿；待用户决定入库或删除后再移除本豁免
+ * R7 豁免：索引自身是「链接 collectors」，不需要链接自己。
+ * （原本地排除的 docs/SOP.md 已于 2026-12-08 经用户授权删除，豁免同步移除。）
  */
-const R7_EXEMPT = new Set([INDEX_FILE, 'docs/SOP.md']);
+const R7_EXEMPT = new Set([INDEX_FILE]);
 
 const DECISION_INDEX = 'docs/decisions/决策索引.md';
 

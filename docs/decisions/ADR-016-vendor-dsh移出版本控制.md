@@ -1,6 +1,6 @@
 # ADR-016 · vendor/deepseek-harness 移出版本控制（脚本化同步 + 三源版本门禁）
 
-> 状态：Accepted · 决策日：2026-11-06 · 关联：[ADR-009](./ADR-009-GenOffice编辑器融合.md)（vendor 治理先例）、[调研报告 §7.2/§7.6](../DeepSeek-Harness-现状调研.md)（同步人工化 / 仓库重量）
+> 状态：Accepted · 决策日：2026-11-06 · 关联：[ADR-009](./ADR-009-GenOffice编辑器融合.md)（vendor 治理先例）、[调研报告 §7.2/§7.6](../archive/DeepSeek-Harness-现状调研-2026-11-06.md)（同步人工化 / 仓库重量）
 > 影响范围：仓库形态 / dsh 开发态同步流程 / CI 友好性 / 版本治理
 > 依据：用户决策（P2-13，2026-11-06 四选一方案 C「脚本拉取 + 移出版本控制」）
 
@@ -66,7 +66,7 @@ dev.202 进一步补齐完整顺序：Typert → Host 编译 → Host bundle →
 - `apps/desktop/src/main/bootstrap/handlers.ts`：开发态 vendor 缺失日志指向 `pnpm sync:dsh`
 - AGENTS.md §九.4 G17 登记 + 工作流约定 verify 组成更新；决策索引 ADR 表补行
 - `docs/事实登记表.md` 新增 F8（dsh 版本三源，代码即真源）
-- `docs/DeepSeek-Harness-现状调研.md` 增补 P2-13 处置章节
+- `docs/archive/DeepSeek-Harness-现状调研-2026-11-06.md` 增补 P2-13 处置章节
 
 ## 升级 runbook（自本 ADR 起）
 
@@ -75,4 +75,4 @@ dev.202 进一步补齐完整顺序：Typert → Host 编译 → Host bundle →
 3. `pnpm sync:dsh`（vendor 重建 → ③ 对齐）
 4. `pnpm verify`（G17 三源一致 + 常规门禁）
 5. 打包 `pnpm package:win` + 真机 dsh smoke（打包态闭包 = 新 npm 版本）
-6. 评估 breaking change 时参考 [调研报告 §三](../DeepSeek-Harness-现状调研.md) 同步历史条目
+6. 评估 breaking change 时参考 [调研报告 §三](../archive/DeepSeek-Harness-现状调研-2026-11-06.md) 同步历史条目

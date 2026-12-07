@@ -109,7 +109,7 @@
 | `pnpm install` | 无 peer 冲突错误；lockfile diff 只在 §1 第 4 步允许的范围 |
 | `pnpm typecheck` | **0 错误**。有错先按错误码分流：`TS2305`（导出没了）/ `TS2339`（字段改名）/ `TS2742`（类型不可移植）→ 都属 shim 漂移，改 shim 而不改业务代码 |
 | `pnpm --filter @urchin/pi-web-host exec vitest run tests/pi-server` | 全绿（当前基线 **52 文件 / 1075 例**） |
-| `pnpm verify` | **exit 0**（typecheck / check:src / lint / format / 覆盖率 / 文档漂移 / DSH 六项） |
+| `pnpm verify` | **exit 0**（组成真源：根 `package.json` 的 `scripts.verify`，本清单不复述链内项） |
 | `pnpm run build` | **exit 0** —— 这条专门证明 esbuild 三个别名仍能打真实 vendor 源码（含 `pi-server.mjs` 产物） |
 | `pnpm e2e`（先 `pnpm build`） | `pi-web-host.spec` 与 omnibox 相关 spec 全绿；本机跑之前先看[共存注意事项](./开发测试与安装版共存注意事项.md)（安装版占同一把单实例锁） |
 | 手工冒烟（2 分钟） | ① pi 会话能起、能出流式回复；② 视觉桥（贴图 → 转写）可用；③ native CLI 会话（`keepAlive` 远程）能重连并显示事件 |

@@ -9,7 +9,7 @@
 > - bookmark-panel.ts: 1187 行（含 ~700 行内联 JS 字符串）
 >
 > **验证协议**（每步必须执行）：
-> 1. `pnpm verify`（typecheck + lint + format:check + test:coverage + check:docs）
+> 1. `pnpm verify`（组成真源：根 `package.json` 的 `scripts.verify`，不复述链内项）
 > 2. `pnpm e2e`（至少跑 `launch.spec.ts` + `tab-order-repro.spec.ts`）
 > 3. 两项都通过才能 `git commit`
 > 4. 提交格式：`refactor(<scope>): step N - <提取内容>`

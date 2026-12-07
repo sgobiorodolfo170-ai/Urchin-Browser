@@ -301,7 +301,7 @@ adapted_for: Urchin-Browser
 - 下一步：权限到位后接入联调
 ```
 
-**项目落地**：决策留痕体系已建于 [docs/](docs/文档索引.md)——核心决策 72 项（首轮 36 + 迭代新增 36：T7/GR1/DD1/DD2/DL1/DB1/GF1-GF5/ML1-ML4/UP1-UP3/RC1-RC3/IM1-IM2/EL1/ES1/ES2/FA1-FA9/DR1）见 [docs/decisions/决策索引](docs/decisions/决策索引.md)，契约内决策 78 项见各契约文档末尾决策表（全项目合计 150 项）；任务与 wave 跟踪见 [docs/04-模块全景 §4](docs/04-模块全景.md#4-v01-分波次交付计划6-8-周) 与 [docs/07-立项准备](docs/07-立项准备.md)。新增决策一律附带「否决方案理由」并分配系列 ID（D/T/IP/CP/TP/SP/PC/DT/ST/OM/TH/OR/SC，及迭代新增 GR/DD/DL/DB/GF/ML/UP/RC/EL/ES/FA/DR）。
+**项目落地**：决策留痕体系已建于 [docs/](docs/文档索引.md)——决策计数口径（核心决策 / 契约内决策 / 全项目合计）的唯一真源为 [docs/decisions/决策索引](docs/decisions/决策索引.md) 头部口径行，本节不复述数值；任务与 wave 跟踪见 [docs/04-模块全景 §4](docs/04-模块全景.md#4-v01-分波次交付计划6-8-周) 与 [docs/07-立项准备](docs/07-立项准备.md)。新增决策一律附带「否决方案理由」并分配系列 ID（D/T/IP/CP/TP/SP/PC/DT/ST/OM/TH/OR/SC，及迭代新增 GR/DD/DL/DB/GF/ML/UP/RC/EL/ES/FA/DR）。
 
 > ⚠ **本节落地现状（2026-10-27 核实）**：仓库**没有**独立的任务看板文件——上方模板里的「任务名 / 状态 / 负责人 / 起止 / 产出物」在现有载体中只被部分承载：
 >

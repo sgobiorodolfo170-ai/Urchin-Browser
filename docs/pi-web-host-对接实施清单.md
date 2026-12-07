@@ -323,7 +323,7 @@ Urchin Browser (Electron)
 5. **@ts-nocheck 文件**：8 个 pi-web-ui 文件因 strict 类型不兼容加了 @ts-nocheck（TermXterm/PresentedFiles/RightPanel/file-transfer/remark-backslash-math/ModelConfigModal/PresetShareModal/TuiOverlayModal）
 6. **eslint 排除**：apps/pi-web/** 被排除出 eslint（pi-web-ui 自带 oxlint 工具链）
 7. **native 模块**：node-pty/ssh2 等原生模块需要 external + electron-rebuild
-8. **verify 流程**：`pnpm verify` = typecheck + lint + format:check + test:coverage + check:docs + mark-verify-ok；commit 后需重跑 verify 刷新指纹才能 push
+8. **verify 流程**：`pnpm verify` 的组成以根 `package.json` 的 `scripts.verify` 为唯一真源（本清单不复述链内 script 名）；commit 后需重跑 verify 刷新指纹才能 push
 
 ### 前端消息类型完整清单（use-chat.ts case 分支）
 

@@ -5,12 +5,14 @@
  * 任何一次修改都会留下未同步的副本。本脚本把这些「不许漂移」的事实变成可执行检查，
  * 接入 CI 后，漂移会在 PR 阶段被拦下，而不是等到某天有人照着过期文档操作。
  *
- * 检查项（对应事实登记表 F1/F2/F3）：
+ * 检查项（对应事实登记表 F1/F2/F3/F6 与文档分类口径）：
  *   R1 禁止出现错误命令 `pnpm test --coverage`（正确写法是 test:coverage）
  *   R2 禁止把 pre-commit 描述成含 `tsc --noEmit`（实际钩子只有 lint-staged）
  *   R3 覆盖率阶梯数值序列必须与唯一真源 docs/03-技术栈 §4.1 一致
  *   R4 CHANGELOG 版本行格式（build-version.mjs 靠表尾解析盖章版本）
  *   R7 文档索引完整性：docs/ 下每个 md 都被索引链接（零孤儿），索引每个相对链接目标存在（零死链）
+ *   R5 禁止复述 verify 组成（真源 package.json scripts.verify，只查「verify + 链内 script 名并列」模式）
+ *   R6 禁止复述决策计数（真源 decisions/决策索引.md 头部口径行，「核心决策 N 项 / 全项目 N 项」）
  *
  * 设计原则：
  * - 真源从 docs/03 §4.1 现场解析，不在本脚本里再抄一份数字（否则脚本自己就是第 8 个副本）
@@ -52,6 +54,29 @@ const INDEX_FILE = 'docs/文档索引.md';
  *   既不能进索引（否则 CI 死链），也不该被判孤儿；待用户决定入库或删除后再移除本豁免
  */
 const R7_EXEMPT = new Set([INDEX_FILE, 'docs/SOP.md']);
+
+const DECISION_INDEX = 'docs/decisions/决策索引.md';
+
+/**
+ * R5/R6 豁免（与 HISTORY_EXEMPT 同理：这些文件允许引用失真原文或记录历史口径）：
+ * - AGENTS.md 工作流 #1 是 verify 组成的授权复述位（治理报告 P1-1 白名单），但 R6 仍检查它
+ * - 事实登记表（规则手册自身）、治理报告（审计取证）、文档索引（版本史含 72→81 这类过渡）
+ * - CHANGELOG 由 HISTORY_EXEMPT 覆盖
+ */
+const R5_EXEMPT = new Set([
+  'AGENTS.md',
+  'docs/事实登记表.md',
+  'docs/文档治理报告-2026-11-11.md',
+  INDEX_FILE,
+]);
+const R6_EXEMPT = new Set([
+  DECISION_INDEX, // 真源自身（头部口径行含逐步累加的历史值）
+  'docs/事实登记表.md',
+  'docs/文档治理报告-2026-11-11.md',
+  INDEX_FILE,
+]);
+
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** 收集待检文件：docs/**\/*.md + 根目录 md + CI 工作流（yml 里也会复述命令） */
 function collectFiles() {
@@ -231,15 +256,106 @@ function checkIndexCompleteness() {
   walk(join(repoRoot, 'docs'));
 }
 
+/**
+ * R5：verify 组成复述检测（F6「代码即真源」的机器判定出口）。
+ * 链内 script 名从 package.json scripts.verify 现场解析，脚本不存副本。
+ * 只判「verify 后紧跟括号内 ≥2 个链内 script 名并列（+ / 、 , 连接）」的组成陈述模式，
+ * 避免把「pnpm verify 全链（组成真源：package.json）」这类正确引用误报。
+ */
+function readVerifyChain() {
+  const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'));
+  const chain = pkg.scripts?.verify ?? '';
+  const names = new Set([...chain.matchAll(/pnpm\s+([\w:.-]+)/g)].map((m) => m[1]));
+  if (names.size < 2) throw new Error('无法从 package.json scripts.verify 解析链内 script 名');
+  return names;
+}
+
+function checkVerifyComposition(chain) {
+  const nameAlt = [...chain].map(escapeRegExp).join('|');
+  const pairRe = new RegExp(`(?:${nameAlt})\\s*(?:\\+|/|、|,)\\s*(?:${nameAlt})`, 'g');
+  for (const file of collectFiles()) {
+    if (HISTORY_EXEMPT.has(file) || R5_EXEMPT.has(file)) continue;
+    const lines = readFileSync(join(repoRoot, file), 'utf8').split('\n');
+    lines.forEach((text, i) => {
+      if (/^\|\s*\d+\s*\|.*\d{4}-\d{2}-\d{2}/.test(text)) return; // 编号日志行（如打包核对记录）属历史留痕
+      const m = text.match(/verify[^。；;\n]{0,40}?(?:（|：|:)([^）\n]{0,240})/i);
+      if (!m) return;
+      const pairs = m[1].match(pairRe) ?? [];
+      if (pairs.length > 0) {
+        push(
+          'R5',
+          file,
+          i + 1,
+          `复述 verify 组成（真源 package.json scripts.verify）：${pairs[0]}`,
+        );
+      }
+    });
+  }
+}
+
+/**
+ * R6：决策计数复述检测。真源为 决策索引.md 头部口径行的最后一个「核心决策 N 项」与
+ * 「全项目合计 N 项」；含 → 的版本史过渡表述豁免。
+ */
+function readDecisionCounts() {
+  const text = readFileSync(join(repoRoot, DECISION_INDEX), 'utf8');
+  const core = [...text.matchAll(/核心决策\s*(\d+)\s*项/g)].at(-1);
+  const total = [...text.matchAll(/全项目(?:合计)?\s*(\d+)\s*项/g)].at(-1);
+  if (!core || !total) throw new Error(`无法在 ${DECISION_INDEX} 解析计数口径行`);
+  return { core: Number(core[1]), total: Number(total[1]) };
+}
+
+function checkDecisionCounts(counts) {
+  for (const file of collectFiles()) {
+    if (R6_EXEMPT.has(file)) continue;
+    const lines = readFileSync(join(repoRoot, file), 'utf8').split('\n');
+    lines.forEach((text, i) => {
+      if (text.includes('→')) return; // 版本史里的过渡表述，不是当前口径声明
+      for (const [label, value] of [
+        ['核心决策', counts.core],
+        ['全项目', counts.total],
+      ]) {
+        const re = new RegExp(`${label}(?:合计)?\\s*(\\d+)\\s*项`, 'g');
+        for (const m of text.matchAll(re)) {
+          if (Number(m[1]) !== value) {
+            push(
+              'R6',
+              file,
+              i + 1,
+              `${label} ${m[1]} 项与真源 ${value} 项不一致（真源：${DECISION_INDEX} 头部口径行）`,
+            );
+          }
+        }
+      }
+    });
+  }
+}
+
 function main() {
   const canonical = readCanonicalLadder();
+  const chain = readVerifyChain();
+  const counts = readDecisionCounts();
   const files = collectFiles();
   for (const f of files) checkFile(f, canonical);
   checkChangelog();
   checkIndexCompleteness();
+  checkVerifyComposition(chain);
+  checkDecisionCounts(counts);
 
   if (process.argv.includes('--json')) {
-    console.log(JSON.stringify({ canonical, files: files.length, violations }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          canonical,
+          verifyChain: [...chain],
+          decisionCounts: counts,
+          files: files.length,
+          violations,
+        },
+        null,
+        2,
+      ),
+    );
     process.exitCode = violations.length > 0 ? 1 : 0;
     return;
   }

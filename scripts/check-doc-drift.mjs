@@ -9,6 +9,8 @@
  *   R1 禁止出现错误命令 `pnpm test --coverage`（正确写法是 test:coverage）
  *   R2 禁止把 pre-commit 描述成含 `tsc --noEmit`（实际钩子只有 lint-staged）
  *   R3 覆盖率阶梯数值序列必须与唯一真源 docs/03-技术栈 §4.1 一致
+ *   R4 CHANGELOG 版本行格式（build-version.mjs 靠表尾解析盖章版本）
+ *   R7 文档索引完整性：docs/ 下每个 md 都被索引链接（零孤儿），索引每个相对链接目标存在（零死链）
  *
  * 设计原则：
  * - 真源从 docs/03 §4.1 现场解析，不在本脚本里再抄一份数字（否则脚本自己就是第 8 个副本）
@@ -18,7 +20,7 @@
  * 用法：node scripts/check-doc-drift.mjs [--json]
  * 退出码：0 通过；1 发现漂移
  */
-import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -41,6 +43,15 @@ const RULEBOOK_EXEMPT = new Set(['docs/事实登记表.md']);
 const KNOWN_DUPLICATE_VERSIONS = new Set(['v0.1.0-dev.65']);
 
 const TRUTH_SOURCE = 'docs/03-技术栈.md';
+const INDEX_FILE = 'docs/文档索引.md';
+
+/**
+ * R7 豁免：
+ * - 索引自身是「链接 collectors」，不需要链接自己
+ * - SOP.md 被 .git/info/exclude 本地排除（不在版本控制、干净 clone 不可见），
+ *   既不能进索引（否则 CI 死链），也不该被判孤儿；待用户决定入库或删除后再移除本豁免
+ */
+const R7_EXEMPT = new Set([INDEX_FILE, 'docs/SOP.md']);
 
 /** 收集待检文件：docs/**\/*.md + 根目录 md + CI 工作流（yml 里也会复述命令） */
 function collectFiles() {
@@ -173,11 +184,59 @@ function checkChangelog() {
   });
 }
 
+/**
+ * R7：索引完整性（治理规范 §7「文档索引是一切集合/结构变更的唯一真源」的机器判定出口）
+ *
+ * - 零死链：索引里每个相对链接解析后必须存在（目录链接也允许，如 `./contracts/`）
+ * - 零孤儿：docs/ 下每个 md 必须被索引至少链接一次（索引自身与本地排除文件豁免）
+ * 不解析站外链接 / mailto / 纯锚点；`[text](<path with spaces>)` 尖括号形式一并支持。
+ */
+function checkIndexCompleteness() {
+  let indexText;
+  try {
+    indexText = readFileSync(join(repoRoot, INDEX_FILE), 'utf8');
+  } catch {
+    push('R7', INDEX_FILE, 0, '索引文件不存在，无法校验完整性');
+    return;
+  }
+
+  const linked = new Set();
+  indexText.split('\n').forEach((text, i) => {
+    const lineNo = i + 1;
+    for (const m of text.matchAll(/\]\((?:<([^>]+)>|([^)]+))\)/g)) {
+      const raw = m[1] ?? m[2];
+      if (!raw) continue;
+      const target = raw.split('#')[0];
+      if (!target || /^(?:https?:|mailto:)/i.test(target)) continue;
+      if (!target.startsWith('./') && !target.startsWith('../')) continue;
+      const absolute = resolve(repoRoot, 'docs', target);
+      linked.add(absolute);
+      if (!existsSync(absolute)) {
+        push('R7', INDEX_FILE, lineNo, `死链：${target}`);
+      }
+    }
+  });
+
+  const walk = (dir) => {
+    for (const name of readdirSync(dir)) {
+      const p = join(dir, name);
+      if (statSync(p).isDirectory()) walk(p);
+      else if (name.endsWith('.md')) {
+        const rel = relative(repoRoot, p).replace(/\\/g, '/');
+        if (R7_EXEMPT.has(rel)) continue;
+        if (!linked.has(p)) push('R7', INDEX_FILE, 0, `孤儿文档：${rel}（未被索引链接）`);
+      }
+    }
+  };
+  walk(join(repoRoot, 'docs'));
+}
+
 function main() {
   const canonical = readCanonicalLadder();
   const files = collectFiles();
   for (const f of files) checkFile(f, canonical);
   checkChangelog();
+  checkIndexCompleteness();
 
   if (process.argv.includes('--json')) {
     console.log(JSON.stringify({ canonical, files: files.length, violations }, null, 2));

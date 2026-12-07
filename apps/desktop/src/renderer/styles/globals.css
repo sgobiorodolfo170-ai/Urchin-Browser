@@ -321,6 +321,29 @@ html[data-window='statusbar'] body {
 .ui-press:active {
   transform: scale(0.94);
 }
+/* 按压凹陷（2026-12-07 用户指令）：左侧栏功能按钮按下时下沉并向内凹陷。
+ * 与 .ui-press（纯收缩）、.ui-lift-3d（抬升后回落）区分：这里用内阴影 + 下沉
+ * 表达「按进面板」的物理手感，亮/暗两套主题分别校准内阴影强度。 */
+.ui-press-inset {
+  transition:
+    transform 90ms var(--easing-default),
+    box-shadow 90ms var(--easing-default),
+    background-color var(--duration-fast),
+    color var(--duration-fast);
+}
+.ui-press-inset:active:not(:disabled) {
+  transform: translateY(1px) scale(0.96);
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface-secondary));
+  box-shadow:
+    inset 0 2px 4px rgb(15 23 42 / 22%),
+    inset 0 -1px 0 rgb(255 255 255 / 45%);
+}
+html[data-theme='dark'] .ui-press-inset:active:not(:disabled) {
+  background: color-mix(in srgb, var(--color-primary) 16%, var(--color-surface-secondary));
+  box-shadow:
+    inset 0 2px 5px rgb(0 0 0 / 55%),
+    inset 0 -1px 0 rgb(255 255 255 / 8%);
+}
 /* 3D 悬浮 + 按压（2026-12-05 用户指令）：双栏布局按钮悬停抬升并投影，按下回落收缩。 */
 .ui-lift-3d {
   transition:
@@ -485,12 +508,14 @@ html[data-theme='dark'] .ui-lift-3d:active {
 @media (prefers-reduced-motion: reduce) {
   .ui-icon-button,
   .ui-press,
-  .ui-lift-3d {
+  .ui-lift-3d,
+  .ui-press-inset {
     transition: none;
   }
   .ui-press:active,
   .ui-lift-3d:hover,
-  .ui-lift-3d:active {
+  .ui-lift-3d:active,
+  .ui-press-inset:active:not(:disabled) {
     transform: none;
   }
 }

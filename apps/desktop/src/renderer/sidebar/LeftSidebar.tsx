@@ -14,7 +14,6 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Puzzle,
-  FileText,
   Mail as MailIcon,
   PenLine,
 } from 'lucide-react';
@@ -165,7 +164,7 @@ export function LeftSidebar({
         <button
           className={cn(
             effectiveExpanded && 'order-2',
-            'relative flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
+            'relative ui-press-inset flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
           )}
           onClick={onOpenDeepSeekHarness}
           aria-label="DeepSeek Harness"
@@ -196,7 +195,7 @@ export function LeftSidebar({
         <button
           className={cn(
             effectiveExpanded && 'order-1',
-            'relative flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
+            'relative ui-press-inset flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
           )}
           onClick={onOpenPi}
           aria-label="pi"
@@ -237,7 +236,7 @@ export function LeftSidebar({
         <button
           className={cn(
             effectiveExpanded && 'order-4',
-            'ui-icon-button flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
+            'ui-icon-button ui-press-inset flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
           )}
           onClick={onOpenNotebook}
           aria-label="速记"
@@ -246,22 +245,32 @@ export function LeftSidebar({
           <PenLine className="h-4 w-4" />
         </button>
         {/* GenOffice 文档入口（阶段 4.5，用户指令：由「打开文件」按钮改为
-         *  嵌入的 GenOffice 前端入口；打开文件动作收敛到主页/Ctrl+O/拖放） */}
+         *  嵌入的 GenOffice 前端入口；打开文件动作收敛到主页/Ctrl+O/拖放）
+         *  图标（2026-12-07 用户指令）：改用 GenOffice 官方图标——取自 vendor genoffice
+         *  shell 主页左上角 logo（assets/genoffice-logo.svg）的图形标记部分，去字标保留
+         *  240×240 圆角方块 + 双页纸叠，落到 public/genoffice-icon.svg。
+         *  该 logo 为纯黑白，官方主页在暗色主题对其整体反相（home.css --logo-invert=1），
+         *  此处沿用同一策略（dark:invert），避免暗色下黑块糊在深色侧栏上。 */}
         <button
           className={cn(
             effectiveExpanded && 'order-3',
-            'flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
+            'ui-press-inset flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
           )}
           onClick={onOpenGenOfficeHome}
           aria-label="GenOffice 文档"
           title="GenOffice 文档（Word / PDF / Markdown / HTML）"
         >
-          <FileText className="h-4 w-4" />
+          <img
+            src="./genoffice-icon.svg"
+            alt=""
+            draggable={false}
+            className="h-5 w-5 rounded object-contain dark:invert"
+          />
         </button>
         <button
           className={cn(
             effectiveExpanded && 'order-5',
-            'ui-icon-button flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
+            'ui-icon-button ui-press-inset flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
           )}
           onClick={onOpenMail}
           aria-label="邮箱"
@@ -285,7 +294,7 @@ export function LeftSidebar({
         <button
           className={cn(
             effectiveExpanded && 'order-7',
-            'ui-icon-button flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
+            'ui-icon-button ui-press-inset flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
           )}
           onClick={() => themeContext.toggleTheme()}
           aria-label="切换主题"
@@ -296,7 +305,7 @@ export function LeftSidebar({
         <button
           className={cn(
             effectiveExpanded && 'order-8',
-            'ui-icon-button flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
+            'ui-icon-button ui-press-inset flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
           )}
           onClick={onOpenSettings}
           aria-label="设置"

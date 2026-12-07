@@ -481,10 +481,22 @@ export type WorkspaceReorderRes = z.infer<typeof workspaceReorderResSchema>;
 export const workspacePartitionsInspectReqSchema = z.object({}).default({});
 export type WorkspacePartitionsInspectReq = z.infer<typeof workspacePartitionsInspectReqSchema>;
 
+/** 分区摘要（候选/已隔离共用）：显示名与悬停用的站点域名列表。 */
+const workspacePartitionSummarySchema = z.object({
+  displayName: z.string(),
+  modifiedAt: z.number().int().nonnegative(),
+  cookieCount: z.number().int().nonnegative(),
+  sites: z.array(z.string()),
+});
+
 export const workspacePartitionsInspectResSchema = z.object({
   trust: z.enum(['first-run', 'valid', 'invalid', 'unsupported']),
   canQuarantine: z.boolean(),
-  candidates: z.array(z.object({ workspaceId: workspaceIdSchema, name: z.string() })),
+  candidates: z.array(
+    z
+      .object({ workspaceId: workspaceIdSchema, name: z.string() })
+      .merge(workspacePartitionSummarySchema),
+  ),
   skipped: z.array(
     z.object({
       name: z.string(),
@@ -492,14 +504,16 @@ export const workspacePartitionsInspectResSchema = z.object({
     }),
   ),
   quarantined: z.array(
-    z.object({
-      workspaceId: workspaceIdSchema,
-      originalName: z.string(),
-      quarantineName: z.string(),
-      movedAt: z.number().int().nonnegative(),
-      status: z.enum(['moving', 'quarantined']),
-      conflict: z.boolean(),
-    }),
+    z
+      .object({
+        workspaceId: workspaceIdSchema,
+        originalName: z.string(),
+        quarantineName: z.string(),
+        movedAt: z.number().int().nonnegative(),
+        status: z.enum(['moving', 'quarantined']),
+        conflict: z.boolean(),
+      })
+      .merge(workspacePartitionSummarySchema),
   ),
 });
 export type WorkspacePartitionsInspectRes = z.infer<typeof workspacePartitionsInspectResSchema>;
@@ -529,6 +543,18 @@ export const workspacePartitionsRestoreResSchema = z.object({
   ok: z.literal(true),
 });
 export type WorkspacePartitionsRestoreRes = z.infer<typeof workspacePartitionsRestoreResSchema>;
+
+/** 永久删除分区目录（候选：candidate；隔离区：quarantined），不可恢复。 */
+export const workspacePartitionsDeleteReqSchema = z.object({
+  scope: z.enum(['candidate', 'quarantined']),
+  workspaceId: workspaceIdSchema,
+});
+export type WorkspacePartitionsDeleteReq = z.infer<typeof workspacePartitionsDeleteReqSchema>;
+
+export const workspacePartitionsDeleteResSchema = z.object({
+  ok: z.literal(true),
+});
+export type WorkspacePartitionsDeleteRes = z.infer<typeof workspacePartitionsDeleteResSchema>;
 
 /** 查询当前渲染进程所属窗口 id（多窗口下渲染层不再硬编码 windowId=1）。 */
 export const windowGetCurrentReqSchema = z.object({}).default({});
@@ -2940,6 +2966,10 @@ export const ipcSchema = {
   'workspace.partitions.restore': {
     req: workspacePartitionsRestoreReqSchema,
     res: workspacePartitionsRestoreResSchema,
+  },
+  'workspace.partitions.delete': {
+    req: workspacePartitionsDeleteReqSchema,
+    res: workspacePartitionsDeleteResSchema,
   },
   'history.record': { req: historyRecordReqSchema, res: historyRecordResSchema },
   'history.search': { req: historySearchReqSchema, res: historySearchResSchema },

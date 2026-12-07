@@ -1,9 +1,21 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { WorkspaceRegistry } from '../../src/main/workspaces/workspace-registry';
 import { WorkspacePartitionRecovery } from '../../src/main/workspaces/workspace-partition-recovery';
+import {
+  formatTimestamp,
+  type CookieStats,
+} from '../../src/main/workspaces/workspace-partition-summary';
 
 const roots: string[] = [];
 
@@ -11,7 +23,11 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function setup(raw: unknown, protectedIds: readonly string[] = []) {
+function setup(
+  raw: unknown,
+  protectedIds: readonly string[] = [],
+  cookieStats: CookieStats = { cookieCount: 0, sites: [] },
+) {
   const root = mkdtempSync(join(tmpdir(), 'urchin-partitions-'));
   roots.push(root);
   const partitionsRoot = join(root, 'cookies', 'Partitions');
@@ -26,6 +42,7 @@ function setup(raw: unknown, protectedIds: readonly string[] = []) {
     ledgerPath: join(root, 'workspace-partition-quarantine.json'),
     registry,
     getProtectedWorkspaceIds: () => new Set(protectedIds),
+    readCookieStats: () => Promise.resolve(cookieStats),
   });
   return { root, partitionsRoot, registry, recovery, saved };
 }
@@ -139,6 +156,48 @@ describe('WorkspacePartitionRecovery', () => {
     const live = partition(partitionsRoot, 'ws-live');
     await expect(recovery.quarantine(['../escape'])).rejects.toThrow('不是可隔离');
     await expect(recovery.quarantine(['ws-live'])).rejects.toThrow('不是可隔离');
+    expect(existsSync(live)).toBe(true);
+  });
+
+  it('names a partition by second-precision mtime and cookie count, with sites for hover', async () => {
+    const stats: CookieStats = { cookieCount: 56, sites: ['.example.com', 'www.test.cn'] };
+    const { partitionsRoot, recovery } = setup(validRecord(), [], stats);
+    const orphan = partition(partitionsRoot, 'ws-orphan');
+    const modifiedAt = statSync(orphan).mtimeMs;
+
+    const result = await recovery.inspect();
+    expect(result.candidates[0]).toMatchObject({
+      cookieCount: 56,
+      sites: ['.example.com', 'www.test.cn'],
+      modifiedAt,
+      displayName: `${formatTimestamp(modifiedAt)} · cookie-56`,
+    });
+  });
+
+  it('permanently deletes an orphan candidate and a quarantined partition with its ledger entry', async () => {
+    const { partitionsRoot, recovery } = setup(validRecord());
+    const orphan = partition(partitionsRoot, 'ws-orphan');
+    await expect(recovery.delete('ws-orphan', 'candidate')).resolves.toBeUndefined();
+    expect(existsSync(orphan)).toBe(false);
+    expect((await recovery.inspect()).candidates).toHaveLength(0);
+
+    partition(partitionsRoot, 'ws-quarantine-me');
+    await recovery.quarantine(['ws-quarantine-me']);
+    await expect(recovery.delete('ws-quarantine-me', 'quarantined')).resolves.toBeUndefined();
+    expect((await recovery.inspect()).quarantined).toHaveLength(0);
+  });
+
+  it('refuses deletion when the registry is untrusted, the id is invalid, or the target is not an orphan', async () => {
+    const corrupt = setup({ version: 1, workspaces: null });
+    const orphan = partition(corrupt.partitionsRoot, 'ws-orphan');
+    await expect(corrupt.recovery.delete('ws-orphan', 'candidate')).rejects.toThrow('不可信');
+    expect(existsSync(orphan)).toBe(true);
+
+    const { partitionsRoot, recovery } = setup(validRecord());
+    const live = partition(partitionsRoot, 'ws-live');
+    await expect(recovery.delete('../escape', 'candidate')).rejects.toThrow('非法');
+    await expect(recovery.delete('ws-live', 'candidate')).rejects.toThrow('不是可删除');
+    await expect(recovery.delete('ws-missing', 'quarantined')).rejects.toThrow('没有可删除');
     expect(existsSync(live)).toBe(true);
   });
 });

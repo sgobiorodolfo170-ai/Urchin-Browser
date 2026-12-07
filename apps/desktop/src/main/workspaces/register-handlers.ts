@@ -4,7 +4,8 @@
  * 依据：契约 B §3.1 workspace.* / 契约 D TP7
  * 职责：
  * 注册 workspace.list / workspace.create / workspace.update /
- *      workspace.remove / workspace.clearData / workspace.reorder IPC handler。
+ *      workspace.remove / workspace.clearData / workspace.reorder /
+ *      workspace.partitions.inspect / quarantine / restore / delete IPC handler。
  *
  * 设计理由（AGENTS.md §七.2 + §六「Single Source of Truth」）：
  * - handler 只做协议适配，业务逻辑委托 WorkspaceRegistry / WorkspaceSessionManager
@@ -192,6 +193,17 @@ export function registerWorkspaceHandlers(ipcMain: IpcMain, deps: WorkspaceHandl
     if (!deps.partitionRecovery) throw new Error('分区维护服务未初始化');
     await deps.partitionRecovery.restore(req.workspaceId);
     log.info('workspace partition restored', { workspaceId: req.workspaceId });
+    return { ok: true as const };
+  });
+
+  registerHandler(ipcMain, 'workspace.partitions.delete', async (req) => {
+    if (!deps.partitionRecovery) throw new Error('分区维护服务未初始化');
+    await deps.partitionRecovery.delete(req.workspaceId, req.scope);
+    // 永久删除不可回滚，仅记录 id 与范围，不记录任何页面内容或 Cookie 值。
+    log.warn('workspace partition permanently deleted via IPC', {
+      workspaceId: req.workspaceId,
+      scope: req.scope,
+    });
     return { ok: true as const };
   });
 

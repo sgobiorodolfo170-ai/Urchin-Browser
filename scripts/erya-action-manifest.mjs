@@ -135,6 +135,14 @@ const NEW_CHANNEL_DECISIONS = {
     evidence: 'apps/desktop/src/main/workspaces/register-handlers.ts',
     notes: '恢复被隔离分区',
   },
+  'workspace.partitions.delete': {
+    toolId: 'native.workspace.partitions.delete',
+    policy: 'H',
+    verificationTemplate: 'V-D',
+    phase: 'F',
+    evidence: 'apps/desktop/src/main/workspaces/register-handlers.ts',
+    notes: '永久删除孤儿/隔离分区，不可恢复；UI 二次确认后才发起',
+  },
   'ui.splitLayout.get': {
     toolId: 'native.ui.splitLayout.get',
     policy: 'R',

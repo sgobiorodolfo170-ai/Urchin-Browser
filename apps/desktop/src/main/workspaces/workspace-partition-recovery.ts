@@ -2,16 +2,22 @@
  * 工作区分区安全维护。
  *
  * 设计边界：
- * - 注册表不可信（损坏 / 未知版本 / 首次运行）时只报告，不移动任何目录；
+ * - 注册表不可信（损坏 / 未知版本 / 首次运行）时只报告，不移动或删除任何目录；
  * - 仅处理 Partitions 根下名称严格匹配的自定义工作区目录；
- * - 不删除数据：确认后的孤儿分区同盘重命名到隔离区，并保留可恢复台账；
+ * - 隔离不删除数据：确认后的孤儿分区同盘重命名到隔离区，并保留可恢复台账；
+ * - 永久删除（candidate / quarantined）需 UI 二次确认，主进程仅接受严格校验过的目标；
  * - 符号链接、junction、路径逃逸和恢复目标冲突一律拒绝。
  */
 import { randomUUID } from 'node:crypto';
 import type { Dirent } from 'node:fs';
-import { lstat, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { createLogger } from '@urchin/logger';
+import {
+  buildPartitionSummary,
+  type CookieStatsReader,
+  type PartitionSummary,
+} from './workspace-partition-summary';
 import type { WorkspaceRegistry, WorkspaceRegistryTrust } from './workspace-registry';
 
 const log = createLogger('workspace-partition-recovery');
@@ -20,24 +26,21 @@ const QUARANTINE_DIRECTORY = '.urchin-quarantine';
 const LEDGER_VERSION = 1;
 const WORKSPACE_ID_PATTERN = /^[a-z0-9-]{1,64}$/;
 
-export interface WorkspacePartitionCandidate {
-  workspaceId: string;
-  name: string;
-}
+export type WorkspacePartitionCandidate = { workspaceId: string; name: string } & PartitionSummary;
 
 export interface WorkspacePartitionSkipped {
   name: string;
   reason: 'protected' | 'unsafe-entry' | 'invalid-name';
 }
 
-export interface QuarantinedWorkspacePartition {
+export type QuarantinedWorkspacePartition = {
   workspaceId: string;
   originalName: string;
   quarantineName: string;
   movedAt: number;
   status: 'moving' | 'quarantined';
   conflict: boolean;
-}
+} & PartitionSummary;
 
 export interface WorkspacePartitionInspection {
   trust: WorkspaceRegistryTrust;
@@ -64,8 +67,10 @@ export interface WorkspacePartitionRecoveryOptions {
   partitionsRoot: string;
   ledgerPath: string;
   registry: WorkspaceRegistry;
-  /** 待恢复快照、活动标签等仍可能引用的工作区，禁止隔离。 */
+  /** 待恢复快照、活动标签等仍可能引用的工作区，禁止隔离与删除。 */
   getProtectedWorkspaceIds: () => ReadonlySet<string>;
+  /** Cookie 摘要读取（生产默认只读 Cookies SQLite；单测注入桩）。 */
+  readonly readCookieStats?: CookieStatsReader;
 }
 
 function isMissing(error: unknown): boolean {
@@ -156,7 +161,14 @@ export class WorkspacePartitionRecovery {
         skipped.push({ name: entry.name, reason: 'protected' });
         continue;
       }
-      candidates.push({ workspaceId, name: entry.name });
+      candidates.push({
+        workspaceId,
+        name: entry.name,
+        ...(await buildPartitionSummary(
+          join(this.partitionsRoot, entry.name),
+          this.options.readCookieStats,
+        )),
+      });
     }
 
     const quarantined: QuarantinedWorkspacePartition[] = [];
@@ -164,6 +176,10 @@ export class WorkspacePartitionRecovery {
       quarantined.push({
         ...entry,
         conflict: await this.pathExists(join(this.partitionsRoot, entry.originalName)),
+        ...(await buildPartitionSummary(
+          join(this.quarantineRoot, entry.quarantineName),
+          this.options.readCookieStats,
+        )),
       });
     }
     const trust = this.options.registry.trust;
@@ -258,6 +274,57 @@ export class WorkspacePartitionRecovery {
       throw error;
     }
     return { restored: true as const };
+  }
+
+  /**
+   * 永久删除分区目录（不可恢复，UI 必须二次确认）。
+   * - candidate：必须仍是当前 inspect 认定的孤儿，且注册表可信；
+   * - quarantined：必须在台账中；先摘台账再删目录，删失败则恢复台账，
+   *   避免留下「目录已删、台账还在」的幽灵条目。
+   */
+  async delete(workspaceId: string, scope: 'candidate' | 'quarantined'): Promise<void> {
+    if (!WORKSPACE_ID_PATTERN.test(workspaceId)) throw new Error('非法工作区 id');
+    if (this.options.registry.trust !== 'valid') {
+      throw new Error('工作区注册表不可信，已跳过分区删除');
+    }
+
+    if (scope === 'candidate') {
+      const inspection = await this.inspect();
+      const candidate = inspection.candidates.find((item) => item.workspaceId === workspaceId);
+      if (!candidate) throw new Error(`分区不是可删除的孤儿工作区：${workspaceId}`);
+      const source = join(this.partitionsRoot, candidate.name);
+      if (basename(source) !== candidate.name) throw new Error('分区路径逃逸，已拒绝删除');
+      await assertPlainDirectory(source);
+      await rm(source, { recursive: true });
+      log.warn('workspace partition permanently deleted', { workspaceId, scope });
+      return;
+    }
+
+    const ledger = await this.readLedger();
+    const entry = ledger.entries.find((item) => item.workspaceId === workspaceId);
+    if (!entry) throw new Error(`没有可删除的隔离分区：${workspaceId}`);
+    const source = join(this.quarantineRoot, entry.quarantineName);
+    if (basename(source) !== entry.quarantineName) throw new Error('隔离路径逃逸，已拒绝删除');
+    await assertPlainDirectory(this.quarantineRoot);
+    await assertPlainDirectory(source);
+    const originalEntries = ledger.entries;
+    ledger.entries = originalEntries.filter((item) => item !== entry);
+    await this.writeLedger(ledger);
+    try {
+      await rm(source, { recursive: true });
+    } catch (error) {
+      ledger.entries = originalEntries;
+      try {
+        await this.writeLedger(ledger);
+      } catch (rollbackError) {
+        log.error('workspace partition delete rollback failed', {
+          workspaceId,
+          error: rollbackError instanceof Error ? rollbackError.message : String(rollbackError),
+        });
+      }
+      throw error;
+    }
+    log.warn('workspace partition permanently deleted', { workspaceId, scope });
   }
 
   private async readLedger(): Promise<Ledger> {

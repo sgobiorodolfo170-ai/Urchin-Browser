@@ -12,6 +12,36 @@ import { WorkspaceAvatar } from './WorkspaceAvatar';
 import { WorkspaceIconPicker } from './WorkspaceIconPicker';
 import { extractIpcMessage, INCOGNITO_WORKSPACE_ID } from './types';
 
+/** 分区条目的悬停卡片：Cookie 域名（站点名 + 网址）与条数，不读取页面正文。 */
+function PartitionHoverCard({
+  sites,
+  cookieCount,
+}: {
+  readonly sites: readonly string[];
+  readonly cookieCount: number;
+}): React.JSX.Element {
+  return (
+    <div className="pointer-events-none invisible absolute left-0 top-full z-10 mt-1 w-60 rounded-md border border-border bg-surface p-2 text-xs text-text shadow-modal group-hover:visible">
+      <div className="font-medium">站点（来自 Cookie）</div>
+      {sites.length > 0 ? (
+        <ul className="mt-1 max-h-32 space-y-0.5 overflow-auto">
+          {sites.map((site) => {
+            const host = site.replace(/^\./, '');
+            return (
+              <li key={site} className="truncate" title={`https://${host}`}>
+                {host} · https://{host}
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <p className="mt-1 text-text-secondary">未读取到 Cookie 站点</p>
+      )}
+      <p className="mt-1 text-text-secondary">共 {cookieCount} 条 Cookie</p>
+    </div>
+  );
+}
+
 export interface WorkspaceManagerDialogProps {
   readonly workspace: Workspace;
   readonly hasOpenTabs?: boolean;
@@ -82,6 +112,30 @@ export function WorkspaceManagerDialog({
     setPartitionBusy(true);
     try {
       await window.urchin.invoke('workspace.partitions.restore', { workspaceId });
+      await refreshPartitionInspection();
+    } catch (err) {
+      setError(extractIpcMessage(err));
+    } finally {
+      setPartitionBusy(false);
+    }
+  };
+
+  /** 永久删除（不可恢复）：候选与已隔离分区共用，二次确认后才发 IPC。 */
+  const handleDelete = async (
+    workspaceId: string,
+    scope: 'candidate' | 'quarantined',
+    label: string,
+  ): Promise<void> => {
+    if (
+      !window.confirm(
+        `永久删除「${label}」？\n将清除该分区的全部 Cookie 与站点数据，操作不可恢复。`,
+      )
+    ) {
+      return;
+    }
+    setPartitionBusy(true);
+    try {
+      await window.urchin.invoke('workspace.partitions.delete', { workspaceId, scope });
       await refreshPartitionInspection();
     } catch (err) {
       setError(extractIpcMessage(err));
@@ -226,7 +280,7 @@ export function WorkspaceManagerDialog({
               </div>
               {!partitionInspection.canQuarantine && (
                 <p className="text-xs text-text-secondary">
-                  注册表不可信或尚未初始化，已跳过分区隔离。
+                  注册表不可信或尚未初始化，已跳过分区隔离与删除。
                 </p>
               )}
               {partitionInspection.candidates.map((candidate) => (
@@ -234,17 +288,38 @@ export function WorkspaceManagerDialog({
                   key={candidate.workspaceId}
                   className="flex items-center justify-between gap-2 py-1 text-xs"
                 >
-                  <span className="truncate text-text-secondary" title={candidate.workspaceId}>
-                    {candidate.workspaceId}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={!partitionInspection.canQuarantine || partitionBusy}
-                    onClick={() => void handleQuarantine(candidate.workspaceId)}
-                    className="shrink-0 rounded px-2 py-1 text-warning hover:bg-warning/10 disabled:opacity-40"
-                  >
-                    隔离
-                  </button>
+                  <div className="group relative min-w-0 flex-1">
+                    <span
+                      className="block truncate text-text-secondary"
+                      title={`${candidate.displayName}\n站点：${candidate.sites.join('、') || '无'}\n共 ${candidate.cookieCount} 条 Cookie`}
+                    >
+                      {candidate.displayName}
+                    </span>
+                    <PartitionHoverCard
+                      sites={candidate.sites}
+                      cookieCount={candidate.cookieCount}
+                    />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={!partitionInspection.canQuarantine || partitionBusy}
+                      onClick={() =>
+                        void handleDelete(candidate.workspaceId, 'candidate', candidate.displayName)
+                      }
+                      className="rounded px-2 py-1 text-error hover:bg-error/10 disabled:opacity-40"
+                    >
+                      删除
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!partitionInspection.canQuarantine || partitionBusy}
+                      onClick={() => void handleQuarantine(candidate.workspaceId)}
+                      className="rounded px-2 py-1 text-warning hover:bg-warning/10 disabled:opacity-40"
+                    >
+                      隔离
+                    </button>
+                  </div>
                 </div>
               ))}
               {partitionInspection.quarantined.map((item) => (
@@ -252,19 +327,37 @@ export function WorkspaceManagerDialog({
                   key={item.workspaceId}
                   className="flex items-center justify-between gap-2 py-1 text-xs"
                 >
-                  <span className="truncate text-text-secondary" title={item.workspaceId}>
-                    {item.workspaceId}
-                    {item.conflict ? '（原路径已有数据）' : '（已隔离）'}
-                  </span>
-                  <button
-                    type="button"
-                    disabled={item.conflict || partitionBusy}
-                    onClick={() => void handleRestore(item.workspaceId)}
-                    className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-primary hover:bg-primary/10 disabled:opacity-40"
-                  >
-                    <ArchiveRestore className="h-3 w-3" />
-                    恢复
-                  </button>
+                  <div className="group relative min-w-0 flex-1">
+                    <span
+                      className="block truncate text-text-secondary"
+                      title={`${item.displayName}\n站点：${item.sites.join('、') || '无'}\n共 ${item.cookieCount} 条 Cookie`}
+                    >
+                      {item.displayName}
+                      {item.conflict ? '（原路径已有数据）' : '（已隔离）'}
+                    </span>
+                    <PartitionHoverCard sites={item.sites} cookieCount={item.cookieCount} />
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={!partitionInspection.canQuarantine || partitionBusy}
+                      onClick={() =>
+                        void handleDelete(item.workspaceId, 'quarantined', item.displayName)
+                      }
+                      className="rounded px-2 py-1 text-error hover:bg-error/10 disabled:opacity-40"
+                    >
+                      删除
+                    </button>
+                    <button
+                      type="button"
+                      disabled={item.conflict || partitionBusy}
+                      onClick={() => void handleRestore(item.workspaceId)}
+                      className="flex items-center gap-1 rounded px-2 py-1 text-primary hover:bg-primary/10 disabled:opacity-40"
+                    >
+                      <ArchiveRestore className="h-3 w-3" />
+                      恢复
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

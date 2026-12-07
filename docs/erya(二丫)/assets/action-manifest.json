@@ -3,12 +3,12 @@
   "manifestVersion": "0.1.0",
   "generatedBy": "scripts/erya-action-manifest.mjs",
   "baseline": {
-    "appVersion": "v0.4.0-dev.363",
+    "appVersion": "v0.4.0-dev.366",
     "platforms": [
       "win32"
     ],
     "platformNote": "首轮基线按 Win32 记录；其他平台待 availabilityProbe 验证",
-    "mainIpcChannels": 166,
+    "mainIpcChannels": 167,
     "calendarChannels": 14,
     "designBaselineRows": 160,
     "designBaselineCommit": "b9907202a68b4fb548169352aceb18ce25c79f9e",
@@ -57,16 +57,16 @@
     "deprecated": "已退役，不再作为工具候选"
   },
   "coverage": {
-    "totalRows": 542,
-    "included": 453,
+    "totalRows": 543,
+    "included": 454,
     "excluded": 89,
     "unknown": 0,
     "verified": 41,
     "handoff": 11,
     "registeredTools": 0,
-    "plannedTools": 398,
+    "plannedTools": 399,
     "noTool": 14,
-    "existingTests": 453,
+    "existingTests": 454,
     "plannedTests": 0
   },
   "actions": [
@@ -6981,6 +6981,44 @@
       "testStatus": "existing",
       "lastVerifiedAt": null,
       "notes": "工作区内存/网络指标采样"
+    },
+    {
+      "actionId": "N-workspace.partitions.delete",
+      "name": "workspace.partitions.delete",
+      "domain": "workspace",
+      "sourceKind": "rpc",
+      "contract": "packages/ipc-contract/src/schemas/ipc-schema.ts",
+      "channel": "workspace.partitions.delete",
+      "operation": null,
+      "evidence": "apps/desktop/src/main/workspaces/register-handlers.ts",
+      "decision": "native.workspace.partitions.delete",
+      "origin": "new-2026-12-05",
+      "policy": "H",
+      "verificationTemplate": "V-D",
+      "phase": "F",
+      "callMode": "approval",
+      "capabilityStatus": "implemented",
+      "toolId": "native.workspace.partitions.delete",
+      "currentToolId": null,
+      "toolStatus": "planned",
+      "resourceScope": "profile",
+      "coverage": "included",
+      "exclusionReason": null,
+      "detailStatus": "template-derived",
+      "preconditions": [
+        "对象 ID、实际 profile/workspace 范围与 revision 有效"
+      ],
+      "postconditions": [
+        "回读目标字段与数量",
+        "版本冲突拒绝"
+      ],
+      "cancelMode": "cooperative",
+      "compensation": "按操作键对账，不盲重试",
+      "receiptLookup": true,
+      "testId": "apps/desktop/tests/unit/workspace-register-handlers.test.ts",
+      "testStatus": "existing",
+      "lastVerifiedAt": null,
+      "notes": "永久删除孤儿/隔离分区，不可恢复；UI 二次确认后才发起"
     },
     {
       "actionId": "N-workspace.partitions.inspect",

@@ -74,3 +74,10 @@
 - 跨窗口工作区保护已实现：列表返回所有窗口打开标签数，对话框显示其他窗口占用并禁用删除/清空；右键打开失败有可见提示并刷新列表。
 - 窗口缩放、分隔条和侧栏尺寸变化会触发工作区预览补采；真实 Electron E2E 验证缩放后预览宽度与左右栏像素归属。
 - 六组收尾 Electron 回归共 17 项全部通过，定向单测与 IPC 契约测试通过。
+
+## 2026-12-07 · 遗留分区条目可读化与永久删除
+
+- 用户指令：编辑工作区对话框的每条遗留分区改用「日期到秒 + cookie 条数」命名（例 `2026-12-07 14:23:45 · cookie-56`）；悬停显示 Cookie 域名（站点名 + `https://` 网址）与条数；「隔离」按钮前增加「删除」按钮，永久删除不可恢复。
+- 实现：新增只读摘要模块 `workspace-partition-summary.ts`（目录 mtime + 只读 Cookies SQLite 的 `COUNT(*)` / `SELECT DISTINCT host_key`，兼容分区根与 `Network/` 两种落盘位置；原生模块缺失或库损坏时降级为 0 条，不阻断扫描）；契约 `workspacePartitionsInspectRes` 的候选/隔离项增加 `displayName` / `modifiedAt` / `cookieCount` / `sites`，新增 `workspace.partitions.delete` 通道（`scope: candidate | quarantined`）。
+- 行为变化：候选行显示日期 + 条数而非工作区 id；候选与已隔离行均有「删除」按钮，均需二次确认，删除后不可恢复；隔离区删除先摘台账再删目录，失败回滚台账；注册表不可信/首次运行时隔离与删除均禁用。
+- 验证：`workspace-partition-recovery.test.ts` 9 例通过（含显示名、站点透传、候选与隔离区删除、不可信注册表拒绝）；IPC 契约 46 例通过；`pnpm typecheck`、改动文件 ESLint 与 Prettier 通过；`check:erya-actions` 已重新生成清单（新通道登记为 H 风险）。UI 悬停卡片与删除确认尚未做人工点击验收。

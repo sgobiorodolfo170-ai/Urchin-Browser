@@ -758,9 +758,9 @@ A.main.push(
   },
   {
     id: 'extension', k: 'M9·M10', n: '扩展兼容',
-    t: 'extensions/ · MV3 lite',
-    d: ['解压目录加载、manifest v3 解析校验、per-extension 独立 webContents。'],
-    u: ['chrome.* 兼容层仅有类型定义（packages/chrome-types），无运行时实现', '权限走白名单 + Backend 二次校验'],
+    t: 'extensions/ · MV3 manifest 校验（未接线）',
+    d: ['仅有 MV3 manifest 解析与权限白名单校验；未接入 session.loadExtension，扩展不会实际加载。'],
+    u: ['ExtensionLoader 无任何调用方，目录加载 / 生命周期 / 独立 webContents 均未发生', 'chrome.* 兼容层仅有类型占位（packages/chrome-types），无运行时实现'],
     c: 'src/main/extensions/, packages/chrome-types/',
   },
   {
@@ -774,7 +774,7 @@ A.main.push(
     id: 'ipc', k: 'M17', n: 'IPC 路由',
     t: 'packages/ipc-contract · 4,499 行',
     d: ['zod schema 单一真源，registerHandler / typedInvoke 双向校验。'],
-    u: ['174 条通道、24 个域', 'preload 只暴露 typedInvoke，不给 ipcRenderer', '通道漂移由类型系统 + 运行时 parse 双重拦截'],
+    u: ['181 条通道（显式 167 + 日历 14）、25 个域', 'preload 只暴露 typedInvoke，不给 ipcRenderer', '通道漂移由类型系统 + 运行时 parse 双重拦截'],
     c: 'packages/ipc-contract/src/',
   },
   {

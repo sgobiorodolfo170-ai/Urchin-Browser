@@ -33,3 +33,12 @@ tmp/
 .box-agent-scratch/
 .zwork/
 .qoder/
+
+# 宿主 Agent 的本地工作区文件（经 .git/info/exclude 排除，非本仓库内容，不参与格式门禁）
+AGENT.md
+SOUL.md
+IDENTITY.md
+USER.md
+HEARTBEAT.md
+memory/
+context/

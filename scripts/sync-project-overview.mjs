@@ -1001,8 +1001,21 @@ function collectTodos() {
   };
 }
 
+/**
+ * 排除「仅刷新本页面」的提交：本页面自身的提交必然改变 HEAD 与提交列表，
+ * 若纳入采集则每次提交页面后 `check:overview` 都会立即报漂移（自指循环）。
+ * 因此提交列表与 HEAD 快照只统计页面以外的真实变更。
+ */
+const EXCLUDE_SELF = ['--', '.', `:(exclude)${OUTPUT}`];
+
 function collectCommits() {
-  const out = git(['log', '-20', '--date=short', '--pretty=format:%h%x1f%ad%x1f%s']);
+  const out = git([
+    'log',
+    '-20',
+    '--date=short',
+    '--pretty=format:%h%x1f%ad%x1f%s',
+    ...EXCLUDE_SELF,
+  ]);
   if (out === null) return { items: [], available: false, sources: ['git log -20 --date=short'] };
   const items = out
     .split('\n')
@@ -1180,7 +1193,13 @@ function collectMeta() {
     }
   }
 
-  const headRaw = git(['log', '-1', '--date=iso-strict', '--pretty=format:%h%x1f%ad%x1f%s']);
+  const headRaw = git([
+    'log',
+    '-1',
+    '--date=iso-strict',
+    '--pretty=format:%h%x1f%ad%x1f%s',
+    ...EXCLUDE_SELF,
+  ]);
   const [headHash, headDate, headSubject] = (headRaw ?? '').trim().split('\u001f');
 
   return {

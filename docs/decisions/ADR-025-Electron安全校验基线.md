@@ -4,6 +4,7 @@
 - 状态：采用。SE1 / SE3 / SE4 为决策生效、实施待排期；SE2 为方向决策生效、功能待实施（登记于[备忘录](../备忘录.md)）。
 - 授权：用户在架构方案复核讨论中逐条决定（2026-12-02 至 12-03，讨论稿 V0.2 第 9 节）：站点权限「不默认拒绝，做询问弹窗，并在设置页增加站点权限配置」；Fuses「记入风险登记册，暂不处理，只提醒」；弹窗上线前「不」做临时媒体拒绝。复核过程见[外部架构方案复核报告](../外部架构方案复核报告-2026-12-03.md)。
 - 决策：SE1（IPC 调用方校验统一默认）、SE2（站点权限询问与设置）、SE3（证书错误与主窗口导航）、SE4（Fuses 仅登记）。
+- 修订：2026-12-08（第三轮代码审查）——SE1 实施要求 1 补充枚举范围，须包含契约层外 6 条裸 `ipcMain.handle` 通道；依据见[偏差清单 G-18](../architecture/架构偏差清单.md)。属实施要求细化，未改 SE1–SE4 决策本身。
 
 ## 1. 背景：实测缺口（代码基准 v0.4.0-dev.354）
 
@@ -26,7 +27,7 @@
 
 实施要求：
 
-1. 实施时为全部通道生成一份校验覆盖清单，并以单测形式固化（枚举 `ipcSchema` 与日历通道，逐条断言走了默认校验或域授权）。
+1. 实施时为全部通道生成一份校验覆盖清单，并以单测形式固化（枚举 `ipcSchema` 与日历通道，逐条断言走了默认校验或域授权）。**枚举范围必须同时包含契约层外的裸 `ipcMain.handle` 通道**——2026-12-08 第三轮复核发现 6 条：`erya.preview`（`main/erya/preview-bootstrap.ts:3733`）、`genoffice:home`（`main/genoffice/home-handlers.ts:824`）、`app:get-theme` / `app:get-auto-save-default` / `app:get-ai-panel-prefs` / `app:set-ai-panel-prefs`（`main/genoffice/host-channels.ts:96-99`）。其中 `genoffice:home` 分发 `deleteFiles` / `renameFile` / `movePaths` 等破坏性文件操作且当前无调用方校验，只枚举 `ipcSchema` 会结构性漏掉它（见[偏差清单 G-18](../architecture/架构偏差清单.md)）。
 2. 该单测落地后登记到 AGENTS.md §九.4 硬门禁清单；在此之前 SE1 是已决策、未门禁的要求，不得宣称已受门禁保护。
 
 ### SE2 · 站点权限：询问弹窗 + 设置页配置

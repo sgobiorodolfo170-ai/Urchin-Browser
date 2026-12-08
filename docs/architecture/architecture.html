@@ -774,7 +774,7 @@ A.main.push(
     id: 'ipc', k: 'M17', n: 'IPC 路由',
     t: 'packages/ipc-contract · 4,499 行',
     d: ['zod schema 单一真源，registerHandler / typedInvoke 双向校验。'],
-    u: ['181 条通道（显式 167 + 日历 14）、25 个域', 'preload 只暴露 typedInvoke，不给 ipcRenderer', '通道漂移由类型系统 + 运行时 parse 双重拦截'],
+    u: ['181 条通道（显式 167 + 日历 14）、25 个域；另有 6 条契约层外裸 ipcMain.handle 通道未纳入计数（偏差 G-18）', 'preload 只暴露 typedInvoke，不给 ipcRenderer', '通道漂移由类型系统 + 运行时 parse 双重拦截'],
     c: 'packages/ipc-contract/src/',
   },
   {

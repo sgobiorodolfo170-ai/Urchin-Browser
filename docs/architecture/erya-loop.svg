@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="330" viewBox="0 0 1240 330" role="img" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif">
+<title>二丫受控执行闭环：用户输入、逐次外发确认、模型规划、宿主审批、工具执行、验证与回执</title>
+<rect width="1240" height="330" fill="#FBF9F6"/>
+<text x="40" y="40" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="21" font-weight="700" fill="#1F2937" text-anchor="start">二丫（Erya）· 受控 Agent 运行时</text>
+<text x="40" y="62" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#5B6472" text-anchor="start">模型只负责「提议」，执行权始终在宿主手里：每一步都先过确认与审批，结果要回读验证后才算完成。</text>
+<rect x="40" y="84" width="165" height="134" rx="12" fill="#FFF3EA" stroke="#EE7A3C" stroke-width="1.5"/>
+<rect x="40" y="84" width="165" height="6" rx="3" fill="#EE7A3C"/>
+<text x="54" y="116" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#B4511C" text-anchor="start">1 · 用户输入</text>
+<text x="54" y="140" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">地址栏上方的输入框；可</text>
+<text x="54" y="157" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">附截图、TXT / Markdow</text>
+<text x="54" y="174" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">n；按需勾选页面、笔记</text>
+<text x="54" y="191" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">、任务、日历等上下文</text>
+<line x1="211" y1="151" x2="233" y2="151" stroke="#B4511C" stroke-width="2"/>
+<polygon points="233,151 223.99552897647322,155.3496553411123 223.99552897647322,146.6503446588877" fill="#B4511C"/>
+<rect x="239" y="84" width="165" height="134" rx="12" fill="#FFF8E6" stroke="#E0A526" stroke-width="1.5"/>
+<rect x="239" y="84" width="165" height="6" rx="3" fill="#E0A526"/>
+<text x="253" y="116" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#8A5A00" text-anchor="start">2 · 逐次外发确认</text>
+<text x="253" y="140" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">把「将要发送的精确内容</text>
+<text x="253" y="157" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">」摆给用户看，同意后才</text>
+<text x="253" y="174" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">出站；配置、导航或工作</text>
+<text x="253" y="191" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">区一变，旧确认即失效</text>
+<line x1="410" y1="151" x2="432" y2="151" stroke="#B4511C" stroke-width="2"/>
+<polygon points="432,151 422.9955289764732,155.3496553411123 422.9955289764732,146.6503446588877" fill="#B4511C"/>
+<rect x="438" y="84" width="165" height="134" rx="12" fill="#F3F0FA" stroke="#8B6FD6" stroke-width="1.5"/>
+<rect x="438" y="84" width="165" height="6" rx="3" fill="#8B6FD6"/>
+<text x="452" y="116" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#5F46A8" text-anchor="start">3 · 模型规划</text>
+<text x="452" y="140" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">任意 OpenAI 兼容提供</text>
+<text x="452" y="157" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">商（云端或本地）；模型</text>
+<text x="452" y="174" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">只输出结构化的步骤计划</text>
+<text x="452" y="191" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">，不直接碰任何接口</text>
+<line x1="609" y1="151" x2="631" y2="151" stroke="#B4511C" stroke-width="2"/>
+<polygon points="631,151 621.9955289764732,155.3496553411123 621.9955289764732,146.6503446588877" fill="#B4511C"/>
+<rect x="637" y="84" width="165" height="134" rx="12" fill="#FFF8E6" stroke="#E0A526" stroke-width="1.5"/>
+<rect x="637" y="84" width="165" height="6" rx="3" fill="#E0A526"/>
+<text x="651" y="116" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#8A5A00" text-anchor="start">4 · 宿主审批</text>
+<text x="651" y="140" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">四档权限 · 项目授权 ·</text>
+<text x="651" y="157" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">风险审核 · 调用预算，</text>
+<text x="651" y="174" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">由主进程逐步放行；未知</text>
+<text x="651" y="191" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">结果只核查、不重放</text>
+<line x1="808" y1="151" x2="830" y2="151" stroke="#B4511C" stroke-width="2"/>
+<polygon points="830,151 820.9955289764732,155.3496553411123 820.9955289764732,146.6503446588877" fill="#B4511C"/>
+<rect x="836" y="84" width="165" height="134" rx="12" fill="#FFF3EA" stroke="#EE7A3C" stroke-width="1.5"/>
+<rect x="836" y="84" width="165" height="6" rx="3" fill="#EE7A3C"/>
+<text x="850" y="116" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#B4511C" text-anchor="start">5 · 工具执行</text>
+<text x="850" y="140" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">书签 · 笔记 · 任务 ·</text>
+<text x="850" y="157" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">便签 · 日历 · 邮件 ·</text>
+<text x="850" y="174" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">网页只读观察 /</text>
+<text x="850" y="191" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">写操作，全部经域适配器</text>
+<line x1="1007" y1="151" x2="1029" y2="151" stroke="#B4511C" stroke-width="2"/>
+<polygon points="1029,151 1019.9955289764732,155.3496553411123 1019.9955289764732,146.6503446588877" fill="#B4511C"/>
+<rect x="1035" y="84" width="165" height="134" rx="12" fill="#EDF8F1" stroke="#3BAE7A" stroke-width="1.5"/>
+<rect x="1035" y="84" width="165" height="6" rx="3" fill="#3BAE7A"/>
+<text x="1049" y="116" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#20754A" text-anchor="start">6 · 验证与回执</text>
+<text x="1049" y="140" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">独立验证器回读确认，幂</text>
+<text x="1049" y="157" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">等回执持久化；重启后对</text>
+<text x="1049" y="174" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">账、可中断恢复</text>
+<path d="M1117.5 218 v36 h-995 v-24" fill="none" stroke="#B4511C" stroke-width="2" stroke-dasharray="6 5"/>
+<polygon points="122.5,220 115.5,233 129.5,233" fill="#B4511C"/>
+<text x="620" y="278" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#5B6472" text-anchor="middle">结果以回复气泡呈现（可拖出主窗口），完整会话与工具调用记录保留在主窗口内</text>
+</svg>

@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="736" viewBox="0 0 1360 736" role="img" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif">
+<title>顽童浏览器进程与视图模型：渲染层只画外壳，主进程是单一真源，网页视图、pi-web-host、便携 Node 子进程与数据目录各自隔离</title>
+<rect x="0" y="0" width="1360" height="736" rx="0" fill="#FBF9F6" stroke="#FBF9F6" stroke-width="1.5"/>
+<text x="40" y="40" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="21" font-weight="700" fill="#1F2937" text-anchor="start">顽童浏览器 · 进程与视图模型（实装口径）</text>
+<text x="40" y="62" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#5B6472" text-anchor="start">主进程是唯一真源，渲染层只画外壳；网页、编辑器与外部 Agent 各自隔离运行。可点击的交互版见 docs/architecture/architecture.html</text>
+<rect x="40" y="92" width="280" height="186" rx="12" fill="#EEF4FF" stroke="#5B8DEF" stroke-width="1.5"/>
+<path d="M52 92 h256 a12 12 0 0 1 12 12 v10 h-280 v-10 a12 12 0 0 1 12-12z" fill="#5B8DEF"/>
+<text x="54" y="114" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF" text-anchor="start">Renderer · 每窗口 1 个</text>
+<text x="54" y="142" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">只负责「外壳」：左侧功能栏、右侧标签栏、地</text>
+<text x="54" y="159" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">址栏、状态栏，以及 newtab / settings /</text>
+<text x="54" y="176" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">workspaces / notebook 等内部页。</text>
+<text x="54" y="199" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">状态是主进程推送的镜像（useState +</text>
+<text x="54" y="214" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">事件订阅），不持有标签与设置的权威数据。</text>
+<rect x="40" y="290" width="280" height="272" rx="12" fill="#EEF4FF" stroke="#5B8DEF" stroke-width="1.5" stroke-dasharray="5 3"/>
+<text x="54" y="312" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="700" fill="#2B5FC7" text-anchor="start">独立子窗口（同一渲染层，按 ?view= 分流）</text>
+<text x="54" y="336" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">· 状态栏 / 悬浮球：透明置底子窗口</text>
+<text x="54" y="353" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">· 收藏夹面板 · 剪藏面板 · 翻译卡</text>
+<text x="54" y="370" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">· 二丫回复气泡：可拖出主窗口独立显示</text>
+<rect x="440" y="92" width="460" height="470" rx="12" fill="#FFF3EA" stroke="#EE7A3C" stroke-width="1.5"/>
+<path d="M452 92 h436 a12 12 0 0 1 12 12 v10 h-460 v-10 a12 12 0 0 1 12-12z" fill="#EE7A3C"/>
+<text x="454" y="114" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF" text-anchor="start">Main Process · 单一真源</text>
+<text x="454" y="152" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">窗口 · 标签 · 导航</text>
+<text x="454" y="168" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">每标签一个 WebContentsView；双栏各</text>
+<text x="454" y="182.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">有一套活动页；会话快照 v2 多窗口还原</text>
+<text x="454" y="209" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">工作区</text>
+<text x="454" y="225" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">persist: 分区隔离、无痕分区、总览页</text>
+<text x="454" y="239.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">与内存指标、损坏分区隔离与恢复</text>
+<text x="454" y="266" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">二丫运行时（项目主 AI）</text>
+<text x="454" y="282" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">逐次外发确认、四档权限、审批与调用预</text>
+<text x="454" y="296.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">算、工具适配器、回执与日志</text>
+<text x="454" y="323" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">存储层</text>
+<text x="454" y="339" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">better-sqlite3（WAL）+</text>
+<text x="454" y="353.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">safeStorage 加密；主库 / pi 库 /</text>
+<text x="454" y="368" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">二丫库分文件</text>
+<text x="454" y="394.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">书签 · 历史 · 设置 · 下载</text>
+<text x="454" y="410.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">内存索引 + SQLite</text>
+<text x="454" y="425" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">持久化；设置以主进程为源、跨窗口同步</text>
+<text x="454" y="451.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">邮箱 · 日历 · 剪藏 · 翻译</text>
+<text x="454" y="467.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">引擎与数据在主进程，UI</text>
+<text x="454" y="482" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">在渲染层，经类型化 IPC 访问</text>
+<text x="677" y="152" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">文件查看 · GenOffice 宿主 · 截图</text>
+<text x="677" y="168" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">urchin:// 协议统一路由；编辑器以独</text>
+<text x="677" y="182.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">立视图嵌入标签体系</text>
+<text x="677" y="209" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">IPC 路由</text>
+<text x="677" y="225" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">ipcMain.handle + zod 入参 /</text>
+<text x="677" y="239.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">出参双向校验；preload 只暴露</text>
+<text x="677" y="254" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">typedInvoke</text>
+<text x="677" y="280.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">事件推送 · MessagePort</text>
+<text x="677" y="296.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">webContents.send</text>
+<text x="677" y="311" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">广播状态镜像；MessagePort 承载流式</text>
+<text x="677" y="325.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">token 与长任务进度</text>
+<text x="677" y="352" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">utilityProcess.fork</text>
+<text x="677" y="368" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">拉起 pi-web-host（127.0.0.1</text>
+<text x="677" y="382.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">随机端口 + token 鉴权）</text>
+<text x="677" y="409" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">子进程 · DevTools · 扩展加载</text>
+<text x="677" y="425" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">DeepSeek Harness / pi-server</text>
+<text x="677" y="439.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">走便携 node.exe；原生 F12</text>
+<text x="677" y="454" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">独立窗口；MV3 目录加载（lite）</text>
+<text x="677" y="480.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#B4511C" text-anchor="start">自动更新 · 备份恢复 · 数据导入</text>
+<text x="677" y="496.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">GitHub / AtomGit</text>
+<text x="677" y="511" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">双通道；在线快照打包；书签与</text>
+<text x="677" y="525.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">Cookie 导入</text>
+<rect x="1020" y="92" width="300" height="117.75" rx="12" fill="#F3F0FA" stroke="#8B6FD6" stroke-width="1.5"/>
+<text x="1034" y="115" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#5F46A8" text-anchor="start">网页标签 · WebContentsView × N</text>
+<text x="1034" y="135" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">sandbox + contextIsolation，不注入</text>
+<text x="1034" y="150.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">preload；双栏并排挂同一窗口。GenOffice</text>
+<text x="1034" y="166" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">六编辑器同为独立视图（genoffice-app://）。</text>
+<rect x="1020" y="219.75" width="300" height="102.25" rx="12" fill="#F3F0FA" stroke="#8B6FD6" stroke-width="1.5"/>
+<text x="1034" y="242.75" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#5F46A8" text-anchor="start">utilityProcess · pi-web-host</text>
+<text x="1034" y="262.75" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">自研托管服务：HTTP + WebSocket，随机端口 +</text>
+<text x="1034" y="278.25" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">32 字节 token，以普通网页标签打开 pi 工作台。</text>
+<rect x="1020" y="332" width="300" height="117.75" rx="12" fill="#F3F0FA" stroke="#8B6FD6" stroke-width="1.5"/>
+<text x="1034" y="355" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#5F46A8" text-anchor="start">子进程 · 便携 node.exe</text>
+<text x="1034" y="375" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">DeepSeek Harness（dsh web）与 pi-server</text>
+<text x="1034" y="390.5" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">的代码执行 / 插件安装；不依赖 Electron 内置</text>
+<text x="1034" y="406" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">Node。</text>
+<rect x="1020" y="459.75" width="300" height="102.25" rx="12" fill="#EDF8F1" stroke="#3BAE7A" stroke-width="1.5"/>
+<text x="1034" y="482.75" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#20754A" text-anchor="start">数据目录（可配置）</text>
+<text x="1034" y="502.75" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">urchin.db 主库 · pi.db · erya.db ·</text>
+<text x="1034" y="518.25" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">documents/（笔记、剪藏、速记）· 备份 zip</text>
+<line x1="320" y1="156" x2="440" y2="156" stroke="#9CA3AF" stroke-width="1.6"/>
+<polygon points="440,156 431.8959760788259,159.91468980700108 431.8959760788259,152.08531019299892" fill="#9CA3AF"/>
+<line x1="440" y1="232" x2="320" y2="232" stroke="#9CA3AF" stroke-width="1.6"/>
+<polygon points="320,232 328.1040239211741,228.08531019299892 328.1040239211741,235.91468980700108" fill="#9CA3AF"/>
+<text x="380" y="137" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="10.5" font-weight="700" fill="#374151" text-anchor="middle">typedInvoke</text>
+<text x="380" y="149" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="10" font-weight="400" fill="#5B6472" text-anchor="middle">RPC · zod 双向校验</text>
+<text x="380" y="213" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="10.5" font-weight="700" fill="#374151" text-anchor="middle">webContents.send</text>
+<text x="380" y="225" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="10" font-weight="400" fill="#5B6472" text-anchor="middle">事件推送 → 状态镜像</text>
+<line x1="900" y1="132" x2="1020" y2="132" stroke="#9CA3AF" stroke-width="1.6"/>
+<polygon points="1020,132 1011.8959760788259,135.91468980700108 1011.8959760788259,128.08531019299892" fill="#9CA3AF"/>
+<text x="960" y="124" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="10" font-weight="700" fill="#374151" text-anchor="middle">addChildView</text>
+<text x="960" y="136" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="9.5" font-weight="400" fill="#5B6472" text-anchor="middle">bounds 挂载到窗口</text>
+<line x1="900" y1="252" x2="1020" y2="252" stroke="#9CA3AF" stroke-width="1.6"/>
+<polygon points="1020,252 1011.8959760788259,255.91468980700108 1011.8959760788259,248.08531019299892" fill="#9CA3AF"/>
+<text x="960" y="244" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="10" font-weight="700" fill="#374151" text-anchor="middle">utilityProcess.fork</text>
+<text x="960" y="256" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="9.5" font-weight="400" fill="#5B6472" text-anchor="middle">MessagePort</text>
+<line x1="900" y1="332" x2="1020" y2="332" stroke="#9CA3AF" stroke-width="1.6"/>
+<polygon points="1020,332 1011.8959760788259,335.9146898070011 1011.8959760788259,328.0853101929989" fill="#9CA3AF"/>
+<text x="960" y="324" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="10" font-weight="700" fill="#374151" text-anchor="middle">spawn</text>
+<text x="960" y="336" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="9.5" font-weight="400" fill="#5B6472" text-anchor="middle">stdout 握手</text>
+<line x1="900" y1="512" x2="1020" y2="512" stroke="#9CA3AF" stroke-width="1.6"/>
+<polygon points="1020,512 1011.8959760788259,515.9146898070011 1011.8959760788259,508.0853101929989" fill="#9CA3AF"/>
+<text x="960" y="504" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="10" font-weight="700" fill="#374151" text-anchor="middle">better-sqlite3 / fs</text>
+<text x="960" y="516" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="9.5" font-weight="400" fill="#5B6472" text-anchor="middle">本地落盘</text>
+<text x="40" y="592" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#1F2937" text-anchor="start">三条关键链路</text>
+<rect x="40" y="604" width="416" height="108" rx="10" fill="#FFFFFF" stroke="#D1D5DB" stroke-width="1.5"/>
+<text x="52" y="628" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#1F2937" text-anchor="start">1. 打开一个网址</text>
+<text x="52" y="648" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">地址栏提交 → preload typedInvoke(tab.create / tab.loadUrl) →</text>
+<text x="52" y="663" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">zod 校验 → TabManager 创建 WebContentsView →</text>
+<text x="52" y="678" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">contentView.addChildView → tab:event 广播 → 渲染层刷新标签条</text>
+<rect x="472" y="604" width="416" height="108" rx="10" fill="#FFFFFF" stroke="#D1D5DB" stroke-width="1.5"/>
+<text x="484" y="628" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#1F2937" text-anchor="start">2. 二丫发起一次对话</text>
+<text x="484" y="648" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">输入框 → erya.preview → 逐次外发确认 → OpenAI</text>
+<text x="484" y="663" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">兼容模型只输出结构化计划 → 宿主按权限 / 预算审批 → 域适配器执行（书签</text>
+<text x="484" y="678" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">· 笔记 · 任务 · 便签 · 日历 · 邮件 · 网页操作）→</text>
+<text x="484" y="693" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">回读验证并持久化回执</text>
+<rect x="904" y="604" width="416" height="108" rx="10" fill="#FFFFFF" stroke="#D1D5DB" stroke-width="1.5"/>
+<text x="916" y="628" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13" font-weight="700" fill="#1F2937" text-anchor="start">3. 打开 pi 工作台</text>
+<text x="916" y="648" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">点左栏 pi → pihost.launch（幂等）→ utilityProcess.fork 拉起</text>
+<text x="916" y="663" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">pi-web-host → 捕获 ready URL → 以普通网页标签打开</text>
+<text x="916" y="678" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">http://127.0.0.1:&lt;port&gt;/，HttpOnly Cookie 鉴权</text>
+</svg>

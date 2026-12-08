@@ -2,6 +2,7 @@
 
 > 状态：已定稿 · 日期：2026-07-27  · 关联决策：PC1-PC8
 > 模块归属：main + renderer  · 关联模块：M2 / M13 / M11
+> **实装注记（2026-12-08）**：实装为 `apps/desktop/src/main/page-context/`（extractor / index / prompt-builder / register-handlers）。**§2/§3 的 Readability 注入主路径尚未落地**：当前抽取策略为 **DOM 简化抽取**（`article` / `main` / 内容节点 + `innerText`，标记 `extraction_method: 'dom-simplified'`），PC7 的 `body.innerText` 回退已实现，`@mozilla/readability` **未引入依赖**；`turndown` 已在依赖中。升级 Readability + markdown 转换为 v0.2+ 事项（见 extractor.ts 头注），实施前以本文 PC8 决策（在 tab webContents 内运行、不引 jsdom）为准，勿按伪码推断现状。
 > 代码示例：文中代码为示意伪码，用于表达设计意图，非可编译实现；文中文件路径为设计期示意，实际代码布局以 [03-技术栈 §3](../03-技术栈.md#3-目录结构现状2026-09-24-同步) 为准。
 
 ## 1. 设计目标

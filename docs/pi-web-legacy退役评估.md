@@ -1,7 +1,7 @@
 # pi-web legacy 壳退役评估（按需抉择留痕）
 
 > 建立：2026-11-09 · 性质：**评估留痕，未执行**——退役决策待用户按需抉择，状态见 §七
-> 关联：[pi-web-评估](./pi-web-评估.md)（三阶段演化源头）· [pi-web-重建台账](./pi-web-重建台账.md)（R1 混合式重建）· [pi-web-测试交接-2026-11-08](./pi-web-测试交接-2026-11-08.md)（测试基线与结构决策）· [ADR-013](./decisions/ADR-013-pi阶段2自研前端与托管服务.md)（自研壳诞生）· [ADR-015](./decisions/ADR-015-pi服务常驻与入口收口.md)（常驻语义）· [pi-web-上游跟进流程](./pi-web-上游跟进流程.md)（上游跟进现行流程）
+> 关联：[pi-web-评估](./pi-web-评估.md)（三阶段演化源头）· [pi-web-重建台账](./pi-web-重建台账.md)（R1 混合式重建）· [pi-web-测试交接-2026-11-08](./archive/pi-web-测试-交接-2026-11-08.md)（测试基线与结构决策）· [ADR-013](./decisions/ADR-013-pi阶段2自研前端与托管服务.md)（自研壳诞生）· [ADR-015](./decisions/ADR-015-pi服务常驻与入口收口.md)（常驻语义）· [pi-web-上游跟进流程](./pi-web-上游跟进流程.md)（上游跟进现行流程）
 > 上游对照库：`G:\pj\github\pi-web-ui`，基线 0.118.0（[事实登记表 F9](./事实登记表.md)）
 
 ## 一、术语与范围
@@ -35,14 +35,14 @@
 2. **launcher / handlers 简化**：`serverKind` 双模式收敛为单模式、`HOST_URL_LINE_RE` 移除、`URCHIN_PI_SERVER` 开关移除（`handlers.ts:592-597`）及 launcher 单测双模式用例同步。
 3. **构建**：`scripts/build-pi-web.mjs` 删 CJS 产物步骤（现双产物：`pi-web-host.js` CJS + `pi-server.mjs` ESM，见脚本 :34-35 / :58-59 / :88-94）。
 4. **打包核查清单**：B1（dist/main 产物清单）、§3 输入文件、C13 构建脚本行同步——注意 `pi-server.mjs` 本身尚未登记（见 §四.2），届时一并修正。
-5. **门禁口径**：包内 vitest 覆盖率分层中 legacy 档随范围消失调整（口径见[交接文档 §9](./pi-web-测试交接-2026-11-08.md)）。
+5. **门禁口径**：包内 vitest 覆盖率分层中 legacy 档随范围消失调整（口径见[交接文档 §9](./archive/pi-web-测试-交接-2026-11-08.md)）。
 6. **文档留痕**：本档状态改「已执行」、[重建台账](./pi-web-重建台账.md)与交接文档补记、CHANGELOG 行。
 
 ## 四、暂不退役的四个理由（2026-11-09 结论）
 
 1. **转正时间过短，真实链路证据不足**：pi-server 于 2026-11-08 P6 才成为默认（[台账 §5.6](./pi-web-重建台账.md)）；P8（真实 Key 全链路）为人工验证、CI 只有无 Key 路径；打包态 pi-server 冒烟无留痕。dev.158 教训：**打包成功且校验通过 ≠ 安装版能跑**。
 2. **打包口径未收口**：`dist/main/pi-server.mjs` 尚未登记进[打包核查清单](./打包核查清单.md)（台账 P6 明确遗留；2026-11-09 复核清单 B1 仍只列 `pi-web-host.js`）。安全网未挂好前不拆备用绳。
-3. **legacy 是唯一「全门禁」实现**：pi-server 被排除出 tsc/eslint（上游类型缺口与风格，测试侧 ambient shim 兜底，[交接文档 §3](./pi-web-测试交接-2026-11-08.md) 结构决策「不要回退」）；legacy 是 strict TS、覆盖 80.75% lines（截至 2026-11-08，交接文档口径）的实现，`URCHIN_PI_SERVER=legacy` 是出事时的运行时逃生路。
+3. **legacy 是唯一「全门禁」实现**：pi-server 被排除出 tsc/eslint（上游类型缺口与风格，测试侧 ambient shim 兜底，[交接文档 §3](./archive/pi-web-测试-交接-2026-11-08.md) 结构决策「不要回退」）；legacy 是 strict TS、覆盖 80.75% lines（截至 2026-11-08，交接文档口径）的实现，`URCHIN_PI_SERVER=legacy` 是出事时的运行时逃生路。
 4. **piSettingsChanged 回写缺口未决策**：set_model → 桌面 `pi.*` 设置键的回路只存在于 legacy（`server.ts:619` 发、`handlers.ts:619-627` 收）；pi-server 全目录 grep `parentPort` / `piSettingsChanged` **0 命中**——当前默认模式下主进程监听空转，旧 `pi.*` 设置不自动迁移（台账 P6 遗留）。退役前必须先决策：补进 pi-server（经 `process.parentPort` 回发）或接受废弃并清理监听。
 
 ## 五、建议路径（三步，退役执行需用户届时授权）

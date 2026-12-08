@@ -1,5 +1,7 @@
 # pi 阶段 2 后端对接实施清单（跨会话交接文档）
 
+> **已归档（2026-12-08）**：内容冻结、不再更新；本文为时点记录，后续演进另起新文档并在原文头部留指针。归档清单见 [文档索引 §归档区](../文档索引.md#归档区docsarchive)。
+
 > **2026-11-08 重建决定（覆盖本文下方旧现状）**：pi-web 前端与后端进入重建周期。上游对照库为 `G:\pj\github\pi-web-ui`（0.118.0）；`apps/pi-web/{src,server}` 全量清空后从上游重新复制并裁剪，仓库内不再保留 `apps/pi-web/server/` 快照。后端仍以 `packages/pi-web-host` 为壳（utilityProcess + token），业务层按上游 `server/` 的 pi 引擎子集并入。本文下方「本会话已完成的工作 / 架构现状」为重建前历史记录，仅作参考；最新进度以 [pi-web-重建台账](../pi-web-重建台账.md) 为准。
 
 > 创建：2026-10-29 · 本会话（glm-5.2 Loop 1-11）的完整上下文压缩 + 后续批次实施清单
@@ -14,7 +16,7 @@
 > - ai.*→pi.* 切割整改：✅ 已完成（`05c1b51c`，见 [AI助手与pi切割整改报告](./AI助手与pi切割整改-报告-2026-11-01.md)）
 > - 第三批剩余（终端/SSH/插件/DSH/MCP/子代理/Canvas）：✅ 终端+SSH+插件已完成，其余忽略处理
 > - 测试补全（plugin-permissions/session-store/plugin-manager/file-ops/git-ops/plugin-host）：✅ +83 测试，10 文件 115 测试
-> - 阶段 5 host 对象补全规划：见 [pi-web-host-测试覆盖与阶段5规划](../pi-web-host-测试覆盖与阶段5规划.md)
+> - 阶段 5 host 对象补全规划：见 [pi-web-host-测试覆盖与阶段5规划](./pi-web-host-测试覆盖与阶段5规划-评估-2026-10-31.md)
 
 ## 本会话已完成的工作（Loop 1-11）
 

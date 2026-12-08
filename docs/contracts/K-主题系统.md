@@ -1,6 +1,7 @@
 # 契约 K · M19 主题/UI 系统
 
 > 状态：已定稿 · 日期：2026-07-27  · 关联决策：TH1-TH8
+> **实装注记（2026-12-08）**：设计令牌单一真源为 `apps/desktop/src/renderer/styles/tokens.css`（CSS 变量，TH2 落地），暗色/亮色由主进程 `main/theme/`（`native-theme-colors.ts` + `themeBackgroundFor`）与 `ui.theme.set` 通道协作切换；TH1 的 Radix UI + Tailwind 已在 `apps/desktop/package.json` 落依赖（`@radix-ui/react-slot`、`tailwindcss` 3、`tailwind-merge`）。§3 伪码中的令牌名与实际变量名可能有出入，引用时以 `tokens.css` 为准。
 > 模块归属：渲染进程  · 关联模块：M13 / M15 等所有 UI 组件
 > 代码示例：文中代码为示意伪码，用于表达设计意图，非可编译实现；文中文件路径为设计期示意，实际代码布局以 [03-技术栈 §3](../03-技术栈.md#3-目录结构现状2026-09-24-同步) 为准。
 

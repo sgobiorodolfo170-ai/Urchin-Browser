@@ -1,5 +1,7 @@
 # DeepSeek Harness（dsh）在本项目的现状调研
 
+> **已归档（2026-12-08）**：内容冻结、不再更新；本文为时点记录，后续演进另起新文档并在原文头部留指针。归档清单见 [文档索引 §归档区](../文档索引.md#归档区docsarchive)。
+
 > 状态：调研完成，备查 · 调研日期：2026-10-30
 > 范围：`vendor/deepseek-harness`、`apps/desktop/src/main/deepseek-harness`、`apps/pi-web` 中的 DSH 残留、构建与打包链路
 > 方法：静态源码阅读 + 构建/打包产物核查 + npm registry / GitHub tag 查询。除特别标注外，未做真实 Electron 运行时验证；涉及运行行为的结论均标注「静态分析」。

@@ -1,6 +1,6 @@
 # 契约 B · M17 IPC Protocol Layer
 
-> CUT-01 实施更新（2026-11-25）：旧 ai.chat/agent、截图/上传/工作目录、pi.providers及provider.list/rescan/config RPC共12项与ai.chat.port已从schema、注册及preload表面移除；旧示例不再是可调用接口。现役Pi使用pihost独立服务，GenOffice的冒号协议仍按专属白名单运行，见 [实施记录](../erya(二丫)/20-CUT-B历史证据与凭据规则.md)。
+> CUT-01 实施更新（2026-11-25）：旧 ai.chat/agent、截图/上传/工作目录、pi.providers及provider.list/rescan/config RPC共12项与ai.chat.port已从schema、注册及preload表面移除；旧示例不再是可调用接口。现役Pi使用pihost独立服务，GenOffice的冒号协议仍按专属白名单运行，见 [实施记录](<../erya(二丫)/20-CUT-B历史证据与凭据规则.md>)。
 
 > M15 修订（2026-11-16）：原生 F12 已由主进程直接接入，无新增应用 IPC；旧 8 个 DevTools RPC 与 2 个事件已在 P0-C 移除，F12 不发送 renderer toggle。本机 Win11 P0 已验收，Win10 延期候补，见 [ADR-022](../decisions/ADR-022-原生DevTools与专属调试增强.md) 与[开发规划](../开发者工具开发规划.md)。本文旧 Side Panel 联动示例不再构成 M15 交付承诺。
 
@@ -37,7 +37,9 @@
 
 ## 3. 类型化 RPC 协议
 
-### 3.1 Schema 定义（单一真源）
+### 3.1 Schema 定义（设计期示意；**实际单一真源见下方注记**）
+
+> **注记（2026-12-08）**：本小节的伪码清单为 2026-07-27 设计期示意，**并非**当前 schema 真源。实际真源为 `packages/ipc-contract/src/schemas/ipc-schema.ts`（+ `schemas/calendar.ts`），当前共 24 域 / 176 通道；本节示例中的 `bookmark.add` / `bookmark.remove` 实际已定名为 `bookmark.create` / `bookmark.delete`，`ai.chat.*` / `provider.install` 等已按上方 CUT-01 注记移除。核对通道以真源文件为准。
 
 ```typescript
 // packages/ipc-contract/src/protocol.ts

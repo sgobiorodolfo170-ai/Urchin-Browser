@@ -1,6 +1,7 @@
 # 契约 J · M4 地址栏
 
 > 状态：已定稿 · 日期：2026-07-27  · 关联决策：OM1-OM10
+> **实装注记（2026-12-08）**：实装为 `apps/desktop/src/renderer/omnibox/`（omnibox.tsx / parse-input.ts / validate-url.ts / build-suggestions.ts / types.ts / use-bookmark.ts）。OM1 输入识别（本地 parse）、OM2-OM4 补全（`history.search` + `bookmark.search` 双源去重混合）、OM5 安全校验（`validate-url.ts`，`data:` 封禁）均已落地。**OM10 命令面板（Ctrl+Shift+P）尚未实现**——§6 全节为设计承诺，代码中无命令注册表/触发入口；ADR-022 DT15 已取消 M15 的命令面板入口待办，但 OM10 全局命令面板决策本身仍有效，实施时以本节约定的「与地址栏共享输入框组件与模糊匹配管线」为准。
 > 模块归属：渲染进程  · 关联模块：M2 / M3 / M5 / M6
 > 代码示例：文中代码为示意伪码，用于表达设计意图，非可编译实现；文中文件路径为设计期示意，实际代码布局以 [03-技术栈 §3](../03-技术栈.md#3-目录结构现状2026-09-24-同步) 为准。
 

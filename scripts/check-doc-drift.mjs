@@ -64,13 +64,13 @@ const DECISION_INDEX = 'docs/decisions/决策索引.md';
 const R5_EXEMPT = new Set([
   'AGENTS.md',
   'docs/事实登记表.md',
-  'docs/文档治理报告-2026-11-11.md',
+  'docs/archive/文档治理-报告-2026-11-11.md',
   INDEX_FILE,
 ]);
 const R6_EXEMPT = new Set([
   DECISION_INDEX, // 真源自身（头部口径行含逐步累加的历史值）
   'docs/事实登记表.md',
-  'docs/文档治理报告-2026-11-11.md',
+  'docs/archive/文档治理-报告-2026-11-11.md',
   INDEX_FILE,
 ]);
 

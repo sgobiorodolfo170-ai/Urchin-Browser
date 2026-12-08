@@ -30,6 +30,14 @@ interface PanelHostWindow {
 }
 export type { PanelHostWindow };
 
+/** 面板锚点：地址栏对应按钮的屏幕坐标矩形（2026-12-08 用户指令：弹窗跟随按钮下方）。 */
+export interface PanelAnchor {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 /**
  * 面板内选项卡（下载面板：资源列表 / 下载列表）。
  *
@@ -70,10 +78,18 @@ export interface ClipperPanelOptions {
   readonly width?: number;
   /** 水平定位策略：'center'（默认）中区居中；'right-edge' 网页右缘贴齐避让滚动条 */
   readonly align?: 'center' | 'right-edge';
+  /** 取触发按钮的屏幕矩形；存在时面板落在按钮正下方（否则回退底部贴齐） */
+  readonly getAnchor?: () => PanelAnchor | null;
   readonly createWindow?: (options: Electron.BrowserWindowConstructorOptions) => BrowserWindow;
 }
 
-/** 计算面板位置：剪藏水平居中于中区；下载面板贴网页右缘（避让页面滚动条），底部均贴状态栏上方 */
+/**
+ * 计算面板位置。
+ *
+ * 有锚点（地址栏按钮）时：面板顶边 = 按钮底边 + 间隙，左缘与按钮左缘对齐，
+ * 并夹到中区范围内（不越左栏、不越过网页右缘）。
+ * 无锚点时回退旧几何：剪藏水平居中于中区；下载面板贴网页右缘，底部贴状态栏上方。
+ */
 export function computeClipperPanelBounds(params: {
   contentBounds: { x: number; y: number; width: number; height: number };
   leftWidth: number;
@@ -83,6 +99,8 @@ export function computeClipperPanelBounds(params: {
   width?: number;
   /** 'center'（默认）中区居中；'right-edge' 网页右缘贴齐、左移滚动条宽度 + 间隙 */
   align?: 'center' | 'right-edge';
+  /** 触发按钮的屏幕矩形（可选）；存在时面板跟随按钮下方 */
+  anchor?: PanelAnchor | null;
 }): { x: number; y: number; width: number; height: number } {
   const { contentBounds, leftWidth, rightWidth, bottomHeight } = params;
   const panelWidth = params.width ?? PANEL_WIDTH;
@@ -98,6 +116,17 @@ export function computeClipperPanelBounds(params: {
   const middleLeft = contentBounds.x + leftWidth;
   const rightEdgeX =
     contentBounds.x + contentBounds.width - rightWidth - SCROLLBAR_WIDTH - width - PANEL_GAP;
+  const anchor = params.anchor;
+  if (anchor) {
+    const top = Math.round(anchor.y + anchor.height + PANEL_GAP);
+    const bottomLimit = contentBounds.y + contentBounds.height - PANEL_GAP;
+    return {
+      x: Math.round(Math.max(middleLeft, Math.min(anchor.x, Math.max(middleLeft, rightEdgeX)))),
+      y: top,
+      width,
+      height: Math.max(240, Math.min(PANEL_HEIGHT, bottomLimit - top)),
+    };
+  }
   const x =
     align === 'right-edge'
       ? Math.round(Math.max(middleLeft, rightEdgeX))
@@ -143,6 +172,7 @@ export class ClipperPanel {
         ...this.options.getLayout(),
         width: this.options.width,
         align: this.options.align,
+        anchor: this.options.getAnchor?.() ?? null,
       }),
       show: false,
       frame: false,
@@ -229,6 +259,7 @@ export class ClipperPanel {
       ...this.options.getLayout(),
       width: this.options.width,
       align: this.options.align,
+      anchor: this.options.getAnchor?.() ?? null,
     });
     win.setBounds(bounds);
   }

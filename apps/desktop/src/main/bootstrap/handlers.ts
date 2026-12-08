@@ -117,7 +117,9 @@ import {
   GENOFFICE_DISABLED,
   downloadManager,
   startupUserDataPath,
+  runTabMaintenance,
 } from '../index';
+import { popupTabMaintenanceMenu } from '../tabs/maintenance-menu';
 
 const log = createLogger('main');
 
@@ -551,6 +553,8 @@ export function registerIpcHandlers(ctx: AppContext): void {
     getParentWindow: () => ctx.windowManager.getWindow(resourceWindowId)?.browserWindow ?? null,
     preloadPath: join(__dirname, '..', 'preload', 'index.js'),
     getLayout: () => getLayoutState('left', resourceWindowId),
+    // 2026-12-08 用户指令：下载弹窗跟随地址栏下载按钮下方（无锚点时回退右缘贴齐）
+    getAnchor: () => ctx.statusBars?.getPanelAnchor(resourceWindowId, 'download') ?? null,
     onLoad: async (win, tabId, tab) => {
       // tab 随 query 下发（而非只靠推送）：页面首帧就落在正确选项卡，
       // 不会出现「先资源列表后跳下载列表」的闪动（下载动作自动弹出时 tab=downloads）
@@ -765,6 +769,9 @@ export function registerIpcHandlers(ctx: AppContext): void {
         bottomHeight: state.bottomHeight,
       };
     },
+    // 2026-12-08 用户指令：剪藏弹窗跟随地址栏剪藏按钮下方
+    getAnchor: () =>
+      ctx.statusBars?.getPanelAnchor(ctx.windowManager.getAllWindows()[0]?.id ?? 1, 'clip') ?? null,
     onLoad: async (win, tabId) => {
       const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
       if (isDev) {
@@ -1286,40 +1293,37 @@ export function registerIpcHandlers(ctx: AppContext): void {
     return { ok: true as const };
   });
 
-  // UI 域 handler：折叠/展开地址栏（折叠按钮调用）
-  registerHandler(ipcMain, 'ui.statusbar.collapse', (req, callCtx) => {
-    ctx.statusBars?.setCollapsed(callCtx.event.sender, req.collapsed);
+  // UI 域 handler：地址栏功能按钮锚点（悬浮层 → 主进程；弹窗据此跟随按钮下方）
+  registerHandler(ipcMain, 'ui.statusbar.anchors', (req, callCtx) => {
+    ctx.statusBars?.setAnchors(callCtx.event.sender, req);
     return { ok: true as const };
   });
 
-  // UI 域 handler：悬浮球拖动滚动网页（仅来源窗口的焦点栏）
-  registerHandler(ipcMain, 'ui.statusbar.ball.scroll', (req, callCtx) => {
-    ctx.statusBars?.scroll(callCtx.event.sender, req.dx, req.dy);
-    return { ok: true as const };
-  });
-
-  // UI 域 handler：悬浮球右键拖动开始（移动由主进程光标轮询驱动，渲染层只上报起止）
-  registerHandler(ipcMain, 'ui.statusbar.ball.dragStart', (_req, callCtx) => {
-    ctx.statusBars?.startDrag(callCtx.event.sender);
-    return { ok: true as const };
-  });
-
-  // UI 域 handler：悬浮球右键拖动结束
-  registerHandler(ipcMain, 'ui.statusbar.ball.dragEnd', (_req, callCtx) => {
-    ctx.statusBars?.stopDrag(callCtx.event.sender);
-    return { ok: true as const };
-  });
-
-  // UI 域 handler：悬浮球点击切换折叠/展开
-  registerHandler(ipcMain, 'ui.statusbar.ball.click', (_req, callCtx) => {
-    ctx.statusBars?.toggleCollapsed(callCtx.event.sender);
-    return { ok: true as const };
-  });
-
-  // UI 域 handler：悬浮球右键单击（未拖动）弹出维护菜单（2026-12-04 用户指令）。
-  // 菜单必须由主进程原生 Menu 弹出（球窗口仅 52px），见 status-bar/ball-menu.ts。
-  registerHandler(ipcMain, 'ui.statusbar.ball.menu', (_req, callCtx) => {
-    ctx.statusBars?.openBallContextMenu(callCtx.event.sender);
+  // UI 域 handler：右侧边栏工作区图标右键维护菜单（主窗口 → 主进程原生 Menu）。
+  // 菜单向左展开会覆盖网页区，渲染层浮层会被 BrowserView 盖住，故用原生菜单。
+  registerHandler(ipcMain, 'ui.workspace.maintenanceMenu', (_req, callCtx) => {
+    const managed = ctx.windowManager.getWindowByWebContents(callCtx.event.sender);
+    const win = BrowserWindow.fromWebContents(callCtx.event.sender as WebContents);
+    if (!managed || !win) return { ok: true as const };
+    const freeze = ctx.tabManager.getFreezeMenuState(managed.id);
+    popupTabMaintenanceMenu(
+      win,
+      {
+        closeAll: () => {
+          void runTabMaintenance(managed.id, 'close-all');
+        },
+        freezeAll: () => {
+          void runTabMaintenance(managed.id, 'freeze-all');
+        },
+        unfreezeAll: () => {
+          void runTabMaintenance(managed.id, 'unfreeze-all');
+        },
+        releaseIdle: () => {
+          void runTabMaintenance(managed.id, 'release-idle');
+        },
+      },
+      { freezeMode: freeze.frozen > 0 && freeze.freezable === 0 ? 'unfreeze' : 'freeze' },
+    );
     return { ok: true as const };
   });
 

@@ -38,7 +38,7 @@ async function invokeInPage(
   );
 }
 
-test('每个浏览器窗口使用独立的悬浮状态栏与悬浮球', async () => {
+test('每个浏览器窗口使用独立的标题栏地址栏', async () => {
   const appPath = resolve(__dirname, '..', '..');
   const root = mkdtempSync(join(tmpdir(), 'urchin-e2e-status-multi-'));
   const firstFile = join(root, 'first.html');

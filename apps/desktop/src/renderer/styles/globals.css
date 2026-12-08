@@ -215,8 +215,8 @@ html[data-theme='dark'] {
   margin: 1.5em 0;
 }
 
-/* ===== 底部悬浮状态栏（独立透明子窗口，?view=statusbar） =====
- * 该窗口背景透明，仅渲染 3D 卡片，透出底层网页。
+/* ===== 标题栏地址栏（独立透明子窗口，?view=statusbar） =====
+ * 该窗口背景透明，仅渲染地址栏卡片与其下方展开的面板，透出底层主窗口。
  * html[data-window=statusbar] 限定不影响主窗口样式。
  */
 html[data-window='statusbar'],
@@ -232,42 +232,11 @@ html[data-window='statusbar'] body {
   color: var(--color-text);
 }
 
-/* 状态栏卡片：仅底部投影（去掉四周发散阴影），顶部高光 + 轻微渐变。
- * --color-address-bar 为底色令牌，亮/暗主题切换。
- * 底部投影用 ::after 伪元素，避免 box-shadow 在透明悬浮窗四周形成无效阴影。 */
+/* 地址栏卡片（标题栏内）：配色与自绘标题栏一致，直接复用 --color-titlebar 令牌，
+ * 不再绘制 3D 卡片底色/高光/底部投影（2026-12-08 用户指令）。 */
 .status-bar-card {
   position: relative;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-address-bar) 94%, #ffffff) 0%,
-    var(--color-address-bar) 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
-}
-
-.status-bar-card::after {
-  content: '';
-  position: absolute;
-  left: 8%;
-  right: 8%;
-  bottom: -7px;
-  height: 10px;
-  z-index: -1;
-  pointer-events: none;
-  background: radial-gradient(ellipse 50% 100% at 50% 0%, rgba(15, 23, 42, 0.28), transparent 72%);
-}
-
-[data-theme='dark'] .status-bar-card {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--color-address-bar) 92%, #ffffff) 0%,
-    var(--color-address-bar) 100%
-  );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-
-[data-theme='dark'] .status-bar-card::after {
-  background: radial-gradient(ellipse 50% 100% at 50% 0%, rgba(0, 0, 0, 0.5), transparent 72%);
+  background: color-mix(in srgb, var(--color-titlebar) 70%, transparent);
 }
 
 /* 胶囊使用主题中性色；外围以当前页面的纯色背景单独填充。 */

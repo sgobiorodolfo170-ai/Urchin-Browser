@@ -179,16 +179,10 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     const getChromePlacement = async () => {
       const native = await app!.evaluate(({ BrowserWindow }, url) => {
         const overlay = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL() === url)!;
-        const ball = BrowserWindow.getAllWindows().find(
-          (w) =>
-            w.getParentWindow() === overlay.getParentWindow() &&
-            new URL(w.webContents.getURL() || 'about:blank').searchParams.get('view') ===
-              'statusbar-ball',
-        );
-        return { overlay: overlay.getBounds(), ball: ball?.getBounds() };
+        return { overlay: overlay.getBounds() };
       }, bar.url());
       const card = await bar.locator('.status-bar-card').boundingBox();
-      return { cardY: native.overlay.y + card!.y, ball: native.ball };
+      return { cardY: native.overlay.y + card!.y };
     };
     const beforeHistory = await getChromePlacement();
     await main.evaluate(() =>
@@ -202,7 +196,7 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     const session = bar.getByRole('region', { name: '完整会话', exact: true });
     await expect(session).toContainText('你好二丫');
     await expect(session).toContainText('普通对话已经可以发送');
-    // 展开的是同一个弹窗：宽度与横位不变、底边仍贴地址栏卡片，整体向上生长。
+    // 展开的是同一个弹窗：宽度与横位不变、底边不动，整体向上生长。
     await expect
       .poll(async () => {
         const expanded = await composerDialog.boundingBox();
@@ -218,10 +212,12 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
         );
       })
       .toBe(true);
+    // 输入区弹窗位置不随地址栏卡片移动（2026-12-08 用户指令）：固定落在窗口底部
+    // 上方 49px（= 旧「卡片高 40 + 内边距 8 + 1px 间隙」）。
     const composerGeometry = await composerDialog.boundingBox();
-    const addressGeometry = await bar.locator('.status-bar-card').boundingBox();
+    const overlayViewport = await bar.evaluate(() => window.innerHeight);
     expect(
-      Math.abs(composerGeometry!.y + composerGeometry!.height - addressGeometry!.y),
+      Math.abs(composerGeometry!.y + composerGeometry!.height - (overlayViewport - 49)),
     ).toBeLessThan(1);
     await expect(bar.locator('.erya-history-message small')).toHaveCount(0);
     await expect(composerDialog).toHaveCSS('border-top-width', '1px');
@@ -286,7 +282,9 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
       )!;
       return { bar: bar.getBounds(), parent: bar.getParentWindow()!.getContentBounds() };
     });
-    expect(nativeGeometry.bar.y).toBeGreaterThanOrEqual(nativeGeometry.parent.y + 76);
+    // 二丫模式窗口铺满「标题栏带 + 网页区」：窗口顶 = 标题栏顶（内容区顶 + 外框 8px），
+    // 与书签栏是否展开无关（2026-12-08 用户指令：地址栏移入标题栏）。
+    expect(nativeGeometry.bar.y).toBe(nativeGeometry.parent.y + 8);
     await bar.screenshot({ path: join(proof, 'conversation.png') });
     await bar.getByLabel('收起完整会话').click();
     await expect(session).toHaveCount(0);
@@ -297,7 +295,6 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
       window.urchin.invoke('ui.layout.setState', { bookmarksBarHeight: 0 }),
     );
     await expect.poll(async () => (await getChromePlacement()).cardY).toBe(beforeHistory.cardY);
-    expect((await getChromePlacement()).ball).toEqual(beforeHistory.ball);
     // 再次开关会话区，确认布局刷新不会积累新的磁吸状态。
     // 按帧记录开关过程，防止仅最终位置正确、过渡期间仍抖动；展开只改变输入弹窗
     // 高度（弹窗内布局），地址栏卡片与原生窗口必须纹丝不动。
@@ -333,7 +330,6 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
       ),
     ).toHaveLength(1);
     await expect.poll(async () => (await getChromePlacement()).cardY).toBe(beforeHistory.cardY);
-    expect((await getChromePlacement()).ball).toEqual(beforeHistory.ball);
     const replyBox = await assistant.locator('main').boundingBox();
     expect(replyBox!.height).toBeLessThan(120);
     expect(

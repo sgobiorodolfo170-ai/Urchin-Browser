@@ -73,11 +73,7 @@ const DEFAULT_SETTINGS: readonly (readonly [string, unknown])[] = [
   // 该键必须登记（原因见下方 session.lastTabs），否则宽度每次重启被重置。
   ['ui.leftSidebarWidth', 120],
   ['ui.rightSidebarWidth', 120],
-  // 底部悬浮球灵敏度（上下/左右，范围 0.1-5，设置页调试页可调）。
-  // 该键必须登记，否则每次重启被重置为 1（main/index.ts sendBallConfig 回退值）。
-  ['ui.statusBall.sensitivityVertical', 1],
-  ['ui.statusBall.sensitivityHorizontal', 1],
-  // 悬浮球主题（sendBallConfig 读取，未设置时按 light 兜底；当前无写入方，保留兼容）。
+  // 主题（light / dark）；主窗口与地址栏悬浮层共用。
   ['theme', 'light'],
   // 折叠态工作区切换模式（'cards'=点击弹出卡片面板切换【默认】；'wheel'=滚轮循环切换，
   // 参考 ego-lite Space 卡片切换设计；仅影响折叠态交互，展开态 WorkspaceBar 不变）

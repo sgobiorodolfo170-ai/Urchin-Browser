@@ -1,21 +1,19 @@
 /**
- * 悬浮球右键维护菜单（2026-12-04 用户指令；方案见 docs/资源消耗分析与优化方案-2026-12-04.md）。
+ * 工作区图标右键维护菜单（2026-12-08 用户指令：由悬浮球右键菜单迁入右侧边栏工作区图标）。
  *
- * 为什么是主进程原生 Menu 而不是渲染层浮层：悬浮球是 52×52 的独立透明子窗口，
- * React 浮层会被窗口边界裁剪；原生菜单是系统级弹出窗口，可以超出球窗口显示
- * （与地址栏可编辑区右键菜单同一做法，见 status-bar-overlay.ts）。
+ * 为什么是主进程原生 Menu 而不是渲染层浮层：菜单向左展开会覆盖网页区，而
+ * BrowserView 永远渲染在主窗口 webContents 之上，React 浮层会被网页盖住。
  *
  * 动作都作用于「本窗口的全部工作区」，由上层注入的回调直接在主进程执行：
  * - 一键关闭：关闭全部标签（固定标签与 genoffice 编辑器按既有规则保留）；
- * - 一键冷冻 / 一键解冻：同一位置按状态二选一（2026-12-04 用户指令：
- *   冷冻后菜单变解冻，解冻后变回冷冻）；
+ * - 一键冷冻 / 一键解冻：同一位置按状态二选一（冷冻后菜单变解冻，解冻后变回冷冻）；
  * - 一键释放：只释放闲置标签的渲染进程内存，不显示冷冻标识、不加交互限制，
  *   用户再次点击标签时自动重新加载。
  */
 import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
 
 /** 菜单动作：由主进程接线（index.ts）注入，直接调用 TabManager。 */
-export interface BallMenuActions {
+export interface TabMaintenanceMenuActions {
   /** 关闭所有工作区的标签页（固定标签保留） */
   readonly closeAll: () => void;
   /** 冷冻所有工作区的后台标签 */
@@ -32,7 +30,7 @@ export interface BallMenuActions {
  * `unfreeze`：窗口内已无「可冷冻」标签且存在已冷冻标签——该冷的都冷了，
  * 冷冻项切换为解冻，避免用户点一个必然 affected=0 的冷冻项。
  */
-export interface BallMenuState {
+export interface TabMaintenanceMenuState {
   readonly freezeMode: 'freeze' | 'unfreeze';
 }
 
@@ -42,9 +40,9 @@ export interface BallMenuState {
  * 文案用「名称 + 括号说明」：三项语义相近（都作用于全部工作区），
  * 只靠名称无法让用户预期「冷冻」「解冻」与「释放」的差别。
  */
-export function buildBallMenuTemplate(
-  actions: BallMenuActions,
-  state: BallMenuState,
+export function buildTabMaintenanceMenuTemplate(
+  actions: TabMaintenanceMenuActions,
+  state: TabMaintenanceMenuState,
 ): MenuItemConstructorOptions[] {
   const freezeItem: MenuItemConstructorOptions =
     state.freezeMode === 'unfreeze'
@@ -68,16 +66,15 @@ export function buildBallMenuTemplate(
 }
 
 /**
- * 在球窗口处弹出维护菜单。
+ * 在主窗口处弹出维护菜单。
  *
- * popup 不传坐标 = 跟随当前鼠标位置（右键发生时鼠标就在球上），
- * 菜单默认相对窗口右上方向展开，不会盖住整颗球。
+ * popup 不传坐标 = 跟随当前鼠标位置（右键发生时鼠标就在工作区图标上）。
  */
-export function popupBallMenu(
+export function popupTabMaintenanceMenu(
   win: BrowserWindow,
-  actions: BallMenuActions,
-  state: BallMenuState,
+  actions: TabMaintenanceMenuActions,
+  state: TabMaintenanceMenuState,
 ): void {
-  const menu = Menu.buildFromTemplate(buildBallMenuTemplate(actions, state));
+  const menu = Menu.buildFromTemplate(buildTabMaintenanceMenuTemplate(actions, state));
   menu.popup({ window: win });
 }

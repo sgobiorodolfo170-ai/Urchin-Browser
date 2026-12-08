@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Folder, Globe } from 'lucide-react';
-import {
-  computeStatusBarCardWidth,
-  STATUS_BALL_RESERVED_WIDTH,
-} from '../../shared/status-bar-layout';
+import { computeStatusBarCardWidth } from '../../shared/status-bar-layout';
 import type { Bookmark } from '@urchin/ipc-contract';
 
 export function useTitlebarBookmarks() {
@@ -95,12 +92,7 @@ export function BookmarksBar({
     const row = rowRef.current;
     if (!row) return;
     const measure = () =>
-      setMinimumWidth(
-        computeStatusBarCardWidth(
-          row.clientWidth + addressBarExtraWidth,
-          STATUS_BALL_RESERVED_WIDTH,
-        ) / 2,
-      );
+      setMinimumWidth(computeStatusBarCardWidth(row.clientWidth + addressBarExtraWidth) / 2);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(row);

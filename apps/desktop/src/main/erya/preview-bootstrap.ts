@@ -25,7 +25,7 @@ import {
   WINDOW_TITLEBAR_HEIGHT,
 } from '../tabs/view-integration';
 
-/** 网页经典滚动条宽度（Windows；与收藏夹面板/悬浮球避让同值） */
+/** 网页经典滚动条宽度（Windows；与收藏夹面板避让同值） */
 const ERYA_BUBBLE_SCROLLBAR_WIDTH = 17;
 import {
   eryaPreviewRequestSchema,

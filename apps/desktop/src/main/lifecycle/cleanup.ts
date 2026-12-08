@@ -202,7 +202,7 @@ export async function performCleanup(ctx: AppContext): Promise<void> {
       ctx.disposeBrowserShortcuts = null;
     }
 
-    // 4.6.2 销毁所有窗口的底部悬浮状态栏与悬浮球（不受 WindowManager 管理）。
+    // 4.6.2 销毁所有窗口的标题栏地址栏子窗口（不受 WindowManager 管理）。
     if (ctx.statusBars) {
       try {
         ctx.statusBars.disposeAll();

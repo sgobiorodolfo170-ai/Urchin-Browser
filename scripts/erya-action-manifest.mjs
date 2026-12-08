@@ -183,13 +183,21 @@ const NEW_CHANNEL_DECISIONS = {
     evidence: 'apps/desktop/src/main/bootstrap/handlers.ts',
     notes: '内部指针移动协议，不注册模型工具',
   },
-  'ui.statusbar.ball.menu': {
+  'ui.statusbar.anchors': {
     toolId: null,
     policy: 'I',
     verificationTemplate: 'V-U',
     phase: 'E',
     evidence: 'apps/desktop/src/main/bootstrap/handlers.ts',
-    notes: '悬浮球原生菜单内部协议，不注册模型工具',
+    notes: '地址栏功能按钮锚点上报（弹窗跟随按钮下方）；内部协议，不注册模型工具',
+  },
+  'ui.workspace.maintenanceMenu': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-U',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/bootstrap/handlers.ts',
+    notes: '工作区图标右键原生菜单入口（动作走 tab.maintenance）；内部协议，不注册模型工具',
   },
   'ui.find.open': {
     toolId: 'native.ui.find.open',

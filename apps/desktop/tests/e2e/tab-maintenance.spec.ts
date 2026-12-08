@@ -2,7 +2,7 @@ import { test, electron } from './helpers/electron-test';
 /**
  * E2E 测试：标签内存维护三动作（2026-12-04 用户指令；ADR-029）。
  *
- * 覆盖路径（tab.maintenance 与悬浮球右键菜单共用同一套 TabManager 逻辑，
+ * 覆盖路径（tab.maintenance 与工作区图标右键菜单共用同一套 TabManager 逻辑，
  * 原生菜单本身无法被 Playwright 点击，故直接走 IPC 驱动）：
  * 1. release-idle：后台标签渲染进程真的退出（进程级断言），标签仍留在列表里，
  *    且 **frozen 保持 false**（无冷冻标识）；

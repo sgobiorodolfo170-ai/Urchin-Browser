@@ -2,8 +2,10 @@
  * 收藏夹悬浮面板（独立子窗口，悬浮于网页之上）
  *
  * 2026-08-14 设计（用户原始设计意图）：
- * - 点击地址栏收藏夹按钮 → 由下往上弹出小窗口，悬浮置顶在网页之上
- * - 只覆盖网页右下角弹窗面积（标称 373×700，窄/矮窗口按共享几何收缩），不隐藏、不让出网页
+ * - 点击地址栏收藏夹按钮 → 弹出小窗口，悬浮置顶在网页之上
+ * - 只覆盖弹窗面积（标称 373×700，窄/矮窗口按共享几何收缩），不隐藏、不让出网页
+ * - 2026-12-08 用户指令：地址栏移入标题栏后，面板跟随对应按钮（收藏夹按钮 /
+ *   星标按钮）正下方，见 getAnchor 与 computeClipperPanelBounds。
  *
  * 实现原理（Electron 层级约束）：
  * - BrowserView（网页）永远渲染在主窗口 webContents（React）之上，React 浮层
@@ -14,7 +16,7 @@
  * - 自下而上动画：面板 CSS slide-up keyframes（子窗口定位在目标位置，
  *   内容从 translateY 滑入）。
  * - 点击外部自动关闭：子窗口 blur 事件（点击网页/主窗口时失焦）。
- * - 跟随主窗口：监听主窗口 move / resize 重定位（右下角吸附）。
+ * - 跟随主窗口：监听主窗口 move / resize 重定位（按按钮锚点重新落位）。
  *
  * 2026-10-25 dev.119 功能扩展（用户需求）：
  * - 收藏夹 tab 目录化：面包屑导航 + 文件夹下钻（任意层级）+ 新建文件夹 +
@@ -32,7 +34,11 @@
  */
 import { BrowserWindow } from 'electron';
 import { createLogger } from '@urchin/logger';
-import { computeClipperPanelBounds, DOWNLOAD_PANEL_WIDTH } from '../clipper/panel';
+import {
+  computeClipperPanelBounds,
+  DOWNLOAD_PANEL_WIDTH,
+  type PanelAnchor,
+} from '../clipper/panel';
 
 const log = createLogger('bookmark-panel');
 
@@ -78,6 +84,12 @@ export interface BookmarkPanelOptions {
    * React 面板据此进入「选择文件夹保存」模式。
    */
   onLoad: (win: BrowserWindow, mode: BookmarkPanelMode) => Promise<void>;
+  /**
+   * 取触发按钮的屏幕矩形（地址栏收藏夹按钮 / 星标按钮）。
+   *
+   * 2026-12-08 用户指令：地址栏移入标题栏后，收藏夹弹窗跟随对应按钮下方。
+   */
+  getAnchor?: (mode: BookmarkPanelMode) => PanelAnchor | null;
   /** BrowserWindow 工厂（测试注入 mock，生产默认 new BrowserWindow） */
   createWindow?: (opts: Electron.BrowserWindowConstructorOptions) => BrowserWindow;
 }
@@ -87,6 +99,8 @@ export class BookmarkPanel {
   private readonly options: BookmarkPanelOptions;
   /** blur 关闭的时间戳：用于抑制"按钮 toggle 重开"竞态（见 toggle） */
   private blurClosedAt = 0;
+  /** 当前加载模式（重定位时据此取对应按钮锚点） */
+  private mode: BookmarkPanelMode = 'normal';
 
   constructor(options: BookmarkPanelOptions) {
     this.options = options;
@@ -122,6 +136,7 @@ export class BookmarkPanel {
    */
   open(mode: BookmarkPanelMode = 'normal'): void {
     if (this.isOpen) return;
+    this.mode = mode;
     const parent = this.options.getParentWindow();
     if (!parent) {
       log.warn('bookmark panel: parent window not available');
@@ -135,7 +150,11 @@ export class BookmarkPanel {
       bottomHeight: 48,
     };
     const panel = create({
-      ...bookmarkPanelBounds(parent.getContentBounds(), layout),
+      ...bookmarkPanelBounds(
+        parent.getContentBounds(),
+        layout,
+        this.options.getAnchor?.(mode) ?? null,
+      ),
       show: false,
       frame: false,
       resizable: false,
@@ -199,6 +218,9 @@ export class BookmarkPanel {
    */
   openPicker(): void {
     if (this.isOpen && this.panel && !this.panel.isDestroyed()) {
+      this.mode = 'picker';
+      const parent = this.options.getParentWindow();
+      if (parent) this.reposition(this.panel, parent);
       void this.options.onLoad(this.panel, 'picker').catch((err: unknown) => {
         log.error('bookmark panel picker reload failed', { error: String(err) });
       });
@@ -243,13 +265,14 @@ export class BookmarkPanel {
       rightWidth: 44,
       bottomHeight: 48,
     };
-    // 与下载弹窗同一几何源：同宽同高、右缘贴齐避让滚动条、底部贴状态栏上方
+    // 与下载/剪藏弹窗同一几何源；有锚点时落在对应按钮正下方
     panel.setBounds(
       computeClipperPanelBounds({
         contentBounds: parentBounds,
         ...layout,
         width: DOWNLOAD_PANEL_WIDTH,
         align: 'right-edge',
+        anchor: this.options.getAnchor?.(this.mode) ?? null,
       }),
     );
   }
@@ -259,11 +282,13 @@ export class BookmarkPanel {
 export function bookmarkPanelBounds(
   parentBounds: { x: number; y: number; width: number; height: number },
   layout: { leftWidth: number; rightWidth: number; bottomHeight: number },
+  anchor: PanelAnchor | null = null,
 ): { x: number; y: number; width: number; height: number } {
   return computeClipperPanelBounds({
     contentBounds: parentBounds,
     ...layout,
     width: DOWNLOAD_PANEL_WIDTH,
     align: 'right-edge',
+    anchor,
   });
 }

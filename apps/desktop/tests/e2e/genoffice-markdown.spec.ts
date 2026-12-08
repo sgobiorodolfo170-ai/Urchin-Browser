@@ -157,8 +157,8 @@ test.describe('GenOffice Markdown 编辑器（阶段 2 融合）', () => {
     //    「编辑器标签隐藏悬浮状态栏」是 dev.120 之前的行为，已过期。
     await expect(window.getByRole('button', { name: '后退' })).toHaveCount(0);
     const statusBarVisible = await electronApp.evaluate(({ BrowserWindow }) => {
-      // 用精确查询参数判定：includes('view=statusbar') 会误命中悬浮球
-      // （?view=statusbar-ball），导致取到可见的球窗口而误判状态栏「可见」。
+      // 用精确查询参数判定：includes('view=statusbar') 会误命中其它子窗口，
+      // 导致取到错误窗口而误判地址栏「可见」。
       // 注意 evaluate 在主进程内执行，不能引用外部模块函数，故此处内联解析。
       const win = BrowserWindow.getAllWindows().find((w) => {
         try {

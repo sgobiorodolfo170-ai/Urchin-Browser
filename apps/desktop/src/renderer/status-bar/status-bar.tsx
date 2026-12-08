@@ -1,11 +1,12 @@
 /**
- * 底部悬浮状态栏卡片（悬浮层渲染进程内使用）。
+ * 标题栏地址栏卡片（悬浮层渲染进程内使用）。
  *
  * 2026-10-23：状态栏改为独立透明子窗口悬浮于网页之上，本组件由 StatusBarApp
  * 挂载，接收主渲染进程经主进程转发的状态快照，并将用户动作回传主渲染进程。
  * 复用 Omnibox 以保持地址输入/建议/功能按钮行为一致。
  *
- * 2026-11-29：主页按钮移至刷新后，翻译按钮顺延；折叠/展开由独立悬浮球点击控制。
+ * 2026-12-08：地址栏移入主窗口标题栏——卡片贴窗口顶部，面板（toast）向下展开；
+ * 配色与标题栏一致（见 globals.css .status-bar-card）。
  */
 import { ArrowLeft, ArrowRight, RotateCw, Home, Languages } from 'lucide-react';
 import { Button } from '../components/ui/button';
@@ -24,22 +25,13 @@ export interface StatusBarProps {
 
 export function StatusBar({ state, focused, onAction, onFocusChange, erya }: StatusBarProps) {
   const suggestionsOpen = focused && state.suggestions.length > 0;
-  // 建议面板展开时抑制 toast，避免两者在同一向上展开区重叠
+  // 建议面板展开时抑制 toast，避免两者在同一展开区重叠
   const toast = suggestionsOpen ? null : state.toast;
 
   return (
-    <div className="status-bar-host flex h-full flex-col justify-end p-2">
-      {!state.collapsed && toast && (
-        <div className="mb-1 flex items-center justify-center gap-1.5">
-          <div className="flex max-w-full items-center gap-1.5 truncate rounded-md border border-border bg-surface-secondary px-3 py-1.5 text-xs text-text shadow-md">
-            {toast.spinning && <RotateCw className="h-3 w-3 shrink-0 animate-spin" />}
-            <span className="truncate">{toast.text}</span>
-          </div>
-        </div>
-      )}
-
-      {/* 浮动地址栏本体：3/5 宽由主进程窗口几何控制，此处满宽；3D 底色见 .status-bar-card */}
-      <div className="status-bar-card flex h-10 w-full min-w-0 items-center gap-1.5 rounded-lg border border-border/60 px-2">
+    <>
+      {/* 地址栏本体：3/5 宽由主进程窗口几何控制，此处满宽；底色见 .status-bar-card */}
+      <div className="status-bar-card flex h-10 w-full min-w-0 shrink-0 items-center gap-1.5 px-2">
         <Button
           variant="ghost"
           size="sm"
@@ -122,6 +114,15 @@ export function StatusBar({ state, focused, onAction, onFocusChange, erya }: Sta
           translateExternal
         />
       </div>
-    </div>
+
+      {toast && (
+        <div className="mt-1 flex items-center justify-center gap-1.5">
+          <div className="flex max-w-full items-center gap-1.5 truncate rounded-md border border-border bg-surface-secondary px-3 py-1.5 text-xs text-text shadow-md">
+            {toast.spinning && <RotateCw className="h-3 w-3 shrink-0 animate-spin" />}
+            <span className="truncate">{toast.text}</span>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

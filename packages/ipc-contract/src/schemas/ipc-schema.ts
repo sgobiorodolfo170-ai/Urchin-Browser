@@ -996,8 +996,6 @@ export const statusBarStateSchema = z.object({
   suggestions: z.array(statusBarSuggestionSchema).max(20),
   toast: statusBarToastSchema.nullable(),
   theme: z.enum(['light', 'dark']),
-  /** 地址栏是否折叠为悬浮球（由主进程管理，同步给悬浮层） */
-  collapsed: z.boolean(),
 });
 export type StatusBarState = z.infer<typeof statusBarStateSchema>;
 
@@ -1032,83 +1030,54 @@ export const uiStatusBarActionResSchema = z.object({ ok: z.literal(true) });
 export type UiStatusBarActionRes = z.infer<typeof uiStatusBarActionResSchema>;
 
 export const uiStatusBarSetExpandedReqSchema = z.object({
-  /** 悬浮层内容在卡片之上额外需要的高度（建议/提示），0 表示仅基础卡片区 */
+  /** 悬浮层内容在卡片之下额外需要的高度（建议/提示），0 表示仅基础卡片区 */
   panelHeight: z.number().min(0).max(640),
   pagePanel: z.boolean().optional(),
-  /** 地址栏是否折叠为悬浮球：折叠时窗口缩为球大小，展开时恢复整条地址栏 */
-  collapsed: z.boolean().default(false),
 });
 export type UiStatusBarSetExpandedReq = z.infer<typeof uiStatusBarSetExpandedReqSchema>;
 export const uiStatusBarSetExpandedResSchema = z.object({ ok: z.literal(true) });
 export type UiStatusBarSetExpandedRes = z.infer<typeof uiStatusBarSetExpandedResSchema>;
 
 /**
- * ui.statusbar.collapse：折叠/展开地址栏（折叠按钮或悬浮球点击调用）。
- * 主进程据此切换地址栏窗口可见性与悬浮球状态，并同步给悬浮层。
- */
-export const uiStatusBarCollapseReqSchema = z.object({
-  collapsed: z.boolean(),
-});
-export type UiStatusBarCollapseReq = z.infer<typeof uiStatusBarCollapseReqSchema>;
-export const uiStatusBarCollapseResSchema = z.object({ ok: z.literal(true) });
-export type UiStatusBarCollapseRes = z.infer<typeof uiStatusBarCollapseResSchema>;
-
-/**
- * ui.statusbar.ball.scroll：悬浮球拖动滚动网页（悬浮球 → 主进程 → 活跃 tab webContents）。
- */
-export const uiStatusBarBallScrollReqSchema = z.object({
-  /** X 位移（px，正值向右） */
-  dx: z.number(),
-  /** Y 位移（px，正值向下） */
-  dy: z.number(),
-});
-export type UiStatusBarBallScrollReq = z.infer<typeof uiStatusBarBallScrollReqSchema>;
-export const uiStatusBarBallScrollResSchema = z.object({ ok: z.literal(true) });
-export type UiStatusBarBallScrollRes = z.infer<typeof uiStatusBarBallScrollResSchema>;
-
-/**
- * ui.statusbar.ball.dragStart：悬浮球右键按下开始拖动（悬浮球 → 主进程）。
+ * ui.statusbar.anchors：地址栏功能按钮的锚点矩形（悬浮层窗口内 CSS 像素）。
  *
- * 2026-11-13 拖动引擎从渲染层增量 IPC 改为主进程光标轮询：渲染层只上报
- * 「开始/结束」，主进程以 screen.getCursorScreenPoint() 轮询 + 抓取偏移
- * 绝对定位驱动窗口移动——不依赖渲染层事件流（52px 透明小窗口在 setPosition
- * 下 capture 不可靠，增量 dx/dy 丢一帧即永久落后，表现为焦点脱离/卡死）。
- * 抓取偏移由主进程按「光标位置 − 球位置」自行计算，无需渲染层传参。
+ * 收藏夹 / 剪藏 / 下载三个弹窗由主进程以独立子窗口创建，位置需跟随地址栏上
+ * 对应按钮的下方（地址栏已移入标题栏，原「贴状态栏上方」的固定几何失效）。
+ * 悬浮层在布局变化时上报按钮矩形，主进程按悬浮层窗口 bounds 换算成屏幕坐标。
  */
-export const uiStatusBarBallDragStartReqSchema = z.object({}).default({});
-export type UiStatusBarBallDragStartReq = z.infer<typeof uiStatusBarBallDragStartReqSchema>;
-export const uiStatusBarBallDragStartResSchema = z.object({ ok: z.literal(true) });
-export type UiStatusBarBallDragStartRes = z.infer<typeof uiStatusBarBallDragStartResSchema>;
+export const statusBarAnchorRectSchema = z.object({
+  x: z.number(),
+  y: z.number(),
+  width: z.number().nonnegative(),
+  height: z.number().nonnegative(),
+});
+export type StatusBarAnchorRect = z.infer<typeof statusBarAnchorRectSchema>;
+
+export const uiStatusBarAnchorsReqSchema = z.object({
+  /** 收藏夹按钮（BookmarkIcon） */
+  bookmarks: statusBarAnchorRectSchema.nullable().optional(),
+  /** 星标按钮（未收藏时以 picker 模式打开收藏夹面板） */
+  bookmarkPicker: statusBarAnchorRectSchema.nullable().optional(),
+  /** 剪藏按钮 */
+  clip: statusBarAnchorRectSchema.nullable().optional(),
+  /** 下载按钮 */
+  download: statusBarAnchorRectSchema.nullable().optional(),
+});
+export type UiStatusBarAnchorsReq = z.infer<typeof uiStatusBarAnchorsReqSchema>;
+export const uiStatusBarAnchorsResSchema = z.object({ ok: z.literal(true) });
+export type UiStatusBarAnchorsRes = z.infer<typeof uiStatusBarAnchorsResSchema>;
 
 /**
- * ui.statusbar.ball.dragEnd：悬浮球拖动结束（悬浮球 → 主进程）。
- * 渲染层 pointerup / pointercancel / lostpointercapture / contextmenu 任一到达即发送；
- * 主进程另有静止看门狗与球隐藏兜底，二者幂等。
- */
-export const uiStatusBarBallDragEndReqSchema = z.object({}).default({});
-export type UiStatusBarBallDragEndReq = z.infer<typeof uiStatusBarBallDragEndReqSchema>;
-export const uiStatusBarBallDragEndResSchema = z.object({ ok: z.literal(true) });
-export type UiStatusBarBallDragEndRes = z.infer<typeof uiStatusBarBallDragEndResSchema>;
-
-/**
- * ui.statusbar.ball.click：悬浮球点击（切换折叠/展开）。主进程根据当前折叠态切换。
- */
-export const uiStatusBarBallClickReqSchema = z.object({}).default({});
-export type UiStatusBarBallClickReq = z.infer<typeof uiStatusBarBallClickReqSchema>;
-export const uiStatusBarBallClickResSchema = z.object({ ok: z.literal(true) });
-export type UiStatusBarBallClickRes = z.infer<typeof uiStatusBarBallClickResSchema>;
-
-/**
- * ui.statusbar.ball.menu：悬浮球右键单击（未拖动）弹出维护菜单（2026-12-04 用户指令）。
+ * ui.workspace.maintenanceMenu：右侧边栏工作区图标右键菜单（2026-12-08 用户指令）。
  *
- * 菜单由主进程用原生 Menu 构建并 popup——球窗口只有 52px，渲染层浮层会被窗口边界裁剪。
- * 菜单项为标签维护三动作（关闭全部 / 冷冻全部 / 释放闲置），动作直接在主进程内
- * 调用 TabManager，不回流渲染层。
+ * 菜单由主进程用原生 Menu 弹出——菜单会向左覆盖网页区，渲染层浮层会被 BrowserView
+ * 盖住。菜单项为标签维护三动作（一键关闭 / 一键冷冻或解冻 / 一键释放），动作直接在
+ * 主进程内调用 TabManager，不回流渲染层。
  */
-export const uiStatusBarBallMenuReqSchema = z.object({}).default({});
-export type UiStatusBarBallMenuReq = z.infer<typeof uiStatusBarBallMenuReqSchema>;
-export const uiStatusBarBallMenuResSchema = z.object({ ok: z.literal(true) });
-export type UiStatusBarBallMenuRes = z.infer<typeof uiStatusBarBallMenuResSchema>;
+export const uiWorkspaceMaintenanceMenuReqSchema = z.object({}).default({});
+export type UiWorkspaceMaintenanceMenuReq = z.infer<typeof uiWorkspaceMaintenanceMenuReqSchema>;
+export const uiWorkspaceMaintenanceMenuResSchema = z.object({ ok: z.literal(true) });
+export type UiWorkspaceMaintenanceMenuRes = z.infer<typeof uiWorkspaceMaintenanceMenuResSchema>;
 
 /** ui.find.*：焦点栏原生网页页内查找，查找框由状态栏悬浮层呈现。 */
 export const uiFindOpenReqSchema = z.object({}).default({});
@@ -3028,26 +2997,10 @@ export const ipcSchema = {
     req: uiStatusBarSetExpandedReqSchema,
     res: uiStatusBarSetExpandedResSchema,
   },
-  'ui.statusbar.collapse': { req: uiStatusBarCollapseReqSchema, res: uiStatusBarCollapseResSchema },
-  'ui.statusbar.ball.scroll': {
-    req: uiStatusBarBallScrollReqSchema,
-    res: uiStatusBarBallScrollResSchema,
-  },
-  'ui.statusbar.ball.click': {
-    req: uiStatusBarBallClickReqSchema,
-    res: uiStatusBarBallClickResSchema,
-  },
-  'ui.statusbar.ball.dragStart': {
-    req: uiStatusBarBallDragStartReqSchema,
-    res: uiStatusBarBallDragStartResSchema,
-  },
-  'ui.statusbar.ball.dragEnd': {
-    req: uiStatusBarBallDragEndReqSchema,
-    res: uiStatusBarBallDragEndResSchema,
-  },
-  'ui.statusbar.ball.menu': {
-    req: uiStatusBarBallMenuReqSchema,
-    res: uiStatusBarBallMenuResSchema,
+  'ui.statusbar.anchors': { req: uiStatusBarAnchorsReqSchema, res: uiStatusBarAnchorsResSchema },
+  'ui.workspace.maintenanceMenu': {
+    req: uiWorkspaceMaintenanceMenuReqSchema,
+    res: uiWorkspaceMaintenanceMenuResSchema,
   },
   'ui.find.open': { req: uiFindOpenReqSchema, res: uiFindOpenResSchema },
   'ui.find.query': { req: uiFindQueryReqSchema, res: uiFindQueryResSchema },

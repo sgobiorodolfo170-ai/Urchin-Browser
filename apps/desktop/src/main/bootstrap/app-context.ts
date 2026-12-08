@@ -171,7 +171,7 @@ export interface AppContext {
    */
   bookmarkPickerContext: { url: string; title: string } | null;
 
-  /** 按窗口隔离的底部悬浮状态栏与悬浮球注册表。 */
+  /** 按窗口隔离的标题栏地址栏注册表。 */
   statusBars: StatusBarWindowRegistry | null;
   /** 注册表延迟构造前收到的主窗口首帧状态；构造后重放并清空。 */
   pendingStatusBarState?: import('@urchin/ipc-contract').StatusBarState;

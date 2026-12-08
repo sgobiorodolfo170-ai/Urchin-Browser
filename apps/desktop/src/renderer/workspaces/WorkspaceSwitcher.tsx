@@ -28,6 +28,11 @@ export interface WorkspaceSwitcherProps {
   readonly onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
   readonly onPointerEnter: () => void;
   readonly onPointerLeave: () => void;
+  /**
+   * 右键菜单（2026-12-08 用户指令）：原悬浮球右键菜单迁入此处，
+   * 由父级经 IPC 触发主进程原生菜单（一键关闭 / 一键冷冻 / 一键释放）。
+   */
+  readonly onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
 export function WorkspaceSwitcher({
@@ -37,6 +42,7 @@ export function WorkspaceSwitcher({
   onClick,
   onPointerEnter,
   onPointerLeave,
+  onContextMenu,
 }: WorkspaceSwitcherProps): React.JSX.Element {
   const cardsMode = mode === 'cards';
   const btnRef = useRef<HTMLButtonElement>(null);
@@ -77,6 +83,11 @@ export function WorkspaceSwitcher({
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       onClick={onClick}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onContextMenu?.(e);
+      }}
     >
       {workspace ? (
         <WorkspaceAvatar workspace={workspace} className="h-10 w-10 rounded-md text-sm" />

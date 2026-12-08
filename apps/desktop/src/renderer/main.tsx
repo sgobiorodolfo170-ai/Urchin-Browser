@@ -22,20 +22,22 @@ if (!rootEl) {
 }
 
 // 运行日志（设置 → 运行日志）：把渲染层 JS 异常与未处理 rejection 转交主进程落盘。
-// 所有视图（主窗口 / 状态栏 / 悬浮球 / 剪藏 / 翻译卡）共用同一入口，故在此统一安装。
+// 所有视图（主窗口 / 地址栏 / 剪藏 / 翻译卡）共用同一入口，故在此统一安装。
 installGlobalErrorLogging();
 
 const view = new URLSearchParams(location.search).get('view');
 const isStatusBarView = view === 'statusbar';
-const isBallView = view === 'statusbar-ball';
 const isClipperView = view === 'clipper';
 const isTranslateCardView = view === 'translate-card';
 const isEryaView = view === 'erya-assistant';
 
-// 主窗口入口：按 locale 设置浏览器名标题（子窗口 statusbar/ball/clipper/
-// translate-card 各自在组件内设独立标题，不在此处覆盖）。index.html 静态
-// <title> 为英文保底，React 加载后由此行按系统语言切换为中文。
-if (!isStatusBarView && !isBallView && !isClipperView && !isTranslateCardView) {
+// 地址栏子窗口标记需早于组件挂载（子组件首次副作用就要按它判定是否上报按钮锚点）。
+if (isStatusBarView) document.documentElement.dataset.window = 'statusbar';
+
+// 主窗口入口：按 locale 设置浏览器名标题（子窗口 statusbar/clipper/translate-card
+// 各自在组件内设独立标题，不在此处覆盖）。index.html 静态 <title> 为英文保底，
+// React 加载后由此行按系统语言切换为中文。
+if (!isStatusBarView && !isClipperView && !isTranslateCardView) {
   document.title = displayNameForLocale(navigator.language);
 }
 
@@ -55,32 +57,27 @@ void (isEryaView
           </StrictMode>,
         ),
       )
-    : isBallView
-      ? import('./status-bar/status-bar-ball').then((mod) => {
-          // status-bar-ball.tsx 自挂载（动态导入副作用）
-          void mod;
-        })
-      : isClipperView
-        ? import('./clipper/clipper-panel-app').then(({ ClipperPanelApp }) =>
-            createRoot(rootEl).render(
-              <StrictMode>
-                <ClipperPanelApp />
-              </StrictMode>,
-            ),
-          )
-        : isTranslateCardView
-          ? import('./translate/selection-card-app').then((mod) => {
-              // selection-card-app.tsx 自挂载（动态导入副作用）
-              void mod;
-            })
-          : import('./App').then(({ App }) =>
-              import('./theme/theme-provider').then(({ ThemeProvider }) =>
-                createRoot(rootEl).render(
-                  <StrictMode>
-                    <ThemeProvider>
-                      <App />
-                    </ThemeProvider>
-                  </StrictMode>,
-                ),
+    : isClipperView
+      ? import('./clipper/clipper-panel-app').then(({ ClipperPanelApp }) =>
+          createRoot(rootEl).render(
+            <StrictMode>
+              <ClipperPanelApp />
+            </StrictMode>,
+          ),
+        )
+      : isTranslateCardView
+        ? import('./translate/selection-card-app').then((mod) => {
+            // selection-card-app.tsx 自挂载（动态导入副作用）
+            void mod;
+          })
+        : import('./App').then(({ App }) =>
+            import('./theme/theme-provider').then(({ ThemeProvider }) =>
+              createRoot(rootEl).render(
+                <StrictMode>
+                  <ThemeProvider>
+                    <App />
+                  </ThemeProvider>
+                </StrictMode>,
               ),
-            ));
+            ),
+          ));

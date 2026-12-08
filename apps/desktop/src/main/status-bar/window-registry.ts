@@ -1,11 +1,16 @@
 /**
- * 每个浏览器窗口独立的底部悬浮状态栏 / 悬浮球注册表。
+ * 每个浏览器窗口独立的标题栏地址栏注册表。
  *
- * 主渲染进程、状态栏子窗口和悬浮球子窗口都经 windowId 路由；未知 sender
- * 不回退首窗口，避免多窗口之间串状态、滚动错页面或关闭错宿主。
+ * 主渲染进程与地址栏子窗口都经 windowId 路由；未知 sender 不回退首窗口，
+ * 避免多窗口之间串状态或关闭错宿主。
  */
 import type { BrowserWindow } from 'electron';
-import type { StatusBarState, UiStatusBarActionReq } from '@urchin/ipc-contract';
+import type {
+  StatusBarAnchorRect,
+  StatusBarState,
+  UiStatusBarActionReq,
+  UiStatusBarAnchorsReq,
+} from '@urchin/ipc-contract';
 import type { WebContentsLike } from '../tabs/types';
 import { createLogger } from '@urchin/logger';
 import {
@@ -13,16 +18,18 @@ import {
   StatusBarOverlay,
   type StatusBarHostWindow,
 } from './status-bar-overlay';
-import { StatusBarBall, type StatusBarBallHostWindow } from './status-bar-ball';
 import { replayStatusBarState, syncStatusBarState, type StatusBarSyncTarget } from './sync-state';
 
 const log = createLogger('status-bar-window-registry');
 
 type StatusBarWindowEvent = 'window-created' | 'window-closed';
 
+/** 地址栏功能按钮锚点种类（收藏夹 / 星标 picker / 剪藏 / 下载）。 */
+export type PanelAnchorKind = 'bookmarks' | 'bookmarkPicker' | 'clip' | 'download';
+
 interface ManagedStatusBarWindow {
   id: number;
-  browserWindow: StatusBarHostWindow & StatusBarBallHostWindow & { webContents: unknown };
+  browserWindow: StatusBarHostWindow & { webContents: unknown };
 }
 
 export interface StatusBarWindowManager {
@@ -31,12 +38,6 @@ export interface StatusBarWindowManager {
   getWindowByWebContents(webContents: unknown): ManagedStatusBarWindow | undefined;
   on(event: StatusBarWindowEvent, listener: (windowId: number) => void): void;
   off(event: StatusBarWindowEvent, listener: (windowId: number) => void): void;
-}
-
-export interface StatusBarBallConfig {
-  theme: 'light' | 'dark';
-  sensitivityVertical: number;
-  sensitivityHorizontal: number;
 }
 
 export interface StatusBarWindowRegistryOptions {
@@ -49,37 +50,24 @@ export interface StatusBarWindowRegistryOptions {
     bookmarksBarHeight?: number;
   };
   onLoadOverlay: (win: BrowserWindow, windowId: number) => Promise<void>;
-  onLoadBall: (win: BrowserWindow, windowId: number) => Promise<void>;
   onOverlayAction: (windowId: number, action: UiStatusBarActionReq) => void;
-  /**
-   * 悬浮球右键菜单（2026-12-04 用户指令）：上层用原生 Menu 弹出，
-   * 菜单项为标签维护动作（一键关闭 / 一键冷冻 / 一键释放）。
-   */
-  onBallContextMenu: (windowId: number, win: BrowserWindow) => void;
-  getBallConfig: () => StatusBarBallConfig;
-  scrollPage: (windowId: number, dx: number, dy: number) => void;
   getActiveContents: (windowId: number) => WebContentsLike | undefined;
   createOverlay?: (options: ConstructorParameters<typeof StatusBarOverlay>[0]) => StatusBarOverlay;
-  createBall?: (options: ConstructorParameters<typeof StatusBarBall>[0]) => StatusBarBall;
 }
 
 interface StatusBarWindowEntry extends StatusBarSyncTarget {
   windowId: number;
   overlay: StatusBarOverlay;
-  ball: StatusBarBall;
   findOpen: boolean;
   findQuery: string | null;
+  /** 地址栏功能按钮锚点（悬浮层窗口内坐标；null = 该按钮当前不可见） */
+  anchors: Partial<Record<PanelAnchorKind, StatusBarAnchorRect | null>>;
   disposers: (() => void)[];
-}
-
-interface SenderOwner {
-  windowId: number;
-  kind: 'overlay' | 'ball';
 }
 
 export class StatusBarWindowRegistry {
   private readonly entries = new Map<number, StatusBarWindowEntry>();
-  private readonly senders = new Map<unknown, SenderOwner>();
+  private readonly senders = new Map<unknown, number>();
   private readonly onWindowCreated = (windowId: number): void => {
     this.ensureWindow(windowId);
   };
@@ -94,25 +82,11 @@ export class StatusBarWindowRegistry {
     this.options.windowManager.on('window-closed', this.onWindowClosed);
   }
 
-  /** 主渲染进程 sender → 所属窗口；子窗口 sender 经登记表精确路由。 */
+  /** 主渲染进程 sender → 所属窗口；地址栏子窗口 sender 经登记表精确路由。 */
   resolveWindowId(sender: unknown): number | undefined {
     const child = this.senders.get(sender);
-    if (child) return child.windowId;
+    if (child !== undefined) return child;
     return this.options.windowManager.getWindowByWebContents(sender)?.id;
-  }
-
-  /**
-   * 悬浮球右键菜单（2026-12-04 用户指令）。
-   *
-   * 只接受已登记的球窗口 sender：主渲染进程或其它窗口的调用一律忽略，
-   * 避免菜单在错误窗口弹出或在无球窗口时凭空出现。
-   */
-  openBallContextMenu(sender: unknown): boolean {
-    const owner = this.senders.get(sender);
-    if (owner?.kind !== 'ball') return false;
-    const entry = this.entries.get(owner.windowId);
-    if (!entry) return false;
-    return entry.ball.openContextMenu();
   }
 
   /** 主渲染进程推送状态；仅更新来源窗口。 */
@@ -122,7 +96,6 @@ export class StatusBarWindowRegistry {
     const entry = this.ensureWindow(windowId);
     if (!entry) return;
     syncStatusBarState(entry, state);
-    this.sendConfig(entry);
   }
 
   /** 供注册表构造前到达的首帧重放。 */
@@ -130,7 +103,6 @@ export class StatusBarWindowRegistry {
     const entry = this.ensureWindow(windowId);
     if (!entry) return;
     syncStatusBarState(entry, state);
-    this.sendConfig(entry);
   }
 
   getState(sender: unknown): StatusBarState {
@@ -140,31 +112,34 @@ export class StatusBarWindowRegistry {
   }
 
   setExpanded(sender: unknown, panelHeight: number, pagePanel = false): void {
+    this.entryForSender(sender)?.overlay.setExpanded(panelHeight, pagePanel);
+  }
+
+  /** 地址栏上报功能按钮锚点（悬浮层窗口内坐标），供弹窗跟随按钮下方定位。 */
+  setAnchors(sender: unknown, anchors: UiStatusBarAnchorsReq): void {
     const entry = this.entryForSender(sender);
-    entry?.overlay.setExpanded(panelHeight, pagePanel);
+    if (!entry) return;
+    for (const kind of ['bookmarks', 'bookmarkPicker', 'clip', 'download'] as const) {
+      if (kind in anchors) entry.anchors[kind] = anchors[kind] ?? null;
+    }
   }
 
-  setCollapsed(sender: unknown, collapsed: boolean): void {
-    const entry = this.entryForSender(sender);
-    entry?.overlay.setCollapsed(collapsed);
-  }
-
-  toggleCollapsed(sender: unknown): void {
-    const entry = this.entryForSender(sender);
-    entry?.overlay.toggleCollapsed();
-  }
-
-  startDrag(sender: unknown): void {
-    this.entryForSender(sender)?.ball.startDrag();
-  }
-
-  stopDrag(sender: unknown): void {
-    this.entryForSender(sender)?.ball.stopDrag();
-  }
-
-  scroll(sender: unknown, dx: number, dy: number): void {
-    const entry = this.entryForSender(sender);
-    if (entry) this.options.scrollPage(entry.windowId, dx, dy);
+  /**
+   * 取按钮锚点的屏幕坐标矩形（悬浮层不可见或按钮未上报时返回 null）。
+   *
+   * 弹窗（收藏夹 / 剪藏 / 下载）用它把窗口放在对应按钮的正下方。
+   */
+  getPanelAnchor(windowId: number, kind: PanelAnchorKind): StatusBarAnchorRect | null {
+    const entry = this.entries.get(windowId);
+    const rect = entry?.anchors[kind];
+    const bounds = entry?.overlay.getBounds();
+    if (!rect || !bounds) return null;
+    return {
+      x: bounds.x + rect.x,
+      y: bounds.y + rect.y,
+      width: rect.width,
+      height: rect.height,
+    };
   }
 
   action(sender: unknown, action: UiStatusBarActionReq): void {
@@ -175,7 +150,6 @@ export class StatusBarWindowRegistry {
   refreshPosition(windowId?: number): void {
     if (windowId !== undefined) {
       this.entries.get(windowId)?.overlay.refreshPosition();
-      this.entries.get(windowId)?.ball.refreshPosition();
       return;
     }
     for (const entry of this.entries.values()) this.refreshPosition(entry.windowId);
@@ -184,10 +158,8 @@ export class StatusBarWindowRegistry {
   /**
    * 悬浮层窗口 bounds（屏幕坐标；不存在/不可见返回 null）。
    *
-   * 供回复气泡定位推导地址栏卡片右缘：卡片在悬浮层视口内左对齐、宽 = 视口宽
-   * − 248（二丫模式下 erya-composer.css 的 host 收缩规则）− 两侧 p-2 内边距，
-   * 故卡片右缘 = overlay.x + overlay.width − 248 − 8。卡片居中与否由主进程
-   * computeStatusBarBounds 决定，调用方无需（也不应）静态重推。
+   * 供回复气泡定位推导输入区右缘：二丫模式下悬浮层窗口为提示词预览加宽 248px，
+   * 输入区与地址栏卡片同宽并左对齐，故输入区右缘 = overlay 右缘 − 248 − 8。
    */
   getOverlayBounds(windowId: number): {
     x: number;
@@ -199,16 +171,13 @@ export class StatusBarWindowRegistry {
   }
 
   setHtmlFullscreen(windowId: number, suppressed: boolean): void {
-    const entry = this.entries.get(windowId);
-    entry?.overlay.setHtmlFullscreen(suppressed);
-    entry?.ball.setSuppressed(suppressed);
+    this.entries.get(windowId)?.overlay.setHtmlFullscreen(suppressed);
   }
 
-  /** 打开所属窗口的页内查找框，并确保地址栏未折叠。 */
+  /** 打开所属窗口的页内查找框。 */
   openFind(windowId: number): void {
     const entry = this.entries.get(windowId);
     if (!entry) return;
-    entry.overlay.setCollapsed(false);
     entry.findOpen = true;
     entry.findQuery = null;
     entry.overlay.postMessage('ui.find.state', { open: true });
@@ -234,7 +203,7 @@ export class StatusBarWindowRegistry {
       };
       const onFound = (_event: unknown, rawResult: unknown): void => {
         const result = rawResult as { requestId?: number; matches?: number; finalUpdate?: boolean };
-        if (requestId !== undefined && result.requestId !== requestId) return;
+        if (requestId !== undefined && result.requestId !== result.requestId) return;
         latestMatches = result.matches ?? 0;
         if (result.finalUpdate !== false) finish();
       };
@@ -260,12 +229,8 @@ export class StatusBarWindowRegistry {
     } catch {
       // 页面可能正在导航或销毁。
     }
-    entry?.overlay.postMessage('ui.find.state', { open: false });
+    entry.overlay.postMessage('ui.find.state', { open: false });
     contents?.focus?.();
-  }
-
-  sendConfigAll(): void {
-    for (const entry of this.entries.values()) this.sendConfig(entry);
   }
 
   disposeAll(): void {
@@ -281,57 +246,25 @@ export class StatusBarWindowRegistry {
     const host = this.options.windowManager.getWindow(windowId)?.browserWindow;
     if (!host) return undefined;
 
-    const entry = { windowId } as StatusBarWindowEntry;
+    const entry = { windowId, anchors: {} } as StatusBarWindowEntry;
     const createOverlay = this.options.createOverlay ?? ((opts) => new StatusBarOverlay(opts));
     const overlay = createOverlay({
       getParentWindow: () => this.options.windowManager.getWindow(windowId)?.browserWindow ?? null,
       preloadPath: this.options.preloadPath,
       getLayout: () => this.options.getLayout(windowId),
       onLoad: async (win) => {
-        this.senders.set(win.webContents, { windowId, kind: 'overlay' });
+        this.senders.set(win.webContents, windowId);
         await this.options.onLoadOverlay(win, windowId);
       },
       onAction: (action) => this.options.onOverlayAction(windowId, action),
-      getBallBounds: () => entry.ball.getBounds(),
-      onBallOverlap: (bounds) => entry.ball.ensureClearOfRect(bounds),
-      isBallDragging: () => entry.ball.isDragging,
-    });
-    const createBall = this.options.createBall ?? ((opts) => new StatusBarBall(opts));
-    const ball = createBall({
-      getParentWindow: () => this.options.windowManager.getWindow(windowId)?.browserWindow ?? null,
-      preloadPath: this.options.preloadPath,
-      onLoad: async (win) => {
-        this.senders.set(win.webContents, { windowId, kind: 'ball' });
-        await this.options.onLoadBall(win, windowId);
-      },
-      onToggleCollapse: () => entry.overlay.toggleCollapsed(),
-      onScroll: (dx, dy) => this.options.scrollPage(windowId, dx, dy),
-      onContextMenu: (win) => this.options.onBallContextMenu(windowId, win),
-      onPositionChanged: (dragged = false) => entry.overlay.refreshPosition(dragged),
-      getBarBounds: () => entry.overlay.getCardBounds(),
-      getLayout: () => this.options.getLayout(windowId),
     });
     entry.overlay = overlay;
     entry.statusBarOverlay = overlay;
-    entry.ball = ball;
     entry.findOpen = false;
     entry.findQuery = null;
     entry.disposers = [];
     this.entries.set(windowId, entry);
     replayStatusBarState(entry);
-    this.sendConfig(entry);
-
-    const showBall = (): void => {
-      if (this.entries.get(windowId) !== entry) return;
-      entry.ball.setVisible(true);
-      this.sendConfig(entry);
-    };
-    if (host.isVisible()) {
-      showBall();
-    } else {
-      host.on('show', showBall);
-      entry.disposers.push(() => host.removeListener?.('show', showBall));
-    }
     return entry;
   }
 
@@ -351,22 +284,13 @@ export class StatusBarWindowRegistry {
     } catch (error) {
       log.warn('failed to destroy window status bar', { windowId, error: String(error) });
     }
-    try {
-      entry.ball.destroy();
-    } catch (error) {
-      log.warn('failed to destroy window status ball', { windowId, error: String(error) });
-    }
     for (const [sender, owner] of this.senders) {
-      if (owner.windowId === windowId) this.senders.delete(sender);
+      if (owner === windowId) this.senders.delete(sender);
     }
   }
 
   private entryForSender(sender: unknown): StatusBarWindowEntry | undefined {
     const windowId = this.resolveWindowId(sender);
     return windowId === undefined ? undefined : this.entries.get(windowId);
-  }
-
-  private sendConfig(entry: StatusBarWindowEntry): void {
-    entry.ball.sendConfig(this.options.getBallConfig());
   }
 }

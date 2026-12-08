@@ -179,7 +179,7 @@ export function registerTabHandlers(
   });
 
   // tab.maintenance：标签内存维护（2026-12-04 用户指令）。
-  // 入口是悬浮球右键菜单（主进程原生菜单）与总览页工作区卡片；菜单走主进程内部调用，
+  // 入口是工作区图标右键菜单（主进程原生菜单）与总览页工作区卡片；菜单走主进程内部调用，
   // 该通道供渲染层入口与 E2E 复测同一套逻辑。窗口级动作作用于「调用方窗口的全部
   // 工作区」，工作区级动作（freeze-workspace / unfreeze-workspace）由 workspaceId 限定。
   registerHandler(ipcMain, 'tab.maintenance', async (req, callCtx) => {

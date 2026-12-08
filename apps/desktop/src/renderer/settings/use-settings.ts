@@ -32,8 +32,6 @@ const DEFAULTS: Record<string, unknown> = {
   'ui.leftSidebarAutoExpand': false,
   'ui.workspaceSwitcherMode': 'cards',
   'debug.sidebarHoverDelay': 60,
-  'ui.statusBall.sensitivityVertical': 1,
-  'ui.statusBall.sensitivityHorizontal': 1,
   'translate.targetLang': 'zh-CN',
   'translate.engine': 'auto',
   'translate.autoTranslate': false,

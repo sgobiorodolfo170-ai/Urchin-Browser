@@ -25,7 +25,6 @@ const state: StatusBarState = {
   suggestions: [],
   toast: null,
   theme: 'light',
-  collapsed: false,
 };
 
 describe('StatusBar navigation controls', () => {

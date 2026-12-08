@@ -62,6 +62,8 @@ export interface RightSidebarProps {
   readonly onSwitcherClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   readonly onSwitcherPointerEnter: () => void;
   readonly onSwitcherPointerLeave: () => void;
+  /** 工作区图标右键菜单（2026-12-08 用户指令：原悬浮球右键维护菜单迁入） */
+  readonly onSwitcherContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
   /** 单/双栏布局切换（位于工作区按钮下方、新建标签上方） */
   readonly onToggleSplit: () => void;
   readonly splitEnabled: boolean;
@@ -97,6 +99,7 @@ export function RightSidebar({
   onSwitcherClick,
   onSwitcherPointerEnter,
   onSwitcherPointerLeave,
+  onSwitcherContextMenu,
   onToggleSplit,
   splitEnabled,
 }: RightSidebarProps) {
@@ -155,6 +158,7 @@ export function RightSidebar({
               onClick={onSwitcherClick}
               onPointerEnter={onSwitcherPointerEnter}
               onPointerLeave={onSwitcherPointerLeave}
+              onContextMenu={onSwitcherContextMenu}
             />
           </div>
 
@@ -212,6 +216,7 @@ export function RightSidebar({
             onClick={onSwitcherClick}
             onPointerEnter={onSwitcherPointerEnter}
             onPointerLeave={onSwitcherPointerLeave}
+            onContextMenu={onSwitcherContextMenu}
           />
           {/* 单/双栏布局切换图标（双栏布局批 2）：工作区图标下方、新建标签上方。
            *  2026-12-05 用户指令：图标放大，按钮 3D 悬浮 + 按压反馈。 */}

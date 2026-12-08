@@ -3,10 +3,10 @@ import { EryaModelPanel } from '../erya/model-panel';
 import { EryaTaskApprovals } from '../erya/task-approvals';
 import { EryaDialogueCard } from '../erya/dialogue-card';
 /**
- * 底部悬浮状态栏渲染入口（独立透明子窗口加载 ?view=statusbar）。
+ * 标题栏地址栏渲染入口（独立透明子窗口加载 ?view=statusbar）。
  *
  * 不挂载完整 App——状态由主渲染进程经主进程中转同步；用户动作回传主渲染进程。
- * 页面背景透明，仅渲染 3D 卡片，透出底层网页。
+ * 页面背景透明，仅渲染地址栏卡片与其下方展开的面板，透出底层主窗口。
  */
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
@@ -42,7 +42,6 @@ const DEFAULT_STATE: StatusBarState = {
   suggestions: [],
   toast: null,
   theme: 'light',
-  collapsed: false,
 };
 
 export function StatusBarRoot() {
@@ -226,13 +225,11 @@ export function StatusBarRoot() {
     ? 480
     : findOpen
       ? 44
-      : state.collapsed
-        ? 0
-        : suggestionsOpen
-          ? SUGGESTIONS_PANEL_HEIGHT
-          : toast
-            ? TOAST_PANEL_HEIGHT
-            : 0;
+      : suggestionsOpen
+        ? SUGGESTIONS_PANEL_HEIGHT
+        : toast
+          ? TOAST_PANEL_HEIGHT
+          : 0;
 
   // 上报额外面板高度，主进程据此调整窗口高度（向上展开）
   useEffect(() => {
@@ -251,9 +248,49 @@ export function StatusBarRoot() {
   };
 
   return (
-    <>
+    <div className="status-bar-host flex h-full w-full flex-col p-2">
+      <StatusBar
+        erya={{
+          policyControls: erya ? (
+            <EryaPolicyControls key={'policy:' + erya.workspaceId} data={erya} onChange={setErya} />
+          ) : undefined,
+          permissions:
+            hasPermissions && erya ? (
+              <>
+                <EryaDialogueCard
+                  key={erya.inputRequest?.id ?? 'none'}
+                  data={erya}
+                  onChange={setErya}
+                />
+                <EryaModelPanel key={erya.workspaceId} data={erya} onChange={setErya} />
+                <EryaTaskApprovals
+                  key={erya.workspaceId + ':tasks'}
+                  data={erya}
+                  onChange={setErya}
+                />
+              </>
+            ) : undefined,
+          data: erya,
+          onDataChange: setErya,
+          localMode: !useModel,
+          onLocalModeChange: (local) => setUseModel(!local),
+          modelLabel: useModel ? erya?.model?.settings.model : '本地模式',
+          error: eryaError,
+          active: eryaMode,
+          scope: erya?.activeChatSessionId ?? erya?.workspaceId ?? 'pending',
+          canSend: !!erya && !erya.chatBusy && !sessionChanging,
+          onToggle: toggleErya,
+          onSend: sendErya,
+          onSessionChange: changeEryaSession,
+          sessionChanging,
+        }}
+        state={displayState}
+        focused={focused}
+        onAction={handleAction}
+        onFocusChange={setFocused}
+      />
       {findOpen && (
-        <div className="mb-1 flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-md">
+        <div className="mt-1 flex items-center gap-1 rounded-md border border-border bg-surface p-1 shadow-md">
           <Search className="ml-1 h-4 w-4 shrink-0 text-text-secondary" />
           <input
             autoFocus
@@ -309,46 +346,6 @@ export function StatusBarRoot() {
           </button>
         </div>
       )}
-      <StatusBar
-        erya={{
-          policyControls: erya ? (
-            <EryaPolicyControls key={'policy:' + erya.workspaceId} data={erya} onChange={setErya} />
-          ) : undefined,
-          permissions:
-            hasPermissions && erya ? (
-              <>
-                <EryaDialogueCard
-                  key={erya.inputRequest?.id ?? 'none'}
-                  data={erya}
-                  onChange={setErya}
-                />
-                <EryaModelPanel key={erya.workspaceId} data={erya} onChange={setErya} />
-                <EryaTaskApprovals
-                  key={erya.workspaceId + ':tasks'}
-                  data={erya}
-                  onChange={setErya}
-                />
-              </>
-            ) : undefined,
-          data: erya,
-          onDataChange: setErya,
-          localMode: !useModel,
-          onLocalModeChange: (local) => setUseModel(!local),
-          modelLabel: useModel ? erya?.model?.settings.model : '本地模式',
-          error: eryaError,
-          active: eryaMode,
-          scope: erya?.activeChatSessionId ?? erya?.workspaceId ?? 'pending',
-          canSend: !!erya && !erya.chatBusy && !sessionChanging,
-          onToggle: toggleErya,
-          onSend: sendErya,
-          onSessionChange: changeEryaSession,
-          sessionChanging,
-        }}
-        state={displayState}
-        focused={focused}
-        onAction={handleAction}
-        onFocusChange={setFocused}
-      />
-    </>
+    </div>
   );
 }

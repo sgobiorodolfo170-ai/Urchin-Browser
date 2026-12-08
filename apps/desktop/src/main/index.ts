@@ -79,12 +79,7 @@ import { currentThemeBackground } from './theme';
 import { BookmarkPanel } from './panel/bookmark-panel';
 import { FolderMenuWindow } from './bookmarks/folder-menu-window';
 import { SelectionCardOverlay } from './translate/selection-card-overlay';
-import {
-  StatusBarWindowRegistry,
-  type StatusBarBallConfig,
-  type StatusBarWindowManager,
-} from './status-bar/window-registry';
-import { popupBallMenu } from './status-bar/ball-menu';
+import { StatusBarWindowRegistry, type StatusBarWindowManager } from './status-bar/window-registry';
 import type { SelectionRect } from './translate/selection-rect';
 import { TrayManager } from './tray';
 import { displayNameForLocale } from '../shared/brand';
@@ -672,25 +667,6 @@ function handleTransitDragData(
 }
 
 /**
- * 读取悬浮球配置（主题 + 上下/左右灵敏度）。
- */
-function readBallConfig(): StatusBarBallConfig {
-  const v = ctx.settingsManager.get('ui.statusBall.sensitivityVertical');
-  const h = ctx.settingsManager.get('ui.statusBall.sensitivityHorizontal');
-  const theme = (ctx.settingsManager.get('theme') as 'light' | 'dark' | undefined) ?? 'light';
-  const sensitivityVertical =
-    typeof v === 'number' && Number.isFinite(v) ? Math.max(0.1, Math.min(5, v)) : 1;
-  const sensitivityHorizontal =
-    typeof h === 'number' && Number.isFinite(h) ? Math.max(0.1, Math.min(5, h)) : 1;
-  return { theme, sensitivityVertical, sensitivityHorizontal };
-}
-
-/** 下发悬浮球配置到每个浏览器窗口。 */
-export function sendBallConfig(): void {
-  ctx.statusBars?.sendConfigAll();
-}
-
-/**
  * 标签内存自动回收阈值（分钟，0 = 关闭；缺失/非法回退默认 30）。
  * 设置页修改后下一轮扫描即生效（idle-reclaimer 每轮重新读取）。
  */
@@ -699,7 +675,7 @@ export function readAutoReleaseMinutes(): number {
 }
 
 /**
- * 执行标签维护动作（悬浮球右键菜单入口，2026-12-04 用户指令）。
+ * 标签维护动作入口（工作区图标右键菜单，2026-12-08 用户指令）。
  *
  * 关闭/冷冻/解冻/释放全部在主进程完成，不回流渲染层；执行完把统计推给该窗口
  * 渲染层做 toast 反馈——「一键释放」没有任何视觉变化，缺少反馈用户会以为没生效。
@@ -722,32 +698,12 @@ export async function runTabMaintenance(
       result = tabManager.unfreezeAllTabs(windowId);
       break;
     default:
-      // 球菜单只发窗口级动作；工作区级（freeze-/unfreeze-workspace）走 tab.maintenance
+      // 菜单只发窗口级动作；工作区级（freeze-/unfreeze-workspace）走 tab.maintenance
       result = tabManager.releaseIdleTabs(windowId, 0);
   }
   const owner = ctx.windowManager.getWindow(windowId)?.browserWindow;
   owner?.webContents.send('tab:maintenance', { action, ...result });
   log.info('tab maintenance', { windowId, action, ...result });
-}
-
-/**
- * 滚动活跃网页（悬浮球拖动调用）。
- * dx/dy 为像素位移，正值向右/向下。在页面上下文执行 window.scrollBy。
- */
-export function scrollActivePage(dx: number, dy: number, windowId?: number): void {
-  if (dx === 0 && dy === 0) return;
-  try {
-    const entry =
-      windowId === undefined ? windowManager.getAllWindows()[0] : windowManager.getWindow(windowId);
-    if (!entry) return;
-    const tab = tabManager.getActiveTabInPane(entry.id, getFocusedPane(entry.id));
-    // P2-7：executeJavaScript 已在 WebContentsLike（必选成员），无需逃逸回 Electron 类型
-    tab?.webContents
-      .executeJavaScript(`window.scrollBy(${Math.round(dx)}, ${Math.round(dy)});`, true)
-      ?.catch(() => undefined);
-  } catch (err) {
-    log.warn('scroll active page failed', { error: String(err) });
-  }
 }
 
 // 应用就绪
@@ -1488,6 +1444,12 @@ void app.whenReady().then(async () => {
           await win.loadFile(join(__dirname, '..', 'renderer', 'panel.html'), { query });
         }
       },
+      // 2026-12-08 用户指令：收藏夹弹窗跟随地址栏对应按钮（收藏夹按钮 / 星标按钮）下方
+      getAnchor: (mode) =>
+        ctx.statusBars?.getPanelAnchor(
+          mainWindow.id,
+          mode === 'picker' ? 'bookmarkPicker' : 'bookmarks',
+        ) ?? null,
     });
 
     // 初始化收藏栏文件夹菜单子窗口（独立子窗口，定位在文件夹按钮下方，
@@ -1510,7 +1472,7 @@ void app.whenReady().then(async () => {
       },
     });
 
-    // 每个浏览器窗口独立的底部悬浮状态栏 / 悬浮球。
+    // 每个浏览器窗口独立的标题栏地址栏（独立透明子窗口）。
     // 主渲染进程、子窗口 IPC 和布局/全屏事件都按 windowId 路由。
     ctx.disposeEryaPreview = installEryaPreview(ctx, {
       rendererDir: join(__dirname, '..', 'renderer'),
@@ -1548,20 +1510,6 @@ void app.whenReady().then(async () => {
           });
         }
       },
-      onLoadBall: async (win, windowId) => {
-        const isDev = !app.isPackaged && process.env.NODE_ENV !== 'production';
-        if (isDev) {
-          const base = process.env.URCHIN_RENDERER_URL ?? 'http://localhost:5173';
-          const u = new URL(base);
-          u.searchParams.set('view', 'statusbar-ball');
-          u.searchParams.set('windowId', String(windowId));
-          await win.loadURL(u.toString());
-        } else {
-          await win.loadFile(join(__dirname, '..', 'renderer', 'index.html'), {
-            query: { view: 'statusbar-ball', windowId: String(windowId) },
-          });
-        }
-      },
       onOverlayAction: (windowId, action) => {
         const owner = windowManager.getWindow(windowId)?.browserWindow;
         owner?.webContents.send('ui.statusbar.action', action);
@@ -1573,33 +1521,6 @@ void app.whenReady().then(async () => {
           }
         }
       },
-      // 悬浮球右键菜单（2026-12-04 用户指令）：原生菜单 + 四个标签维护动作。
-      // 作用域固定为本窗口的全部工作区（菜单在哪个窗口的球上弹出就作用于哪个窗口）；
-      // 冷冻/解冻按当前状态二选一：窗口内该冷的都冷了，冷冻项自动变为解冻
-      //（用户在菜单里看到的永远是「下一步能做的那件事」）。
-      onBallContextMenu: (windowId, ballWindow) => {
-        const freeze = tabManager.getFreezeMenuState(windowId);
-        popupBallMenu(
-          ballWindow,
-          {
-            closeAll: () => {
-              void runTabMaintenance(windowId, 'close-all');
-            },
-            freezeAll: () => {
-              void runTabMaintenance(windowId, 'freeze-all');
-            },
-            unfreezeAll: () => {
-              void runTabMaintenance(windowId, 'unfreeze-all');
-            },
-            releaseIdle: () => {
-              void runTabMaintenance(windowId, 'release-idle');
-            },
-          },
-          { freezeMode: freeze.frozen > 0 && freeze.freezable === 0 ? 'unfreeze' : 'freeze' },
-        );
-      },
-      getBallConfig: readBallConfig,
-      scrollPage: (windowId, dx, dy) => scrollActivePage(dx, dy, windowId),
       getActiveContents: (windowId) =>
         tabManager.getActiveTabInPane(windowId, getFocusedPane(windowId))?.webContents,
     });
@@ -1612,9 +1533,6 @@ void app.whenReady().then(async () => {
       ctx.statusBars.syncState(mainWindow.id, ctx.pendingStatusBarState);
       ctx.pendingStatusBarState = undefined;
     }
-    ctx.settingsManager.on('changed', (key: string) => {
-      if (key.startsWith('ui.statusBall.') || key === 'theme') sendBallConfig();
-    });
 
     // 划词翻译结果卡（独立透明子窗口，悬浮于网页之上；§12.3 悬浮窗化落地）。
     // 懒创建：首次划词翻译时由 show() 创建，✕ 关闭只隐藏复用。

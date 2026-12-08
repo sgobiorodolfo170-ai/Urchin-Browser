@@ -17,7 +17,7 @@ export const CI_WINDOW_SIZE = { width: 1024, height: 720 } as const;
  * 压成 width:0）**只在窄窗口复现**，于是「本机全绿、CI 四红」。E2E 主动把窗口设成 CI 尺寸，
  * 同一份用例在两种环境下断言同一个布局，不再依赖 runner 屏幕大小。
  *
- * 主窗口识别：URL 不带 `view` 查询参数（状态栏 / 悬浮球 / 剪藏面板都是 `?view=xxx`）。
+ * 主窗口识别：URL 不带 `view` 查询参数（地址栏 / 剪藏面板都是 `?view=xxx`）。
  */
 export async function setMainWindowSize(
   electronApp: ElectronApplication,
@@ -43,7 +43,7 @@ export async function setMainWindowSize(
  * 把 `visible: true` 推给主进程，`StatusBarOverlay.applyVisibility` 才 `open()` 窗口。
  * 因此 `domcontentloaded` 之后立刻找 `?view=statusbar` 页面是**必然的竞态**：本机快机器
  * 通常碰巧赢，CI 冷启动（首个用例 + AV 扫 2MB bundle）会输——2026-11-09 CI 的
- * `bookmark-folder-delete` 首跑即此形态（`windows: [main, ?view=statusbar-ball]`），重试才绿。
+ * `bookmark-folder-delete` 首跑即此形态（`windows: [main, ?view=statusbar]`），重试才绿。
  *
  * 判据用「#root 已有子节点」而不是「新建标签可见」：后者依赖右侧栏是否展开，
  * 各 spec 的前置状态不同；React 提交 = 副作用已跑 = sync 已发。
@@ -55,10 +55,10 @@ export async function waitForShellReady(window: Page, timeout = 15_000): Promise
 /**
  * 判定是否为「状态栏」窗口。
  *
- * ⚠ 不能用 `url.includes('view=statusbar')`：悬浮球的 URL 是
- * `?view=statusbar-ball`，同样命中该子串，而 `windows().find()` 会先拿到球窗口
- * （里面没有地址栏），导致回退到主窗口后超时——这是 2026-10-27 CI E2E
- * 「导航到 URL / 关闭标签」等用例失败的根因。此处按查询参数精确比对。
+ * ⚠ 不能用 `url.includes('view=statusbar')`：其它子窗口同样可能命中该子串，
+ * 而 `windows().find()` 会先拿到没有地址栏的窗口，导致回退到主窗口后超时——
+ * 这是 2026-10-27 CI E2E「导航到 URL / 关闭标签」等用例失败的根因。
+ * 此处按查询参数精确比对。
  */
 export function isStatusBarUrl(url: string, ownerWindowId?: number): boolean {
   try {

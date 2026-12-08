@@ -90,8 +90,7 @@ describe('SettingsManager', () => {
     // 默认项（language/searchEngine/downloadsPath/data.directory/blockTrackers/doNotTrack/blockAds/links.openInNewTab/
     //   pi.model/pi.apiKey/pi.providerId/pi.baseUrl/
     //   debug.sidebarHoverDelay/ui.rightSidebarAutoExpand/ui.rightSidebarWidth/ui.leftSidebarWidth 侧栏宽度/
-    //   ui.statusBall.sensitivityVertical/ui.statusBall.sensitivityHorizontal 悬浮球灵敏度/
-    //   theme 悬浮球主题/home.frequentSites/home.frequentSiteOrder/home.recentSiteOrder/
+    //   theme 主题/home.frequentSites/home.frequentSiteOrder/home.recentSiteOrder/
     //   window.bounds 窗口几何记忆，主进程内部状态/
     //   translate.targetLang/translate.engine/translate.autoTranslate 网页翻译 dev.79/
     //   ui.workspaceSwitcherMode 折叠态工作区切换模式 TP7/
@@ -104,7 +103,7 @@ describe('SettingsManager', () => {
     //   transit.items 中转区项目索引/
     //   ui.minimizeToTray 关闭窗口驻留托盘默认关闭 2026-11-10/
     //   tabs.autoReleaseMinutes 标签内存自动回收阈值 2026-12-04） + 自定义 1 项
-    expect(entries).toHaveLength(49);
+    expect(entries).toHaveLength(47);
     expect(mgr.get('home.frequentSiteOrder')).toEqual([]);
     expect(mgr.get('home.recentSiteOrder')).toEqual([]);
 
@@ -187,8 +186,6 @@ describe('SettingsManager', () => {
     expect(mgr.get('ui.rightSidebarWidth')).toBe(120);
     expect(mgr.get('ui.leftSidebarWidth')).toBe(120);
     expect(mgr.get('debug.sidebarHoverDelay')).toBe(60);
-    expect(mgr.get('ui.statusBall.sensitivityVertical')).toBe(1);
-    expect(mgr.get('ui.statusBall.sensitivityHorizontal')).toBe(1);
     expect(mgr.get('theme')).toBe('light');
   });
 
@@ -215,16 +212,14 @@ describe('SettingsManager', () => {
     first.set('session.lastTabs', lastTabs);
     first.set('workspaces.registry', registry);
     first.set('ui.rightSidebarWidth', 240);
-    first.set('ui.statusBall.sensitivityVertical', 5);
-    first.set('ui.statusBall.sensitivityHorizontal', 2.5);
+    first.set('ui.workspaceSwitcherMode', 'wheel');
 
     // 重启场景：同一持久化存储新建实例，构造时必须读回已保存值
     const restarted = new SettingsManager(persistence);
     expect(restarted.get('session.lastTabs')).toEqual(lastTabs);
     expect(restarted.get('workspaces.registry')).toEqual(registry);
     expect(restarted.get('ui.rightSidebarWidth')).toBe(240);
-    expect(restarted.get('ui.statusBall.sensitivityVertical')).toBe(5);
-    expect(restarted.get('ui.statusBall.sensitivityHorizontal')).toBe(2.5);
+    expect(restarted.get('ui.workspaceSwitcherMode')).toBe('wheel');
   });
 
   it('getAll: entries contain key and value fields', () => {

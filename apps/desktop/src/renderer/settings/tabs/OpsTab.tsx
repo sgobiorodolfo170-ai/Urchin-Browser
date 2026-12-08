@@ -149,7 +149,7 @@ function describeUpdateStatus(state: UpdateStateView | null, actionError: string
 }
 
 /**
- * 「操作」选项卡：侧栏/工作区/悬浮球设置。
+ * 「操作」选项卡：标题栏/侧栏/工作区/标签页设置。
  */
 export function OpsTab({
   entries,
@@ -158,11 +158,6 @@ export function OpsTab({
   readonly entries: Record<string, unknown>;
   readonly onChange: (key: string, value: unknown) => void;
 }) {
-  const sensVRaw = entries['ui.statusBall.sensitivityVertical'];
-  const ballSensV = typeof sensVRaw === 'number' && Number.isFinite(sensVRaw) ? sensVRaw : 1;
-  const sensHRaw = entries['ui.statusBall.sensitivityHorizontal'];
-  const ballSensH = typeof sensHRaw === 'number' && Number.isFinite(sensHRaw) ? sensHRaw : 1;
-
   return (
     <section>
       <h1 className="mb-4 text-2xl font-semibold">操作</h1>
@@ -203,78 +198,6 @@ export function OpsTab({
         entries={entries}
         onChange={onChange}
       />
-
-      {/* 地址栏悬浮球滚动灵敏度设置 */}
-      <div className="mt-6 rounded-md border border-border bg-surface-secondary px-4 py-3">
-        <div className="text-sm font-medium">地址栏悬浮球滚动灵敏度</div>
-        <div className="mt-0.5 text-xs text-text-secondary">
-          调整拖动悬浮球时的网页滚动速度。上下、左右分别设置，范围 0.1–5.0，默认 1.0。
-        </div>
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div className="flex items-center gap-3">
-            <span className="w-10 text-xs text-text-secondary">上下</span>
-            <input
-              type="range"
-              min={0.1}
-              max={5}
-              step={0.1}
-              className="flex-1"
-              value={ballSensV}
-              onChange={(e) => {
-                const n = Number.parseFloat(e.target.value);
-                if (Number.isFinite(n)) {
-                  onChange('ui.statusBall.sensitivityVertical', Math.max(0.1, Math.min(5, n)));
-                }
-              }}
-            />
-            <input
-              type="number"
-              min={0.1}
-              max={5}
-              step={0.1}
-              className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-sm text-text outline-none focus:border-primary"
-              value={ballSensV}
-              onChange={(e) => {
-                const n = Number.parseFloat(e.target.value);
-                if (Number.isFinite(n)) {
-                  onChange('ui.statusBall.sensitivityVertical', Math.max(0.1, Math.min(5, n)));
-                }
-              }}
-            />
-          </div>
-          <div className="flex items-center gap-3">
-            <span className="w-10 text-xs text-text-secondary">左右</span>
-            <input
-              type="range"
-              min={0.1}
-              max={5}
-              step={0.1}
-              className="flex-1"
-              value={ballSensH}
-              onChange={(e) => {
-                const n = Number.parseFloat(e.target.value);
-                if (Number.isFinite(n)) {
-                  onChange('ui.statusBall.sensitivityHorizontal', Math.max(0.1, Math.min(5, n)));
-                }
-              }}
-            />
-            <input
-              type="number"
-              min={0.1}
-              max={5}
-              step={0.1}
-              className="h-8 w-16 rounded-md border border-border bg-surface px-2 text-sm text-text outline-none focus:border-primary"
-              value={ballSensH}
-              onChange={(e) => {
-                const n = Number.parseFloat(e.target.value);
-                if (Number.isFinite(n)) {
-                  onChange('ui.statusBall.sensitivityHorizontal', Math.max(0.1, Math.min(5, n)));
-                }
-              }}
-            />
-          </div>
-        </div>
-      </div>
     </section>
   );
 }

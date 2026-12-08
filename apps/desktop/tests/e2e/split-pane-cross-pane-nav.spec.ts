@@ -232,7 +232,7 @@ test('右栏独立工作区在主页点书签时，网页落在右栏而非左�
     // BrowserView 按 tab.paneId 计算 bounds（view-integration.ts:423），归属错误
     // 就会画在左半区——正是用户看到「网页出现在左栏」的直接成因。
     //
-    // 窗口定位注意：BrowserWindow.getAllWindows() 同时包含悬浮状态栏/悬浮球等
+    // 窗口定位注意：BrowserWindow.getAllWindows() 同时包含标题栏地址栏等子窗口
     // 辅助窗口（它们不经过 WindowManager，直接用 new BrowserWindow 创建，且加载
     // 同一份 renderer 产物）。因此不能按索引取 [0]，必须挑出真正持有网页视图的
     // 那个窗口——主窗口是唯一挂载 WebContentsView 的。

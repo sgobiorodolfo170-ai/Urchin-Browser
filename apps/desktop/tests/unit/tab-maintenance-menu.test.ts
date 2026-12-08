@@ -1,11 +1,11 @@
 /**
- * 悬浮球右键维护菜单单元测试（2026-12-04 用户指令）。
+ * 工作区图标右键维护菜单单元测试（2026-12-08 用户指令：由悬浮球菜单迁入右侧边栏）。
  *
  * 验证：
  * 1. 模板为「一键关闭 / 一键冷冻(或解冻) / 分隔线 / 一键释放」固定顺序与文案；
  * 2. 每项点击触发对应动作（动作由主进程注入，直接作用于 TabManager）；
  * 3. 菜单状态切换：该冷的都冷了 → 第二项变为「一键解冻」并调 unfreezeAll；
- * 4. popupBallMenu 用球窗口弹出原生菜单。
+ * 4. popupTabMaintenanceMenu 用主窗口弹出原生菜单。
  */
 import { describe, it, expect, vi } from 'vitest';
 import type { BrowserWindow, MenuItemConstructorOptions } from 'electron';
@@ -29,7 +29,10 @@ vi.mock('electron', () => ({
   },
 }));
 
-import { buildBallMenuTemplate, popupBallMenu } from '../../src/main/status-bar/ball-menu';
+import {
+  buildTabMaintenanceMenuTemplate,
+  popupTabMaintenanceMenu,
+} from '../../src/main/tabs/maintenance-menu';
 
 function createActions() {
   return {
@@ -40,9 +43,9 @@ function createActions() {
   };
 }
 
-describe('悬浮球维护菜单', () => {
+describe('工作区维护菜单', () => {
   it('lists close / freeze / release in the documented order', () => {
-    const template = buildBallMenuTemplate(createActions(), { freezeMode: 'freeze' });
+    const template = buildTabMaintenanceMenuTemplate(createActions(), { freezeMode: 'freeze' });
 
     expect(template.map((item) => item.type ?? 'item')).toEqual([
       'item',
@@ -56,7 +59,7 @@ describe('悬浮球维护菜单', () => {
   });
 
   it('switches the freeze item to unfreeze when everything freezable is frozen', () => {
-    const template = buildBallMenuTemplate(createActions(), { freezeMode: 'unfreeze' });
+    const template = buildTabMaintenanceMenuTemplate(createActions(), { freezeMode: 'unfreeze' });
 
     expect(template[1]!.label).toContain('一键解冻');
     expect(template[1]!.label).not.toContain('一键冷冻');
@@ -65,7 +68,7 @@ describe('悬浮球维护菜单', () => {
 
   it('routes each item to its action', () => {
     const actions = createActions();
-    const template = buildBallMenuTemplate(actions, { freezeMode: 'freeze' });
+    const template = buildTabMaintenanceMenuTemplate(actions, { freezeMode: 'freeze' });
 
     (template[0]!.click as () => void)();
     (template[1]!.click as () => void)();
@@ -79,7 +82,7 @@ describe('悬浮球维护菜单', () => {
 
   it('routes the unfreeze item to unfreezeAll in unfreeze mode', () => {
     const actions = createActions();
-    const template = buildBallMenuTemplate(actions, { freezeMode: 'unfreeze' });
+    const template = buildTabMaintenanceMenuTemplate(actions, { freezeMode: 'unfreeze' });
 
     (template[1]!.click as () => void)();
 
@@ -87,12 +90,12 @@ describe('悬浮球维护菜单', () => {
     expect(actions.freezeAll).not.toHaveBeenCalled();
   });
 
-  it('pops the menu on the ball window', () => {
-    const win = { id: 'ball-window' } as unknown as BrowserWindow;
+  it('pops the menu on the main window', () => {
+    const win = { id: 'main-window' } as unknown as BrowserWindow;
     const popup = vi.fn();
     menuRuntime.popup = popup;
 
-    popupBallMenu(win, createActions(), { freezeMode: 'freeze' });
+    popupTabMaintenanceMenu(win, createActions(), { freezeMode: 'freeze' });
 
     expect(menuRuntime.template).not.toBeNull();
     expect(popup).toHaveBeenCalledWith({ window: win });

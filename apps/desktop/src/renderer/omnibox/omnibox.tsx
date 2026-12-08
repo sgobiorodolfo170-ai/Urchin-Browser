@@ -398,6 +398,41 @@ export function Omnibox({
     });
   }, []);
 
+  // 功能按钮锚点（2026-12-08 用户指令）：收藏夹 / 星标 / 剪藏 / 下载弹窗由主进程
+  // 以子窗口创建，位置需跟随地址栏上对应按钮的下方，故每次布局后上报按钮矩形。
+  const bookmarkPickerRef = useRef<HTMLButtonElement>(null);
+  const bookmarksRef = useRef<HTMLButtonElement>(null);
+  const clipRef = useRef<HTMLButtonElement>(null);
+  const downloadRef = useRef<HTMLButtonElement>(null);
+  const anchorsSent = useRef('');
+  useEffect(() => {
+    // 仅地址栏悬浮层窗口需要上报（Omnibox 也可能被其它视图复用）。
+    if (document.documentElement.dataset.window !== 'statusbar') return;
+    const rectOf = (el: HTMLElement | null) => {
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    };
+    const report = () => {
+      const payload = {
+        bookmarkPicker: rectOf(bookmarkPickerRef.current),
+        bookmarks: rectOf(bookmarksRef.current),
+        clip: rectOf(clipRef.current),
+        download: rectOf(downloadRef.current),
+      };
+      const serialized = JSON.stringify(payload);
+      if (serialized === anchorsSent.current) return;
+      anchorsSent.current = serialized;
+      void window.urchin.invoke('ui.statusbar.anchors', payload).catch((e) => {
+        log.error('Failed to report panel anchors:', e);
+      });
+    };
+    report();
+    // 悬浮层窗口自身尺寸变化（侧栏拖宽、窗口缩放）不触发 React 重渲染，需单独补报。
+    window.addEventListener('resize', report);
+    return () => window.removeEventListener('resize', report);
+  });
+
   return (
     <div
       className={cn(
@@ -448,6 +483,7 @@ export function Omnibox({
         )}
         {/* 收藏按钮：嵌入地址输入框最右边 */}
         <button
+          ref={bookmarkPickerRef}
           type="button"
           className="flex shrink-0 items-center rounded p-0.5 hover:bg-surface-secondary disabled:opacity-40"
           onClick={() => onBookmarkToggle?.()}
@@ -713,8 +749,9 @@ export function Omnibox({
       )}
 
       {/* 收藏夹按钮：点击切换悬浮面板（独立子窗口，由主进程 BookmarkPanel 管理，
-       *  自下而上弹出、悬浮置顶于网页之上，只覆盖右下角弹窗面积） */}
+       *  悬浮置顶于网页之上，位置跟随本按钮下方） */}
       <button
+        ref={bookmarksRef}
         type="button"
         className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text"
         onClick={handlePanelToggle}
@@ -739,6 +776,7 @@ export function Omnibox({
 
       {/* 剪藏按钮：截图之后（M26）。点击打开独立剪藏面板，支持 Markdown / MHTML / PDF / 截图 */}
       <button
+        ref={clipRef}
         type="button"
         className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text disabled:opacity-40 disabled:hover:bg-transparent"
         onClick={() => onClip?.()}
@@ -750,6 +788,7 @@ export function Omnibox({
       </button>
 
       <button
+        ref={downloadRef}
         type="button"
         className="flex shrink-0 items-center justify-center rounded-md p-1.5 text-text-secondary hover:bg-surface-secondary hover:text-text"
         onClick={() => onDownload?.()}
@@ -801,9 +840,9 @@ export function Omnibox({
         </div>
       )}
 
-      {/* 补全建议面板（向上弹出：地址栏位于窗口底部，向下会被 overflow-hidden 裁剪） */}
+      {/* 补全建议面板（地址栏位于标题栏，向下弹出） */}
       {!erya?.active && isFocused && suggestions.length > 0 && (
-        <div className="ui-omnibox-suggestions absolute bottom-full left-0 right-0 z-50 mb-1 max-h-80 overflow-y-auto rounded-md border border-border bg-surface shadow-dropdown">
+        <div className="ui-omnibox-suggestions absolute left-0 right-0 top-full z-50 mt-1 max-h-80 overflow-y-auto rounded-md border border-border bg-surface shadow-dropdown">
           {suggestions.map((sug, idx) => (
             <button
               key={`${sug.type}-${idx}`}

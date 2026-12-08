@@ -71,7 +71,7 @@ async function listWindows(electronApp: ElectronApplication): Promise<{
 /**
  * 判定窗口是否为底部悬浮状态栏。
  *
- * ⚠ 不能用 includes('view=statusbar')：悬浮球是 `?view=statusbar-ball`，会误命中。
+ * ⚠ 必须按查询参数精确比对 view=statusbar，避免误命中其它子窗口。
  */
 function isStatusBarUrl(url: string): boolean {
   try {
@@ -109,9 +109,8 @@ test('收藏夹按钮弹出悬浮面板（子窗口置顶于网页之上）', as
     });
     await window.waitForTimeout(2500);
 
-    // 面板打开前的状态：主窗口 + 悬浮球 + 底部悬浮状态栏（dev.120 起悬浮球是
-    // 独立窗口，窗口总数恒为 3，不再随「是否外部页」变化）。
-    // 因此不用魔法数字断言总数，只断言「状态栏窗口存在」+ 记录基线供后续相对比较。
+    // 面板打开前的状态：主窗口 + 标题栏地址栏子窗口。
+    // 不用魔法数字断言总数，只断言「地址栏窗口存在」+ 记录基线供后续相对比较。
     await expect
       .poll(async () => (await listWindows(electronApp)).urls.some(isStatusBarUrl), {
         timeout: 15_000,
@@ -147,7 +146,8 @@ test('收藏夹按钮弹出悬浮面板（子窗口置顶于网页之上）', as
     );
     expect(panelBounds).toBeTruthy();
 
-    // 面板定位：网页右缘避让 17px 滚动条 + 8px 间隙，底部贴状态栏上方 8px。
+    // 面板定位：跟随地址栏收藏夹按钮下方（2026-12-08 用户指令）——
+    // 顶边 = 按钮底边 + 8px 间隙；左缘对齐按钮左缘并夹在网页区内。
     const mainBounds = await electronApp.evaluate(({ BrowserWindow, WebContentsView }) => {
       for (const win of BrowserWindow.getAllWindows()) {
         if (win.contentView.children.some((child) => child instanceof WebContentsView)) {
@@ -157,10 +157,26 @@ test('收藏夹按钮弹出悬浮面板（子窗口置顶于网页之上）', as
       return null;
     });
     expect(mainBounds).not.toBeNull();
-    const expectedX = mainBounds!.x + mainBounds!.width - 44 - 17 - panelBounds!.width - 8;
-    const expectedY = mainBounds!.y + mainBounds!.height - 48 - panelBounds!.height - 8;
-    expect(Math.abs(panelBounds!.x - expectedX)).toBeLessThan(2);
-    expect(Math.abs(panelBounds!.y - expectedY)).toBeLessThan(2);
+    const overlayBounds = await electronApp.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => {
+        try {
+          return new URL(w.webContents.getURL()).searchParams.get('view') === 'statusbar';
+        } catch {
+          return false;
+        }
+      });
+      return win ? win.getBounds() : null;
+    });
+    expect(overlayBounds).not.toBeNull();
+    const buttonBox = await statusBar.getByLabel('收藏夹').boundingBox();
+    expect(buttonBox).not.toBeNull();
+    const buttonScreenBottom = overlayBounds!.y + buttonBox!.y + buttonBox!.height;
+    expect(Math.abs(panelBounds!.y - (buttonScreenBottom + 8))).toBeLessThan(2);
+    // 左缘不越过左栏，右缘不越过网页右缘（避让滚动条 + 间隙）
+    expect(panelBounds!.x).toBeGreaterThanOrEqual(mainBounds!.x + 44 - 2);
+    expect(panelBounds!.x + panelBounds!.width).toBeLessThanOrEqual(
+      mainBounds!.x + mainBounds!.width - 44 - 17 - 8 + 2,
+    );
 
     // 3. 网页未被隐藏/让出：BrowserView 尺寸不变（全宽）
     const viewDuring = await readActiveViewBounds(electronApp);

@@ -247,7 +247,7 @@ export function App() {
     return () => clearTimeout(timer);
   }, [actionToast]);
 
-  // 标签维护结果提示（2026-12-04 用户指令）：悬浮球右键菜单在主进程执行
+  // 标签维护结果提示（2026-12-04 用户指令）：工作区图标右键菜单在主进程执行
   // 「一键关闭 / 一键冷冻 / 一键解冻 / 一键释放」后把统计推回来。释放内存没有
   // 视觉变化，没有这条 toast 用户无法判断动作是否生效。
   useEffect(() => {
@@ -1655,6 +1655,16 @@ export function App() {
     workspaceAvatarHoverRef.current = false;
   }, []);
 
+  /**
+   * 工作区图标右键菜单（2026-12-08 用户指令）：原悬浮球右键维护菜单迁入。
+   * 由主进程原生 Menu 弹出（菜单向左展开会覆盖网页区，渲染层浮层会被 BrowserView 盖住）。
+   */
+  const handleWorkspaceMaintenanceMenu = useCallback(() => {
+    void window.urchin.invoke('ui.workspace.maintenanceMenu', {}).catch((error: unknown) => {
+      log.error('Failed to open workspace maintenance menu:', error);
+    });
+  }, []);
+
   // 折叠态工作区总览页开关（handleOpenWorkspacesPage）/ 总览页数据
   // （workspaceOverviewItems）/ 当前工作区标签列表（visibleTabs）均已随工作区
   // 状态收拢进 use-workspaces.ts（见上方 hook 调用点）。
@@ -1779,7 +1789,6 @@ export function App() {
       suggestions: suggestions.map((s) => ({ ...s })),
       toast,
       theme,
-      collapsed: false, // 折叠态由主进程管理，App 恒发 false
     };
   }, [
     isGenOfficeTab,
@@ -2039,6 +2048,7 @@ export function App() {
               }
               onSwitcherPointerEnter={handleWorkspaceAvatarEnter}
               onSwitcherPointerLeave={handleWorkspaceAvatarLeave}
+              onSwitcherContextMenu={handleWorkspaceMaintenanceMenu}
               onToggleSplit={() => void split.toggleSplit()}
               splitEnabled={split.enabled}
             />
@@ -2158,6 +2168,7 @@ export function App() {
                   }
                   onSwitcherPointerEnter={handleWorkspaceAvatarEnter}
                   onSwitcherPointerLeave={handleWorkspaceAvatarLeave}
+                  onSwitcherContextMenu={handleWorkspaceMaintenanceMenu}
                   onToggleSplit={() => void split.toggleSplit()}
                   splitEnabled={split.enabled}
                   windowDrag={windowDrag}

@@ -133,7 +133,12 @@ A.main.push(
     id: 'ipc', k: 'M17', n: 'IPC 路由',
     t: 'packages/ipc-contract · 4,499 行',
     d: ['zod schema 单一真源，registerHandler / typedInvoke 双向校验。'],
-    u: ['181 条通道（显式 167 + 日历 14）、25 个域；另有 6 条契约层外裸 ipcMain.handle 通道未纳入计数（偏差 G-18）', 'preload 只暴露 typedInvoke，不给 ipcRenderer', '通道漂移由类型系统 + 运行时 parse 双重拦截'],
+    u: [
+      '177 条通道（ipcSchema 显式 163 + 日历 14）、25 个域（按通道首段前缀分组）；另有 6 条契约层外裸 ipcMain.handle 通道未纳入计数（偏差 G-18）',
+      '2026-12-08：悬浮球机制删除，移除 6 条通道（ui.statusbar.ball.* 5 条 + ui.statusbar.collapse）；新增 ui.statusbar.anchors（弹窗按钮锚点上报）与 ui.workspace.maintenanceMenu（工作区图标右键维护菜单）',
+      'preload 只暴露 typedInvoke，不给 ipcRenderer',
+      '通道漂移由类型系统 + 运行时 parse 双重拦截',
+    ],
     c: 'packages/ipc-contract/src/',
   },
   {
@@ -158,10 +163,16 @@ A.main.push(
     c: 'src/main/deepseek-harness/',
   },
   {
-    id: 'screenshot', k: '—', n: '截图 / 状态栏 / 缩放',
+    id: 'screenshot', k: '—', n: '截图 / 地址栏 / 缩放',
     t: 'screenshots/ status-bar/ zoom/',
-    d: ['整屏框选截图、底部透明悬浮状态栏与悬浮球、每 webContents 独立 zoomFactor。'],
-    u: ['状态栏是独立透明子窗口，用轻量 chunk 降低内存', '缩放范围 25%-500%'],
+    d: ['整屏框选截图、标题栏地址栏（独立透明子窗口，悬浮于主窗口自绘标题栏带之上）、每 webContents 独立 zoomFactor。'],
+    u: [
+      '地址栏卡片高 = 标题栏高 40px，水平 3/5 中区宽居中；建议 / toast / 页内查找面板向下展开',
+      '收藏夹 / 剪藏 / 下载弹窗跟随地址栏对应按钮下方（ui.statusbar.anchors 上报按钮矩形，无锚点回退旧几何）',
+      '二丫模式窗口铺满「标题栏带 + 网页区」，地址栏仍在标题栏，输入区弹窗位置不随地址栏变化',
+      '地址栏子窗口只加载 StatusBarRoot 轻量 chunk，降低悬浮层内存',
+      '缩放范围 25%-500%',
+    ],
     c: 'src/main/screenshots/, status-bar/, zoom/',
   },
   {
@@ -196,8 +207,8 @@ A.bus = [
 A.procs = [
   {
     id: 'renderer', n: 'Renderer', pkg: 'apps/desktop/src/renderer',
-    d: ['只渲染外壳：侧栏、标签条、地址栏、状态栏、各内部页。网页本体是原生视图，不在这里。'],
-    u: ['99 个 tsx 文件', '状态用 useState + window.urchin.on 订阅主进程推送的镜像', '主窗口外还有 5 个独立视图入口，按 ?view= 分流'],
+    d: ['只渲染外壳：侧栏、标签条、自绘标题栏、各内部页；地址栏是独立子窗口。网页本体是原生视图，不在这里。'],
+    u: ['99 个 tsx 文件', '状态用 useState + window.urchin.on 订阅主进程推送的镜像', '主窗口外还有 5 个独立子窗口入口（4 个按 ?view= 分流 + panel.html）'],
     tag: '崩溃只影响该窗口',
   },
   {
@@ -209,7 +220,7 @@ A.procs = [
 ];
 
 A.subwindows = [
-  { id: 'statusbar', n: '状态栏 / 悬浮球', q: '?view=statusbar' },
+  { id: 'statusbar', n: '标题栏地址栏', q: '?view=statusbar' },
   { id: 'clipperwin', n: '剪藏面板', q: '?view=clipper' },
   { id: 'translatecard', n: '翻译卡', q: '?view=translate-card' },
   { id: 'eryabubble', n: '二丫气泡', q: '?view=erya-assistant' },
@@ -292,8 +303,8 @@ A.stack = [
       ['Vite', '5.4.21', 'main / preload / renderer / pi-web 四目标构建'],
       ['electron-builder', '26.18.0', 'NSIS，仅 Windows x64'],
       ['better-sqlite3', '13.1.1', '主进程同步 SQLite'],
-      ['Vitest', '2.1.9', '单测，265 个文件'],
-      ['Playwright', '1.65.0', 'E2E，37 条 spec'],
+      ['Vitest', '2.1.9', '单测，274 个文件'],
+      ['Playwright', '1.65.0', 'E2E，40 条 spec'],
       ['Tailwind CSS', '3.4.19', '无重型组件库'],
     ],
   },
@@ -380,8 +391,8 @@ A.gaps = [
   {
     sev: 'low', n: '测试文件数 120 已过时',
     doc: 'docs/03 §4.1 采集完整性前提：「apps/desktop 共 120 个测试文件，看 Test Files 是否为 120」',
-    real: '现为 265 个 test 文件（含 49 个 .test.tsx）；判断基准应更新，否则采集不全时可能误判为通过',
-    fix: '改为「以 vitest 实际收集数为准，与 265 数量级对齐」，或直接删掉具体数字只留判断方法',
+    real: '现为 274 个 test 文件（含 50 个 .test.tsx）；判断基准应更新，否则采集不全时可能误判为通过',
+    fix: '改为「以 vitest 实际收集数为准，与 274 数量级对齐」，或直接删掉具体数字只留判断方法',
     c: 'apps/desktop/tests/',
   },
   {
@@ -428,8 +439,8 @@ A.gaps = [
   },
 ];
 A.ipc = {
-  ui: ['ui.find.close','ui.find.open','ui.find.query','ui.layout.setState','ui.panel.close','ui.panel.getPickerContext','ui.panel.saveBookmarkPicker','ui.panel.toggle','ui.pointer.centerInSidebar','ui.sessionLayout.get','ui.sessionLayout.set','ui.splitLayout.get','ui.splitLayout.set','ui.statusbar.action','ui.statusbar.ball.click','ui.statusbar.ball.dragEnd','ui.statusbar.ball.dragStart','ui.statusbar.ball.menu','ui.statusbar.ball.scroll','ui.statusbar.collapse','ui.statusbar.getState','ui.statusbar.setExpanded','ui.statusbar.sync','ui.theme.set','ui.window.dragBy'],
-  tab: ['tab.captureThumbnail','tab.close','tab.create','tab.detachDrag.cancel','tab.detachDrag.start','tab.getPageBackground','tab.goBack','tab.goForward','tab.list','tab.loadUrl','tab.maintenance','tab.moveToPane','tab.reload','tab.reorder','tab.setActive','tab.setFrozen','tab.setPinned','tab.stop','tab.transferToPane'],
+  ui: ['ui.find.close','ui.find.open','ui.find.query','ui.layout.setState','ui.panel.close','ui.panel.getPickerContext','ui.panel.saveBookmarkPicker','ui.panel.toggle','ui.pointer.centerInSidebar','ui.sessionLayout.get','ui.sessionLayout.set','ui.splitLayout.get','ui.splitLayout.set','ui.statusbar.action','ui.statusbar.anchors','ui.statusbar.getState','ui.statusbar.setExpanded','ui.statusbar.sync','ui.theme.set','ui.window.dragBy','ui.workspace.maintenanceMenu'],
+  tab: ['tab.captureThumbnail','tab.close','tab.create','tab.detachDrag.cancel','tab.detachDrag.start','tab.getPageBackground','tab.goBack','tab.goForward','tab.list','tab.loadUrl','tab.maintenance','tab.moveToPane','tab.moveToWorkspace','tab.reload','tab.reorder','tab.setActive','tab.setFrozen','tab.setPinned','tab.stop','tab.transferToPane'],
   mail: ['mail.account.add','mail.account.delete','mail.account.list','mail.account.setPassword','mail.account.test','mail.attachment.fromPath','mail.attachment.select','mail.folder.list','mail.message.fetch','mail.message.list','mail.message.markRead','mail.message.send','mail.message.translate','mail.oauth.config.get','mail.oauth.config.set','mail.oauth.login','mail.source.read'],
   calendar: ['calendar.checkConflicts','calendar.createEvent','calendar.deleteEvent','calendar.dismissReminder','calendar.exportBackup','calendar.findFreeSlots','calendar.getEvent','calendar.importBackup','calendar.listCalendars','calendar.listEvents','calendar.listReminders','calendar.restoreEvent','calendar.saveCalendar','calendar.updateEvent'],
   download: ['download.cancel','download.clear','download.close','download.installMedia','download.list','download.mediaState','download.open','download.pause','download.preview','download.resume','download.scan','download.showInFolder','download.start'],
@@ -437,6 +448,7 @@ A.ipc = {
   clipper: ['clipper.close','clipper.config','clipper.copy','clipper.listSubDirs','clipper.open','clipper.openMhtmlFile','clipper.page','clipper.saveMarkdown','clipper.saveSnapshot'],
   window: ['window.captureUi','window.close','window.create','window.createWithUrl','window.getCurrent','window.getState','window.minimize','window.toggleMaximize'],
   file: ['file.dir','file.open','file.openExternal','file.openPath','file.read','file.saveAs','file.stat','file.write'],
+  'file-association': ['file-association.getStatus','file-association.openSettings','file-association.register','file-association.setDefaultBrowser','file-association.unregister'],
   bookmark: ['bookmark.create','bookmark.delete','bookmark.list','bookmark.move','bookmark.openFolderMenuWindow','bookmark.search','bookmark.update'],
   history: ['history.clear','history.delete','history.list','history.record','history.search'],
   screenshot: ['screenshot.cancel','screenshot.capture','screenshot.confirm','screenshot.dragStart','screenshot.getImageData'],
@@ -458,7 +470,7 @@ A.ipc = {
 A.eryaNote = { channel: 'erya.preview', actions: 36 };
 
 A.domainNote = {
-  ui: '布局/状态栏/主题/查找，最大域',
+  ui: '布局/地址栏/主题/查找 + 工作区图标维护菜单，最大域',
   tab: '标签创建、导航、固定、冷冻、内存释放/维护、跨栏迁移',
   mail: '账号、OAuth、收发信、附件',
   calendar: 'M28 事件 CRUD + 冲突 + 备份',
@@ -467,6 +479,7 @@ A.domainNote = {
   clipper: 'M26 剪藏四种格式',
   window: '窗口生命周期',
   file: '本地文件读写',
+  'file-association': '文件关联登记与默认浏览器',
   bookmark: 'M5 书签 CRUD',
   history: 'M6 历史',
   screenshot: '整屏框选截图',
@@ -599,7 +612,7 @@ function buildProc() {
       frag.appendChild(el('h5', null, '为什么这样做'));
       const ul = el('ul');
       [
-        '状态栏子窗口只加载 StatusBarRoot 轻量 chunk，显著降低悬浮层内存',
+        '地址栏子窗口只加载 StatusBarRoot 轻量 chunk，显著降低悬浮层内存',
         '各视图标题在组件内独立设置，不互相覆盖',
         '所有视图共用同一个全局错误上报安装点（installGlobalErrorLogging）',
       ].forEach((x) => ul.appendChild(el('li', null, x)));

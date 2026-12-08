@@ -62,6 +62,8 @@
     "check:dsh": "node scripts/check-dsh-version.mjs",
     "check:eol": "node scripts/check-eol.mjs",
     "fix:eol": "node scripts/fix-eol.mjs",
+    "sync:overview": "node scripts/sync-project-overview.mjs",
+    "check:overview": "node scripts/sync-project-overview.mjs --check",
     "sync:dsh": "node scripts/fetch-dsh.mjs",
     "e2e": "pnpm --filter @urchin/desktop e2e",
     "e2e:select": "node scripts/e2e-select.mjs",

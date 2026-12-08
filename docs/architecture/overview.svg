@@ -7,13 +7,13 @@
 <path d="M52 92 h256 a12 12 0 0 1 12 12 v10 h-280 v-10 a12 12 0 0 1 12-12z" fill="#5B8DEF"/>
 <text x="54" y="114" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="13.5" font-weight="700" fill="#FFFFFF" text-anchor="start">Renderer · 每窗口 1 个</text>
 <text x="54" y="142" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">只负责「外壳」：左侧功能栏、右侧标签栏、地</text>
-<text x="54" y="159" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">址栏、状态栏，以及 newtab / settings /</text>
+<text x="54" y="159" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">址栏、标题栏，以及 newtab / settings /</text>
 <text x="54" y="176" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="400" fill="#1F2937" text-anchor="start">workspaces / notebook 等内部页。</text>
 <text x="54" y="199" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">状态是主进程推送的镜像（useState +</text>
 <text x="54" y="214" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11" font-weight="400" fill="#5B6472" text-anchor="start">事件订阅），不持有标签与设置的权威数据。</text>
 <rect x="40" y="290" width="280" height="272" rx="12" fill="#EEF4FF" stroke="#5B8DEF" stroke-width="1.5" stroke-dasharray="5 3"/>
 <text x="54" y="312" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="12" font-weight="700" fill="#2B5FC7" text-anchor="start">独立子窗口（同一渲染层，按 ?view= 分流）</text>
-<text x="54" y="336" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">· 状态栏 / 悬浮球：透明置底子窗口</text>
+<text x="54" y="336" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">· 标题栏地址栏：透明子窗口，浮于自绘标题栏</text>
 <text x="54" y="353" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">· 收藏夹面板 · 剪藏面板 · 翻译卡</text>
 <text x="54" y="370" font-family="'Segoe UI','PingFang SC','Microsoft YaHei','Noto Sans SC',sans-serif" font-size="11.5" font-weight="400" fill="#1F2937" text-anchor="start">· 二丫回复气泡：可拖出主窗口独立显示</text>
 <rect x="440" y="92" width="460" height="470" rx="12" fill="#FFF3EA" stroke="#EE7A3C" stroke-width="1.5"/>

@@ -278,10 +278,10 @@ describe('view-integration', () => {
       expect(window.browserWindow.contentView.addChildView).toHaveBeenCalledWith(tab.view);
       expect(tab.view.setBounds).toHaveBeenCalledWith(
         expect.objectContaining({
-          x: 54,
-          y: 50,
-          width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
-          height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+          x: 46,
+          y: 42,
+          width: 800 - 88 - PANE_FOCUS_RING_WIDTH,
+          height: 600 - 40 - PANE_FOCUS_RING_WIDTH,
         }),
       );
       expect(window.browserWindow.webContents.send).toHaveBeenCalledWith(
@@ -350,9 +350,9 @@ describe('view-integration', () => {
 
       expect(tab.view.setBounds).toHaveBeenCalledWith(
         expect.objectContaining({
-          y: 50,
-          width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
-          height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+          y: 42,
+          width: 800 - 88 - PANE_FOCUS_RING_WIDTH,
+          height: 600 - 40 - PANE_FOCUS_RING_WIDTH,
         }),
       );
     });
@@ -624,10 +624,10 @@ describe('HTML5 fullscreen (��Ƕ��Ƶȫ������ UI ��)', ()
     // �ָ����沼�֣��� 8px ���40px �����������Ҳ�����ײ���ַ��������
     expect(tab.view.setBounds).toHaveBeenCalledWith(
       expect.objectContaining({
-        x: 54,
-        y: 50,
-        width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
-        height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+        x: 46,
+        y: 42,
+        width: 800 - 88 - PANE_FOCUS_RING_WIDTH,
+        height: 600 - 40 - PANE_FOCUS_RING_WIDTH,
       }),
     );
   });
@@ -645,10 +645,10 @@ describe('HTML5 fullscreen (��Ƕ��Ƶȫ������ UI ��)', ()
       expect(tab.view.setBounds).toHaveBeenCalledWith(
         // GenOffice ��ǩ��ַ�����أ���ͼ����������ȫ���߶ȣ��Կ�������������
         expect.objectContaining({
-          x: 54,
-          y: 50,
-          width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
-          height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+          x: 46,
+          y: 42,
+          width: 800 - 88 - PANE_FOCUS_RING_WIDTH,
+          height: 600 - 40 - PANE_FOCUS_RING_WIDTH,
         }),
       );
     });
@@ -693,10 +693,10 @@ describe('HTML5 fullscreen (��Ƕ��Ƶȫ������ UI ��)', ()
       expect(tab.view.setBounds).toHaveBeenCalledWith(
         // GenOffice ��ǩ��ַ�����أ���ͼ����������ȫ���߶ȣ��Կ�������������
         expect.objectContaining({
-          x: 54,
-          y: 50,
-          width: 800 - 104 - PANE_FOCUS_RING_WIDTH,
-          height: 600 - 56 - 6 - PANE_FOCUS_RING_WIDTH,
+          x: 46,
+          y: 42,
+          width: 800 - 88 - PANE_FOCUS_RING_WIDTH,
+          height: 600 - 40 - PANE_FOCUS_RING_WIDTH,
         }),
       );
       expect(tab.view.setBounds).not.toHaveBeenCalledWith({

@@ -44,21 +44,25 @@ const DEFAULT_BOTTOM_HEIGHT = 48;
  * - tokens.css 的 --window-frame-width / --window-titlebar-height
  * - components/app-titlebar.tsx 的标题栏高度（由 CSS 变量控制）
  *
- * BrowserView 是独立原生视图，不受渲染层 CSS 裁剪；不按这些尺寸内缩的话，
- * 网页会盖住 8px #F6F2F0 外框与自绘标题栏。
+ * BrowserView 是独立原生视图，不受渲染层 CSS 裁剪；必须按标题栏高度内缩，
+ * 否则网页会盖住自绘标题栏。2026-12-09 起窗口外框宽度为 0（不再留边条）。
  * 非 Windows 保留原生标题栏，不做内缩（0）。
  */
 const USE_CUSTOM_CHROME = process.platform === 'win32';
-export const WINDOW_FRAME_WIDTH = USE_CUSTOM_CHROME ? 8 : 0;
-/** 自绘标题栏高度：与悬浮地址栏卡片等高（status-bar-overlay.ts CARD_HEIGHT = 40；
- * 2026-11-13 用户指令「标题栏高度 = 地址栏高度」），地址栏吸附时恰好覆盖标题栏带。 */
+/**
+ * 窗口外框宽度（px）。2026-12-09 用户指令：取消主窗口四周的悬浮卡片外框/边条，
+ * 网页与侧栏直接贴到窗口边缘，故为 0。保留常量是因为几何计算仍按「外框内缩」建模，
+ * 后续恢复外框时只需改此一处（渲染层需同步 tokens.css 的 --window-frame-width）。
+ */
+export const WINDOW_FRAME_WIDTH = 0;
+/** 自绘标题栏高度：与地址栏卡片等高（status-bar-overlay.ts CARD_HEIGHT = 40；
+ * 2026-11-13 用户指令「标题栏高度 = 地址栏高度」），地址栏恰好覆盖标题栏带。 */
 export const WINDOW_TITLEBAR_HEIGHT = USE_CUSTOM_CHROME ? 40 : 0;
 /**
- * 窗口外壳底部内阴影预留高度（px）。
- * 网页底部留此空隙，露出 .app-window-shell::after 底部内高光/暗边（3D 效果），
- * 避免网页铺到底时遮盖窗口底部外壳阴影。
+ * 窗口外壳底部预留高度（px）。原为 6px，用于露出 .app-window-shell::after 的底部内阴影；
+ * 2026-12-09 取消悬浮卡片效果后网页直接铺到窗口底，改为 0。
  */
-export const SHELL_BOTTOM_INSET = 6;
+export const SHELL_BOTTOM_INSET = 0;
 
 /** 由渲染进程 React 组件渲染的内部 URL 前缀（不显示 BrowserView）。
  *  settings 作为 React 渲染的内部页面；newtab 主页同为 React 渲染；
@@ -180,7 +184,7 @@ export function setSplitLayout(next: Partial<SplitLayoutState>, windowId = 1): S
  * 内容区 = 窗口减去四周外框（frame）与顶部自绘标题栏；再按左右侧栏宽度扣除中间网页区域。
  * 不再减去底部状态栏高度：状态栏改为独立透明子窗口悬浮于网页之上，
  * 网页内容可铺到窗口底部，状态栏不再占用布局高度。
- * 底部额外留 SHELL_BOTTOM_INSET 空隙，露出窗口外壳底部内阴影（3D 效果）。
+ * 2026-12-09 取消外壳 3D 边条后 SHELL_BOTTOM_INSET 为 0，网页直接铺到窗口底。
  * x = frame + leftWidth, y = frame + titlebar,
  * width = windowWidth - 2*frame - leftWidth - rightWidth,
  * height = windowHeight - 2*frame - titlebar - SHELL_BOTTOM_INSET。

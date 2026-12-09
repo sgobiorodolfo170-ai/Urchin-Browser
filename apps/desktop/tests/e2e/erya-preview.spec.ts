@@ -212,13 +212,12 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
         );
       })
       .toBe(true);
-    // 输入区弹窗位置不随地址栏卡片移动（2026-12-08 用户指令）：固定落在窗口底部
-    // 上方 49px（= 旧「卡片高 40 + 内边距 8 + 1px 间隙」）。
+    // 输入区弹窗底部贴主窗口底部（2026-12-09 用户指令）：bottom = 0。
     const composerGeometry = await composerDialog.boundingBox();
     const overlayViewport = await bar.evaluate(() => window.innerHeight);
-    expect(
-      Math.abs(composerGeometry!.y + composerGeometry!.height - (overlayViewport - 49)),
-    ).toBeLessThan(1);
+    expect(Math.abs(composerGeometry!.y + composerGeometry!.height - overlayViewport)).toBeLessThan(
+      1,
+    );
     await expect(bar.locator('.erya-history-message small')).toHaveCount(0);
     await expect(composerDialog).toHaveCSS('border-top-width', '1px');
     await expect(composerDialog).toHaveCSS('border-left-width', '1px');
@@ -282,9 +281,9 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
       )!;
       return { bar: bar.getBounds(), parent: bar.getParentWindow()!.getContentBounds() };
     });
-    // 二丫模式窗口铺满「标题栏带 + 网页区」：窗口顶 = 标题栏顶（内容区顶 + 外框 8px），
-    // 与书签栏是否展开无关（2026-12-08 用户指令：地址栏移入标题栏）。
-    expect(nativeGeometry.bar.y).toBe(nativeGeometry.parent.y + 8);
+    // 二丫模式窗口沿用地址栏基础几何，仅向下延伸到主窗口底部（2026-12-09 用户指令：
+    // 点击二丫按钮时地址栏不得位移；窗口顶仍在标题栏顶上方一个阴影边距处，外框已为 0）。
+    expect(nativeGeometry.bar.y).toBe(nativeGeometry.parent.y - 8);
     await bar.screenshot({ path: join(proof, 'conversation.png') });
     await bar.getByLabel('收起完整会话').click();
     await expect(session).toHaveCount(0);

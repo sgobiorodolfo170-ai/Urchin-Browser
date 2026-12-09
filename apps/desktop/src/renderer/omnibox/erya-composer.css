@@ -1,14 +1,13 @@
-/* 输入区弹窗按固定偏移落在页面底部：位置不随地址栏卡片位置变化
- * （2026-12-08 用户指令：地址栏移入标题栏后输入区屏幕位置保持不变）。
- * bottom = 旧「卡片高 40 + 内边距 8 + 1px 间隙」；left/right 与地址栏卡片同宽
- * （右侧 248px 为提示词预览预留区）。窗口在二丫模式下铺满标题栏带 + 网页区。 */
+/* 输入区弹窗按固定偏移落在页面底部：位置不随地址栏卡片移动
+ * （2026-12-09 用户指令：地址栏移入标题栏后输入区底部贴主窗口底部）。
+ * bottom = 0（贴内容区底），left/right 与地址栏卡片同宽（右侧 256px 为提示词预览预留区）。 */
 .erya-composer {
   position: fixed;
   left: 8px;
   right: 256px;
-  bottom: 49px;
+  bottom: 0;
   z-index: 60;
-  max-height: calc(100vh - 112px);
+  max-height: calc(100vh - 64px);
   overflow-y: auto;
   padding: 12px;
   border: 1px solid var(--color-border);

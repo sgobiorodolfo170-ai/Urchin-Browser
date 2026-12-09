@@ -1,9 +1,10 @@
 /**
  * StatusBarOverlay 几何计算单元测试
  *
- * 覆盖（2026-12-08 用户指令：地址栏移入标题栏，悬浮球删除）：
+ * 覆盖（2026-12-09 用户指令：窗口去边条 + 二丫输入区贴底、地址栏保位）：
  * 1. computeStatusBarBounds：3/5 宽 + 居中 + 卡片顶对齐标题栏顶 + 面板向下展开
- * 2. computeConversationPanelBounds：二丫模式窗口铺满「标题栏带 + 网页区」，底缘不变
+ * 2. computeConversationPanelBounds：二丫模式沿用基础卡片几何、窗口只向下延伸、
+ *    右侧追加预览带、底缘 = 主机内容区底
  * 3. computeStatusBarPanelHeight：建议/提示展开高度
  */
 import { describe, it, expect } from 'vitest';
@@ -15,14 +16,15 @@ import {
 
 const CONTENT = { x: 0, y: 0, width: 1280, height: 800 };
 const LAYOUT = { leftWidth: 44, rightWidth: 44 };
-const FRAME = 8;
+// 2026-12-09 起主窗口外框宽度为 0（取消悬浮卡片边条）
+const FRAME = 0;
 const TITLEBAR = 40;
 const SHADOW_PAD = 8;
 
 describe('status-bar-overlay geometry', () => {
   it('should size bar to 3/5 of middle width plus shadow padding', () => {
-    const middle = 1280 - FRAME * 2 - LAYOUT.leftWidth - LAYOUT.rightWidth; // 1176
-    const barWidth = Math.round(middle * 0.6);
+    const middle = 1280 - FRAME * 2 - LAYOUT.leftWidth - LAYOUT.rightWidth; // 1192
+    const barWidth = Math.round(middle * 0.6); // 715
     const bounds = computeStatusBarBounds({
       contentBounds: CONTENT,
       ...LAYOUT,
@@ -40,7 +42,9 @@ describe('status-bar-overlay geometry', () => {
       panelHeight: 0,
     });
     // 左缘 = frame + leftWidth + (middle - barWidth)/2 - shadowPad
-    expect(bounds.x).toBe(FRAME + LAYOUT.leftWidth + (middle - barWidth) / 2 - SHADOW_PAD);
+    expect(bounds.x).toBe(
+      Math.round(FRAME + LAYOUT.leftWidth + (middle - barWidth) / 2 - SHADOW_PAD),
+    );
   });
 
   it('should place the card top on the title bar top', () => {
@@ -90,13 +94,13 @@ describe('status-bar-overlay geometry', () => {
 
 describe('status-bar-overlay geometry · 窄窗口下地址栏可用（2026-11-09 CI 回归）', () => {
   // 背景：CI 的 runner 屏幕 1024×768，主窗口被压到 1024×720；launch.spec 会展开右侧栏，
-  // 中区只剩 ~604px，旧算法 3/5 → 362px 卡片。卡片内固定件（导航/动作按钮）不参与收缩，
+  // 中区只剩 ~620px，旧算法 3/5 → 372px 卡片。卡片内固定件（导航/动作按钮）不参与收缩，
   // 唯一的弹性项 address <input> 被压成 width:0 —— E2E 四个 spec 因此全红（input×1 box width=0）。
   const CI_CONTENT = { x: 0, y: 0, width: 1024, height: 720 };
   const CI_LAYOUT = { leftWidth: 44, rightWidth: 360 };
 
   it('should keep the card at least min-width when the middle column is narrow', () => {
-    const middle = CI_CONTENT.width - FRAME * 2 - CI_LAYOUT.leftWidth - CI_LAYOUT.rightWidth; // 604
+    const middle = CI_CONTENT.width - FRAME * 2 - CI_LAYOUT.leftWidth - CI_LAYOUT.rightWidth; // 620
     const ratioWidth = Math.round(middle * 0.6) + SHADOW_PAD * 2;
     const bounds = computeStatusBarBounds({
       contentBounds: CI_CONTENT,
@@ -111,7 +115,7 @@ describe('status-bar-overlay geometry · 窄窗口下地址栏可用（2026-11-0
   it('should stay inside the middle column on ultra-narrow windows', () => {
     const content = { x: 0, y: 0, width: 640, height: 480 };
     const layout = { leftWidth: 44, rightWidth: 200 };
-    const middle = content.width - FRAME * 2 - layout.leftWidth - layout.rightWidth; // 380
+    const middle = content.width - FRAME * 2 - layout.leftWidth - layout.rightWidth; // 396
     const bounds = computeStatusBarBounds({
       contentBounds: content,
       ...layout,
@@ -122,11 +126,41 @@ describe('status-bar-overlay geometry · 窄窗口下地址栏可用（2026-11-0
   });
 });
 
-describe('status-bar-overlay 二丫模式窗口（2026-12-08 用户指令：输入区位置不变）', () => {
-  it('should span the title bar band and the page area with an unchanged bottom edge', () => {
-    const panel = computeConversationPanelBounds({ y: 100, height: 900 });
-    expect(panel.y).toBe(100 + FRAME);
-    // 底缘 = 内容区底 − 外框（与旧实现一致，输入区因此保持原屏幕位置）
-    expect(panel.y + panel.height).toBe(100 + 900 - FRAME);
+describe('status-bar-overlay 二丫模式窗口（2026-12-09 用户指令：地址栏保位 + 输入区贴底）', () => {
+  const base = computeStatusBarBounds({
+    contentBounds: CONTENT,
+    ...LAYOUT,
+    panelHeight: 0,
+  });
+
+  it('should keep the address bar card geometry unchanged', () => {
+    const panel = computeConversationPanelBounds({
+      contentBounds: CONTENT,
+      base,
+      previewLaneWidth: 248,
+    });
+    // 点击二丫按钮时地址栏卡片不得位移/变形：x / y / 卡片宽全部沿用基础几何
+    expect(panel.x).toBe(base.x);
+    expect(panel.y).toBe(base.y);
+    expect(panel.width).toBe(base.width + 248);
+  });
+
+  it('should extend the window down to the host content bottom', () => {
+    const panel = computeConversationPanelBounds({
+      contentBounds: CONTENT,
+      base,
+      previewLaneWidth: 248,
+    });
+    // 输入区 bottom:0 → 窗口底缘 = 主机内容区底（外框宽度为 0）
+    expect(panel.y + panel.height).toBe(CONTENT.y + CONTENT.height - FRAME);
+  });
+
+  it('should never shrink below the base card window', () => {
+    const panel = computeConversationPanelBounds({
+      contentBounds: { y: 0, height: 10 },
+      base,
+      previewLaneWidth: 0,
+    });
+    expect(panel.height).toBe(base.height);
   });
 });

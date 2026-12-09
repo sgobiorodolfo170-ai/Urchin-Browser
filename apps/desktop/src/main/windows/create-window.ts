@@ -59,8 +59,8 @@ export function createBrowserWindow(opts: CreateWindowOptions): BrowserWindowLik
   // - 开发模式：从 apps/desktop/build 引用
   const iconPath = resolveAppIconPath();
 
-  // Windows 首版启用无边框窗口：原生标题栏由渲染层自绘标题栏替代，
-  // 从而让 8px #F6F2F0 外框 + 圆角 shell 能包裹「整个窗口（含标题栏）」。
+  // Windows 首版启用无边框窗口：原生标题栏由渲染层自绘标题栏替代。
+  // 2026-12-09 起不再绘制 8px 外框/圆角悬浮卡片，窗口边缘即内容边缘。
   // 非 Windows 保留原生标题栏，避免 macOS/Linux 丢失系统红绿灯/窗口装饰。
   // 不启用 transparent：仓库已有透明 BrowserView 触发 Windows DWM/TDR 的记录，
   // 且不透明窗口仍保留系统阴影与圆角。

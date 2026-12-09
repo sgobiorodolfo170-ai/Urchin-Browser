@@ -21,38 +21,18 @@ html[data-theme='dark'] {
 }
 
 /* ===== 自绘窗口 chrome（Windows frameless） =====
- * 结构：.app-window-frame（8px #F6F2F0 外框）→ .app-window-shell（圆角悬浮层）→ 标题栏 + 内容。
- * 外框亮色为 #F6F2F0，暗色跟随卡片 surface；shell 的投影/内侧高光营造 3D 悬浮层次。
- * 注意：BrowserView 不参与 CSS 裁剪，主进程 view-integration.ts 必须按同样的
- * 外框宽度与标题栏高度内缩网页区域，否则网页会盖住边框/标题栏。 */
+ * 结构：.app-window-frame（外壳根）→ .app-window-shell（内容层）→ 标题栏 + 内容。
+ * 2026-12-09 用户指令：取消主窗口四周的悬浮卡片效果与外框边条——外框无内边距、
+ * 无底色，shell 无圆角、无投影、无内侧高光，窗口边缘即内容边缘。
+ * 注意：BrowserView 不参与 CSS 裁剪，主进程 view-integration.ts 按标题栏高度内缩网页区域。 */
 .app-window-frame {
-  padding: var(--window-frame-width);
-  background: var(--window-frame-background);
+  padding: 0;
+  background: transparent;
 }
 
 .app-window-shell {
   position: relative;
   overflow: hidden;
-  border-radius: var(--window-shell-radius);
-  box-shadow:
-    0 0 0 1px rgba(255, 255, 255, 0.9),
-    0 0 0 2px rgba(15, 23, 42, 0.12),
-    0 1px 3px rgba(15, 23, 42, 0.18);
-}
-
-/* 内侧一圈高光/暗边：模拟玻璃窗口边缘的厚度，弱化纯色块的扁平感 */
-.app-window-shell::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: 70;
-  border-radius: inherit;
-  pointer-events: none;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    inset 1px 0 0 rgba(255, 255, 255, 0.08),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.06),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.12);
 }
 
 .app-titlebar {

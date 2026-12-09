@@ -60,13 +60,10 @@
   /* 自绘窗口 chrome（Windows frameless）：
    * 外框宽度/标题栏高度需与主进程 view-integration.ts 的
    * WINDOW_FRAME_WIDTH / WINDOW_TITLEBAR_HEIGHT 保持同步（BrowserView 内缩）。
-   * 标题栏高度与悬浮地址栏卡片等高（40px，2026-11-13 用户指令）——
-   * 地址栏吸附标题栏时卡片恰好覆盖标题栏带。
-   * 亮色外框为 #F6F2F0；暗色覆盖为 surface，与卡片底色一致。 */
-  --window-frame-width: 8px;
+   * 标题栏高度与悬浮地址栏卡片等高（40px，2026-11-13 用户指令）。
+   * 2026-12-09 用户指令：取消主窗口四周悬浮卡片效果与边条，外框宽度改为 0。 */
+  --window-frame-width: 0px;
   --window-titlebar-height: 40px;
-  --window-shell-radius: 12px;
-  --window-frame-background: #f6f2f0;
 
   /* 阴影 */
   --shadow-dropdown: 0 4px 12px rgba(0, 0, 0, 0.1);
@@ -87,7 +84,6 @@
   --color-surface: #0f172a;
   --color-surface-secondary: #1e293b;
   --color-titlebar: var(--color-surface);
-  --window-frame-background: var(--color-surface);
   --color-text: #f8fafc;
   --color-text-secondary: #94a3b8;
   --color-border: #334155;

@@ -15,11 +15,10 @@
  * 几何：水平沿用「3/5 中区宽、居中」；垂直固定在标题栏带（卡片顶 = 标题栏顶，
  * 卡片高 = 标题栏高 40px），建议/提示/页内查找面板向下展开。
  *
- * 二丫输入区：进入二丫模式时窗口铺满「标题栏带 + 网页区」，地址栏仍在标题栏，
- * 输入区弹窗按固定偏移落在页面底部——其屏幕位置不随地址栏卡片位置变化
- * （2026-12-08 用户指令）。
+ * 二丫输入区：进入二丫模式时窗口向下延伸到主窗口底部（右缘另加 248px 预览带），
+ * 但地址栏卡片的屏幕位置与宽度保持不变；输入区弹窗贴窗口底部（2026-12-09 用户指令）。
  */
-import { BrowserWindow, Menu, clipboard, screen } from 'electron';
+import { BrowserWindow, Menu, clipboard } from 'electron';
 import {
   computeStatusBarCardWidth,
   STATUS_BAR_SHADOW_PAD as SHADOW_PAD,
@@ -36,6 +35,8 @@ const CARD_HEIGHT = WINDOW_TITLEBAR_HEIGHT || 40;
 const SUGGESTIONS_PANEL_HEIGHT = 332;
 /** toast 额外高度 */
 const TOAST_PANEL_HEIGHT = 44;
+/** 二丫模式右侧提示词预览预留宽度（px） */
+const PREVIEW_LANE_WIDTH = 248;
 
 /** 默认状态（悬浮层未收到主渲染同步前使用，visible:false） */
 export const DEFAULT_STATUS_BAR_STATE: StatusBarState = {
@@ -133,17 +134,27 @@ export function computeStatusBarBounds(params: {
 }
 
 /**
- * 二丫模式窗口 bounds 的垂直部分：铺满「标题栏带 + 网页区」。
+ * 二丫模式窗口几何：地址栏卡片保持原屏幕位置不动，窗口只向下延伸到主窗口底部。
  *
- * 窗口底缘与旧实现一致（内容区底 − 外框），输入区弹窗按固定偏移落在页面底部，
- * 因此地址栏卡片移入标题栏后输入区屏幕位置不变。
+ * 2026-12-09 用户指令：
+ * - 点击二丫按钮时地址栏位置必须不变——因此 x / y / 卡片宽度直接沿用普通模式的基础
+ *   bounds（窗口顶仍在标题栏顶上方一个阴影边距处），不再另算一套铺满几何。
+ * - 二丫输入区底部贴主窗口底部——窗口底缘 = 内容区底（外框已取消为 0）。
+ * - 右侧追加 `previewLaneWidth`（248px）透明带，供提示词预览落在输入区右侧；
+ *   不夹取屏幕边界，宁可窗口右侧超出屏幕也不让地址栏横向位移。
  */
-export function computeConversationPanelBounds(content: { y: number; height: number }): {
-  y: number;
-  height: number;
-} {
-  const top = WINDOW_FRAME_WIDTH;
-  return { y: content.y + top, height: Math.max(1, content.height - WINDOW_FRAME_WIDTH * 2) };
+export function computeConversationPanelBounds(params: {
+  contentBounds: { y: number; height: number };
+  base: { x: number; y: number; width: number; height: number };
+  previewLaneWidth: number;
+}): { x: number; y: number; width: number; height: number } {
+  const bottom = params.contentBounds.y + params.contentBounds.height - WINDOW_FRAME_WIDTH;
+  return {
+    x: params.base.x,
+    y: params.base.y,
+    width: params.base.width + Math.max(0, params.previewLaneWidth),
+    height: Math.max(params.base.height, bottom - params.base.y),
+  };
 }
 
 export class StatusBarOverlay {
@@ -379,21 +390,19 @@ export class StatusBarOverlay {
     if (!parent) return;
     const layout = this.options.getLayout();
     const contentBounds = parent.getContentBounds();
-    const bounds = computeStatusBarBounds({
+    const base = computeStatusBarBounds({
       contentBounds,
       leftWidth: layout.leftWidth,
       rightWidth: layout.rightWidth,
-      panelHeight: this.panelHeight,
+      panelHeight: this.pagePanel ? 0 : this.panelHeight,
     });
-    if (this.pagePanel) {
-      const page = computeConversationPanelBounds(contentBounds);
-      bounds.y = page.y;
-      bounds.height = page.height;
-      // 为提示词预览预留透明区域，聊天面板和输入框仍保持原宽度。
-      const area = screen.getDisplayMatching(bounds).workArea;
-      bounds.width = Math.min(bounds.width + 248, area.width);
-      bounds.x = Math.max(area.x, Math.min(bounds.x, area.x + area.width - bounds.width));
-    }
+    const bounds = this.pagePanel
+      ? computeConversationPanelBounds({
+          contentBounds,
+          base,
+          previewLaneWidth: PREVIEW_LANE_WIDTH,
+        })
+      : base;
     const current = win.getBounds();
     if (
       current.x !== bounds.x ||

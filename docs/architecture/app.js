@@ -654,16 +654,16 @@ function buildStack() {
     h.appendChild(el('span', 'dot'));
     h.appendChild(document.createTextNode(g.n));
     c.appendChild(h);
-    const tbl = el('table');
-    tbl.style.cssText = 'width:100%;border-collapse:collapse;margin-top:10px;font-size:12.5px';
+    const tbl = el('table', 'ov-tbl');
+    tbl.style.cssText = 'width:100%;border-collapse:collapse;margin-top:10px';
     g.rows.forEach(([k, v, note], i) => {
       const tr = el('tr');
       if (i) tr.style.borderTop = '1px solid var(--line)';
       const td1 = el('td', null, k);
       td1.style.cssText = 'padding:7px 10px 7px 0;color:var(--text);width:30%';
-      const td2 = el('td', null, v);
+      const td2 = el('td', 'ov-mono', v);
       td2.style.cssText =
-        'padding:7px 14px 7px 0;font-family:var(--mono);font-size:11.5px;color:var(--accent);width:18%;white-space:nowrap';
+        'padding:7px 14px 7px 0;color:var(--accent);width:18%;white-space:nowrap';
       const td3 = el('td', null, note);
       td3.style.cssText = 'padding:7px 0;color:var(--text-faint)';
       tr.append(td1, td2, td3);
@@ -684,12 +684,11 @@ function buildGaps() {
     .forEach((g) => {
       const c = el('div', 'card card-pad');
       c.style.cssText = 'margin-bottom:11px;border-left:3px solid ' + color[g.sev];
-      const h = el('div');
-      h.style.cssText =
-        'display:flex;align-items:center;gap:9px;font-size:13px;font-weight:620;margin-bottom:9px';
-      const tag = el('span', null, label[g.sev]);
+      const h = el('div', 'ov-h');
+      h.style.cssText = 'display:flex;align-items:center;gap:9px;margin-bottom:9px';
+      const tag = el('span', 'ov-tag', label[g.sev]);
       tag.style.cssText =
-        'font-family:var(--mono);font-size:9.5px;padding:1px 6px;border-radius:4px;border:1px solid ' +
+        'padding:1px 6px;border-radius:4px;border:1px solid ' +
         color[g.sev] +
         ';color:' +
         color[g.sev];
@@ -704,10 +703,9 @@ function buildGaps() {
       ];
       rows.forEach(([k, v]) => {
         const r = el('div');
-        r.style.cssText = 'display:flex;gap:10px;margin-bottom:6px;font-size:12.5px;line-height:1.55';
-        const kk = el('span', null, k);
-        kk.style.cssText =
-          'flex:none;width:56px;color:var(--text-faint);font-family:var(--mono);font-size:10.5px;padding-top:2px';
+        r.style.cssText = 'display:flex;gap:10px;margin-bottom:6px;line-height:1.55';
+        const kk = el('span', 'ov-mono', k);
+        kk.style.cssText = 'flex:none;width:56px;color:var(--text-faint);padding-top:2px';
         const vv = el('span', null, v);
         vv.style.color = 'var(--text-dim)';
         if (k === '建议') vv.style.color = 'var(--green)';
@@ -730,8 +728,8 @@ function buildIpc() {
   const count = $('ipc-count');
 
   Object.keys(A.ipc).forEach((d) => {
-    const b = el('button', 'blk');
-    b.style.cssText = 'padding:4px 9px;font-family:var(--mono);font-size:11px';
+    const b = el('button', 'blk ov-tag');
+    b.style.cssText = 'padding:4px 9px';
     b.textContent = d + ' ' + A.ipc[d].length;
     b.dataset.domain = d;
     b.addEventListener('click', () => {
@@ -752,12 +750,12 @@ function buildIpc() {
       const head = el('div');
       head.style.cssText =
         'display:flex;align-items:baseline;gap:10px;padding:9px 16px;background:rgba(255,255,255,.025);border-top:1px solid var(--line)';
-      const name = el('span', null, d);
-      name.style.cssText = 'font-family:var(--mono);font-size:12px;color:var(--accent);font-weight:600';
-      const note = el('span', null, A.domainNote[d] || '');
-      note.style.cssText = 'font-size:11px;color:var(--text-faint)';
-      const num = el('span', null, hit.length + ' 条');
-      num.style.cssText = 'margin-left:auto;font-family:var(--mono);font-size:10.5px;color:var(--text-faint)';
+      const name = el('span', 'ov-h ov-mono', d);
+      name.style.cssText = 'color:var(--accent);font-weight:600';
+      const note = el('span', 'ov-meta', A.domainNote[d] || '');
+      note.style.cssText = 'color:var(--text-faint)';
+      const num = el('span', 'ov-meta ov-mono', hit.length + ' 条');
+      num.style.cssText = 'margin-left:auto;color:var(--text-faint)';
       head.append(name, note, num);
       list.appendChild(head);
 
@@ -765,9 +763,9 @@ function buildIpc() {
       grid.style.cssText =
         'display:grid;grid-template-columns:repeat(auto-fill,minmax(258px,1fr));gap:5px;padding:10px 16px 13px';
       hit.forEach((c) => {
-        const s = el('code', null, c);
+        const s = el('code', 'ov-code', c);
         s.style.cssText =
-          'display:block;font-size:11px;padding:3px 6px;background:rgba(100,210,255,.055);border:1px solid rgba(100,210,255,.13);border-radius:5px;color:#a9e2ff';
+          'display:block;padding:3px 6px;background:rgba(100,210,255,.055);border:1px solid rgba(100,210,255,.13);border-radius:5px;color:#a9e2ff';
         grid.appendChild(s);
       });
       list.appendChild(grid);

@@ -11,12 +11,15 @@ import {
   getSplitLayout,
   setLayoutState,
   setSplitLayout,
+  SHELL_BOTTOM_INSET,
+  WINDOW_FRAME_WIDTH,
+  WINDOW_TITLEBAR_HEIGHT,
 } from '../../src/main/tabs/view-integration';
 import { PANE_FOCUS_RING_WIDTH, SPLIT_DIVIDER_WIDTH } from '../../src/shared/pane-layout';
 
-const FRAME = 8;
-const TITLEBAR = 40;
-const BOTTOM_INSET = 6;
+const FRAME = WINDOW_FRAME_WIDTH;
+const TITLEBAR = WINDOW_TITLEBAR_HEIGHT;
+const BOTTOM_INSET = SHELL_BOTTOM_INSET;
 
 afterEach(() => {
   setSplitLayout({ enabled: false, ratio: 0.5 });

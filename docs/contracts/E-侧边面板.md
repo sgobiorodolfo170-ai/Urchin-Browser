@@ -55,7 +55,7 @@ export interface ConversationPatch {
 
 ## 3. 与 MessagePort 流式协议的衔接
 
-回顾 [B-ipc-protocol §6.4](./B-进程间通信协议.md#64-renderer-端接收走-zustand-transient-updates)：Renderer 收到 `StreamMessage` 后通过 `sidePanelRef.current?.appendToken(...)` 直接更新 DOM。本节定义 `SidePanelHandle` 的 API 契约。
+回顾 [B-ipc-protocol §6.4](./B-进程间通信协议.md#64-renderer-端接收transient-更新直写-dom不进-react-state)：Renderer 收到 `StreamMessage` 后通过 `sidePanelRef.current?.appendToken(...)` 直接更新 DOM。本节定义 `SidePanelHandle` 的 API 契约。
 
 ```typescript
 // apps/desktop/src/renderer/side-panel/side-panel-ref.ts
@@ -75,8 +75,8 @@ export interface SidePanelHandle {
 
 **SP1 决策落地**：React 组件实现要点：
 - `appendToken` 直接 mutate 一个 `ref` 持有的 DOM 节点 `textContent`（或 `innerHTML` 增量），**不**触发 setState。
-- 每收到 N 个 token 或 200ms 间隔（节流），把累积内容 snapshot 进 Zustand store（持久化用）。
-- streaming 结束（`markComplete`）时把完整内容一次性写回 store 触发正常 re-render。
+- 每收到 N 个 token 或 200ms 间隔（节流），把累积内容 snapshot 进组件 state（持久化用）。
+- streaming 结束（`markComplete`）时把完整内容一次性写回 state 触发正常 re-render。
 
 这避免每 token 都触发 React re-render（性能救命），又保证最终持久化与跨 tab 切换时数据完整。
 

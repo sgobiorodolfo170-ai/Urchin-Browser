@@ -370,7 +370,9 @@ async function pipeProviderStreamToPort(
 }
 ```
 
-### 6.4 Renderer 端接收（走 Zustand transient updates）
+### 6.4 Renderer 端接收（transient 更新：直写 DOM，不进 React state）
+
+> **实装注记（2026-12-09）**：本节代码为**设计期示意**，按 T3 的设计期选择写成 Zustand `create()` 形态；**实装未使用 Zustand**（见 [偏差清单 G-01](../architecture/架构偏差清单.md)）。实装形态：`appendToken` 直接 mutate `ref` 持有的 DOM 节点、不触发 `setState`（见 [契约 E §SP1](./E-侧边面板.md)），流式结束后一次性写回触发正常 re-render。
 
 ```typescript
 // apps/desktop/src/renderer/stores/ai-conversation.ts
@@ -411,7 +413,7 @@ export const useAIConversation = create<AIConversationState>((set, get) => ({
 }));
 ```
 
-**transient updates 的理由（T3 Zustand 决策）**：LLM token 流每秒可能几十次更新，若直接 dispatch 进 React 树会触发连锁 re-render，Side Panel 卡顿。用 `subscribe` 绕开 React 直接更新 DOM 是性能救命。
+**transient 更新的理由**：LLM token 流每秒可能几十次更新，若直接 dispatch 进 React 树会触发连锁 re-render，Side Panel 卡顿。绕开 React 直接更新 DOM 是性能救命（设计期归入 T3 Zustand 决策，实装不依赖 Zustand，见 §6.4 实装注记）。
 
 ## 7. 单向事件推送协议
 

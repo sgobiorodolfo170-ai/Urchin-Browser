@@ -336,7 +336,7 @@ A.gaps = [
     sev: 'high', n: 'Zustand 实际未安装',
     doc: 'docs/03-技术栈 T3：「Zustand ^5 作主全局状态」，决策索引同口径，§6 还写着「Zustand transient updates 示例已落地」',
     real: 'apps/desktop 与全仓源码 zustand 引用数为 0；依赖已于 e1259876（dev.23「清理死依赖」）删除，pnpm-lock.yaml 无此包',
-    fix: 'T3 改为「主进程为唯一真源 + 渲染层 useState 镜像 + settings 键持久化」，并删掉 §6 该条',
+    fix: '✅ 2026-12-09：13 份文档按「主进程唯一真源 + 渲染层 useState 镜像 + settings 键持久化」收口（03 T3/§6、决策索引 T3/TP2、00、02、07、契约 B/D/E/G、新模块接入约束声明、AGENTS §六、邮箱规划、日历方案）；契约代码块保留为设计期示意并加实装注记。是否引入 Zustand 另行立项评估',
     c: 'src/renderer/App.tsx:637 · git show e1259876',
   },
   {

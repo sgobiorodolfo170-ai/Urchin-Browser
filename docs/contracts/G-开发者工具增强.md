@@ -282,7 +282,7 @@ ipcRenderer.on('sidepanel.context_injected', (_e, { content, source }) => {
 
 CDP 事件高频（每秒可能几十次），需节流 + 环形缓冲：
 
-- 网络/控制台事件 200ms batch 进 Zustand store（避免高频 re-render）。
+- 网络/控制台事件 200ms batch 进组件 state / 缓冲（避免高频 re-render）。
 - Ring Buffer 保留最近 1000 条，超出 FIFO 淘汰（避免爆内存）。
 - 详情视图按需展开，不一次性渲染所有 entries。
 

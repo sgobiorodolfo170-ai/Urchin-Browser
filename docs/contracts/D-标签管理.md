@@ -10,7 +10,7 @@
 关键约束：
 - 主进程是 **Single Source of Truth**——所有 tab 状态权威值在主进程。
 - 渲染进程 store 是 **镜像**，从不本地直接 mutate。
-- AI 流式 token **不走这个 store**——走 MessagePort + Zustand transient updates（[contracts/B-ipc-protocol](./B-进程间通信协议.md) §6.4）。
+- AI 流式 token **不走这个镜像**——走 MessagePort + transient 更新（ref 直写 DOM，不进 React state；[contracts/B-ipc-protocol](./B-进程间通信协议.md) §6.4）。
 
 ## 2. 主进程 TabManager
 
@@ -200,7 +200,9 @@ function bindWebContentsEvents(tab: Tab): void {
 
 **TP3 决策理由**：自动 reload 在循环崩溃场景下会死循环耗电耗 CPU，且用户体验糟糕。展示错误页让用户判断是否手动重载更稳健。
 
-## 4. 渲染进程 Zustand store（镜像 + 订阅）
+## 4. 渲染进程状态镜像（镜像 + 订阅）
+
+> **实装注记（2026-12-09）**：本节代码为**设计期示意**，按 T3 的设计期选择写成 Zustand `create()` 形态；**实装未使用 Zustand**（全仓零依赖，见 [偏差清单 G-01](../architecture/架构偏差清单.md)）。实际形态：镜像由 `renderer/App.tsx` 的 `useState`（`tabs` / `activeTabId`）持有，订阅 `window.urchin.on('tab:event', ...)` 并对 `updated` 事件做 16ms 合并后 `setTabs`；`tab:event` 为单点订阅（仅 `App.tsx` 一处）。下文代码仅表达「镜像 + 订阅、不本地 mutate」的契约语义，不作为实装形态参考。
 
 ```typescript
 // apps/desktop/src/renderer/stores/tabs.ts

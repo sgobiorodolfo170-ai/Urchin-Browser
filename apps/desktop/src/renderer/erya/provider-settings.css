@@ -122,6 +122,9 @@
   grid-template-columns: minmax(90px, 0.8fr) minmax(130px, 2fr);
   gap: 12px;
 }
+.provider-basics > label:last-child {
+  grid-column: 1 / -1;
+}
 .provider-current {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

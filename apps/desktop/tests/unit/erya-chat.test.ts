@@ -12,7 +12,7 @@ import type {
 } from '../../src/main/erya/conversation-contract';
 import { EryaModelSettingsStore } from '../../src/main/erya/model-settings';
 import { EryaOutboundGate } from '../../src/main/erya/outbound-gate';
-async function fixture(persistence?: EryaConversationPersistence) {
+async function fixture(persistence?: EryaConversationPersistence, protocol?: 'responses') {
   const records = new Map<string, unknown>(),
     secrets = new Map<string, string>();
   const store = new EryaModelSettingsStore(
@@ -36,7 +36,8 @@ async function fixture(persistence?: EryaConversationPersistence) {
     },
   );
   const bodies: string[] = [],
-    headers: string[] = [];
+    headers: string[] = [],
+    paths: string[] = [];
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (chunk: Buffer) => {
@@ -45,12 +46,26 @@ async function fixture(persistence?: EryaConversationPersistence) {
     req.on('end', () => {
       bodies.push(body);
       headers.push(req.headers.authorization ?? '');
+      paths.push(req.url ?? '');
       res.setHeader('content-type', 'application/json');
       res.end(
-        JSON.stringify({
-          choices: [{ message: { content: '普通对话回复' } }],
-          usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
-        }),
+        JSON.stringify(
+          protocol === 'responses'
+            ? {
+                status: 'completed',
+                output: [
+                  {
+                    type: 'message',
+                    content: [{ type: 'output_text', text: '普通对话回复' }],
+                  },
+                ],
+                usage: { input_tokens: 5, output_tokens: 5, total_tokens: 10 },
+              }
+            : {
+                choices: [{ message: { content: '普通对话回复' } }],
+                usage: { prompt_tokens: 5, completion_tokens: 5, total_tokens: 10 },
+              },
+        ),
       );
     });
   });
@@ -63,6 +78,7 @@ async function fixture(persistence?: EryaConversationPersistence) {
     allowLoopbackHttp: true,
     maxOutputTokens: 1024,
     timeoutMs: 2000,
+    ...(protocol ? { protocol } : {}),
   };
   await store.save(settings, 'synthetic-key', null);
   const gate = new EryaOutboundGate(),
@@ -79,6 +95,7 @@ async function fixture(persistence?: EryaConversationPersistence) {
     settings,
     bodies,
     headers,
+    paths,
     usage,
     approve,
     close: async () => {
@@ -159,6 +176,29 @@ describe('二丫普通对话', () => {
       expect((await f.chat.listSummaries()).map((item) => item.messageCount).sort()).toEqual([
         1, 1,
       ]);
+    } finally {
+      await f.close();
+    }
+  });
+  it('uses the Responses endpoint and body when the provider selects that protocol', async () => {
+    const f = await fixture(undefined, 'responses');
+    try {
+      await f.chat.start('协议问题', randomUUID(), () => true);
+      f.approve();
+      await vi.waitFor(() => expect(f.chat.messages[0]?.state).toBe('completed'));
+      expect(f.chat.messages[0]?.response).toBe('普通对话回复');
+      expect(f.paths).toEqual(['/v1/responses']);
+      const body = JSON.parse(f.bodies[0]!) as {
+        instructions: string;
+        input: unknown;
+        max_output_tokens: number;
+      };
+      expect(body.instructions).toEqual(expect.any(String));
+      expect(body.instructions.length).toBeGreaterThan(0);
+      expect(body.input).toEqual([{ role: 'user', content: '协议问题' }]);
+      expect(body.max_output_tokens).toBe(1024);
+      expect(body).not.toHaveProperty('messages');
+      expect(f.usage).toHaveBeenCalledWith(10);
     } finally {
       await f.close();
     }

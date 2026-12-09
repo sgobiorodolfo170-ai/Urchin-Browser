@@ -61,6 +61,21 @@ describe('二丫提供商持久化', () => {
     await f.store.saveCatalog(snapshot.config, [], snapshot.revision);
     expect(f.store.read()?.settings.contextLength).toBeUndefined();
   });
+  it('persists the selected protocol and treats legacy configs as chat completions', async () => {
+    const f = fixture();
+    f.config.providers[0]!.protocol = 'responses';
+    let snapshot = await f.store.saveCatalog(
+      f.config,
+      [{ keyId: f.keyId, credential: 'synthetic-key' }],
+      null,
+    );
+    expect(snapshot.config.providers[0]!.protocol).toBe('responses');
+    expect(f.store.read()?.settings.protocol).toBe('responses');
+    delete snapshot.config.providers[0]!.protocol;
+    snapshot = await f.store.saveCatalog(snapshot.config, [], snapshot.revision);
+    expect(snapshot.config.providers[0]!.protocol).toBeUndefined();
+    expect(f.store.read()?.settings.protocol).toBe('chat-completions');
+  });
   it('normalizes common base URLs, trims pasted keys and keeps secrets out of config and responses', async () => {
     const f = fixture();
     const snapshot = await f.store.saveCatalog(

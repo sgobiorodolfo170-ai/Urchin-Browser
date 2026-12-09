@@ -1,7 +1,7 @@
 /** 宿主内部模型配置；秘密独立存放，绝不读取Pi或通用settings凭据。 */
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { modelSettingsSchema } from '../../shared/erya-model-settings';
+import { modelSettingsSchema, resolveEryaProtocol } from '../../shared/erya-model-settings';
 export { modelSettingsSchema } from '../../shared/erya-model-settings';
 import type { DatabaseFacade, SecretStore } from '../storage/types';
 import {
@@ -49,6 +49,7 @@ export class EryaModelSettingsStore {
         endpoint: normalizeEryaEndpoint(provider.endpoint),
         allowLoopbackHttp: provider.allowLoopbackHttp,
         model: model.model,
+        protocol: resolveEryaProtocol(provider.protocol),
         maxOutputTokens: model.maxOutputTokens,
         timeoutMs: model.timeoutMs,
         contextLength: model.contextLength,
@@ -78,6 +79,7 @@ export class EryaModelSettingsStore {
             id: legacyIds.providerId,
             name: '自定义提供商',
             endpoint: old.settings.endpoint,
+            protocol: resolveEryaProtocol(old.settings.protocol),
             allowLoopbackHttp: old.settings.allowLoopbackHttp,
             keys: [
               {

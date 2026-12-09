@@ -1,6 +1,12 @@
 import { assertEryaOutboundSafe } from './outbound-safety';
 /** 有界、单次的JSON规划适配器；出站确认与业务审批分别由可信宿主处理。 */
 import { createHash } from 'node:crypto';
+import { resolveEryaProtocol } from '../../shared/erya-model-settings';
+import {
+  buildEryaModelBody,
+  eryaModelEndpoint,
+  normalizeEryaModelResponse,
+} from './model-protocol';
 import { z } from 'zod';
 import {
   resourceRefSchema,
@@ -98,77 +104,77 @@ export class EryaNetworkModel implements EryaPrototypeModel {
       const config = this.options.settings.read();
       if (!config) throw Error('MODEL_NOT_CONFIGURED');
       const { settings, revision } = config;
-      const body = JSON.stringify({
+      const protocol = resolveEryaProtocol(settings.protocol);
+      const messages = [
+        { role: 'system', content: rules },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            ...input,
+            ...(this.options.mailContext ? { mailContext: this.options.mailContext() } : {}),
+            ...(this.options.calendarContext
+              ? { calendarContext: this.options.calendarContext() }
+              : {}),
+            ...(this.options.stickySelectionContext
+              ? {
+                  selectedStickies: selectedStickyListContextSchema.parse(
+                    this.options.stickySelectionContext(),
+                  ),
+                }
+              : {}),
+            ...(this.options.stickyContext
+              ? {
+                  selectedSticky: selectedStickyContextSchema.parse(this.options.stickyContext()),
+                }
+              : {}),
+            ...(this.options.taskContext
+              ? { selectedTask: selectedTaskContextSchema.parse(this.options.taskContext()) }
+              : {}),
+            ...(this.options.noteContext
+              ? { selectedNote: selectedNoteContextSchema.parse(this.options.noteContext()) }
+              : {}),
+            ...(this.options.memoryContext
+              ? {
+                  memories: z
+                    .array(
+                      z
+                        .object({ id: z.string().uuid(), content: z.string().min(1).max(2000) })
+                        .strict(),
+                    )
+                    .max(8)
+                    .parse(this.options.memoryContext()),
+                }
+              : {}),
+            ...(this.options.pageContext?.()
+              ? {
+                  page: z
+                    .object({
+                      title: z.string().max(512),
+                      url: z
+                        .string()
+                        .url()
+                        .max(4096)
+                        .refine((value) => {
+                          const u = new URL(value);
+                          return (
+                            ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password
+                          );
+                        }),
+                    })
+                    .strict()
+                    .parse(this.options.pageContext()),
+                }
+              : {}),
+          }),
+        },
+      ];
+      const body = buildEryaModelBody(protocol, {
         model: settings.model,
-        messages: [
-          { role: 'system', content: rules },
-          {
-            role: 'user',
-            content: JSON.stringify({
-              ...input,
-              ...(this.options.mailContext ? { mailContext: this.options.mailContext() } : {}),
-              ...(this.options.calendarContext
-                ? { calendarContext: this.options.calendarContext() }
-                : {}),
-              ...(this.options.stickySelectionContext
-                ? {
-                    selectedStickies: selectedStickyListContextSchema.parse(
-                      this.options.stickySelectionContext(),
-                    ),
-                  }
-                : {}),
-              ...(this.options.stickyContext
-                ? {
-                    selectedSticky: selectedStickyContextSchema.parse(this.options.stickyContext()),
-                  }
-                : {}),
-              ...(this.options.taskContext
-                ? { selectedTask: selectedTaskContextSchema.parse(this.options.taskContext()) }
-                : {}),
-              ...(this.options.noteContext
-                ? { selectedNote: selectedNoteContextSchema.parse(this.options.noteContext()) }
-                : {}),
-              ...(this.options.memoryContext
-                ? {
-                    memories: z
-                      .array(
-                        z
-                          .object({ id: z.string().uuid(), content: z.string().min(1).max(2000) })
-                          .strict(),
-                      )
-                      .max(8)
-                      .parse(this.options.memoryContext()),
-                  }
-                : {}),
-              ...(this.options.pageContext?.()
-                ? {
-                    page: z
-                      .object({
-                        title: z.string().max(512),
-                        url: z
-                          .string()
-                          .url()
-                          .max(4096)
-                          .refine((value) => {
-                            const u = new URL(value);
-                            return (
-                              ['http:', 'https:'].includes(u.protocol) && !u.username && !u.password
-                            );
-                          }),
-                      })
-                      .strict()
-                      .parse(this.options.pageContext()),
-                  }
-                : {}),
-            }),
-          },
-        ],
-        response_format: { type: 'json_object' },
-        max_completion_tokens: settings.maxOutputTokens,
-        stream: false,
-        store: false,
+        messages,
+        maxOutputTokens: settings.maxOutputTokens,
+        jsonResponse: true,
       });
-      const endpoint = new URL('chat/completions', settings.endpoint).href;
+      const endpoint = eryaModelEndpoint(settings.endpoint, protocol);
       const bytes = Buffer.byteLength(body);
       if (bytes > 65536) throw Error('MODEL_LIMIT');
       const confirmation = await this.options.confirm(
@@ -220,7 +226,9 @@ export class EryaNetworkModel implements EryaPrototypeModel {
       } finally {
         reader.releaseLock();
       }
-      const result = responseSchema.parse(JSON.parse(Buffer.concat(parts).toString('utf8')));
+      const result = responseSchema.parse(
+        normalizeEryaModelResponse(protocol, JSON.parse(Buffer.concat(parts).toString('utf8'))),
+      );
       const usage = result.usage;
       if (
         usage.completion_tokens > settings.maxOutputTokens ||

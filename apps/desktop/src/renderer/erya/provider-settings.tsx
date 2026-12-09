@@ -1,4 +1,4 @@
-import { ERYA_CONTEXT_LENGTHS } from '../../shared/erya-model-settings';
+import { ERYA_CONTEXT_LENGTHS, ERYA_PROTOCOLS } from '../../shared/erya-model-settings';
 import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, Server, Check, KeyRound, Boxes, SlidersHorizontal } from 'lucide-react';
 import './provider-settings.css';
@@ -151,6 +151,7 @@ export function EryaProviderSettings({
         id,
         name: '自定义提供商',
         endpoint: '',
+        protocol: ERYA_PROTOCOLS[0],
         allowLoopbackHttp: false,
         keys: [{ id: keyId, name: 'Key 1', hasCredential: false }],
         models: [{ id: modelId, model: '', maxOutputTokens: 1024, timeoutMs: 15000 }],
@@ -284,6 +285,21 @@ export function EryaProviderSettings({
                     })
                   }
                 />
+              </label>
+              <label>
+                接口协议
+                <select
+                  aria-label={`接口协议 ${index + 1}`}
+                  value={provider.protocol ?? ERYA_PROTOCOLS[0]}
+                  onChange={(e) =>
+                    update((p) => {
+                      p.protocol = e.target.value === 'responses' ? 'responses' : ERYA_PROTOCOLS[0];
+                    })
+                  }
+                >
+                  <option value="chat-completions">OpenAI Chat Completions</option>
+                  <option value="responses">OpenAI Responses</option>
+                </select>
               </label>
             </div>
             {active && (

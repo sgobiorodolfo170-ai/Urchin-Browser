@@ -1,4 +1,10 @@
 import type { EryaAttachment } from '../../shared/erya-attachments';
+import { resolveEryaProtocol } from '../../shared/erya-model-settings';
+import {
+  buildEryaModelBody,
+  eryaModelEndpoint,
+  normalizeEryaModelResponse,
+} from './model-protocol';
 import { assertEryaOutboundSafe } from './outbound-safety';
 /** 普通问答不需要网页或业务目标；逐次确认精确外发内容，不赋予任何工具权限。 */
 import { createHash, randomUUID } from 'node:crypto';
@@ -418,6 +424,7 @@ export class EryaChatSession {
     style: EryaChatStyle = 'chat',
   ) {
     const signal = controller.signal;
+    const protocol = resolveEryaProtocol(config.settings.protocol);
     const locale = this.uiLocale?.();
     const zh = isEryaChineseLocale(locale);
     const watcher = setInterval(() => {
@@ -467,13 +474,11 @@ export class EryaChatSession {
         },
       ];
       const makeBody = () =>
-        JSON.stringify({
+        buildEryaModelBody(protocol, {
           model: config.settings.model,
           messages,
-          ...(options?.tools.length ? { tools: options.tools, tool_choice: 'auto' } : {}),
-          max_completion_tokens: config.settings.maxOutputTokens,
-          stream: false,
-          store: false,
+          ...(options?.tools.length ? { tools: options.tools } : {}),
+          maxOutputTokens: config.settings.maxOutputTokens,
         });
       let body = makeBody();
       while (
@@ -486,7 +491,7 @@ export class EryaChatSession {
       }
       if (Buffer.byteLength(body) > (attachments.length ? 29 * 1024 * 1024 : 65536))
         throw Error('MODEL_LIMIT');
-      const endpoint = new URL('chat/completions', config.settings.endpoint).href;
+      const endpoint = eryaModelEndpoint(config.settings.endpoint, protocol);
       const approved = options
         ? () => !signal.aborted && live()
         : await this.gate.confirm(
@@ -548,7 +553,9 @@ export class EryaChatSession {
           await reader.cancel().catch(() => undefined);
           reader.releaseLock();
         }
-        const result = responseSchema.parse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        const result = responseSchema.parse(
+          normalizeEryaModelResponse(protocol, JSON.parse(Buffer.concat(chunks).toString('utf8'))),
+        );
         if (result.usage && Number.isSafeInteger(result.usage.total_tokens))
           this.recordUsage(result.usage.total_tokens);
         if (!approved() || signal.aborted) {

@@ -52,7 +52,10 @@ function storage() {
   );
   return { records, secrets, secretStore, settings };
 }
-async function fixture(handler?: (req: IncomingMessage, res: ServerResponse) => void) {
+async function fixture(
+  handler?: (req: IncomingMessage, res: ServerResponse) => void,
+  protocol?: 'responses',
+) {
   let requests = 0;
   const server = createServer((req, res) => {
     requests++;
@@ -69,6 +72,7 @@ async function fixture(handler?: (req: IncomingMessage, res: ServerResponse) => 
   const config = {
     endpoint: `http://127.0.0.1:${addr.port}/v1/`,
     model: 'fixture-model',
+    ...(protocol ? { protocol } : {}),
     allowLoopbackHttp: true,
     maxOutputTokens: 128,
     timeoutMs: 300,
@@ -230,6 +234,47 @@ describe('Erya bounded network planning over real HTTP', () => {
       expect(body).not.toContain('pi-secret');
       expect(f.usage).toHaveBeenCalledWith(expect.objectContaining({ totalTokens: 30 }));
       expect(f.requests()).toBe(1);
+    } finally {
+      await f.close();
+    }
+  });
+  it('uses the Responses endpoint and normalized body when the provider selects that protocol', async () => {
+    let path = '';
+    let body = '';
+    const f = await fixture((req, res) => {
+      path = req.url ?? '';
+      req.on('data', (chunk: Buffer) => {
+        body += chunk.toString();
+      });
+      req.on('end', () => {
+        res.setHeader('content-type', 'application/json');
+        res.end(
+          JSON.stringify({
+            status: 'completed',
+            output: [
+              {
+                type: 'message',
+                content: [{ type: 'output_text', text: JSON.stringify(plan) }],
+              },
+            ],
+            usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 },
+          }),
+        );
+      });
+    }, 'responses');
+    try {
+      expect(await f.model.plan(input, new AbortController().signal)).toEqual(plan);
+      expect(path).toBe('/v1/responses');
+      const sent = JSON.parse(body) as {
+        instructions: string;
+        text: unknown;
+        max_output_tokens: number;
+      };
+      expect(sent.instructions).toContain('toolId');
+      expect(sent.text).toEqual({ format: { type: 'json_object' } });
+      expect(sent.max_output_tokens).toBe(128);
+      expect(sent).not.toHaveProperty('messages');
+      expect(f.usage).toHaveBeenCalledWith(expect.objectContaining({ totalTokens: 30 }));
     } finally {
       await f.close();
     }

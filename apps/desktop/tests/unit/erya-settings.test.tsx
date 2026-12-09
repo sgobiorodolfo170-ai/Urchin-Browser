@@ -59,6 +59,17 @@ describe('二丫设置', () => {
     await screen.findByText('已自动保存');
     expect(f.requests.at(-1)!.config.providers[0]!.models[0]!.contextLength).toBe(131072);
   });
+  it('autosaves the selected provider protocol for Responses compatible services', async () => {
+    const f = fixture();
+    render(<EryaProviderSettings data={data} onChange={vi.fn()} />);
+    fill();
+    await screen.findByText('已自动保存');
+    expect(f.requests[0]!.config.providers[0]!.protocol).toBe('chat-completions');
+    fireEvent.change(screen.getByLabelText('接口协议 1'), { target: { value: 'responses' } });
+    await screen.findByText('已自动保存');
+    expect(f.requests.at(-1)!.config.providers[0]!.protocol).toBe('responses');
+    expect(screen.getByLabelText('接口协议 1')).toHaveValue('responses');
+  });
   it('autosaves provider input without a save button, clears secrets and reads persisted metadata after re-entry', async () => {
     const f = fixture();
     const view = render(<AiSection />);

@@ -1,5 +1,9 @@
 import { z } from 'zod';
-import { modelSettingsSchema, contextLengthSchema } from './erya-model-settings';
+import {
+  modelSettingsSchema,
+  contextLengthSchema,
+  eryaProtocolSchema,
+} from './erya-model-settings';
 
 export function normalizeEryaEndpoint(value: string): string {
   const trimmed = value.trim();
@@ -21,6 +25,7 @@ export const eryaProviderSchema = z
     id,
     name: z.string().max(100),
     endpoint: z.string().trim().max(2048),
+    protocol: eryaProtocolSchema.optional(),
     allowLoopbackHttp: z.boolean(),
     keys: z.array(keySchema).max(20),
     models: z.array(modelSchema).max(50),

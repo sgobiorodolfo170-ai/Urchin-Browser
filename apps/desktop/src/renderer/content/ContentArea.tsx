@@ -56,7 +56,7 @@ export interface ContentAreaProps {
   readonly onOverviewEditWorkspace: (workspace: Workspace) => void;
   /** 总览页卡片右键「冷冻工作区」：冷冻该工作区全部标签（语义同标签冷冻） */
   readonly onOverviewFreezeWorkspace: (workspace: Workspace) => void;
-  /** 总览页卡片右键「解冻工作区」：解冻该工作区全部已冷冻标签（与冷冻按状态二选一） */
+  /** 总览页卡片右键「解冻工作区」：解冻该工作区全部已冷冻标签（与冷冻并列常驻） */
   readonly onOverviewUnfreezeWorkspace: (workspace: Workspace) => void;
   /** 编辑守卫三键确认请求（状态与触发在 App：关闭/切换入口 + tab:event 弹回） */
   readonly guardAsk: EditorGuardAsk | null;

@@ -1071,8 +1071,8 @@ export type UiStatusBarAnchorsRes = z.infer<typeof uiStatusBarAnchorsResSchema>;
  * ui.workspace.maintenanceMenu：右侧边栏工作区图标右键菜单（2026-12-08 用户指令）。
  *
  * 菜单由主进程用原生 Menu 弹出——菜单会向左覆盖网页区，渲染层浮层会被 BrowserView
- * 盖住。菜单项为标签维护三动作（一键关闭 / 一键冷冻或解冻 / 一键释放），动作直接在
- * 主进程内调用 TabManager，不回流渲染层。
+ * 盖住。菜单项为标签维护四动作（一键关闭 / 一键冷冻 / 一键解冻 / 一键释放），动作直接
+ * 在主进程内调用 TabManager，不回流渲染层。
  */
 export const uiWorkspaceMaintenanceMenuReqSchema = z.object({}).default({});
 export type UiWorkspaceMaintenanceMenuReq = z.infer<typeof uiWorkspaceMaintenanceMenuReqSchema>;

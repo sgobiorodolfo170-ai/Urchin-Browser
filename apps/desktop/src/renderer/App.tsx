@@ -1266,7 +1266,7 @@ export function App() {
     [handleFreezeWorkspaceTabs],
   );
 
-  /** 总览页卡片右键「解冻工作区」：解冻该工作区全部已冷冻标签（与冷冻按状态二选一）。 */
+  /** 总览页卡片右键「解冻工作区」：解冻该工作区全部已冷冻标签（与冷冻并列常驻）。 */
   const handleOverviewUnfreezeWorkspace = useCallback(
     (workspace: Workspace) => {
       void handleUnfreezeWorkspaceTabs(workspace.id);
@@ -2178,7 +2178,7 @@ export function App() {
           )}
         </div>
 
-        {/* 标签卡片右键菜单（TP7）：在另一工作区打开当前页 / 新工作区 / 固定 / 冷冻 / 关闭标签 */}
+        {/* 标签卡片右键菜单（TP7）：在另一工作区打开当前页 / 新工作区 / 固定 / 冷冻标签 / 解冻标签 / 关闭标签 */}
         {tabCardMenu && (
           <TabCardContextMenu
             x={tabCardMenu.x}

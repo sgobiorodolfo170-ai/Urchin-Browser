@@ -772,17 +772,6 @@ export function useWorkspaces({
             : (lastActiveByWorkspaceRef.current[ws.id] ?? null);
         const tab =
           activeId === null ? undefined : tabs.find((candidate) => candidate.id === activeId);
-        // 该工作区「可冷冻」标签是否已全部冷冻（总览页卡片菜单在冷冻/解冻之间切换，
-        // 2026-12-04 用户指令）：排除维护豁免标签（2026-12-05 用户指令：内部页含
-        // 总览页自身 / genoffice / pi、dsh 功能服务标签，主进程冷冻动作同口径跳过），
-        // 避免功能页让状态永远停在「未全冷冻」。urchin:// 前缀做兜底判定，
-        // 保证旧快照无 maintenanceExempt 字段时行为不回退。
-        const wsTabs = tabs.filter(
-          (candidate) =>
-            (candidate.workspaceId ?? DEFAULT_WORKSPACE_ID) === ws.id &&
-            !candidate.maintenanceExempt &&
-            !candidate.url.startsWith('urchin://'),
-        );
         return {
           workspace: ws,
           snapshot: workspaceSnapshots[ws.id],
@@ -790,8 +779,6 @@ export function useWorkspaces({
           // 主页（urchin://newtab）没有可预览内容：卡片改为工作区图标铺满整卡
           //（用户指令 2026-12-04），优先于已有截图。
           homepageActive: !!tab?.url?.startsWith('urchin://newtab'),
-          allTabsFrozen:
-            wsTabs.length > 0 && wsTabs.every((candidate) => candidate.frozen === true),
         };
       }),
     [

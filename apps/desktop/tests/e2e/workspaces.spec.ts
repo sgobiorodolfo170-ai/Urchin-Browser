@@ -978,10 +978,10 @@ test.describe('工作区（TP7）', () => {
         )
         .toEqual({ webFrozen: true, overviewFrozen: false, webCount: 1 });
 
-      // 全部冷冻后菜单项切换为「解冻工作区」（2026-12-04 用户指令），点击即全部解冻
+      // 「冷冻工作区」与「解冻工作区」并列常驻（2026-12-09 用户指令），点击解冻即全部解冻
       await openOverview(window);
       await workspaceCard(window, '工作A').click({ button: 'right' });
-      await expect(window.getByRole('menuitem', { name: '冷冻工作区' })).toHaveCount(0);
+      await expect(window.getByRole('menuitem', { name: '冷冻工作区' })).toBeVisible();
       await window.getByRole('menuitem', { name: '解冻工作区' }).click();
 
       await expect
@@ -1009,7 +1009,7 @@ test.describe('工作区（TP7）', () => {
           { timeout: 15_000 },
         )
         .toBe(true);
-      // 解冻后「冷冻工作区」菜单项的恢复由 workspace-overview-metrics 单测覆盖
+      // 解冻后「冷冻工作区」菜单项仍常驻（与解冻并列），由 workspace-overview-metrics 单测覆盖
     } finally {
       await electronApp.close();
       await new Promise<void>((resolvePromise) => server.close(() => resolvePromise()));

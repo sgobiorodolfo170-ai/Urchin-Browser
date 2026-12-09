@@ -38,10 +38,10 @@ export interface TabCardMenuState {
     url: string;
     title: string;
     workspaceId: string;
-    /** 固定/冷冻态决定菜单项形态（固定↔解除固定、冷冻↔解除冷冻、隐藏关闭） */
+    /** 固定/冷冻态决定菜单项形态（固定↔解除固定、隐藏关闭） */
     pinned: boolean;
     frozen: boolean;
-    /** 维护豁免（2026-12-05）：功能页不显示「冷冻」入口 */
+    /** 维护豁免（2026-12-05）：功能页不显示「冷冻标签」入口 */
     maintenanceExempt: boolean;
   };
 }

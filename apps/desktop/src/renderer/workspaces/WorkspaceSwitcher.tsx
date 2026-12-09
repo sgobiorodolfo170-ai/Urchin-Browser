@@ -30,7 +30,7 @@ export interface WorkspaceSwitcherProps {
   readonly onPointerLeave: () => void;
   /**
    * 右键菜单（2026-12-08 用户指令）：原悬浮球右键菜单迁入此处，
-   * 由父级经 IPC 触发主进程原生菜单（一键关闭 / 一键冷冻 / 一键释放）。
+   * 由父级经 IPC 触发主进程原生菜单（一键关闭 / 一键冷冻 / 一键解冻 / 一键释放）。
    */
   readonly onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }

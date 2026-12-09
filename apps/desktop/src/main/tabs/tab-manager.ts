@@ -661,15 +661,14 @@ export class TabManager {
   }
 
   /**
-   * 冷冻判定（「一键冷冻」「冷冻工作区」与菜单状态共用）：
+   * 冷冻判定（「一键冷冻」「冷冻工作区」共用）：
    * 与 {@link isReleasable} 同源的资源视角；维护豁免标签（genoffice / 内部页 /
    * 功能服务标签，见 {@link isMaintenanceExempt}）不冻——冷冻内部页没有内存
    * 收益，还会让用户在总览页/设置页上看到雪花；功能服务标签（pi / dsh）
    * 杀掉渲染进程会丢服务前端状态。
    */
   private isFreezable(tab: Tab): boolean {
-    // released 标签（内存释放 / 批量解冻待点击加载）渲染进程已结束，仍可冷冻：
-    // 菜单解冻后 freezable 必须回升，否则用户再点「一键冷冻」会 affected=0。
+    // released 标签（内存释放 / 批量解冻待点击加载）渲染进程已结束，仍可冷冻。
     if (tab.active || tab.pinned || tab.frozen) return false;
     if (this.isMaintenanceExempt(tab)) return false;
     if (tab.webContents.isCurrentlyAudible?.() === true) return false;
@@ -679,7 +678,7 @@ export class TabManager {
   /**
    * 解冻窗口内全部已冷冻标签（工作区图标右键「一键解冻」，2026-12-04 用户指令）。
    *
-   * 与「一键冷冻」互为一对：冷冻后菜单切换为解冻，解冻后回到冷冻。
+   * 与「一键冷冻」并列为两个独立菜单项（2026-12-09 用户指令）。
    * 2026-12-05 用户指令：批量解冻**不激活、不加载、无运行**——只清标记置
    * released，用户点击标签时才 reload（见 {@link thawTab}）。
    */
@@ -750,30 +749,6 @@ export class TabManager {
       affected += 1;
     }
     return { affected, skipped };
-  }
-
-  /**
-   * 工作区图标右键菜单的冷冻/解冻状态（2026-12-04 用户指令）。
-   *
-   * - freezable：还能冷冻的标签数（规则同 {@link isFreezable}）；
-   * - frozen：已冷冻标签数。
-   *
-   * 菜单判定：`frozen > 0 && freezable === 0`（该冷都冷了）显示「一键解冻」，
-   * 否则显示「一键冷冻」——与用户「冷冻后变为解冻、解冻后再变回冷冻」的预期一致。
-   */
-  getFreezeMenuState(windowId: number): { freezable: number; frozen: number } {
-    let freezable = 0;
-    let frozen = 0;
-    for (const id of this.windowTabs.get(windowId) ?? []) {
-      const tab = this.tabs.get(id);
-      if (!tab) continue;
-      if (tab.frozen) {
-        frozen += 1;
-        continue;
-      }
-      if (this.isFreezable(tab)) freezable += 1;
-    }
-    return { freezable, frozen };
   }
 
   /**

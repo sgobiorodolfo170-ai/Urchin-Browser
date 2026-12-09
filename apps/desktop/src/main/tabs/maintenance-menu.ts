@@ -6,7 +6,8 @@
  *
  * 动作都作用于「本窗口的全部工作区」，由上层注入的回调直接在主进程执行：
  * - 一键关闭：关闭全部标签（固定标签与 genoffice 编辑器按既有规则保留）；
- * - 一键冷冻 / 一键解冻：同一位置按状态二选一（冷冻后菜单变解冻，解冻后变回冷冻）；
+ * - 一键冷冻 / 一键解冻：两个独立菜单项（2026-12-09 用户指令），不再按状态互相转换，
+ *   无可冻标签 / 无已冷冻标签时点击无动作；
  * - 一键释放：只释放闲置标签的渲染进程内存，不显示冷冻标识、不加交互限制，
  *   用户再次点击标签时自动重新加载。
  */
@@ -25,38 +26,18 @@ export interface TabMaintenanceMenuActions {
 }
 
 /**
- * 菜单状态（弹出前由 TabManager.getFreezeMenuState 计算）。
- *
- * `unfreeze`：窗口内已无「可冷冻」标签且存在已冷冻标签——该冷的都冷了，
- * 冷冻项切换为解冻，避免用户点一个必然 affected=0 的冷冻项。
- */
-export interface TabMaintenanceMenuState {
-  readonly freezeMode: 'freeze' | 'unfreeze';
-}
-
-/**
  * 构建菜单模板（导出供单测断言文案与顺序，不依赖 Electron Menu 实例）。
  *
- * 文案用「名称 + 括号说明」：三项语义相近（都作用于全部工作区），
+ * 文案用「名称 + 括号说明」：四项语义相近（都作用于全部工作区），
  * 只靠名称无法让用户预期「冷冻」「解冻」与「释放」的差别。
  */
 export function buildTabMaintenanceMenuTemplate(
   actions: TabMaintenanceMenuActions,
-  state: TabMaintenanceMenuState,
 ): MenuItemConstructorOptions[] {
-  const freezeItem: MenuItemConstructorOptions =
-    state.freezeMode === 'unfreeze'
-      ? {
-          label: '一键解冻（解冻所有工作区的已冷冻标签）',
-          click: () => actions.unfreezeAll(),
-        }
-      : {
-          label: '一键冷冻（冷冻所有工作区的后台标签）',
-          click: () => actions.freezeAll(),
-        };
   return [
     { label: '一键关闭（关闭所有工作区的标签页）', click: () => actions.closeAll() },
-    freezeItem,
+    { label: '一键冷冻（冷冻所有工作区的后台标签）', click: () => actions.freezeAll() },
+    { label: '一键解冻（解冻所有工作区的已冷冻标签）', click: () => actions.unfreezeAll() },
     { type: 'separator' },
     {
       label: '一键释放（释放闲置标签内存，点击即可继续使用）',
@@ -73,8 +54,7 @@ export function buildTabMaintenanceMenuTemplate(
 export function popupTabMaintenanceMenu(
   win: BrowserWindow,
   actions: TabMaintenanceMenuActions,
-  state: TabMaintenanceMenuState,
 ): void {
-  const menu = Menu.buildFromTemplate(buildTabMaintenanceMenuTemplate(actions, state));
+  const menu = Menu.buildFromTemplate(buildTabMaintenanceMenuTemplate(actions));
   menu.popup({ window: win });
 }

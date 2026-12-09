@@ -190,19 +190,6 @@ describe('TabManager 标签内存回收', () => {
     expect(manager.getSnapshot(otherWs.id)?.frozen).toBe(false);
   });
 
-  it('reports freeze state so the ball menu can switch to unfreeze', () => {
-    const { manager } = createManager();
-    manager.create({ windowId: 4, url: 'https://a.example', active: true });
-    manager.create({ windowId: 4, url: 'https://b.example', active: false });
-    expect(manager.getFreezeMenuState(4)).toEqual({ freezable: 1, frozen: 0 });
-
-    manager.freezeAllTabs(4);
-    // 该冷的都冷了 → 菜单显示「一键解冻」；解冻后回到「一键冷冻」
-    expect(manager.getFreezeMenuState(4)).toEqual({ freezable: 0, frozen: 1 });
-    manager.unfreezeAllTabs(4);
-    expect(manager.getFreezeMenuState(4)).toEqual({ freezable: 1, frozen: 0 });
-  });
-
   it('releases only tabs idle longer than the threshold', () => {
     const { manager } = createManager();
     const active = manager.create({ windowId: 1, url: 'https://a.example', active: true });

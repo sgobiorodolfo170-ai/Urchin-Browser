@@ -861,15 +861,10 @@ describe('TabManager 固定/冷冻标签（2026-11-29）', () => {
     expect(service.frozen).toBe(false);
     expect(releasedAll.affected).toBe(0); // web 已冷冻，无可释放
 
-    // 快照带豁免标记（渲染层据此隐藏「冷冻」入口）
+    // 快照带豁免标记（渲染层据此隐藏「冷冻标签」入口）
     expect(mgr.getSnapshot(internal.id)?.maintenanceExempt).toBe(true);
     expect(mgr.getSnapshot(service.id)?.maintenanceExempt).toBe(true);
     expect(mgr.getSnapshot(web.id)?.maintenanceExempt).toBe(false);
-
-    // 菜单状态：freezable 计数不含豁免标签
-    const state = mgr.getFreezeMenuState(1);
-    expect(state.frozen).toBe(1);
-    expect(state.freezable).toBe(0);
   });
 
   it('工作区级冷冻跳过维护豁免标签（2026-12-05）：内部页 / 功能服务标签不出现雪花', () => {

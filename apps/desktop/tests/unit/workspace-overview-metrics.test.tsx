@@ -15,7 +15,6 @@ function renderCard(
     onEditWorkspace?: (workspace: WorkspaceOverviewItem['workspace']) => void;
     onFreezeWorkspace?: (workspace: WorkspaceOverviewItem['workspace']) => void;
     onUnfreezeWorkspace?: (workspace: WorkspaceOverviewItem['workspace']) => void;
-    allTabsFrozen?: boolean;
   } = {},
 ): HTMLElement {
   vi.stubGlobal(
@@ -29,7 +28,6 @@ function renderCard(
     {
       workspace: { id: 'default', name: '默认', color: 'blue', isDefault: true, createdAt: 0 },
       metrics,
-      allTabsFrozen: handlers.allTabsFrozen,
     },
   ];
   render(
@@ -98,25 +96,30 @@ it('opens the card menu on right click and freezes the workspace', () => {
   expect(screen.queryByRole('menu')).toBeNull();
 });
 
-it('switches the card menu item to unfreeze when every tab of the workspace is frozen', () => {
+it('keeps freeze and unfreeze as two separate card menu items', () => {
   const onFreezeWorkspace = vi.fn();
   const onUnfreezeWorkspace = vi.fn();
-  const card = renderCard(undefined, {
-    onFreezeWorkspace,
-    onUnfreezeWorkspace,
-    allTabsFrozen: true,
-  });
+  const card = renderCard(undefined, { onFreezeWorkspace, onUnfreezeWorkspace });
 
   fireEvent.contextMenu(card);
 
   const menu = screen.getByRole('menu', { name: '工作区 默认 菜单' });
-  expect(within(menu).queryByRole('menuitem', { name: '冷冻工作区' })).toBeNull();
-  fireEvent.click(within(menu).getByRole('menuitem', { name: '解冻工作区' }));
+  fireEvent.click(within(menu).getByRole('menuitem', { name: '冷冻工作区' }));
+
+  expect(onFreezeWorkspace).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'default', name: '默认' }),
+  );
+  expect(onUnfreezeWorkspace).not.toHaveBeenCalled();
+  expect(screen.queryByRole('menu')).toBeNull();
+
+  fireEvent.contextMenu(card);
+  const reopened = screen.getByRole('menu', { name: '工作区 默认 菜单' });
+  fireEvent.click(within(reopened).getByRole('menuitem', { name: '解冻工作区' }));
 
   expect(onUnfreezeWorkspace).toHaveBeenCalledWith(
     expect.objectContaining({ id: 'default', name: '默认' }),
   );
-  expect(onFreezeWorkspace).not.toHaveBeenCalled();
+  expect(onFreezeWorkspace).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('menu')).toBeNull();
 });
 

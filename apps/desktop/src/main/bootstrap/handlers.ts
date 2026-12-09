@@ -1305,25 +1305,20 @@ export function registerIpcHandlers(ctx: AppContext): void {
     const managed = ctx.windowManager.getWindowByWebContents(callCtx.event.sender);
     const win = BrowserWindow.fromWebContents(callCtx.event.sender as WebContents);
     if (!managed || !win) return { ok: true as const };
-    const freeze = ctx.tabManager.getFreezeMenuState(managed.id);
-    popupTabMaintenanceMenu(
-      win,
-      {
-        closeAll: () => {
-          void runTabMaintenance(managed.id, 'close-all');
-        },
-        freezeAll: () => {
-          void runTabMaintenance(managed.id, 'freeze-all');
-        },
-        unfreezeAll: () => {
-          void runTabMaintenance(managed.id, 'unfreeze-all');
-        },
-        releaseIdle: () => {
-          void runTabMaintenance(managed.id, 'release-idle');
-        },
+    popupTabMaintenanceMenu(win, {
+      closeAll: () => {
+        void runTabMaintenance(managed.id, 'close-all');
       },
-      { freezeMode: freeze.frozen > 0 && freeze.freezable === 0 ? 'unfreeze' : 'freeze' },
-    );
+      freezeAll: () => {
+        void runTabMaintenance(managed.id, 'freeze-all');
+      },
+      unfreezeAll: () => {
+        void runTabMaintenance(managed.id, 'unfreeze-all');
+      },
+      releaseIdle: () => {
+        void runTabMaintenance(managed.id, 'release-idle');
+      },
+    });
     return { ok: true as const };
   });
 

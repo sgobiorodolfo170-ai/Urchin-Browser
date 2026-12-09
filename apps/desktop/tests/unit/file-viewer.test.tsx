@@ -74,9 +74,9 @@ describe('extractViewerPath / getViewerParams', () => {
 });
 
 describe('fileResourceUrl', () => {
-  it('should build encoded file-resource URL', () => {
-    expect(fileResourceUrl('C:\\壁纸\\a.mp4')).toBe(
-      'urchin://file-resource/C%3A%5C%E5%A3%81%E7%BA%B8%5Ca.mp4',
+  it('should build encoded file-resource URL with access token', () => {
+    expect(fileResourceUrl('C:\\壁纸\\a.mp4', 'tok en')).toBe(
+      'urchin://file-resource/C%3A%5C%E5%A3%81%E7%BA%B8%5Ca.mp4?token=tok%20en',
     );
   });
 });
@@ -152,6 +152,9 @@ function mockFileViewLoad(overrides: {
   readContent?: string;
 }): void {
   mockInvoke.mockImplementation((channel: string) => {
+    if (channel === 'file.resourceToken') {
+      return Promise.resolve({ token: 'test-token' });
+    }
     if (channel === 'file.stat') {
       return Promise.resolve({
         name: 'a.png',
@@ -217,7 +220,7 @@ describe('FileViewer · 文件查看', () => {
       const img = document.querySelector('img');
       expect(img).not.toBeNull();
       expect(img?.getAttribute('src')).toBe(
-        'urchin://file-resource/C%3A%5C%E5%A3%81%E7%BA%B8%5Ca.png',
+        'urchin://file-resource/C%3A%5C%E5%A3%81%E7%BA%B8%5Ca.png?token=test-token',
       );
     });
     // 图片不读内容
@@ -464,6 +467,9 @@ describe('FileViewer · 兜底出口', () => {
   /** 只处理 stat/dir/openExternal 的最小 mock。 */
   function mockMinimal(kind: string, name: string, openExternalResult: unknown): void {
     mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'file.resourceToken') {
+        return Promise.resolve({ token: 'test-token' });
+      }
       if (channel === 'file.stat') {
         return Promise.resolve({
           name,

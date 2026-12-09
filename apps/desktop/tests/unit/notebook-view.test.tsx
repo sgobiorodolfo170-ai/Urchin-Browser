@@ -52,6 +52,7 @@ describe('NotebookView', () => {
     invoke = vi.fn((channel: string) => {
       if (channel === 'settings.get') return Promise.resolve({ value: null });
       if (channel === 'settings.set') return Promise.resolve({ ok: true });
+      if (channel === 'file.resourceToken') return Promise.resolve({ token: 'test-token' });
       return Promise.resolve({});
     });
     installUrchin(invoke as Invoke);
@@ -395,8 +396,11 @@ describe('NotebookView', () => {
         },
       });
     }
-    expect(canvas.querySelector('video')).toHaveAttribute('controls');
-    expect(canvas.querySelector('audio')).toHaveAttribute('controls');
+    // 音视频元素需等 file-resource 令牌就绪后才渲染
+    await waitFor(() => {
+      expect(canvas.querySelector('video')).toHaveAttribute('controls');
+      expect(canvas.querySelector('audio')).toHaveAttribute('controls');
+    });
     expect(screen.getByText('画布')).toBeInTheDocument();
     const audioCard = screen.getByLabelText('画布音频');
     const beforeLeft = parseFloat(audioCard.style.left);

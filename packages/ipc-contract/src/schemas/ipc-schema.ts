@@ -1768,6 +1768,21 @@ export const fileOpenExternalResSchema = z.object({
 });
 export type FileOpenExternalRes = z.infer<typeof fileOpenExternalResSchema>;
 
+/**
+ * 取 urchin://file-resource 访问令牌（渲染层构造本地资源 URL 必需）。
+ *
+ * 令牌是主进程进程级随机串，只下发给 preload 暴露 urchin API 的受信来源
+ * （urchin: / file: / localhost）；BrowserView 无 preload，远程网页取不到，
+ * 因而无法伪造 file-resource 请求读取本地文件。
+ */
+export const fileResourceTokenReqSchema = z.object({});
+export type FileResourceTokenReq = z.infer<typeof fileResourceTokenReqSchema>;
+
+export const fileResourceTokenResSchema = z.object({
+  token: z.string().min(1),
+});
+export type FileResourceTokenRes = z.infer<typeof fileResourceTokenResSchema>;
+
 // ============================================================================
 // pihost.* —— pi 阶段 2 自研托管服务（utilityProcess 内运行 @urchin/pi-web-host）
 // ============================================================================
@@ -3059,6 +3074,7 @@ export const ipcSchema = {
   'file.open': { req: fileOpenReqSchema, res: fileOpenResSchema },
   'file.openPath': { req: fileOpenPathReqSchema, res: fileOpenPathResSchema },
   'file.openExternal': { req: fileOpenExternalReqSchema, res: fileOpenExternalResSchema },
+  'file.resourceToken': { req: fileResourceTokenReqSchema, res: fileResourceTokenResSchema },
   'file.dir': { req: fileDirReqSchema, res: fileDirResSchema },
   'editor.saveDraft': { req: editorSaveDraftReqSchema, res: editorSaveDraftResSchema },
   'editor.cleanupDraft': { req: editorCleanupDraftReqSchema, res: editorCleanupDraftResSchema },

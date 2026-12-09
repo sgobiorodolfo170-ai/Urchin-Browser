@@ -31,6 +31,7 @@ import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { Button } from '../components/ui/button';
 import { getCurrentWindowId } from '../lib/current-window';
 import { createLogger } from '../lib/logger';
+import { useFileResourceToken } from '../lib/use-file-resource-token';
 
 const log = createLogger('file-viewer');
 
@@ -111,9 +112,10 @@ export function extractViewerPath(url: string): string | null {
   return getViewerParams(url).path;
 }
 
-/** 构造 file-resource 资源 URL（FileViewer 内嵌媒体/PDF/图片加载用）。 */
-export function fileResourceUrl(path: string): string {
-  return `urchin://file-resource/${encodeURIComponent(path)}`;
+/** 构造 file-resource 资源 URL（FileViewer 内嵌媒体/PDF/图片加载用）。
+ *  必须携带主进程下发的访问令牌——缺令牌协议层直接 403（防远程网页盗读本地文件）。 */
+export function fileResourceUrl(path: string, token: string): string {
+  return `urchin://file-resource/${encodeURIComponent(path)}?token=${encodeURIComponent(token)}`;
 }
 
 /** 取路径所在目录（Windows 反斜杠 + 正斜杠兼容）；无目录分隔符返回原路径。 */
@@ -264,6 +266,8 @@ function FileViewerInner({
   readonly onToast?: (msg: string) => void;
 }) {
   const [meta, setMeta] = useState<FileStatResult | null>(null);
+  // file-resource 访问令牌（未就绪前不渲染本地资源，避免空 src 触发解码失败兜底）
+  const resourceToken = useFileResourceToken();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [content, setContent] = useState<string>('');
   const [markdownHtml, setMarkdownHtml] = useState<string>('');
@@ -570,7 +574,7 @@ function FileViewerInner({
   }
 
   const kind = meta?.kind ?? 'text';
-  const resource = path ? fileResourceUrl(path) : '';
+  const resource = path && resourceToken ? fileResourceUrl(path, resourceToken) : '';
   const canPrev = seqIndex > 0;
   const canNext = seqIndex >= 0 && seqIndex < sequence.length - 1;
 
@@ -631,7 +635,7 @@ function FileViewerInner({
             onChange={session.setValue}
           />
         )}
-        {session.mode === 'read' && kind === 'image' && !mediaError && (
+        {session.mode === 'read' && kind === 'image' && resource && !mediaError && (
           // 容器铺满网页（无内边距），图片按比例 contain 居中自适应
           <div className="flex h-full w-full items-center justify-center bg-surface-secondary/50">
             <img
@@ -648,7 +652,7 @@ function FileViewerInner({
             onOpen={() => void handleOpenExternal()}
           />
         )}
-        {session.mode === 'read' && kind === 'video' && !mediaError && (
+        {session.mode === 'read' && kind === 'video' && resource && !mediaError && (
           // 容器铺满网页（无内边距/宽度限制），视频按比例 contain 铺满
           <div className="relative flex h-full w-full items-center justify-center">
             {/* 内嵌视频播放：file-resource 协议流式加载（主进程 Range 支持拖动 seek）；
@@ -685,7 +689,7 @@ function FileViewerInner({
             onOpen={() => void handleOpenExternal()}
           />
         )}
-        {session.mode === 'read' && kind === 'audio' && !mediaError && (
+        {session.mode === 'read' && kind === 'audio' && resource && !mediaError && (
           <div className="flex h-full w-full items-center justify-center">
             <audio
               controls
@@ -701,7 +705,7 @@ function FileViewerInner({
             onOpen={() => void handleOpenExternal()}
           />
         )}
-        {session.mode === 'read' && kind === 'pdf' && (
+        {session.mode === 'read' && kind === 'pdf' && resource && (
           <div className="h-full">
             {/* Chromium 内置 PDF 查看器：缩放/翻页/打印保留。
              * 内容经 file-resource 协议流式加载（Range 支持），读取侧无文件大小上限，

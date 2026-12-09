@@ -32,6 +32,7 @@ import { basename, extname, join } from 'node:path';
 import { IpcError, IpcErrorCode, registerHandler } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import { classifyFileKind, inferMimeType } from './file-kind';
+import { getFileResourceToken } from '../protocol/resource-token';
 
 const log = createLogger('files-ipc');
 
@@ -311,6 +312,13 @@ export function registerFileHandlers(deps: FileHandlersDeps): void {
       return { ok: false };
     }
   });
+
+  // file.resourceToken：下发 urchin://file-resource 访问令牌。
+  // 只经 preload 暴露给受信来源（urchin: / file: / localhost），BrowserView
+  // 无 preload —— 远程网页拿不到令牌，也就无法读取本地文件资源。
+  registerHandler(ipcMain, 'file.resourceToken', () => ({
+    token: getFileResourceToken(),
+  }));
 
   // file.dir：列目录（子目录在前 + 文件按名排序）
   registerHandler(ipcMain, 'file.dir', async (req) => {

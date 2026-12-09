@@ -39,6 +39,15 @@ let verifiedToolIds = new Set();
 
 /** 2026-12-05 相对设计文档 §2.2 新增的 32 个主 IPC 通道：ALL-01 首轮接入决定。 */
 const NEW_CHANNEL_DECISIONS = {
+  'file.resourceToken': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/files/register-handlers.ts',
+    notes:
+      '2026-12-09 安全修复新增：file-resource 协议令牌闸门（空 Referer 可被 referrerpolicy=no-referrer 绕过）；渲染层内部凭证，不注册模型工具',
+  },
   'tab.setPinned': {
     toolId: 'native.tab.setPinned',
     policy: 'W',

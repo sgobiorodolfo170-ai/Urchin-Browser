@@ -14,6 +14,10 @@
  */
 import { describe, it, expect } from 'vitest';
 import { parseResourcePath, planLocalFileResponse } from '../../src/main/protocol/index';
+import {
+  getFileResourceToken,
+  isValidFileResourceToken,
+} from '../../src/main/protocol/resource-token';
 
 describe('parseResourcePath', () => {
   it('should decode percent-encoded absolute path', () => {
@@ -36,6 +40,27 @@ describe('parseResourcePath', () => {
   it('should return null for malformed percent-encoding', () => {
     const url = new URL('urchin://file-resource/%E0%A4%A');
     expect(parseResourcePath(url)).toBeNull();
+  });
+});
+
+describe('isValidFileResourceToken', () => {
+  it('should accept the process token', () => {
+    expect(isValidFileResourceToken(getFileResourceToken())).toBe(true);
+  });
+
+  it('should reject missing token', () => {
+    expect(isValidFileResourceToken(null)).toBe(false);
+    expect(isValidFileResourceToken('')).toBe(false);
+  });
+
+  it('should reject wrong token of equal length', () => {
+    const token = getFileResourceToken();
+    const wrong = token.slice(0, -1) + (token.endsWith('0') ? '1' : '0');
+    expect(isValidFileResourceToken(wrong)).toBe(false);
+  });
+
+  it('should reject token of different length', () => {
+    expect(isValidFileResourceToken(getFileResourceToken().slice(0, 8))).toBe(false);
   });
 });
 
@@ -62,6 +87,7 @@ describe('planLocalFileResponse', () => {
   });
 
   it('should allow empty referer (media subresource requests may omit it)', () => {
+    // 空 Referer 不再是安全边界：真正的闸门是 serveLocalFile 的令牌校验
     const plan = planLocalFileResponse('', null, 100, 'video/mp4');
     expect(plan.status).toBe(200);
   });

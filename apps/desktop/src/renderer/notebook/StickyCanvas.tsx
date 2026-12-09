@@ -26,6 +26,7 @@ import { WebLinkText } from '../lib/web-link-text';
 import { makeNotebookId } from './normalize';
 import { parseTransitDrag } from '../transit/drag-utils';
 import { resolveDroppedFilePath } from '../transit/file-path';
+import { useFileResourceToken } from '../lib/use-file-resource-token';
 import {
   CANVAS_IMAGE_DEFAULT_HEIGHT,
   CANVAS_IMAGE_DEFAULT_WIDTH,
@@ -957,6 +958,8 @@ function CanvasImageCard({
   onResetScale,
 }: CanvasImageCardProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
+  // file-resource 访问令牌（未就绪前不渲染本地音视频，协议层缺令牌一律 403）
+  const resourceToken = useFileResourceToken();
   const dragRef = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null);
   const resizeRef = useRef<{
     startX: number;
@@ -1037,31 +1040,33 @@ function CanvasImageCard({
       }}
     >
       {image.mediaKind ? (
-        <div className="flex h-full flex-col" onDoubleClick={(e) => e.stopPropagation()}>
-          <span
-            className={cn(
-              'cursor-grab truncate px-3 py-2 text-xs text-text-secondary active:cursor-grabbing',
-              image.mediaKind === 'audio' ? 'flex-1' : 'shrink-0',
+        resourceToken ? (
+          <div className="flex h-full flex-col" onDoubleClick={(e) => e.stopPropagation()}>
+            <span
+              className={cn(
+                'cursor-grab truncate px-3 py-2 text-xs text-text-secondary active:cursor-grabbing',
+                image.mediaKind === 'audio' ? 'flex-1' : 'shrink-0',
+              )}
+            >
+              {image.filePath.split(/[\\/]/).pop()}
+            </span>
+            {image.mediaKind === 'audio' ? (
+              <audio
+                controls
+                preload="metadata"
+                className="block w-full shrink-0"
+                src={`urchin://file-resource/${encodeURIComponent(image.filePath)}?token=${encodeURIComponent(resourceToken)}`}
+              />
+            ) : (
+              <video
+                controls
+                preload="metadata"
+                className="block min-h-0 w-full flex-1"
+                src={`urchin://file-resource/${encodeURIComponent(image.filePath)}?token=${encodeURIComponent(resourceToken)}`}
+              />
             )}
-          >
-            {image.filePath.split(/[\\/]/).pop()}
-          </span>
-          {image.mediaKind === 'audio' ? (
-            <audio
-              controls
-              preload="metadata"
-              className="block w-full shrink-0"
-              src={`urchin://file-resource/${encodeURIComponent(image.filePath)}`}
-            />
-          ) : (
-            <video
-              controls
-              preload="metadata"
-              className="block min-h-0 w-full flex-1"
-              src={`urchin://file-resource/${encodeURIComponent(image.filePath)}`}
-            />
-          )}
-        </div>
+          </div>
+        ) : null
       ) : (
         <img
           src={`file:///${image.filePath.replace(/\\/g, '/')}`}

@@ -28,6 +28,10 @@ vi.mock('electron', () => ({
 }));
 
 import { registerFileHandlers } from '../../src/main/files/register-handlers';
+import {
+  getFileResourceToken,
+  isValidFileResourceToken,
+} from '../../src/main/protocol/resource-token';
 
 /** mock ipcMain，捕获 registerHandler 注册的 wrapped handler 并返回。 */
 function captureHandlers(): Map<string, (event: unknown, req: unknown) => Promise<unknown>> {
@@ -379,6 +383,17 @@ describe('file.openPath', () => {
     });
 
     expect(res).toEqual({ ok: false });
+  });
+});
+
+describe('file.resourceToken', () => {
+  it('should return the process token that file-resource validates against', async () => {
+    const handlers = captureHandlers();
+
+    const res = await callHandler(handlers, 'file.resourceToken', {});
+
+    expect(res).toEqual({ token: getFileResourceToken() });
+    expect(isValidFileResourceToken((res as { token: string }).token)).toBe(true);
   });
 });
 

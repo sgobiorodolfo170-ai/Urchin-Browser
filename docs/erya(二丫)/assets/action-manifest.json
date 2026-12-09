@@ -3,12 +3,12 @@
   "manifestVersion": "0.1.0",
   "generatedBy": "scripts/erya-action-manifest.mjs",
   "baseline": {
-    "appVersion": "v0.4.0-dev.367",
+    "appVersion": "v0.4.0-dev.370",
     "platforms": [
       "win32"
     ],
     "platformNote": "首轮基线按 Win32 记录；其他平台待 availabilityProbe 验证",
-    "mainIpcChannels": 163,
+    "mainIpcChannels": 164,
     "calendarChannels": 14,
     "designBaselineRows": 160,
     "designBaselineCommit": "b9907202a68b4fb548169352aceb18ce25c79f9e",
@@ -57,9 +57,9 @@
     "deprecated": "已退役，不再作为工具候选"
   },
   "coverage": {
-    "totalRows": 544,
+    "totalRows": 545,
     "included": 453,
-    "excluded": 91,
+    "excluded": 92,
     "unknown": 0,
     "verified": 41,
     "handoff": 11,
@@ -2640,6 +2640,43 @@
       "testStatus": "existing",
       "lastVerifiedAt": null,
       "notes": "设计文档 13 §2.2 基线行 N-file.read"
+    },
+    {
+      "actionId": "N-file.resourceToken",
+      "name": "file.resourceToken",
+      "domain": "file",
+      "sourceKind": "rpc",
+      "contract": "packages/ipc-contract/src/schemas/ipc-schema.ts",
+      "channel": "file.resourceToken",
+      "operation": null,
+      "evidence": "apps/desktop/src/main/files/register-handlers.ts",
+      "decision": "内部/兼容入口；不直接注册模型工具",
+      "origin": "new-2026-12-05",
+      "policy": "I",
+      "verificationTemplate": "V-F",
+      "phase": "E",
+      "callMode": "internal",
+      "capabilityStatus": "implemented",
+      "toolId": null,
+      "currentToolId": null,
+      "toolStatus": "none",
+      "resourceScope": "profile",
+      "coverage": "excluded",
+      "exclusionReason": "内部协议/兼容入口，不注册模型工具",
+      "detailStatus": "template-derived",
+      "preconditions": [
+        "受控 fileRef/真实路径/内容版本与锁检查"
+      ],
+      "postconditions": [
+        "回读摘要/格式/路径/大小"
+      ],
+      "cancelMode": "cooperative",
+      "compensation": "临时文件原子落地",
+      "receiptLookup": true,
+      "testId": "apps/desktop/tests/unit/file-handlers.test.ts",
+      "testStatus": "existing",
+      "lastVerifiedAt": null,
+      "notes": "2026-12-09 安全修复新增：file-resource 协议令牌闸门（空 Referer 可被 referrerpolicy=no-referrer 绕过）；渲染层内部凭证，不注册模型工具"
     },
     {
       "actionId": "N-file.saveAs",

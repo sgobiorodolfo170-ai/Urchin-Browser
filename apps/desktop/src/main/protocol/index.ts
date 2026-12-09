@@ -20,6 +20,7 @@ import { createLogger } from '@urchin/logger';
 import { displayNameForLocale } from '../../shared/brand';
 import { getCaptureOverlayHtml } from '../screenshots/capture-overlay-html';
 import { inferMimeType } from '../files/file-kind';
+import { isValidFileResourceToken } from './resource-token';
 
 import type { FaviconResponse } from '../favicons/favicon-service';
 
@@ -83,10 +84,12 @@ export interface FileResponsePlan {
  * 计算本地文件响应计划（纯函数，可单测）。
  *
  * 来源校验（防外部网页跨源盗读本地文件，urchin: 已配 corsEnabled）：
- * - 空 Referer 放行——Chromium 媒体/图片子资源请求在跨源场景可能不携带
- *   Referer，误杀会导致 <video>/<img> 加载失败
  * - 非空 Referer 须命中可信白名单（urchin:// 内部页面、localhost 开发模式、
  *   file:// 生产主窗口），其余（任意 http/https 远程网页）拒绝 403
+ * - 空 Referer 放行——Chromium 媒体/图片子资源请求在跨源场景可能不携带
+ *   Referer，误杀会导致 <video>/<img> 加载失败。**空 Referer 不再是安全边界**：
+ *   远程网页可用 referrerpolicy="no-referrer" 主动清空它，真正的闸门是
+ *   serveLocalFile 里的令牌校验（见 resource-token.ts）。
  * - 无 Range → 200 全量；Range 合法 → 206 + Content-Range/Content-Length；
  *   Range 非法/越界 → 416
  */
@@ -154,8 +157,11 @@ function isTrustedReferer(referer: string): boolean {
  * 服务本地文件（file-resource host）。
  *
  * 安全（AGENTS.md §六 隐私）：
- * - 来源经 isTrustedReferer 白名单校验（urchin:// / localhost / file:// 放行，
- *   远程网页拒绝）——urchin: 已配 corsEnabled，不校验 = 任意网页可跨源盗读本地文件
+ * - **令牌校验是主闸门**：URL 必须带 `?token=<主进程令牌>`，否则 403。令牌只经
+ *   file.resourceToken 通道下发给受信渲染层（preload 不对 BrowserView 暴露），
+ *   远程网页拿不到令牌，也无法靠 referrerpolicy 清空 Referer 绕过
+ * - Referer 白名单（urchin:// / localhost / file:// 放行，远程网页拒绝）保留为
+ *   第二道防线
  * - 路径来自 encodeURIComponent 编码后的绝对路径，不支持相对路径/目录遍历
  *
  * Range 支持（视频拖动 seek）：计划由 planLocalFileResponse 纯函数计算，
@@ -166,6 +172,10 @@ async function serveLocalFile(request: Request, url: URL): Promise<Response> {
   const path = parseResourcePath(url);
   if (!path) {
     return new Response('Bad Request', { status: 400, headers: { 'Content-Type': 'text/plain' } });
+  }
+  if (!isValidFileResourceToken(url.searchParams.get('token'))) {
+    log.warn('file-resource denied (invalid token)', { referer });
+    return new Response('Forbidden', { status: 403, headers: { 'Content-Type': 'text/plain' } });
   }
   // 空 Referer 放行（媒体子资源请求可能不带）；非空须命中可信白名单
   if (referer !== '' && !isTrustedReferer(referer)) {

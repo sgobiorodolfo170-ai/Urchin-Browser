@@ -264,10 +264,6 @@
   user-select: text;
 }
 
-body:has(.erya-composer) .status-bar-host {
-  width: calc(100% - 248px);
-}
-
 .erya-model-menu button {
   min-height: 30px;
   padding: 5px 7px;

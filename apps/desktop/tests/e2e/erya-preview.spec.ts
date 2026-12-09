@@ -107,7 +107,26 @@ test('普通对话：默认外发、真实回复、完整会话与稳定输入�
     const errors: string[] = [];
     app.on('window', (page) => page.on('pageerror', (error) => errors.push(error.message)));
     bar.on('pageerror', (error) => errors.push(error.message));
+    // 点击二丫按钮时地址栏卡片必须纹丝不动（2026-12-09 用户指令：不闪动）。
+    const cardScreenRect = async () => {
+      const overlay = await app!.evaluate(({ BrowserWindow }, url) => {
+        const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL() === url)!;
+        return w.getBounds();
+      }, bar.url());
+      const box = (await bar.locator('.status-bar-card').boundingBox())!;
+      return {
+        x: Math.round(overlay.x + box.x),
+        y: Math.round(overlay.y + box.y),
+        width: Math.round(box.width),
+        height: Math.round(box.height),
+      };
+    };
+    const addressBarBeforeErya = await cardScreenRect();
     await bar.getByLabel('切换二丫模式').click();
+    await expect(bar.getByRole('dialog', { name: '二丫对话输入框', exact: true })).toBeVisible();
+    expect(await cardScreenRect()).toEqual(addressBarBeforeErya);
+    await bar.waitForTimeout(320);
+    expect(await cardScreenRect()).toEqual(addressBarBeforeErya);
     const input = bar.getByLabel('给二丫下达指令');
     await input.fill('**你好二丫**');
     await input.blur();

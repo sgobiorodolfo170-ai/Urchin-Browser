@@ -58,6 +58,11 @@ export function StatusBarRoot() {
     enabled: false,
   });
   const [sessionChanging, setSessionChanging] = useState(false);
+  // 普通模式下地址栏宿主（含卡片）的像素宽度。二丫模式会让原生窗口向右扩展 248px
+  // 承载提示词预览，此值用于把卡片布局宽度钉在普通模式的基准上，避免点击二丫按钮
+  // 时因窗口加宽导致卡片重排而闪动（2026-12-09 用户指令）。
+  const [chromeWidth, setChromeWidth] = useState<number | null>(null);
+  const hadEryaModeRef = useRef(false);
   const eryaMutation = useRef(0);
   const sessionActionPending = useRef(false);
   const modelRevision = erya?.model?.revision ?? null;
@@ -196,6 +201,25 @@ export function StatusBarRoot() {
     document.documentElement.dataset.window = 'statusbar';
   }, []);
 
+  // 记录普通模式下的宿主宽度并钉住卡片布局（见 chromeWidth 注释）。
+  // - 普通模式：跟随窗口 resize 更新（用户拖动主窗口时地址栏仍贴合）。
+  // - 二丫模式：不监听、不更新，保持进入前的基准宽度，于是卡片宽度不随窗口右扩 248px 变化。
+  // - 退出二丫后延迟再校准，等待主进程把窗口缩回基准宽度（IPC 异步），避免读到尚未缩回的宽度。
+  useEffect(() => {
+    if (eryaMode) {
+      hadEryaModeRef.current = true;
+      return;
+    }
+    const measure = () => setChromeWidth(window.innerWidth);
+    if (!hadEryaModeRef.current) measure();
+    const timer = setTimeout(measure, 260);
+    window.addEventListener('resize', measure);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('resize', measure);
+    };
+  }, [eryaMode]);
+
   const runFind = async (forward: boolean, query = findQuery): Promise<void> => {
     const result = (await window.urchin.invoke('ui.find.query', { query, forward })) as {
       matches: number;
@@ -248,7 +272,10 @@ export function StatusBarRoot() {
   };
 
   return (
-    <div className="status-bar-host flex h-full w-full flex-col p-2">
+    <div
+      className="status-bar-host flex h-full w-full flex-col p-2"
+      style={chromeWidth ? { width: chromeWidth } : undefined}
+    >
       <StatusBar
         erya={{
           policyControls: erya ? (

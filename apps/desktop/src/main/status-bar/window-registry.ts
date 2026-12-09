@@ -4,7 +4,7 @@
  * 主渲染进程与地址栏子窗口都经 windowId 路由；未知 sender 不回退首窗口，
  * 避免多窗口之间串状态或关闭错宿主。
  */
-import type { BrowserWindow } from 'electron';
+import type { BrowserWindow, WebContents } from 'electron';
 import type {
   StatusBarAnchorRect,
   StatusBarState,
@@ -231,6 +231,23 @@ export class StatusBarWindowRegistry {
     }
     entry.overlay.postMessage('ui.find.state', { open: false });
     contents?.focus?.();
+  }
+
+  /**
+   * 打开该窗口地址栏的二丫模式（主进程内部入口，如右键「问二丫」，2026-12-09）。
+   * 模式仍由悬浮层渲染进程持有（与点击二丫按钮一致），这里只发送打开指令；
+   * error 为可选错误码，输入区据此展示失败原因。
+   */
+  openEryaComposer(windowId: number, error?: string): void {
+    this.entries.get(windowId)?.overlay.postMessage('ui.statusbar.erya.open', { error });
+  }
+
+  /**
+   * 地址栏悬浮层渲染进程；未创建或已销毁时为 undefined。
+   * 主进程内部发起的二丫请求以它为发送方（与用户在输入区发送同一信任来源）。
+   */
+  overlayWebContents(windowId: number): WebContents | undefined {
+    return this.entries.get(windowId)?.overlay.webContents ?? undefined;
   }
 
   disposeAll(): void {

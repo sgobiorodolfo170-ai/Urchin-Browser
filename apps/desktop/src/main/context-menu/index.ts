@@ -17,6 +17,8 @@
  *   下载，savePage 直接写盘、不触发 will-download 事件）
  * - 保存网页单独立项（用户决策 2026-08-18）：默认目录为 <数据目录>/saved-pages/，
  *   不复用下载目录 downloads/，不读 downloadsPath 设置，不接入 DownloadManager
+ * - 「问二丫」（2026-12-09）：有选区时出现，把选中文字原样交给二丫问答（主进程内部
+ *   入口，见 erya/preview-bootstrap 的 ask）；回复显示在二丫回复气泡，仍走逐次外发确认
  * - 主窗口 webContents（新标签页/设置页等 React 内部页）同样挂右键菜单：
  *   复制/粘贴可用，保存网页禁用（内部页保存无意义）；真实鼠标右键在 BrowserView
  *   上的事件坐标相对页面，popup 坐标相对窗口，需按 BrowserView 偏移量补偿
@@ -66,6 +68,12 @@ export interface ContextMenuDeps {
     ) => void;
     restore: (tabId: number) => void;
   };
+  /**
+   * 「问二丫」动作（可选注入；未注入时菜单项不出现）。
+   * 用户选中文字后点击：把选中文字原样交给二丫问答，回复显示在二丫回复气泡。
+   * tabId 为右键所在页面所属标签（装配方据此定位窗口）。
+   */
+  askErya?: (tabId: number, text: string) => void;
   /**
    * 加入中转区动作（可选注入；未注入时菜单项不出现）。
    * 主进程侧处理：选中文字生成 md 文档、链接/视频直接传 URL 到主窗口。
@@ -131,6 +139,8 @@ export function buildMenuTemplate(
     translatePage?: () => void;
     /** 恢复原文（翻译激活时替代「翻译页面」） */
     restore?: () => void;
+    /** 问二丫（有选区且已注入时出现；把选中文字交给二丫问答） */
+    askErya?: (text: string) => void;
     /** 翻译激活态查询（无 tab 或未注入时视为未激活） */
     isTranslating?: () => boolean;
     /** 加入中转区（选中文字/链接/视频） */
@@ -168,6 +178,17 @@ export function buildMenuTemplate(
         click: () => actions.translatePage!(),
       });
     }
+  }
+
+  // 选中文字处理组：翻译项之后是「问二丫」（2026-12-09）——有选区且已注入时出现，
+  // 不区分内外部页（文本已在手，与划词翻译同口径）。
+  const selectionItems: ContextMenuTemplateItem[] = [...translateItems];
+  if (selection && actions.askErya) {
+    selectionItems.push({
+      label: '问二丫',
+      enabled: true,
+      click: () => actions.askErya!(selection),
+    });
   }
 
   // 中转区组：选中文字 / 链接 / 视频（有对应内容时出现）
@@ -220,7 +241,7 @@ export function buildMenuTemplate(
   return [
     { label: '复制', enabled: canCopy, click: () => actions.copy() },
     { label: '粘贴', enabled: canPaste, click: () => actions.paste() },
-    ...(translateItems.length > 0 ? [{ type: 'separator' } as const, ...translateItems] : []),
+    ...(selectionItems.length > 0 ? [{ type: 'separator' } as const, ...selectionItems] : []),
     ...(transitItems.length > 0 ? [{ type: 'separator' } as const, ...transitItems] : []),
     { type: 'separator' },
     { label: '保存网页为…', enabled: !isInternalPage, click: () => actions.save() },
@@ -402,6 +423,11 @@ export function handleContextMenu(
     },
     isTranslating: () =>
       tabInfo?.id !== undefined && deps.translate ? deps.translate.isActive(tabInfo.id) : false,
+    // 「问二丫」：deps.askErya 未注入或页面无标签 id 时模板自动省略。
+    askErya:
+      deps.askErya && tabInfo?.id !== undefined
+        ? (text) => deps.askErya!(tabInfo.id!, text)
+        : undefined,
     addToTransit: deps.addToTransit ? (item) => deps.addToTransit!(item) : undefined,
   });
 

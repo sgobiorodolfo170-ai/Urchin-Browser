@@ -349,4 +349,42 @@ describe('二丫普通对话', () => {
       await f.close();
     }
   });
+  it('asks about selected text with the Q&A prompt and keeps ask history separate from plain chat', async () => {
+    const f = await fixture();
+    const decide = (approve: boolean) =>
+      f.gate.decide(f.gate.pending!.ticketId, f.gate.pending!.payloadHash, approve);
+    try {
+      // 对照：先完成一轮普通对话
+      void f.chat.start('你好', randomUUID(), () => true);
+      f.approve();
+      await vi.waitFor(() => expect(f.chat.messages[0]?.state).toBe('completed'));
+      // 问答：确认外发前不发请求；票据 purpose 为 ask，正文为问答专用系统提示词且无工具
+      void f.chat.start('HTTP', randomUUID(), () => true, undefined, [], 'ask');
+      expect(f.bodies).toHaveLength(1);
+      expect(f.gate.pending?.purpose).toBe('ask');
+      const askBody = f.gate.pending!.body;
+      expect(askBody).toContain('问二丫');
+      expect(askBody).toContain('"content":"HTTP"');
+      expect(askBody).not.toContain('你好');
+      expect(askBody).not.toContain('"tools"');
+      decide(true);
+      await vi.waitFor(() => expect(f.chat.messages[1]?.state).toBe('completed'));
+      expect(f.bodies[1]).toBe(askBody);
+      // 第二次问答只携带同轨道的上一问，不携带普通对话
+      void f.chat.start('TLS', randomUUID(), () => true, undefined, [], 'ask');
+      expect(f.gate.pending?.body).toContain('"content":"HTTP"');
+      expect(f.gate.pending?.body).toContain('"content":"TLS"');
+      expect(f.gate.pending?.body).not.toContain('"content":"你好"');
+      decide(false);
+      await vi.waitFor(() => expect(f.chat.messages[2]?.state).toBe('cancelled'));
+      await vi.waitFor(() => expect(f.chat.busy).toBe(false));
+      // 普通对话的历史也不混入问答轮次
+      void f.chat.start('继续聊', randomUUID(), () => true);
+      expect(f.gate.pending?.purpose).toBe('chat');
+      expect(f.gate.pending?.body).toContain('"content":"你好"');
+      expect(f.gate.pending?.body).not.toContain('"content":"HTTP"');
+    } finally {
+      await f.close();
+    }
+  });
 });

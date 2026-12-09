@@ -46,6 +46,8 @@ import type { TrayManager } from '../tray';
 export interface AppContext {
   mailManager?: import('../mail/mail-manager').MailManager;
   disposeEryaPreview?: () => Promise<void>;
+  /** 右键「问二丫」入口：把网页选中文字发给二丫问答（由 installEryaPreview 提供）。 */
+  askErya?: import('../erya/preview-bootstrap').EryaPreviewHandle['ask'];
   /** 日历持久提醒扫描器；存储关闭前停止。 */
   disposeCalendarReminders?: () => void;
   /** 全局 WindowManager 实例（M1）：单例管理所有窗口，保证 windowId 全局唯一。 */

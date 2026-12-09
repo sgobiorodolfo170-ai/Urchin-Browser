@@ -210,6 +210,15 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
+      /** 右键「问二丫」：仅主进程内部入口可发起，渲染层直接调用一律拒绝。 */
+      action: z.literal('chat.ask'),
+      ...scope,
+      prompt: z.string().trim().min(1).max(4096),
+      idempotencyKey: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('chat.session.create'),
       ...scope,
     })
@@ -430,7 +439,7 @@ export const eryaPreviewDataSchema = z
           .max(30 * 1024 * 1024),
         endpoint: z.string().max(2048),
         model: z.string().max(128),
-        purpose: z.literal('chat').optional(),
+        purpose: z.enum(['chat', 'ask']).optional(),
         payloadHash: z.string().length(64),
         body: z.string().max(30 * 1024 * 1024),
         expiresAt: z.number(),

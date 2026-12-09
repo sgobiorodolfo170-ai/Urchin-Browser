@@ -3,7 +3,13 @@ import { assertEryaOutboundSafe } from './outbound-safety';
 /** 普通问答不需要网页或业务目标；逐次确认精确外发内容，不赋予任何工具权限。 */
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { eryaChatSystem, eryaTaskSystem, isEryaChineseLocale } from '../../shared/erya-chat';
+import {
+  ERYA_ASK_HISTORY_KEY,
+  eryaAskSystem,
+  eryaChatSystem,
+  eryaTaskSystem,
+  isEryaChineseLocale,
+} from '../../shared/erya-chat';
 import type { EryaChatMessage } from '../../shared/erya-chat';
 import type { EryaModelSettingsStore } from './model-settings';
 import type { EryaOutboundGate } from './outbound-gate';
@@ -13,6 +19,12 @@ import type {
   ConversationSummary,
 } from './conversation-contract';
 import type { EryaConversationSummary } from '../../shared/erya-chat';
+
+/**
+ * 对话形态：`chat` 为普通对话（默认），`ask` 为右键「问二丫」的问答。
+ * 任务模式不在此列——由 options 是否传入决定（见 start）。
+ */
+export type EryaChatStyle = 'chat' | 'ask';
 
 export interface EryaConversationPersistence {
   list(): Promise<ConversationSummary[]>;
@@ -235,9 +247,11 @@ export class EryaChatSession {
     live: () => boolean,
     options?: EryaChatOptions,
     attachments: EryaAttachment[] = [],
+    style: EryaChatStyle = 'chat',
   ): void | Promise<void> {
-    if (this.persistence) return this.startPersisted(prompt, key, live, options, attachments);
-    return this.startLocal(prompt, key, live, options, attachments);
+    if (this.persistence)
+      return this.startPersisted(prompt, key, live, options, attachments, style);
+    return this.startLocal(prompt, key, live, options, attachments, style);
   }
   private async startPersisted(
     prompt: string,
@@ -245,6 +259,7 @@ export class EryaChatSession {
     live: () => boolean,
     options?: EryaChatOptions,
     attachments: EryaAttachment[] = [],
+    style: EryaChatStyle = 'chat',
   ) {
     if (this.busy || this.gate.pending) throw Error('STATE');
     const controller = new AbortController();
@@ -256,9 +271,19 @@ export class EryaChatSession {
       if (controller.signal.aborted) throw Error('STATE');
       await this.reloadActive();
       if (controller.signal.aborted) throw Error('STATE');
-      await this.startCurrent(prompt, key, live, options, attachments, true, controller, () => {
-        launched = true;
-      });
+      await this.startCurrent(
+        prompt,
+        key,
+        live,
+        options,
+        attachments,
+        style,
+        true,
+        controller,
+        () => {
+          launched = true;
+        },
+      );
     } finally {
       this.starting = false;
       if (!launched && this.controller === controller) this.controller = undefined;
@@ -270,8 +295,9 @@ export class EryaChatSession {
     live: () => boolean,
     options?: EryaChatOptions,
     attachments: EryaAttachment[] = [],
+    style: EryaChatStyle = 'chat',
   ) {
-    return this.startCurrent(prompt, key, live, options, attachments, false);
+    return this.startCurrent(prompt, key, live, options, attachments, style, false);
   }
   private startCurrent(
     prompt: string,
@@ -279,6 +305,7 @@ export class EryaChatSession {
     live: () => boolean,
     options?: EryaChatOptions,
     attachments: EryaAttachment[] = [],
+    style: EryaChatStyle = 'chat',
     persisted = false,
     controller = new AbortController(),
     onLaunch?: () => void,
@@ -304,12 +331,14 @@ export class EryaChatSession {
     if (!live()) throw Error('PERMISSION_DENIED');
     if (current.receipts.size >= 256) throw Error('BUDGET_EXCEEDED');
     this.controller = controller;
+    // 问答轨道（右键「问二丫」）只携带同轨道的最近问答，不混入普通对话
+    const historyKey = options?.historyKey ?? (style === 'ask' ? ERYA_ASK_HISTORY_KEY : 'legacy');
     const history = current.messages
       .filter(
         (m) =>
           m.state === 'completed' &&
           m.response &&
-          (current.historyKeys.get(m.id) ?? 'legacy') === (options?.historyKey ?? 'legacy'),
+          (current.historyKeys.get(m.id) ?? 'legacy') === historyKey,
       )
       .slice(-4)
       .flatMap((m) => [
@@ -317,7 +346,6 @@ export class EryaChatSession {
         { role: 'assistant', content: m.response! },
       ]);
     const message: EryaChatMessage = { id: randomUUID(), prompt, state: 'awaiting_approval' };
-    const historyKey = options?.historyKey ?? 'legacy';
     current.messages.push(message);
     current.historyKeys.set(message.id, historyKey);
     current.receipts.set(key, hash);
@@ -346,18 +374,25 @@ export class EryaChatSession {
         } else if (this.controller === controller) this.controller = undefined;
         return;
       }
-      void this.respond(message, config, history, controller, valid, options, attachments).finally(
-        async () => {
-          try {
-            await this.persistActive();
-          } catch {
-            message.state = 'failed';
-            message.error = CONVERSATION_SAVE_ERROR;
-          } finally {
-            if (this.controller === controller) this.controller = undefined;
-          }
-        },
-      );
+      void this.respond(
+        message,
+        config,
+        history,
+        controller,
+        valid,
+        options,
+        attachments,
+        style,
+      ).finally(async () => {
+        try {
+          await this.persistActive();
+        } catch {
+          message.state = 'failed';
+          message.error = CONVERSATION_SAVE_ERROR;
+        } finally {
+          if (this.controller === controller) this.controller = undefined;
+        }
+      });
     };
     if (!persisted) {
       launch();
@@ -380,6 +415,7 @@ export class EryaChatSession {
     live: () => boolean,
     options?: EryaChatOptions,
     attachments: EryaAttachment[] = [],
+    style: EryaChatStyle = 'chat',
   ) {
     const signal = controller.signal;
     const locale = this.uiLocale?.();
@@ -392,7 +428,11 @@ export class EryaChatSession {
       const messages: object[] = [
         {
           role: 'system',
-          content: options ? eryaTaskSystem(locale) : eryaChatSystem(locale),
+          content: options
+            ? eryaTaskSystem(locale)
+            : style === 'ask'
+              ? eryaAskSystem(locale)
+              : eryaChatSystem(locale),
         },
         ...history,
         ...(options?.context
@@ -451,7 +491,7 @@ export class EryaChatSession {
         ? () => !signal.aborted && live()
         : await this.gate.confirm(
             {
-              purpose: 'chat',
+              purpose: style === 'ask' ? 'ask' : 'chat',
               revision: config.revision,
               endpoint,
               model: config.settings.model,

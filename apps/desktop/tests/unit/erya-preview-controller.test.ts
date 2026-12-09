@@ -198,13 +198,16 @@ async function fixture(
       getOverlayBounds: () => null,
       resolveWindowId: (sender: unknown) =>
         sender === bar || sender === parent.webContents ? 1 : undefined,
+      // 右键「问二丫」内部入口：主进程以地址栏悬浮层为发送方，并先打开二丫模式
+      openEryaComposer: () => undefined,
+      overlayWebContents: (windowId: number) => (windowId === 1 ? bar : undefined),
     },
     tabManager: {
       getTab: (id: number) => (id === 1 ? tab : undefined),
       getActiveTabInPane: () => tab,
     },
   } as unknown as AppContext;
-  const dispose = installEryaPreview(ctx, {
+  const { dispose, ask } = installEryaPreview(ctx, {
     rendererDir: join(root, 'renderer'),
     preload: 'unused',
     worker: 'unused',
@@ -289,6 +292,7 @@ async function fixture(
     input,
     context,
     dispose,
+    ask,
     cleanup: async () => {
       await dispose();
       h.journal!.close();
@@ -713,6 +717,137 @@ describe('Erya product controller with real SQL and execution', () => {
         data: { chatBusy: true, chats: [{ prompt: '你好', state: 'awaiting_approval' }] },
       });
     } finally {
+      await f.cleanup();
+    }
+  });
+  it('asks Erya about selected text only through the internal entry, with outbound confirmation and an isolated ask history', async () => {
+    const f = await fixture(undefined, false),
+      bodies: string[] = [];
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', (c: Buffer) => {
+        body += c.toString();
+      });
+      req.on('end', () => {
+        bodies.push(body);
+        res.setHeader('content-type', 'application/json');
+        res.end(
+          JSON.stringify({
+            choices: [{ finish_reason: 'stop', message: { content: 'HTTP 是超文本传输协议。' } }],
+            usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+          }),
+        );
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as { port: number }).port;
+    try {
+      // 未配置模型：入口返回 MODEL_NOT_CONFIGURED，不弹回复气泡、不发请求
+      const windowsBefore = NativeWindow.created.length;
+      expect(await f.ask(1, 'HTTP')).toMatchObject({ ok: false, code: 'MODEL_NOT_CONFIGURED' });
+      expect(NativeWindow.created).toHaveLength(windowsBefore);
+      // 空白选区直接判为无效
+      expect(await f.ask(1, '   ')).toMatchObject({ ok: false, code: 'VALIDATION' });
+      const assistant = await f.assistant();
+      const configured = await assistant({
+        action: 'model.save',
+        workspaceId: 'default',
+        expectedRevision: null,
+        credential: 'synthetic-ask-key',
+        settings: {
+          endpoint: `http://127.0.0.1:${port}/v1/`,
+          model: 'ask-model',
+          allowLoopbackHttp: true,
+          maxOutputTokens: 1024,
+          timeoutMs: 5000,
+        },
+      });
+      if (!configured.ok || !configured.data.model) throw Error('model setup');
+      // 渲染层直接调用 chat.ask（即使来自输入区）一律拒绝
+      expect(
+        await f.request({
+          action: 'chat.ask',
+          workspaceId: 'default',
+          prompt: 'HTTP',
+          idempotencyKey: randomUUID(),
+        }),
+      ).toMatchObject({ ok: false, code: 'PERMISSION_DENIED' });
+      expect(bodies).toHaveLength(0);
+
+      // 内部入口：选中文字原样成为问答提示词，进入外发确认；气泡显示等待确认
+      const asked = await f.ask(1, '  HTTP  ');
+      expect(asked).toMatchObject({
+        ok: true,
+        data: {
+          chatBusy: true,
+          latestInteraction: 'chat',
+          chats: [{ prompt: 'HTTP', state: 'awaiting_approval' }],
+          outbound: { purpose: 'ask', model: 'ask-model' },
+        },
+      });
+      if (!asked.ok) throw Error(asked.code);
+      const ticket = asked.data.outbound!;
+      expect(ticket.body).toContain('问二丫');
+      expect(ticket.body).toContain('"content":"HTTP"');
+      expect(ticket.body).not.toContain('"tools"');
+      // 等待确认期间再次提问：二丫忙碌
+      expect(await f.ask(1, 'TLS')).toMatchObject({ ok: false, code: 'STATE' });
+      expect(bodies).toHaveLength(0);
+
+      // 同意外发后请求才发出，回复写入当前会话
+      await assistant({
+        action: 'outbound.decide',
+        workspaceId: 'default',
+        ticketId: ticket.ticketId,
+        payloadHash: ticket.payloadHash,
+        approve: true,
+      });
+      let last = await f.request({ action: 'context' });
+      await vi.waitFor(async () => {
+        last = await f.request({ action: 'context' });
+        expect(last.ok && last.data.chatBusy).toBe(false);
+      });
+      if (!last.ok) throw Error(last.code);
+      expect(last.data.chats?.at(-1)).toMatchObject({
+        state: 'completed',
+        response: 'HTTP 是超文本传输协议。',
+      });
+      expect(bodies).toHaveLength(1);
+      expect(bodies[0]).toBe(ticket.body);
+      // 下一问只携带问答轨道的上一轮，不携带普通对话
+      const plain = await f.request({
+        action: 'chat.send',
+        workspaceId: 'default',
+        modelRevision: configured.data.model.revision,
+        prompt: '你好',
+        idempotencyKey: randomUUID(),
+      });
+      if (!plain.ok || !plain.data.outbound) throw Error('plain chat');
+      await assistant({
+        action: 'outbound.decide',
+        workspaceId: 'default',
+        ticketId: plain.data.outbound.ticketId,
+        payloadHash: plain.data.outbound.payloadHash,
+        approve: true,
+      });
+      await vi.waitFor(async () => {
+        const d = await f.request({ action: 'context' });
+        expect(d.ok && d.data.chatBusy).toBe(false);
+      });
+      const second = await f.ask(1, 'TLS');
+      if (!second.ok || !second.data.outbound)
+        throw Error(second.ok ? 'ask outbound missing' : second.code);
+      expect(second.data.outbound.body).toContain('"content":"HTTP"');
+      expect(second.data.outbound.body).toContain('"content":"TLS"');
+      expect(second.data.outbound.body).not.toContain('"content":"你好"');
+      expect(second.data.chats?.map((chat: { prompt: string }) => chat.prompt)).toEqual([
+        'HTTP',
+        '你好',
+        'TLS',
+      ]);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((r) => server.close(() => r()));
       await f.cleanup();
     }
   });

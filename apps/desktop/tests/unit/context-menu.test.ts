@@ -3,6 +3,7 @@
  *
  * 验证：
  * 1. buildMenuTemplate——复制/粘贴/保存网页三项 + 分隔线，按 editFlags 置灰、内部页禁用保存
+ *    （另含翻译项与「问二丫」项：有选区且已注入时出现）
  * 2. sanitizeFilename——Windows 非法字符清洗与空串回退
  * 3. saveCurrentPage——默认目录 <数据目录>/saved-pages/、取消、补扩展名、savePage('HTMLComplete')
  * 4. installTabContextMenu——对新建与存量 tab 的 webContents 挂接 context-menu 监听
@@ -595,5 +596,86 @@ describe('buildMenuTemplate 翻译项', () => {
       height: 69,
       lines: 3,
     });
+  });
+});
+
+// ===== 问二丫菜单项（2026-12-09） =====
+
+describe('buildMenuTemplate 问二丫项', () => {
+  const baseTab: ContextMenuTabInfo = { id: 7, url: 'https://example.com/', title: 'Example' };
+  const baseActions = { copy: vi.fn(), paste: vi.fn(), save: vi.fn() };
+  const labels = (items: ContextMenuTemplateItem[]) =>
+    items.filter((i) => 'label' in i).map((i) => (i as { label: string }).label);
+
+  it('should append 问二丫 after 翻译选中文字 with the trimmed selection when wired', () => {
+    const askErya = vi.fn();
+    const items = buildMenuTemplate({ selectionText: '  超文本传输协议  ' }, baseTab, {
+      ...baseActions,
+      translateSelection: vi.fn(),
+      askErya,
+    });
+    expect(labels(items)).toEqual(['复制', '粘贴', '翻译选中文字', '问二丫', '保存网页为…']);
+    const item = items.find((i) => 'label' in i && i.label === '问二丫');
+    expect(item).toMatchObject({ enabled: true });
+    if ('click' in item!) item.click?.();
+    expect(askErya).toHaveBeenCalledWith('超文本传输协议');
+  });
+
+  it('should omit 问二丫 without a selection or when the action is not wired', () => {
+    const withSelectionOnly = buildMenuTemplate({ selectionText: '术语' }, baseTab, baseActions);
+    expect(labels(withSelectionOnly)).not.toContain('问二丫');
+    const blankSelection = buildMenuTemplate({ selectionText: '   ' }, baseTab, {
+      ...baseActions,
+      askErya: vi.fn(),
+    });
+    expect(labels(blankSelection)).not.toContain('问二丫');
+    // 未注入翻译时「问二丫」独立成组，分隔线不多出一条
+    const askOnly = buildMenuTemplate({ selectionText: '术语' }, baseTab, {
+      ...baseActions,
+      askErya: vi.fn(),
+    });
+    expect(askOnly.filter((i) => 'type' in i && i.type === 'separator')).toHaveLength(2);
+  });
+
+  it('should show 问二丫 on internal pages too because the text is already selected', () => {
+    const items = buildMenuTemplate(
+      { selectionText: '工作区' },
+      { ...baseTab, url: 'urchin://settings' },
+      {
+        ...baseActions,
+        askErya: vi.fn(),
+      },
+    );
+    expect(labels(items)).toContain('问二丫');
+  });
+
+  it('handleContextMenu should dispatch the tab id and the selection to askErya', () => {
+    const askErya = vi.fn();
+    const wc = {
+      copy: vi.fn(),
+      paste: vi.fn(),
+      savePage: vi.fn(),
+    } as unknown as Electron.WebContents;
+    handleContextMenu(
+      wc,
+      {
+        x: 5,
+        y: 6,
+        selectionText: 'HTTP',
+        editFlags: { canCopy: true, canPaste: false },
+      } as unknown as Electron.ContextMenuParams,
+      baseTab,
+      { getDataDir: () => 'C:/data', askErya },
+    );
+    clickItem(contextMenuRuntime.lastTemplate!, '问二丫');
+    expect(askErya).toHaveBeenCalledWith(7, 'HTTP');
+    // 页面无标签 id 时无法定位窗口：不注入动作，菜单项省略
+    handleContextMenu(
+      wc,
+      { x: 5, y: 6, selectionText: 'HTTP' } as unknown as Electron.ContextMenuParams,
+      undefined,
+      { getDataDir: () => 'C:/data', askErya },
+    );
+    expect(labels(contextMenuRuntime.lastTemplate!)).not.toContain('问二丫');
   });
 });

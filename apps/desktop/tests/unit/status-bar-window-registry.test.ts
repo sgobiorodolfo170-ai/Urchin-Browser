@@ -69,6 +69,7 @@ function setup(activeContents?: import('../../src/main/tabs/types').WebContentsL
     setHtmlFullscreen: ReturnType<typeof vi.fn>;
     destroy: ReturnType<typeof vi.fn>;
     getBounds: ReturnType<typeof vi.fn>;
+    webContents: unknown;
   }[] = [];
   const overlayOptions: ConstructorParameters<typeof StatusBarOverlay>[0][] = [];
   const onOverlayAction = vi.fn();
@@ -95,6 +96,7 @@ function setup(activeContents?: import('../../src/main/tabs/types').WebContentsL
         setHtmlFullscreen: vi.fn(),
         destroy: vi.fn(),
         getBounds: vi.fn(() => null),
+        webContents: { overlay: overlayOptions.length },
       };
       overlays.push(overlay);
       return overlay as unknown as StatusBarOverlay;
@@ -205,5 +207,21 @@ describe('StatusBarWindowRegistry', () => {
     expect(focus).toHaveBeenCalledOnce();
     registry.closeFind(2);
     expect(stopFindInPage).toHaveBeenCalledOnce();
+  });
+
+  it('opens the Erya composer per window and exposes the overlay sender for the ask entry', () => {
+    const { registry, overlays } = setup();
+    registry.openEryaComposer(2);
+    registry.openEryaComposer(2, 'MODEL_NOT_CONFIGURED');
+    registry.openEryaComposer(99);
+    expect(overlays[1]!.postMessage).toHaveBeenCalledWith('ui.statusbar.erya.open', {
+      error: undefined,
+    });
+    expect(overlays[1]!.postMessage).toHaveBeenCalledWith('ui.statusbar.erya.open', {
+      error: 'MODEL_NOT_CONFIGURED',
+    });
+    expect(overlays[0]!.postMessage).not.toHaveBeenCalled();
+    expect(registry.overlayWebContents(2)).toBe(overlays[1]!.webContents);
+    expect(registry.overlayWebContents(99)).toBeUndefined();
   });
 });

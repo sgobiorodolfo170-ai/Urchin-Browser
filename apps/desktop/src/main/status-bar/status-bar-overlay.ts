@@ -18,7 +18,7 @@
  * 二丫输入区：进入二丫模式时窗口向下延伸到主窗口底部（右缘另加 248px 预览带），
  * 但地址栏卡片的屏幕位置与宽度保持不变；输入区弹窗贴窗口底部（2026-12-09 用户指令）。
  */
-import { BrowserWindow, Menu, clipboard } from 'electron';
+import { BrowserWindow, Menu, clipboard, type WebContents } from 'electron';
 import {
   computeStatusBarCardWidth,
   STATUS_BAR_SHADOW_PAD as SHADOW_PAD,
@@ -220,6 +220,12 @@ export class StatusBarOverlay {
   /** 是否已创建 */
   get isOpen(): boolean {
     return this.win !== null && !this.win.isDestroyed();
+  }
+
+  /** 悬浮层渲染进程（未创建或已销毁时为 null）；供主进程内部发起的二丫请求作为发送方。 */
+  get webContents(): WebContents | null {
+    const win = this.win;
+    return win && !win.isDestroyed() ? win.webContents : null;
   }
 
   /** 创建并加载悬浮层窗口（幂等） */

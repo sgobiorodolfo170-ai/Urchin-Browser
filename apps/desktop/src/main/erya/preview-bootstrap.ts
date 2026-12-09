@@ -68,7 +68,7 @@ import type { EryaPrincipal, WebWriteProposal } from './runtime';
 import { EryaModelSettingsStore } from './model-settings';
 import { EryaNetworkModel } from './network-model';
 import { EryaChatSession, type EryaChatOptions } from './chat-session';
-import { ERYA_CHAT_LOCALE_FALLBACK } from '../../shared/erya-chat';
+import { ERYA_ASK_SELECTION_MAX_LENGTH, ERYA_CHAT_LOCALE_FALLBACK } from '../../shared/erya-chat';
 import { EryaPolicy, policyHash } from './policy';
 import { policyCatalog } from './policy-catalog';
 import { reviewEryaRisk } from './risk-reviewer';
@@ -83,6 +83,18 @@ import type { z } from 'zod';
 import type { memorySelectionSchema } from '../../shared/erya-memory';
 import { SecretStoreImpl } from '../storage/secret-store';
 import { ElectronSafeStorage } from '../storage/electron-safe-storage';
+import { createLogger } from '@urchin/logger';
+const log = createLogger('erya-preview');
+/** 二丫预览安装句柄：退出清理 + 右键「问二丫」入口（主进程内部调用）。 */
+export interface EryaPreviewHandle {
+  /** 退出清理：注销 IPC、中止任务与对话、销毁窗口。 */
+  dispose: () => Promise<void>;
+  /**
+   * 把网页选中文字发给二丫问答（回复显示在二丫回复气泡）。
+   * 失败时错误码已同步到该窗口的二丫输入区提示。
+   */
+  ask: (windowId: number, selection: string) => Promise<z.infer<typeof eryaPreviewResultSchema>>;
+}
 const webApprovalActionOf = (toolId: WebWriteProposal['toolId']): WebApprovalSummary['action'] =>
   toolId === 'web.click'
     ? 'click'
@@ -137,7 +149,7 @@ interface Group {
 export function installEryaPreview(
   ctx: AppContext,
   options: { rendererDir: string; preload: string; worker: string; devUrl?: string },
-) {
+): EryaPreviewHandle {
   const groups = new Map<string, Group>();
   /** 一次性 handoff 恢复票据：仅宿主内存，绑定 task/handoffRef，60s 过期。 */
   const handoffTickets = new Map<
@@ -2821,6 +2833,37 @@ export function installEryaPreview(
           b.group.chatSending = false;
         }
       }
+      if (req.action === 'chat.ask') {
+        // 右键「问二丫」：仅主进程内部入口可发起（以地址栏悬浮层为发送方）；
+        // 渲染层直接调用、回复气泡来源或非输入区来源一律拒绝。
+        if (!internalEvents.has(event) || windows.owner(b.sender) || !isComposer(b))
+          throw Error('PERMISSION_DENIED');
+        if (chatBusy(b) || b.group.chat?.busy || b.group.gate.pending) throw Error('STATE');
+        const config = models.read();
+        if (!config) throw Error('MODEL_NOT_CONFIGURED');
+        b.group.inputRequest = undefined;
+        b.group.chatSending = true;
+        try {
+          const chat = await ensureChat(b);
+          await windows.show(b.parentId);
+          if (chat.busy || b.group.gate.pending) throw Error('STATE');
+          if (models.read()?.revision !== config.revision) throw Error('REVISION_CONFLICT');
+          b.group.policy.begin(req.idempotencyKey);
+          b.group.policy.outbound(config.settings.endpoint, b.group.policy.revision(), false);
+          // 问答形态：问答专用系统提示词、无工具、独立问答轨道；仍经逐次外发确认门。
+          await chat.start(
+            req.prompt,
+            req.idempotencyKey,
+            () => !!resolve(b),
+            undefined,
+            [],
+            'ask',
+          );
+          b.group.latestInteraction = 'chat';
+        } finally {
+          b.group.chatSending = false;
+        }
+      }
       if (req.action === 'bubble.resize') {
         if (!windows.owner(b.sender) || !resolve(b)) throw Error('PERMISSION_DENIED');
         windows.resize(b.sender, req.width, req.height);
@@ -3731,19 +3774,54 @@ export function installEryaPreview(
     }
   };
   ipcMain.handle('erya.preview', handle);
-  return async () => {
-    closed = true;
-    app.off('login', onLogin);
-    for (const session of watchedSessions) session.setPermissionRequestHandler(null);
-    ctx.windowManager.off('window-closed', closeOwner);
-    ipcMain.removeHandler('erya.preview');
-    for (const g of groups.values()) {
-      g.session?.runtime.abortAll();
-      g.chat?.abort();
-      g.gate.invalidate();
+  /**
+   * 右键「问二丫」入口（2026-12-09）：主进程内部调用，不经渲染层 IPC。
+   * 以该窗口地址栏悬浮层为发送方（与用户在输入区发送同一信任来源），先打开二丫模式——
+   * 逐次外发确认卡只在该输入区展示；回复显示在二丫回复气泡。失败时把错误码带给输入区提示。
+   */
+  const ask = async (
+    windowId: number,
+    selection: string,
+  ): Promise<z.infer<typeof eryaPreviewResultSchema>> => {
+    const prompt = selection.trim().slice(0, ERYA_ASK_SELECTION_MAX_LENGTH);
+    if (!prompt) return { ok: false, code: 'VALIDATION' };
+    ctx.statusBars?.openEryaComposer(windowId);
+    const sender = ctx.statusBars?.overlayWebContents(windowId);
+    if (!sender || sender.isDestroyed()) {
+      log.warn('ask: status bar overlay unavailable', { windowId });
+      return { ok: false, code: 'PERMISSION_DENIED' };
     }
-    windows.dispose();
-    webDebugger.dispose();
-    if (journal) await (await journal).close();
+    const owned = { sender, senderFrame: sender.mainFrame } as unknown as IpcMainInvokeEvent;
+    const idempotencyKey = randomUUID();
+    internalEvents.set(owned, idempotencyKey);
+    const result = await handle(owned, {
+      action: 'chat.ask',
+      workspaceId: active(windowId)?.workspaceId ?? 'default',
+      prompt,
+      idempotencyKey,
+    });
+    if (!result.ok) {
+      log.warn('ask rejected', { windowId, code: result.code });
+      ctx.statusBars?.openEryaComposer(windowId, result.code);
+    }
+    return result;
+  };
+  return {
+    dispose: async () => {
+      closed = true;
+      app.off('login', onLogin);
+      for (const session of watchedSessions) session.setPermissionRequestHandler(null);
+      ctx.windowManager.off('window-closed', closeOwner);
+      ipcMain.removeHandler('erya.preview');
+      for (const g of groups.values()) {
+        g.session?.runtime.abortAll();
+        g.chat?.abort();
+        g.gate.invalidate();
+      }
+      windows.dispose();
+      webDebugger.dispose();
+      if (journal) await (await journal).close();
+    },
+    ask,
   };
 }

@@ -1209,6 +1209,18 @@ void app.whenReady().then(async () => {
         });
       }
     },
+    // 右键「问二丫」（2026-12-09）：网页选中文字交给二丫问答；tabId → 所属窗口后经
+    // installEryaPreview 的内部入口发送（逐次外发确认、回复气泡均由二丫既有链路承担）。
+    askErya: (tabId: number, text: string) => {
+      const windowId = tabManager.getTab(tabId)?.windowId;
+      if (windowId === undefined) {
+        log.warn('ask erya: tab window unavailable', { tabId });
+        return;
+      }
+      void ctx
+        .askErya?.(windowId, text)
+        .catch((error: unknown) => log.warn('ask erya failed', { error: String(error) }));
+    },
   };
   ctx.disposeContextMenu = installTabContextMenu(tabManager, contextMenuDeps);
 
@@ -1474,7 +1486,7 @@ void app.whenReady().then(async () => {
 
     // 每个浏览器窗口独立的标题栏地址栏（独立透明子窗口）。
     // 主渲染进程、子窗口 IPC 和布局/全屏事件都按 windowId 路由。
-    ctx.disposeEryaPreview = installEryaPreview(ctx, {
+    const eryaPreview = installEryaPreview(ctx, {
       rendererDir: join(__dirname, '..', 'renderer'),
       preload: join(__dirname, '..', 'preload', 'index.js'),
       worker: join(__dirname, 'erya-journal-worker.js'),
@@ -1483,6 +1495,9 @@ void app.whenReady().then(async () => {
           ? (process.env.URCHIN_RENDERER_URL ?? 'http://localhost:5173')
           : undefined,
     });
+    ctx.disposeEryaPreview = eryaPreview.dispose;
+    // 右键「问二丫」入口：网页选中文字 → 二丫问答（回复气泡）
+    ctx.askErya = eryaPreview.ask;
     ctx.statusBars = new StatusBarWindowRegistry({
       windowManager: windowManager as unknown as StatusBarWindowManager,
       preloadPath: join(__dirname, '..', 'preload', 'index.js'),

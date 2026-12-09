@@ -45,7 +45,8 @@ const responseSchema = z.object({
   }),
 });
 export interface EryaOutboundRequest {
-  purpose?: 'chat';
+  /** chat：普通对话；ask：右键「问二丫」问答。仅用于可信 UI 说明本次外发范围。 */
+  purpose?: 'chat' | 'ask';
   revision: string;
   endpoint: string;
   model: string;

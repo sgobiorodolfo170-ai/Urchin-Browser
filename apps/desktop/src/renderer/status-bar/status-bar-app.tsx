@@ -190,6 +190,17 @@ export function StatusBarRoot() {
     return off;
   }, []);
 
+  // 主进程要求打开二丫模式（右键「问二丫」）：外发确认卡与回复进度只在二丫输入区展示。
+  // error 为主进程同步的失败错误码（如未配置模型、二丫忙碌），在输入区提示。
+  useEffect(() => {
+    const off = window.urchin.on('ui.statusbar.erya.open', (payload) => {
+      setEryaMode(true);
+      const code = (payload as { error?: string } | undefined)?.error;
+      setEryaError(code ? previewError(Error(code)) : '');
+    });
+    return off;
+  }, []);
+
   // 主题：直接设置 <html data-theme>，使 globals/tokens 变量生效
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', state.theme);

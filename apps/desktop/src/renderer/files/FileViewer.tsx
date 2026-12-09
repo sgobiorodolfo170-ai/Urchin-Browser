@@ -32,6 +32,7 @@ import { Button } from '../components/ui/button';
 import { getCurrentWindowId } from '../lib/current-window';
 import { createLogger } from '../lib/logger';
 import { useFileResourceToken } from '../lib/use-file-resource-token';
+import { ImageEditor } from './image-editor/ImageEditor';
 
 const log = createLogger('file-viewer');
 
@@ -293,6 +294,8 @@ function FileViewerInner({
   // 没有它时 <img>/<video> 失败只留一片空白，用户会以为「本浏览器打不开这种格式」，
   // 也无从知道可以改用系统默认程序。
   const [mediaError, setMediaError] = useState(false);
+  // 图片编辑态：进入后由 ImageEditor 接管内容区（自带未保存确认）
+  const [imageEditing, setImageEditing] = useState(false);
 
   // 编辑会话（阅读/编辑互切、脏状态、草稿、保存/放弃、离开确认）
   const noopToast = useRef((msg: string): void => {
@@ -347,6 +350,8 @@ function FileViewerInner({
     let cancelled = false;
     setPreviewNote(null);
     setMediaError(false);
+    // 换了文件就退出图片编辑态（编辑器状态与原图绑定）
+    setImageEditing(false);
     void (async () => {
       try {
         const statRes = (await window.urchin.invoke('file.stat', { path })) as FileStatResult;
@@ -435,11 +440,18 @@ function FileViewerInner({
   const editable =
     state.status === 'ready' && meta !== null && isTextKind(meta.kind) && previewNote === null;
   const showEditToggle = state.status === 'ready' && meta !== null && isTextKind(meta.kind);
+  /** 图片编辑态（内置编辑器替换 <img> 只读视图）。 */
+  const showImageEdit = state.status === 'ready' && meta !== null && meta.kind === 'image';
 
   /** 离开编辑后的统一动作（守卫通过才执行）。查看器内导航（序列/目录）用。 */
   const guardedNavigate = useCallback(
     (url: string): void => {
       void (async () => {
+        if (imageEditing) {
+          // 图片编辑器自带未保存确认；这里不重复弹，直接拦下并提示
+          (onToast ?? noopToast.current)('请先完成或退出图片编辑');
+          return;
+        }
         if (session.mode === 'edit') {
           const ok = await session.requestExit();
           if (!ok) return;
@@ -447,7 +459,7 @@ function FileViewerInner({
         onNavigate?.(url);
       })();
     },
-    [session, onNavigate],
+    [imageEditing, onToast, session, onNavigate],
   );
 
   /** 完成（退出编辑）：守卫通过后回读盘上内容刷新阅读态。 */
@@ -578,6 +590,18 @@ function FileViewerInner({
   const canPrev = seqIndex > 0;
   const canNext = seqIndex >= 0 && seqIndex < sequence.length - 1;
 
+  // 图片编辑态：编辑器接管整个内容区（自带工具栏、导出与未保存确认）
+  if (imageEditing && path && meta) {
+    return (
+      <ImageEditor
+        path={path}
+        fileName={meta.name}
+        onToast={onToast}
+        onExit={() => setImageEditing(false)}
+      />
+    );
+  }
+
   return (
     <div className="ui-file-viewer relative flex h-full min-h-0 min-w-0 flex-col bg-surface text-text">
       {/* 编辑模式动作按钮（保存/另存为/完成）；showEditToggle 限定文本家族。
@@ -614,6 +638,16 @@ function FileViewerInner({
                 <Pencil className="mr-1 h-3.5 w-3.5" /> 编辑
               </Button>
             )}
+          </div>
+        </div>
+      ) : null}
+      {/* 图片编辑入口（内置编辑器；覆盖保存等破坏性操作由编辑器内二次确认把关） */}
+      {showImageEdit ? (
+        <div className="flex h-11 shrink-0 items-center px-3">
+          <div className="mx-auto flex w-full max-w-3xl items-center justify-end gap-1.5 px-6">
+            <Button size="sm" variant="secondary" onClick={() => setImageEditing(true)}>
+              <Pencil className="mr-1 h-3.5 w-3.5" /> 编辑图片
+            </Button>
           </div>
         </div>
       ) : null}

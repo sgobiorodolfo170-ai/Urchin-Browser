@@ -48,6 +48,33 @@ const NEW_CHANNEL_DECISIONS = {
     notes:
       '2026-12-09 安全修复新增：file-resource 协议令牌闸门（空 Referer 可被 referrerpolicy=no-referrer 绕过）；渲染层内部凭证，不注册模型工具',
   },
+  'file.image.read': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/files/register-handlers.ts',
+    notes:
+      '2026-12-09 图片编辑器新增：受限大小（64MB）读本地图片为 base64，供渲染层非破坏性编辑；渲染层内部入口，不注册模型工具',
+  },
+  'file.image.write': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/files/register-handlers.ts',
+    notes:
+      '2026-12-09 图片编辑器新增：覆盖写回原图（UI 侧强制二次确认）；渲染层内部入口，不注册模型工具',
+  },
+  'file.image.saveAs': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/files/register-handlers.ts',
+    notes:
+      '2026-12-09 图片编辑器新增：另存为（主进程弹保存对话框）；渲染层内部入口，不注册模型工具',
+  },
   'tab.setPinned': {
     toolId: 'native.tab.setPinned',
     policy: 'W',

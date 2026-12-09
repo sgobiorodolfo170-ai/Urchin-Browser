@@ -27,9 +27,9 @@
  */
 import type { IpcMain } from 'electron';
 import { BrowserWindow, dialog, shell } from 'electron';
-import { open, stat, readdir, writeFile } from 'node:fs/promises';
+import { open, readFile, stat, readdir, writeFile } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
-import { IpcError, IpcErrorCode, registerHandler } from '@urchin/ipc-contract';
+import { IpcError, IpcErrorCode, IMAGE_MAX_BYTES, registerHandler } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import { classifyFileKind, inferMimeType } from './file-kind';
 import { getFileResourceToken } from '../protocol/resource-token';
@@ -79,6 +79,8 @@ export interface FileHandlersDeps {
   readonly readdir?: typeof readdir;
   /** 文件写入实现（默认 node:fs/promises.writeFile，file.write/file.saveAs 用）。 */
   readonly writeFile?: typeof writeFile;
+  /** 整文件读取实现（默认 node:fs/promises.readFile，file.image.read 用）。 */
+  readonly readFile?: typeof readFile;
   /** 另存对话框实现（默认 electron dialog.showSaveDialog）。 */
   readonly showSaveDialog?: typeof dialog.showSaveDialog;
   /** 用系统默认程序打开路径（默认 electron shell.openPath，file.openExternal 用）。 */
@@ -103,18 +105,19 @@ export function registerFileHandlers(deps: FileHandlersDeps): void {
   const fsStat = deps.stat ?? stat;
   const fsOpen = deps.open ?? open;
   const fsWriteFile = deps.writeFile ?? writeFile;
+  const fsReadFile = deps.readFile ?? readFile;
   // 另存对话框：优先 DI（单测），默认直接走 electron dialog（懒调用，不绑定——
   // 单测的 electron mock 可能只提供部分 dialog 方法）
   const showSave = deps.showSaveDialog;
 
   /** 写盘失败的错误映射：目标不存在 → NOT_FOUND，其余 → INTERNAL。 */
-  const writeError = (path: string, err: unknown): IpcError => {
+  const writeError = (path: string, err: unknown, channel = 'file.write'): IpcError => {
     const notFound = (err as NodeJS.ErrnoException)?.code === 'ENOENT';
     log.warn('file write failed', { path, error: String(err) });
     return new IpcError(
       notFound ? IpcErrorCode.NOT_FOUND : IpcErrorCode.INTERNAL,
       `Cannot write file: ${path}`,
-      { channel: 'file.write' },
+      { channel },
     );
   };
 
@@ -319,6 +322,100 @@ export function registerFileHandlers(deps: FileHandlersDeps): void {
   registerHandler(ipcMain, 'file.resourceToken', () => ({
     token: getFileResourceToken(),
   }));
+
+  // file.image.read：读图片原始字节（base64）供查看器内编辑。
+  // 超 IMAGE_MAX_BYTES 直接报 FILE_TOO_LARGE，不截断——截断的字节是坏图。
+  registerHandler(ipcMain, 'file.image.read', async (req) => {
+    let info;
+    try {
+      info = await fsStat(req.path);
+    } catch (err) {
+      log.warn('file.image.read stat failed', { path: req.path, error: String(err) });
+      throw new IpcError(IpcErrorCode.NOT_FOUND, `File not found: ${req.path}`, {
+        channel: 'file.image.read',
+      });
+    }
+    if (!info.isFile()) {
+      throw new IpcError(IpcErrorCode.NOT_FOUND, `Not a file: ${req.path}`, {
+        channel: 'file.image.read',
+      });
+    }
+    if (info.size > IMAGE_MAX_BYTES) {
+      log.warn('file.image.read too large', { path: req.path, size: info.size });
+      throw new IpcError(
+        IpcErrorCode.FILE_TOO_LARGE,
+        `图片过大（${info.size} 字节，上限 ${IMAGE_MAX_BYTES}），无法在浏览器内编辑`,
+        { channel: 'file.image.read' },
+      );
+    }
+    let bytes: Buffer;
+    try {
+      bytes = await fsReadFile(req.path);
+    } catch (err) {
+      log.warn('file.image.read failed', { path: req.path, error: String(err) });
+      throw new IpcError(IpcErrorCode.NOT_FOUND, `Cannot read file: ${req.path}`, {
+        channel: 'file.image.read',
+      });
+    }
+    log.info('image read', { path: req.path, bytes: bytes.byteLength });
+    return {
+      base64: bytes.toString('base64'),
+      mimeType: inferMimeType(basename(req.path)),
+      size: bytes.byteLength,
+    };
+  });
+
+  // file.image.write：覆盖写回原图（渲染层已做二次确认）。
+  registerHandler(ipcMain, 'file.image.write', async (req) => {
+    const bytes = Buffer.from(req.base64, 'base64');
+    try {
+      await fsWriteFile(req.path, bytes);
+    } catch (err) {
+      throw writeError(req.path, err, 'file.image.write');
+    }
+    log.info('image written', { path: req.path, bytes: bytes.byteLength });
+    return { bytesWritten: bytes.byteLength };
+  });
+
+  // file.image.saveAs：系统另存对话框 + 写盘一通道完成（取消返回 null）。
+  // 选定路径缺扩展名时按导出格式补全（与 file.saveAs 同惯例）。
+  registerHandler(ipcMain, 'file.image.saveAs', async (req) => {
+    const ext = req.format === 'jpeg' ? 'jpg' : req.format;
+    const baseName = sanitizeFileName(req.defaultName);
+    const options: Electron.SaveDialogOptions = {
+      title: '另存为',
+      defaultPath: req.defaultDir ? join(req.defaultDir, baseName) : baseName,
+      filters: [
+        { name: `${ext.toUpperCase()} 图片`, extensions: [ext] },
+        { name: '所有文件', extensions: ['*'] },
+      ],
+      buttonLabel: '保存',
+    };
+    const focused = BrowserWindow.getFocusedWindow();
+    const result =
+      showSave !== undefined
+        ? focused
+          ? await showSave(focused, options)
+          : await showSave(options)
+        : focused
+          ? await dialog.showSaveDialog(focused, options)
+          : await dialog.showSaveDialog(options);
+    if (result.canceled || !result.filePath) {
+      return { path: null };
+    }
+    let target = result.filePath;
+    if (!extname(target)) {
+      target = `${target}.${ext}`;
+    }
+    const bytes = Buffer.from(req.base64, 'base64');
+    try {
+      await fsWriteFile(target, bytes);
+    } catch (err) {
+      throw writeError(target, err, 'file.image.saveAs');
+    }
+    log.info('image saved as', { path: target, bytes: bytes.byteLength });
+    return { path: target };
+  });
 
   // file.dir：列目录（子目录在前 + 文件按名排序）
   registerHandler(ipcMain, 'file.dir', async (req) => {

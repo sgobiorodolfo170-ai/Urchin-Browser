@@ -1,14 +1,14 @@
 # 二丫原子动作清单 · 全登记面报告（ALL-01/ALL-02 收口）
 
 > 生成器：`scripts/erya-action-manifest.mjs`；清单：`action-manifest.json`。
-> 基线：v0.4.0-dev.370 · 主 IPC 164 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 设置 33 / 数据 6 / 工作台 12 / WEB 12。
+> 基线：v0.4.0-dev.370 · 主 IPC 167 通道 · 日历合同 14 通道 · 设计基线 160 行 · NF 领域 79 个动作 · 设置键 23 个 · GenOffice Home 91 个方法 · 编辑器 6 个 · ERYA 输入 8 / 气泡 10 / 设置 33 / 数据 6 / 工作台 12 / WEB 12。
 > 本报告已覆盖当前清单全部已登记面；字段级细节与 testId 已补齐，41 个已登记工具完成运行验收并按 verified 公布。
 
 ## 1. 覆盖概览
 
 | 指标 | 数值 | 说明 |
 | --- | --- | --- |
-| 清单总行 | 545 | 含退役通道 |
+| 清单总行 | 548 | 含退役通道 |
 | U 分母候选 | 453 | 排除内部 I 与退役通道 |
 | 已登记工具 | 41 | registry.ts 当前 41 个工具；其中已验收 41、preview 0 |
 | 计划工具 | 398 | 有拟 toolId，尚未登记 |
@@ -24,7 +24,7 @@
 | --- | --- |
 | 策略 | H:71 · N:63 · R:112 · W:207 |
 | 阶段 | A:62 · A/B/E:9 · B:5 · B/E:17 · C:19 · E:204 · F:36 · G:89 · W:12 |
-| 能力状态 | deprecated:17 · implemented:349 · planned:88 · unsupported:50 · verified:41 |
+| 能力状态 | deprecated:17 · implemented:352 · planned:88 · unsupported:50 · verified:41 |
 | 工具状态 | none:14 · planned:398 · verified:41 |
 
 ## 3. 2026-12-05 新增通道的首轮决定
@@ -43,6 +43,9 @@
 | N-download.preview | download.preview | R | auto | native.download.preview | E |
 | N-download.scan | download.scan | R | auto | native.download.scan | E |
 | N-download.start | download.start | W | approval | native.download.start | E |
+| N-file.image.read | file.image.read | I | internal | — | E |
+| N-file.image.saveAs | file.image.saveAs | I | internal | — | E |
+| N-file.image.write | file.image.write | I | internal | — | E |
 | N-file.resourceToken | file.resourceToken | I | internal | — | E |
 | N-mail.source.read | mail.source.read | R | auto | native.mail.source.read | C |
 | N-tab.maintenance | tab.maintenance | H | approval | native.tab.maintenance | E |

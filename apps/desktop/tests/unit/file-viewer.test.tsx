@@ -615,11 +615,25 @@ describe('FileViewer · 编辑模式', () => {
     expect((btn as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('should not show edit button for non-text kind (image)', async () => {
+  it('should offer image editing instead of text editing for image kind', async () => {
     mockFileViewLoad({ stat: { name: 'a.png', kind: 'image' } });
     render(<FileViewer url="urchin://file-viewer/?path=C%3A%5Ca.png" />);
     await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
-    expect(screen.queryByRole('button', { name: /编辑/ })).toBeNull();
+    // 图片走内置编辑器入口；纯文本「编辑」按钮不出现（避免误入文本编辑分支）
+    expect(screen.getByRole('button', { name: '编辑图片' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: '编辑' })).toBeNull();
+  });
+
+  it('should enter the image editor and offer a way back on load failure', async () => {
+    mockFileViewLoad({ stat: { name: 'a.png', kind: 'image' } });
+    render(<FileViewer url="urchin://file-viewer/?path=C%3A%5Ca.png" />);
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+
+    fireEvent.click(screen.getByRole('button', { name: '编辑图片' }));
+    // 测试环境无 createImageBitmap / file.image.read 桩 → 编辑器进入错误态
+    expect(await screen.findByText(/无法编辑此图片/)).toBeDefined();
+    fireEvent.click(screen.getByText('返回查看'));
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
   });
 
   it('should guard in-viewer navigation when dirty (不保存 → onNavigate)', async () => {

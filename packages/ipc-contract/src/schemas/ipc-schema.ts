@@ -1783,6 +1783,74 @@ export const fileResourceTokenResSchema = z.object({
 });
 export type FileResourceTokenRes = z.infer<typeof fileResourceTokenResSchema>;
 
+// ── 本地图片编辑（查看器内编辑：二进制读写）──
+
+/**
+ * 图片字节上限：64MB。
+ * 超限直接报 FILE_TOO_LARGE，**不截断**——截断的图片字节等于坏图，
+ * 渲染层无法解码，用户只会看到「文件损坏」。
+ */
+export const IMAGE_MAX_BYTES = 64 * 1024 * 1024;
+
+/** base64 传输上限：64MB 字节 → 约 85.4M 字符，留 6M 余量。 */
+const IMAGE_BASE64_MAX_CHARS = 92 * 1024 * 1024;
+
+/** 可导出的图片格式（另存对话框过滤器与缺扩展名补全用）。 */
+export const imageExportFormatSchema = z.enum(['png', 'jpeg', 'webp']);
+export type ImageExportFormat = z.infer<typeof imageExportFormatSchema>;
+
+/**
+ * 读图片原始字节（base64）。
+ *
+ * 为什么不用 urchin://file-resource：file-resource 与主窗口不同源，
+ * 渲染层 canvas 直接画它会被污染（getImageData/toBlob 抛 SecurityError），
+ * 导出不了。base64 → Blob → createImageBitmap 不产生跨源 URL，canvas 干净。
+ */
+export const fileImageReadReqSchema = z.object({
+  path: filePathSchema,
+});
+export type FileImageReadReq = z.infer<typeof fileImageReadReqSchema>;
+
+export const fileImageReadResSchema = z.object({
+  /** 图片字节的 base64。 */
+  base64: z.string().max(IMAGE_BASE64_MAX_CHARS),
+  /** 按扩展名推断的 MIME（image/png 等）。 */
+  mimeType: z.string(),
+  /** 原始字节数。 */
+  size: z.number().int().positive(),
+});
+export type FileImageReadRes = z.infer<typeof fileImageReadResSchema>;
+
+/** 覆盖写回原图（渲染层已做二次确认）。 */
+export const fileImageWriteReqSchema = z.object({
+  path: filePathSchema,
+  base64: z.string().max(IMAGE_BASE64_MAX_CHARS),
+});
+export type FileImageWriteReq = z.infer<typeof fileImageWriteReqSchema>;
+
+export const fileImageWriteResSchema = z.object({
+  bytesWritten: z.number().int().nonnegative(),
+});
+export type FileImageWriteRes = z.infer<typeof fileImageWriteResSchema>;
+
+/** 另存为：系统对话框 + 写盘一通道完成（取消返回 null）。 */
+export const fileImageSaveAsReqSchema = z.object({
+  base64: z.string().max(IMAGE_BASE64_MAX_CHARS),
+  /** 另存对话框默认文件名（主进程做非法字符净化）。 */
+  defaultName: z.string().min(1).max(256),
+  /** 另存对话框默认目录（通常为原文件所在目录），可选。 */
+  defaultDir: filePathSchema.optional(),
+  /** 导出格式：决定对话框过滤器与选定路径缺扩展名时的补全。 */
+  format: imageExportFormatSchema,
+});
+export type FileImageSaveAsReq = z.infer<typeof fileImageSaveAsReqSchema>;
+
+export const fileImageSaveAsResSchema = z.object({
+  /** 用户选定并写入成功的绝对路径；取消为 null。 */
+  path: z.string().min(1).nullable(),
+});
+export type FileImageSaveAsRes = z.infer<typeof fileImageSaveAsResSchema>;
+
 // ============================================================================
 // pihost.* —— pi 阶段 2 自研托管服务（utilityProcess 内运行 @urchin/pi-web-host）
 // ============================================================================
@@ -3075,6 +3143,9 @@ export const ipcSchema = {
   'file.openPath': { req: fileOpenPathReqSchema, res: fileOpenPathResSchema },
   'file.openExternal': { req: fileOpenExternalReqSchema, res: fileOpenExternalResSchema },
   'file.resourceToken': { req: fileResourceTokenReqSchema, res: fileResourceTokenResSchema },
+  'file.image.read': { req: fileImageReadReqSchema, res: fileImageReadResSchema },
+  'file.image.write': { req: fileImageWriteReqSchema, res: fileImageWriteResSchema },
+  'file.image.saveAs': { req: fileImageSaveAsReqSchema, res: fileImageSaveAsResSchema },
   'file.dir': { req: fileDirReqSchema, res: fileDirResSchema },
   'editor.saveDraft': { req: editorSaveDraftReqSchema, res: editorSaveDraftResSchema },
   'editor.cleanupDraft': { req: editorCleanupDraftReqSchema, res: editorCleanupDraftResSchema },

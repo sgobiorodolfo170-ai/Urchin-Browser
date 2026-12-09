@@ -15,6 +15,7 @@
  * node 内置模块导出无法 mock/spy，与 settings-manager 注入 mock 持久层一致）。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { IpcErrorCode, IMAGE_MAX_BYTES } from '@urchin/ipc-contract';
 
 // ── mock electron：BrowserWindow + dialog ──
 const mockShowOpenDialog = vi.fn();
@@ -394,6 +395,118 @@ describe('file.resourceToken', () => {
 
     expect(res).toEqual({ token: getFileResourceToken() });
     expect(isValidFileResourceToken((res as { token: string }).token)).toBe(true);
+  });
+});
+
+describe('file.image.*（查看器内图片编辑的二进制读写）', () => {
+  /** 捕获带注入 readFile / writeFile / showSaveDialog 的 handler。 */
+  function captureImageHandlers(mocks: {
+    stat?: (path: string) => Promise<unknown>;
+    readFile?: (path: string) => Promise<Buffer>;
+    writeFile?: (path: string, data: unknown) => Promise<void>;
+    showSaveDialog?: (options: unknown) => Promise<{ canceled: boolean; filePath?: string }>;
+  }): Map<string, (event: unknown, req: unknown) => Promise<unknown>> {
+    const handlers = new Map<string, (event: unknown, req: unknown) => Promise<unknown>>();
+    const ipcMain = {
+      handle: (channel: string, fn: (event: unknown, req: unknown) => Promise<unknown>) => {
+        handlers.set(channel, fn);
+      },
+      removeHandler: () => undefined,
+    };
+    registerFileHandlers({
+      ipcMain: ipcMain as never,
+      stat: mocks.stat as never,
+      readFile: mocks.readFile as never,
+      writeFile: mocks.writeFile as never,
+      showSaveDialog: mocks.showSaveDialog as never,
+    });
+    return handlers;
+  }
+
+  it('should return base64 bytes and inferred mime for an image', async () => {
+    const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const handlers = captureImageHandlers({
+      stat: () => Promise.resolve({ isFile: () => true, size: bytes.byteLength }),
+      readFile: () => Promise.resolve(bytes),
+    });
+
+    const res = await callHandler(handlers, 'file.image.read', { path: 'C:\\pics\\a.png' });
+
+    expect(res).toEqual({
+      base64: bytes.toString('base64'),
+      mimeType: 'image/png',
+      size: bytes.byteLength,
+    });
+  });
+
+  it('should reject oversized images instead of truncating (truncated bytes = broken image)', async () => {
+    const handlers = captureImageHandlers({
+      stat: () => Promise.resolve({ isFile: () => true, size: IMAGE_MAX_BYTES + 1 }),
+      readFile: () => Promise.reject(new Error('should not read')),
+    });
+
+    const res = await callHandler(handlers, 'file.image.read', { path: 'C:\\pics\\huge.png' });
+
+    expect(res).toMatchObject({ code: IpcErrorCode.FILE_TOO_LARGE });
+  });
+
+  it('should return NOT_FOUND when the image does not exist', async () => {
+    const handlers = captureImageHandlers({
+      stat: () => Promise.reject(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
+    });
+
+    const res = await callHandler(handlers, 'file.image.read', { path: 'C:\\pics\\missing.png' });
+
+    expect(res).toMatchObject({ code: IpcErrorCode.NOT_FOUND });
+  });
+
+  it('should write decoded bytes back to the original path', async () => {
+    const writeFile = vi.fn(() => Promise.resolve());
+    const handlers = captureImageHandlers({ writeFile });
+    const bytes = Buffer.from([1, 2, 3, 4]);
+
+    const res = await callHandler(handlers, 'file.image.write', {
+      path: 'C:\\pics\\a.png',
+      base64: bytes.toString('base64'),
+    });
+
+    expect(res).toEqual({ bytesWritten: 4 });
+    expect(writeFile).toHaveBeenCalledWith('C:\\pics\\a.png', bytes);
+  });
+
+  it('should append the export extension when the chosen path has none', async () => {
+    const writeFile = vi.fn(() => Promise.resolve());
+    const handlers = captureImageHandlers({
+      writeFile,
+      showSaveDialog: () => Promise.resolve({ canceled: false, filePath: 'C:\\out\\photo' }),
+    });
+
+    const res = await callHandler(handlers, 'file.image.saveAs', {
+      base64: Buffer.from([1]).toString('base64'),
+      defaultName: 'a.png',
+      defaultDir: 'C:\\pics',
+      format: 'jpeg',
+    });
+
+    expect(res).toEqual({ path: 'C:\\out\\photo.jpg' });
+    expect(writeFile).toHaveBeenCalledWith('C:\\out\\photo.jpg', Buffer.from([1]));
+  });
+
+  it('should return null path when the user cancels the save dialog', async () => {
+    const writeFile = vi.fn(() => Promise.resolve());
+    const handlers = captureImageHandlers({
+      writeFile,
+      showSaveDialog: () => Promise.resolve({ canceled: true }),
+    });
+
+    const res = await callHandler(handlers, 'file.image.saveAs', {
+      base64: 'AQ==',
+      defaultName: 'a.png',
+      format: 'png',
+    });
+
+    expect(res).toEqual({ path: null });
+    expect(writeFile).not.toHaveBeenCalled();
   });
 });
 

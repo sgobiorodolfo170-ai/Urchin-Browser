@@ -265,6 +265,24 @@
       "note": "10 标签内存回归线：CI 750MB / 本机 800MB（500MB 目标线仅告警，ADR-018）"
     },
     {
+      "spec": "phone-link.spec.ts",
+      "area": "手机互传",
+      "tests": 1,
+      "durationSec": 12,
+      "triggers": [
+        "apps/desktop/src/main/phone-link/**",
+        "apps/desktop/src/main/bootstrap/**",
+        "apps/desktop/src/renderer/phone-link/**",
+        "apps/desktop/src/renderer/sidebar/**",
+        "apps/desktop/vite.config.ts",
+        "packages/ipc-contract/src/schemas/ipc-schema.ts"
+      ],
+      "deps": "none",
+      "ciRuns": true,
+      "alwaysRecommend": false,
+      "note": "手机互传入口：二维码生成（qrcode 主进程实现回归）与手机页可打开"
+    },
+    {
       "spec": "pi-agent-build.spec.ts",
       "area": "pi agent",
       "tests": 1,

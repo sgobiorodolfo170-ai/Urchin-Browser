@@ -68,6 +68,18 @@ const piAliases: Record<string, string> = {
 /** 合并所有别名（stub + pi），用于 resolve.alias */
 const allAliases: Record<string, string> = { ...stubAliases, ...piAliases };
 
+/**
+ * 主进程专用别名（2026-12-11 手机互传实测修复）：
+ * qrcode 的 package.json 有 `browser` 字段（./lib/index.js → ./lib/browser.js），
+ * Vite 默认优先 browser 字段，即使目标是主进程 CJS，也会把浏览器实现打进
+ * dist/main，运行时抛「You need to specify a canvas element」。
+ * 指向服务端实现（lib/server.js，即 lib/index.js 的 node 版本）绕过该映射；
+ * 只影响主进程构建，渲染层保持默认解析。
+ */
+const mainOnlyAliases: Record<string, string> = {
+  qrcode: resolve(__dirname, 'node_modules', 'qrcode', 'lib', 'server.js'),
+};
+
 /** 在输出目录写入 {"type":"commonjs"} 标记文件，使 CJS 产物可被 Node.js 正确加载 */
 function cjsMarker(outDir: string): Plugin {
   return {
@@ -124,7 +136,7 @@ export default defineConfig(({ mode }) => {
       },
       resolve: {
         conditions: ['node'],
-        alias: allAliases,
+        alias: { ...allAliases, ...mainOnlyAliases },
       },
     };
   }

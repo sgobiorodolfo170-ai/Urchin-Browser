@@ -2,8 +2,8 @@
  * 左侧栏功能按钮区（2026-12-07 用户指令）
  *
  * 覆盖两项回归点：
- * 1. 按压效果：功能入口区所有可用按钮都挂 `ui-press-inset`（按下时下沉 + 内阴影凹陷），
- *    禁用占位按钮不参与（`:active:not(:disabled)` 关闭态；类名也不必挂）。
+ * 1. 按压效果：功能入口区所有按钮都挂 `ui-press-inset`（按下时下沉 + 内阴影凹陷）。
+ *    （原「禁用占位按钮除外」随 2026-12-10 手机互传启用而失效：功能入口区已无禁用按钮。）
  * 2. GenOffice 图标：入口改用 GenOffice 官方图标（vendor genoffice 主页左上角 logo 的
  *    240×240 图形标记，public/genoffice-icon.svg），不再是 lucide 的通用 FileText。
  */
@@ -64,6 +64,7 @@ function renderSidebar(onOpenGenOfficeHome = vi.fn()): ReturnType<typeof render>
         onOpenNotebook={() => undefined}
         onOpenGenOfficeHome={onOpenGenOfficeHome}
         onOpenMail={() => undefined}
+        onOpenPhoneLink={() => undefined}
         onOpenSettings={() => undefined}
       />
     </ThemeProvider>,
@@ -71,22 +72,52 @@ function renderSidebar(onOpenGenOfficeHome = vi.fn()): ReturnType<typeof render>
 }
 
 describe('左侧栏功能按钮区', () => {
-  it('所有可用功能按钮都带按压凹陷样式，禁用占位按钮除外', () => {
+  it('所有功能按钮都带按压凹陷样式，且不再有禁用占位', () => {
     renderSidebar();
     const buttons = entryButtons();
-    // dsh / pi / GenOffice / 速记 / 邮箱 / 主题 / 设置 + 1 个禁用占位
+    // dsh / pi / GenOffice / 速记 / 邮箱 / 手机互传 / 主题 / 设置
     expect(buttons.length).toBeGreaterThanOrEqual(8);
 
-    const disabled = buttons.filter((b) => b.disabled);
-    const enabled = buttons.filter((b) => !b.disabled);
-    expect(disabled.length).toBeGreaterThan(0);
-
-    for (const button of enabled) {
+    for (const button of buttons) {
+      expect(button.disabled).toBe(false);
       expect(button.className).toContain('ui-press-inset');
     }
-    for (const button of disabled) {
-      expect(button.className).not.toContain('ui-press-inset');
-    }
+  });
+
+  it('手机互传入口使用手机图标并触发打开回调', () => {
+    const onOpen = vi.fn();
+    render(
+      <ThemeProvider defaultTheme="light">
+        <LeftSidebar
+          expanded
+          hovered={false}
+          retracting={false}
+          width={220}
+          resizing={false}
+          onResizeStart={() => undefined}
+          onResizeMove={() => undefined}
+          onResizeEnd={() => undefined}
+          asideRef={{ current: null }}
+          piServiceState="stopped"
+          dshServiceState="stopped"
+          onToggle={() => undefined}
+          onMouseEnter={() => undefined}
+          onMouseLeave={() => undefined}
+          doubleTap={noopDoubleTap}
+          onOpenDeepSeekHarness={() => undefined}
+          onOpenPi={() => undefined}
+          onOpenNotebook={() => undefined}
+          onOpenGenOfficeHome={() => undefined}
+          onOpenMail={() => undefined}
+          onOpenPhoneLink={onOpen}
+          onOpenSettings={() => undefined}
+        />
+      </ThemeProvider>,
+    );
+    const entry = screen.getByLabelText('手机互传');
+    expect(entry.querySelector('svg')).not.toBeNull();
+    fireEvent.click(entry);
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
   it('GenOffice 入口使用 GenOffice 官方图标资源，而非通用文件图标', () => {

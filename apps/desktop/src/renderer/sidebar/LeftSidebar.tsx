@@ -2,7 +2,7 @@
  * 左侧边栏
  *
  * 结构：顶部折叠/展开按钮 → 中转区（TransitPanel）→ 底部功能入口
- * （DeepSeek Harness / pi / 笔记 / GenOffice / 邮箱 / 功能扩展占位 / 主题 / 设置）。
+ * （DeepSeek Harness / pi / 笔记 / GenOffice / 邮箱 / 手机互传 / 主题 / 设置）。
  *
  * 尺寸与悬停展开状态由 App 持有（leftWidth 同时驱动主进程 BrowserView bounds），
  * 本组件只消费状态并通过回调上抛动作，避免布局真源分裂。
@@ -13,9 +13,9 @@ import {
   Settings as SettingsIcon,
   PanelLeftClose,
   PanelLeftOpen,
-  Puzzle,
   Mail as MailIcon,
   PenLine,
+  Smartphone,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import type { DoubleTapHandlers } from '../lib/use-double-tap';
@@ -47,6 +47,8 @@ export interface LeftSidebarProps {
   readonly onOpenNotebook: () => void;
   readonly onOpenGenOfficeHome: () => void;
   readonly onOpenMail: () => void;
+  /** 手机互传：手机扫码通过局域网与浏览器互传文件（2026-12-10）。 */
+  readonly onOpenPhoneLink: () => void;
   readonly onOpenSettings: () => void;
 }
 
@@ -71,6 +73,7 @@ export function LeftSidebar({
   onOpenNotebook,
   onOpenGenOfficeHome,
   onOpenMail,
+  onOpenPhoneLink,
   onOpenSettings,
 }: LeftSidebarProps): React.JSX.Element {
   // 注意：toggleTheme 以 context 对象方法形式调用（不解构），避免 @typescript-eslint/unbound-method
@@ -278,18 +281,19 @@ export function LeftSidebar({
         >
           <MailIcon className="h-4 w-4" />
         </button>
-        {/* 功能扩展占位：保留入口位置，后续开发接入 */}
+        {/* 手机互传（2026-12-10 用户指令）：原「功能扩展」占位按钮启用为手机图标，
+         *  打开二维码弹窗，手机扫码后经局域网 WebSocket 与电脑互传文件。 */}
         <button
           type="button"
           className={cn(
             effectiveExpanded && 'order-6',
-            'flex h-9 w-9 cursor-not-allowed items-center justify-center rounded-md text-text-secondary opacity-40',
+            'ui-icon-button ui-press-inset flex h-9 w-9 items-center justify-center rounded-md text-text-secondary hover:bg-surface-secondary hover:text-text',
           )}
-          disabled
-          aria-label="功能扩展（开发中）"
-          title="功能扩展（开发中）"
+          onClick={onOpenPhoneLink}
+          aria-label="手机互传"
+          title="手机互传（手机扫码连接）"
         >
-          <Puzzle className="h-4 w-4" />
+          <Smartphone className="h-4 w-4" />
         </button>
         <button
           className={cn(

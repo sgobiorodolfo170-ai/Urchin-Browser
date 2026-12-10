@@ -17,8 +17,5 @@ export interface Workspace {
 export const DEFAULT_WORKSPACE_ID = 'default';
 export const INCOGNITO_WORKSPACE_ID = 'incognito';
 
-/** IPC 调用错误解包：typedInvoke 以 `[CODE] message` 形式抛出。 */
-export function extractIpcMessage(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
-  return msg.replace(/^\[[A-Z_]+\]\s*/, '');
-}
+/** IPC 调用错误解包：实现迁至 lib/ipc-error.ts，此处 re-export 兼容既有导入。 */
+export { extractIpcMessage } from '../lib/ipc-error';

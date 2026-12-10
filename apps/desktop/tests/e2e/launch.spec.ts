@@ -80,7 +80,7 @@ test.describe('v0.1 关键路径', () => {
         timeout: 15_000,
       });
 
-      // 主页按钮紧邻地址栏刷新按钮，侧栏原位置保留功能扩展占位。
+      // 主页按钮紧邻地址栏刷新按钮，侧栏原位置（原功能扩展占位）现为手机互传入口。
       const statusBar = await getStatusBarPage(electronApp);
       const reload = statusBar.getByRole('button', { name: '刷新', exact: true });
       const home = statusBar.getByRole('button', { name: '主页', exact: true });
@@ -90,7 +90,7 @@ test.describe('v0.1 关键路径', () => {
       ).toBe('主页');
       const sidebar = window.locator('[aria-label="左侧边栏"]');
       await expect(sidebar.getByRole('button', { name: '主页', exact: true })).toHaveCount(0);
-      await expect(sidebar.getByRole('button', { name: '功能扩展（开发中）' })).toBeDisabled();
+      await expect(sidebar.getByRole('button', { name: '手机互传' })).toBeEnabled();
 
       await home.click();
       await expect

@@ -1594,14 +1594,17 @@ describe('App left sidebar double-click / hover expand', () => {
     });
   }
 
-  it('should reserve a disabled future entry in the former homepage slot', async () => {
+  it('should expose the phone transfer entry in the former homepage slot', async () => {
     setup(false);
     renderApp();
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('tab.list', { windowId: 1 }));
 
     const sidebar = within(screen.getByLabelText('左侧边栏'));
     expect(sidebar.queryByRole('button', { name: '主页' })).toBeNull();
-    expect(sidebar.getByRole('button', { name: '功能扩展（开发中）' })).toBeDisabled();
+    const phone = sidebar.getByRole('button', { name: '手机互传' });
+    expect(phone).not.toBeDisabled();
+    fireEvent.click(phone);
+    expect(await screen.findByRole('dialog', { name: '手机互传' })).toBeInTheDocument();
   });
 
   it('should expand left sidebar on double-click blank area', async () => {

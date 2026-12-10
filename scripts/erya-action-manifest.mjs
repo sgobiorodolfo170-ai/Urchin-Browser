@@ -347,6 +347,47 @@ const NEW_CHANNEL_DECISIONS = {
     evidence: 'apps/desktop/src/main/mail/register-handlers.ts',
     notes: '读取原始邮件源码；外部内容按不可信数据处理',
   },
+  'phone-link.start': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/phone-link/register-handlers.ts',
+    notes:
+      '2026-12-10 手机互传新增：左侧栏手机按钮起临时局域网 HTTP+WebSocket 服务并生成配对二维码；渲染层内部入口，不注册模型工具',
+  },
+  'phone-link.stop': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/phone-link/register-handlers.ts',
+    notes: '2026-12-10 手机互传新增：关闭弹窗即停止局域网服务并断开手机连接',
+  },
+  'phone-link.status': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/phone-link/register-handlers.ts',
+    notes: '2026-12-10 手机互传新增：读取互传会话快照（连接态 / 收发文件列表）',
+  },
+  'phone-link.pickFiles': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/phone-link/register-handlers.ts',
+    notes: '2026-12-10 手机互传新增：系统文件选择器登记待发送给手机的文件（路径不出主进程）',
+  },
+  'phone-link.fileAction': {
+    toolId: null,
+    policy: 'I',
+    verificationTemplate: 'V-F',
+    phase: 'E',
+    evidence: 'apps/desktop/src/main/phone-link/register-handlers.ts',
+    notes: '2026-12-10 手机互传新增：按 id 打开 / 定位 / 移除收发文件；接收文件移除会删除磁盘副本',
+  },
 };
 
 /** 已登记工具与设计表拟工具名不一致时的人工对应。 */
@@ -1899,6 +1940,7 @@ const TEST_FILE_BY_DOMAIN = {
   'erya-settings': 'apps/desktop/tests/unit/erya-settings.test.tsx',
   'erya-data': 'apps/desktop/tests/unit/erya-session.test.ts',
   web: 'apps/desktop/tests/unit/erya-web-tools.test.ts',
+  'phone-link': 'apps/desktop/tests/unit/phone-link-server.test.ts',
 };
 
 function testFileFor(domain, operation) {

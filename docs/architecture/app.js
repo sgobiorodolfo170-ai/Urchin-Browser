@@ -134,10 +134,11 @@ A.main.push(
     t: 'packages/ipc-contract · 4,499 行',
     d: ['zod schema 单一真源，registerHandler / typedInvoke 双向校验。'],
     u: [
-      '181 条通道（ipcSchema 显式 167 + 日历 14）、25 个域（按通道首段前缀分组）；另有 6 条契约层外裸 ipcMain.handle 通道未纳入计数（偏差 G-18）',
+      '187 条通道（ipcSchema 显式 173 + 日历 14）、26 个域（按通道首段前缀分组）；另有 6 条契约层外裸 ipcMain.handle 通道未纳入计数（偏差 G-18）',
       '2026-12-08：悬浮球机制删除，移除 6 条通道（ui.statusbar.ball.* 5 条 + ui.statusbar.collapse）；新增 ui.statusbar.anchors（弹窗按钮锚点上报）与 ui.workspace.maintenanceMenu（工作区图标右键维护菜单）',
       '2026-12-09：新增 file.resourceToken（file-resource 协议令牌闸门，修空 Referer 可被 referrerpolicy=no-referrer 绕过）',
       '2026-12-09：新增 file.image.read / file.image.write / file.image.saveAs（查看器内图片编辑器：读 base64 / 覆盖写回 / 另存为）',
+      '2026-12-10：新增 phone-link 域 5 条通道（手机扫码互传：start / stop / status / pickFiles / fileAction）',
       'preload 只暴露 typedInvoke，不给 ipcRenderer',
       '通道漂移由类型系统 + 运行时 parse 双重拦截',
     ],

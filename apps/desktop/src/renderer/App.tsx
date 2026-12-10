@@ -49,6 +49,7 @@ import type { SessionLayout, SessionSidebar } from '@urchin/ipc-contract';
 import { DEFAULT_WORKSPACE_ID, INCOGNITO_WORKSPACE_ID } from './workspaces/types';
 import type { TabEventPayload, TabSnapshot } from './tabs/types';
 import { LeftSidebar, type PiServiceState } from './sidebar/LeftSidebar';
+import { PhoneLinkDialog } from './phone-link/PhoneLinkDialog';
 import { RightSidebar } from './sidebar/RightSidebar';
 import { useWindowDrag } from './lib/use-window-drag';
 import { useDoubleTap } from './lib/use-double-tap';
@@ -180,6 +181,8 @@ export function App() {
   } = useTabDrag(setActionToast);
   /** 工作区管理对话框（右键工作区选项卡触发）。 */
   const [workspaceManagerTarget, setWorkspaceManagerTarget] = useState<Workspace | null>(null);
+  /** 手机互传弹窗（2026-12-10）：打开期间主进程局域网服务运行。 */
+  const [phoneLinkOpen, setPhoneLinkOpen] = useState(false);
   /** 折叠态工作区切换模式（设置 ui.workspaceSwitcherMode；'wheel'=滚轮循环；'cards'=点击打开工作区总览页）。 */
   const [workspaceSwitcherMode, setWorkspaceSwitcherMode] =
     useState<WorkspaceSwitcherMode>('cards');
@@ -905,7 +908,8 @@ export function App() {
   // 解冻加载占位（2026-12-05）：快照保留期间临时隐藏 BrowserView，让 ContentArea
   // 的静态快照可见；加载完成主进程清空快照后自动恢复网页视图。
   const thawingTab = tabs.some((t) => t.active && t.loading && !!t.frozenSnapshot);
-  const browserViewHidden = workspaceManagerTarget !== null || tabCardMenu !== null || thawingTab;
+  const browserViewHidden =
+    workspaceManagerTarget !== null || tabCardMenu !== null || thawingTab || phoneLinkOpen;
   const notifyLayout = useCallback(
     async (left: number, right: number, paneId: 'left' | 'right' = 'left') => {
       // 五元组去重：rAF 与 pointermove 两通道共用，值未变不发 IPC；
@@ -1965,6 +1969,7 @@ export function App() {
             onOpenNotebook={() => void handleOpenNotebook()}
             onOpenGenOfficeHome={() => void handleOpenGenOfficeHome()}
             onOpenMail={() => void handleOpenMail()}
+            onOpenPhoneLink={() => setPhoneLinkOpen(true)}
             onOpenSettings={() => void handleOpenSettings()}
           />
 
@@ -2196,6 +2201,8 @@ export function App() {
 
         {/* 工作区管理对话框（右键工作区选项卡触发，TP7） */}
         <CalendarReminderToast />
+        {/* 手机互传弹窗（左侧栏手机按钮，2026-12-10）：打开期间局域网服务运行 */}
+        <PhoneLinkDialog open={phoneLinkOpen} onClose={() => setPhoneLinkOpen(false)} />
         {workspaceManagerTarget && (
           <WorkspaceManagerDialog
             workspace={workspaceManagerTarget}

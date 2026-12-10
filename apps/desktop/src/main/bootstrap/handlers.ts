@@ -56,6 +56,7 @@ import { registerBookmarkHandlers } from '../bookmarks';
 import { registerSettingsHandlers } from '../settings';
 import { registerDownloadHandlers, type DownloadItem } from '../downloads';
 import { registerResourceHandlers } from '../downloads/resource-handlers';
+import { registerPhoneLinkHandlers } from '../phone-link/register-handlers';
 import { registerImportHandlers } from '../import';
 import { registerBackupHandlers } from '../backup';
 import {
@@ -543,6 +544,16 @@ export function registerIpcHandlers(ctx: AppContext): void {
 
   // M23 download 域 handler
   registerDownloadHandlers(ipcMain, downloadManager);
+
+  // Phone Link 域（手机扫码互传，2026-12-10 用户指令）：局域网服务随互传弹窗
+  // 打开 / 关闭而起停；收到文件落在 <数据目录>/phone-transfer。
+  registerPhoneLinkHandlers(ipcMain, {
+    receivedDir: join(ctx.currentDataDir, 'phone-transfer'),
+    getWindow: () =>
+      (ctx.windowManager.getWindow(defaultWindowId(ctx))?.browserWindow as
+        BrowserWindow | undefined) ?? null,
+    notify: (session) => sendToMainWindow('phone-link:changed', session),
+  });
 
   let resourceWindowId = defaultWindowId(ctx);
   const resourcePanel = new ClipperPanel({

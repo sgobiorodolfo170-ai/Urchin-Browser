@@ -2897,6 +2897,59 @@ export const logsForwardResSchema = z.object({ ok: z.boolean() });
 export type LogsForwardRes = z.infer<typeof logsForwardResSchema>;
 
 // ============================================================================
+// Phone Link 域（手机扫码互传，2026-12-10 用户指令）
+// ============================================================================
+
+/**
+ * 互传文件条目：
+ * - direction=received：手机发到电脑并已落盘，id 用于打开 / 定位 / 移除；
+ * - direction=offered：电脑待发给手机，手机端经同一 WebSocket 拉取。
+ * 不携带磁盘路径（渲染层只按 id 操作，路径由主进程持有）。
+ */
+export const phoneLinkFileSchema = z.object({
+  id: z.string().min(1).max(64),
+  name: z.string().min(1).max(255),
+  size: z.number().int().nonnegative(),
+  /** 收到时间（received 条目；offered 无此字段） */
+  receivedAt: z.number().int().nonnegative().optional(),
+});
+export type PhoneLinkFile = z.infer<typeof phoneLinkFileSchema>;
+
+/** 手机互传会话快照：running=false 时其余字段为空缺省。 */
+export const phoneLinkSessionSchema = z.object({
+  running: z.boolean(),
+  /** 手机可访问的局域网地址（含一次性配对令牌，仅本窗口渲染层持有）。 */
+  url: z.string().max(8192).optional(),
+  /** 二维码 PNG data URL（主进程生成，仅 start 返回）。 */
+  qrDataUrl: z.string().max(2_000_000).optional(),
+  /** 当前是否有手机已连接。 */
+  connected: z.boolean(),
+  /** 已连接手机的名称（由 UA 推断，可能缺省）。 */
+  deviceName: z.string().max(200).optional(),
+  received: z.array(phoneLinkFileSchema).max(500),
+  offered: z.array(phoneLinkFileSchema).max(500),
+});
+export type PhoneLinkSession = z.infer<typeof phoneLinkSessionSchema>;
+
+export const phoneLinkStartReqSchema = z.object({}).default({});
+export const phoneLinkStartResSchema = phoneLinkSessionSchema;
+export const phoneLinkStopReqSchema = z.object({}).default({});
+export const phoneLinkStopResSchema = z.object({ ok: z.literal(true) });
+export const phoneLinkStatusReqSchema = z.object({}).default({});
+export const phoneLinkStatusResSchema = phoneLinkSessionSchema;
+export const phoneLinkPickFilesReqSchema = z.object({}).default({});
+export const phoneLinkPickFilesResSchema = z.object({
+  offered: z.array(phoneLinkFileSchema).max(500),
+});
+/** 文件动作：打开 / 在文件夹中显示 / 移除（received 会同时删除磁盘副本）。 */
+export const phoneLinkFileActionReqSchema = z.object({
+  direction: z.enum(['received', 'offered']),
+  id: z.string().min(1).max(64),
+  action: z.enum(['open', 'reveal', 'remove']),
+});
+export const phoneLinkFileActionResSchema = phoneLinkSessionSchema;
+
+// ============================================================================
 // IPC Schema 总表
 // ============================================================================
 
@@ -3302,6 +3355,17 @@ export const ipcSchema = {
   'logs.info': { req: logsInfoReqSchema, res: logsInfoResSchema },
   'logs.clientError': { req: logsClientErrorReqSchema, res: logsClientErrorResSchema },
   'logs.forward': { req: logsForwardReqSchema, res: logsForwardResSchema },
+  // Phone Link 域（手机扫码互传，2026-12-10 用户指令）：左侧栏手机按钮 →
+  // 主进程在局域网起 HTTP+WebSocket 服务 → 手机扫码打开互传页。
+  // 会话变化经 `phone-link:changed` 事件推送（不进契约，同 tab:maintenance）。
+  'phone-link.start': { req: phoneLinkStartReqSchema, res: phoneLinkStartResSchema },
+  'phone-link.stop': { req: phoneLinkStopReqSchema, res: phoneLinkStopResSchema },
+  'phone-link.status': { req: phoneLinkStatusReqSchema, res: phoneLinkStatusResSchema },
+  'phone-link.pickFiles': { req: phoneLinkPickFilesReqSchema, res: phoneLinkPickFilesResSchema },
+  'phone-link.fileAction': {
+    req: phoneLinkFileActionReqSchema,
+    res: phoneLinkFileActionResSchema,
+  },
 } as const;
 
 /** IPC schema 的类型推导工具：取 channel 名联合。 */

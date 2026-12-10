@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ArchiveRestore, Check, FolderArchive, Trash2, Eraser } from 'lucide-react';
 import type { WorkspacePartitionsInspectRes } from '@urchin/ipc-contract';
 import { cn } from '../lib/utils';
+import { CompactErrorText } from '../lib/error-text';
 import type { Workspace, WorkspaceColor } from './types';
 import { WORKSPACE_COLORS, WORKSPACE_COLOR_KEYS } from './workspace-colors';
 import { WorkspaceAvatar } from './WorkspaceAvatar';
@@ -362,7 +363,7 @@ export function WorkspaceManagerDialog({
               ))}
             </div>
           )}
-        {error && <p className="mt-2 text-xs text-error">{error}</p>}
+        {error && <CompactErrorText message={error} className="mt-2" />}
 
         <div className="mt-4 flex items-center justify-between">
           <div className="flex gap-1">

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WorkspaceManagerDialog } from '../../src/renderer/workspaces/WorkspaceManagerDialog';
 import type { Workspace } from '../../src/renderer/workspaces/types';
+import { ERROR_MAX_CHARS } from '../../src/renderer/lib/error-text';
 
 const workspace: Workspace = {
   id: 'w1',
@@ -127,5 +128,23 @@ describe('WorkspaceManagerDialog cross-window guard', () => {
     expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
     expect(screen.getByText(/无痕会话不记录历史/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '清空数据' })).not.toBeDisabled();
+  });
+
+  it('folds and clamps long partition errors instead of stretching the dialog', async () => {
+    const repeated = Array.from(
+      { length: 20 },
+      (_, i) =>
+        `EPERM: operation not permitted, unlink 'C:\\Users\\x\\AppData\\Local\\Temp\\session-${i}.tmp'`,
+    ).join('\n');
+    Object.defineProperty(window, 'urchin', {
+      configurable: true,
+      value: { invoke: vi.fn(() => Promise.reject(new Error(`[INTERNAL] ${repeated}`))) },
+    });
+
+    renderDialog(0);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('×20');
+    expect(alert.textContent.length).toBeLessThanOrEqual(ERROR_MAX_CHARS + 1);
   });
 });

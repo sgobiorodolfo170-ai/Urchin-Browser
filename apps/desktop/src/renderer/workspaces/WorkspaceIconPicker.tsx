@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { WorkspaceIconSelectRes } from '@urchin/ipc-contract';
 import { cn } from '../lib/utils';
+import { CompactErrorText } from '../lib/error-text';
 import { extractIpcMessage } from './types';
 
 export function WorkspaceIconPicker({
@@ -49,11 +50,7 @@ export function WorkspaceIconPicker({
           <Plus className="h-3.5 w-3.5" />
         )}
       </button>
-      {error && (
-        <span role="alert" className="text-xs text-error">
-          {error}
-        </span>
-      )}
+      {error && <CompactErrorText message={error} className="max-w-full" />}
     </>
   );
 }

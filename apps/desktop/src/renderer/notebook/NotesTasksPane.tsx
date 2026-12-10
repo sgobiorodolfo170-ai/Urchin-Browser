@@ -31,11 +31,21 @@ function notesOf(state: NotebookState, notebookId: string): NotePage[] {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/**
+ * 任务展示顺序（2026-12-10 用户指令）：
+ * - 新添加的任务排到最上面（按创建时间倒序）；
+ * - 被点击完成的自动排到最下面，取消完成后回到未完成组。
+ * 只影响展示，不改持久化数组顺序；createdAt 相同时按数组内后插入者优先。
+ */
 function tasksOf(state: NotebookState, notebookId: string): TaskItem[] {
   return state.tasks
     .filter((task) => task.notebookId === notebookId)
-    .slice()
-    .sort((a, b) => a.createdAt - b.createdAt);
+    .map((task, index) => ({ task, index }))
+    .sort((a, b) => {
+      if (a.task.done !== b.task.done) return a.task.done ? 1 : -1;
+      return b.task.createdAt - a.task.createdAt || b.index - a.index;
+    })
+    .map(({ task }) => task);
 }
 
 function previewOf(note: NotePage): string {

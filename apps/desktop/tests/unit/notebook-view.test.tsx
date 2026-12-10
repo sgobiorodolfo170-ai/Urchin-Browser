@@ -78,6 +78,39 @@ describe('NotebookView', () => {
     expect(screen.getByLabelText('标记为未完成')).toBeInTheDocument();
   });
 
+  it('orders new tasks on top and moves completed tasks to the bottom', async () => {
+    renderView();
+    await screen.findByText('我的笔记本');
+    fireEvent.click(screen.getByLabelText('切换到任务清单'));
+    const input = await screen.findByLabelText('新任务');
+    for (const text of ['任务一', '任务二', '任务三']) {
+      fireEvent.change(input, { target: { value: text } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+    }
+    await screen.findByText('任务三');
+
+    // 勾选按钮的父节点即任务行，按 DOM 顺序读出展示顺序。
+    const rowTexts = () =>
+      screen
+        .getAllByRole('button', { name: /^标记为(已完成|未完成)$/ })
+        .map((button) => button.parentElement?.textContent);
+
+    // 新添加的排在最上面（倒序）。
+    expect(rowTexts()).toEqual(['任务三', '任务二', '任务一']);
+
+    // 完成最新的任务 → 自动落到最下面。
+    fireEvent.click(screen.getAllByLabelText('标记为已完成')[0]!);
+    expect(rowTexts()).toEqual(['任务二', '任务一', '任务三']);
+
+    // 再完成一个 → 已完成组整体保持在未完成之后。
+    fireEvent.click(screen.getAllByLabelText('标记为已完成')[0]!);
+    expect(rowTexts()).toEqual(['任务一', '任务三', '任务二']);
+
+    // 取消完成 → 回到未完成组，并按创建时间倒序回到上面。
+    fireEvent.click(screen.getAllByLabelText('标记为未完成')[0]!);
+    expect(rowTexts()).toEqual(['任务三', '任务一', '任务二']);
+  });
+
   it('opens task links in the current workspace without changing task state', async () => {
     const onOpenWebLink = vi.fn().mockResolvedValue(undefined);
     renderView(onOpenWebLink);

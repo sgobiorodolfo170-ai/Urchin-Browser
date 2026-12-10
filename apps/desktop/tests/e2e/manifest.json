@@ -267,8 +267,8 @@
     {
       "spec": "phone-link.spec.ts",
       "area": "手机互传",
-      "tests": 1,
-      "durationSec": 12,
+      "tests": 2,
+      "durationSec": 20,
       "triggers": [
         "apps/desktop/src/main/phone-link/**",
         "apps/desktop/src/main/bootstrap/**",

@@ -24,6 +24,12 @@ const nodeBuiltins = [
   ...builtinModules.map((m) => `node:${m}`),
   'electron',
   'better-sqlite3',
+  // ws 的可选原生加速模块：不打包。二者未安装时 ws 自动回退纯 JS；
+  // 若被打包，ws 会拿到一个没有 mask/unmask 的空模块，WebSocket 收到
+  // ≥32 字节消息时抛「i.unmask is not a function」并中断传输（2026-12-11 实测）。
+  // 与 build-pi-web.mjs 的 nativeExternals 同一口径。
+  'bufferutil',
+  'utf-8-validate',
 ].filter((m) => m !== 'sqlite' && m !== 'node:sqlite'); // node:sqlite 由桩模块替代（见 stubAliases）
 
 /**

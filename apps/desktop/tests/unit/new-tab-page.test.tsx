@@ -480,3 +480,31 @@ it('Agnes AI 官网与平台在收藏和最近浏览各归集为一个图标，�
   fireEvent.click(within(dialog).getByText('页面1'));
   expect(navigate).toHaveBeenCalledWith(urls[1]);
 });
+
+it('最近浏览不设站点数量上限（超过 20 个站点全部展示）', async () => {
+  const entries = Array.from({ length: 25 }, (_, i) => ({
+    url: `https://site-${i}.test/page`,
+    title: `站点 ${i}`,
+    visitedAt: i,
+  }));
+  Object.defineProperty(window, 'urchin', {
+    configurable: true,
+    value: {
+      invoke: vi.fn((channel: string) =>
+        Promise.resolve(
+          channel === 'bookmark.list'
+            ? { bookmarks: [] }
+            : channel === 'history.list'
+              ? { entries, total: entries.length }
+              : { value: [] },
+        ),
+      ),
+      on: () => vi.fn(),
+    },
+  });
+  render(<NewTabPage onNavigate={vi.fn()} />);
+  await screen.findByTitle('site-0.test');
+  expect(
+    within(screen.getByRole('region', { name: '最近浏览' })).getAllByRole('button'),
+  ).toHaveLength(entries.length);
+});

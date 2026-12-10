@@ -88,7 +88,7 @@ export function NewTabPage({ onNavigate }: NewTabPageProps) {
             ),
           ).map((site) => ({ ...site, favicon: cachedIcons.get(site.key) ?? site.favicon })),
         );
-        setRecent(recentSites.slice(0, 20));
+        setRecent(recentSites);
         setError(false);
       } catch {
         if (!cancelled && current === generation) setError(true);

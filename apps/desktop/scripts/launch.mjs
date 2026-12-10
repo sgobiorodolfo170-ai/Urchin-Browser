@@ -28,6 +28,9 @@ const review = process.argv.includes('--review');
 const disableGpu = process.argv.includes('--disable-gpu');
 const noSandbox = process.argv.includes('--no-sandbox');
 const debugPortArg = process.argv.find((arg) => arg.startsWith('--remote-debugging-port='));
+const chromiumLogArgs = process.argv.filter(
+  (arg) => arg === '--enable-logging=stderr' || arg.startsWith('--v='),
+);
 const reviewKey = createHash('sha256').update(appRoot.toLowerCase()).digest('hex').slice(0, 12);
 if (review) {
   process.env.URCHIN_NATIVE_EXIT_GUARD = '1';
@@ -92,6 +95,7 @@ const electronArgs = [
   ...(disableGpu ? ['--disable-gpu'] : []),
   ...(noSandbox ? ['--no-sandbox'] : []),
   ...(debugPortArg ? [debugPortArg] : []),
+  ...chromiumLogArgs,
 ];
 const child = spawn(electronBinary, electronArgs, {
   cwd: appRoot,

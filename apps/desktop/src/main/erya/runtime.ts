@@ -14,6 +14,7 @@ import {
   webExpectDownloadResultSchema,
   webFillResultSchema,
   webHandleDialogResultSchema,
+  webCdpResultSchema,
   webLocateResultSchema,
   webObserveResultSchema,
   webScrollResultSchema,
@@ -91,7 +92,8 @@ export type WebWriteProposal = Extract<
       | 'web.handleDialog'
       | 'web.upload'
       | 'web.expectDownload'
-      | 'web.submitApproved';
+      | 'web.submitApproved'
+      | 'web.cdp';
   }
 >;
 const isWebWrite = (p: EryaProposal): p is WebWriteProposal =>
@@ -741,37 +743,41 @@ export class EryaPrototypeRuntime {
       this.task(handle, id);
       if (task.cancelled) fail('CANCELLED');
       this.deps.policy?.check(task.input.contextRefs);
-      const raw = await this.deps.model.plan(
-        copy({
-          goal: task.input.goal,
-          ...(task.input.workflowArtifacts
-            ? { workflowArtifacts: task.input.workflowArtifacts }
-            : {}),
-          ...(task.input.calendarRange ? { calendarRange: task.input.calendarRange } : {}),
-          contextRefs: task.input.contextRefs,
-          ...(task.input.canvasMode ? { canvasMode: task.input.canvasMode } : {}),
-          ...(task.input.modelRevision ? { modelRevision: task.input.modelRevision } : {}),
-        }),
-        task.controller.signal,
-        () => {
-          this.task(handle, id);
-          if (task.cancelled || task.controller?.signal.aborted) fail('CANCELLED');
-          for (const grantId of task.input.grantIds) {
-            const current = this.grants.get(grantId);
-            if (!current) fail('PERMISSION_DENIED');
-            this.grantStillValid(current);
-          }
-          for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
-        },
-      );
+      let proposals: EryaProposal[];
+      if (task.input.presetPlan) {
+        proposals = copy(task.input.presetPlan);
+      } else {
+        const raw = await this.deps.model.plan(
+          copy({
+            goal: task.input.goal,
+            ...(task.input.workflowArtifacts
+              ? { workflowArtifacts: task.input.workflowArtifacts }
+              : {}),
+            ...(task.input.calendarRange ? { calendarRange: task.input.calendarRange } : {}),
+            contextRefs: task.input.contextRefs,
+            ...(task.input.canvasMode ? { canvasMode: task.input.canvasMode } : {}),
+            ...(task.input.modelRevision ? { modelRevision: task.input.modelRevision } : {}),
+          }),
+          task.controller.signal,
+          () => {
+            this.task(handle, id);
+            if (task.cancelled || task.controller?.signal.aborted) fail('CANCELLED');
+            for (const grantId of task.input.grantIds) {
+              const current = this.grants.get(grantId);
+              if (!current) fail('PERMISSION_DENIED');
+              this.grantStillValid(current);
+            }
+            for (const ref of task.input.contextRefs) this.resource(task.owner, ref);
+          },
+        );
+        try {
+          proposals = parseEryaModelPlan(raw);
+        } catch {
+          fail('VALIDATION');
+        }
+      }
       this.task(handle, id);
       if (task.cancelled) fail('CANCELLED');
-      let proposals: EryaProposal[];
-      try {
-        proposals = parseEryaModelPlan(raw);
-      } catch {
-        fail('VALIDATION');
-      }
       if (proposals.length > task.input.budget.maxToolCalls) fail('BUDGET_EXCEEDED');
       for (const proposal of proposals) {
         this.resource(task.owner, proposal.arguments.resource);
@@ -1328,6 +1334,11 @@ export class EryaPrototypeRuntime {
     return parsed.data;
   }
   private webReceipt(raw: unknown, step: Step) {
+    if (step.proposal.toolId === 'web.cdp') {
+      const parsed = webCdpResultSchema.safeParse(raw);
+      if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');
+      return parsed.data.receipt;
+    }
     if (step.proposal.toolId === 'web.click') {
       const parsed = webClickResultSchema.safeParse(raw);
       if (!parsed.success || !parsed.data.receipt) fail('TOOL_FAILED');

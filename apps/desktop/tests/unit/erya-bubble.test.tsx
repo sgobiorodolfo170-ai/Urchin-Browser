@@ -112,6 +112,38 @@ describe('Erya distinct role bubbles', () => {
     expect(screen.getByRole('button', { name: '确认执行此网页操作' })).toBeEnabled();
   });
 
+  it('renders generic CDP approval with method and redacted params', () => {
+    const snapshot = data();
+    snapshot.tasks[0]!.approval = {
+      ...snapshot.tasks[0]!.approval!,
+      kind: 'web',
+      title: '确认执行通用 CDP 命令',
+      folder: '网页',
+      url: 'https://example.invalid',
+      content: '',
+      valid: true,
+      contextDigestShort: 'abcdef12',
+      webDetails: {
+        version: 1,
+        toolId: 'web.cdp',
+        action: 'cdp',
+        risk: { level: 'H', reasons: ['cdp-command', 'unknown-effect'] },
+        tabId: 'tab-1',
+        origin: 'https://example.invalid',
+        documentRevision: 'rev-1',
+        pageTitle: 'CDP 测试页',
+        cdp: { method: 'DOM.getDocument', paramsPreview: '{"depth":1,"token":"[redacted]"}' },
+      },
+    };
+    render(<EryaTaskApprovals data={snapshot} onChange={() => undefined} />);
+    expect(screen.getByLabelText('网页操作审批详情')).toBeInTheDocument();
+    expect(screen.getByText('执行通用 CDP 命令')).toBeInTheDocument();
+    expect(screen.getByText(/将执行 CDP 命令/)).toBeInTheDocument();
+    expect(screen.getByText('DOM.getDocument')).toBeInTheDocument();
+    expect(screen.getByText(/depth.*\[redacted\]/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '确认执行此网页操作' })).toBeEnabled();
+  });
+
   it('renders handoff card with recheck/ticket resume and no approval buttons', async () => {
     const snapshot = data();
     const handoffRef = crypto.randomUUID();

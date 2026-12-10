@@ -1,5 +1,5 @@
 import type { EryaDialogueRequest, EryaDialogueInput } from '../../shared/erya-dialogue';
-import { samePolicyRef, samePolicyResource } from '../../shared/erya-policy';
+import { samePolicyRef, samePolicyResource, webDebugRef } from '../../shared/erya-policy';
 import { assertEryaOutboundSafe } from './outbound-safety';
 import { getEryaCapabilities } from '../../shared/erya-tool-registry';
 /** 本地收藏预览。普通启动只登记固定入口；数据库/worker/角色窗口均按用户动作惰性创建。 */
@@ -38,6 +38,7 @@ import { EryaDurableSession } from './durable-session';
 import { EryaPageDomain } from './page-domain';
 import { WebAutomationService } from './web-automation';
 import {
+  createWebCdpAdapter,
   createWebDebuggerHub,
   createWebDialogAdapter,
   createWebDownloadAdapter,
@@ -108,7 +109,9 @@ const webApprovalActionOf = (toolId: WebWriteProposal['toolId']): WebApprovalSum
             ? 'upload'
             : toolId === 'web.expectDownload'
               ? 'expect-download'
-              : 'submit';
+              : toolId === 'web.cdp'
+                ? 'cdp'
+                : 'submit';
 const webApprovalTitleOf = (action: WebApprovalSummary['action']) =>
   ({
     click: '确认点击网页元素',
@@ -118,6 +121,7 @@ const webApprovalTitleOf = (action: WebApprovalSummary['action']) =>
     upload: '确认选择并附加文件',
     'expect-download': '确认触发网页下载',
     submit: '确认提交网页表单',
+    cdp: '确认执行通用 CDP 命令',
   })[action];
 interface Group {
   policy: EryaPolicy;
@@ -418,6 +422,7 @@ export function installEryaPreview(
       dialog: createWebDialogAdapter(webDebugger, webContentsFor),
       upload: createWebUploadAdapter(webDebugger, webContentsFor),
       downloads: createWebDownloadAdapter(() => ctx.downloadManager?.list() ?? []),
+      cdp: createWebCdpAdapter(webDebugger, webContentsFor),
       permissionHandoff: (tabId) => permissionHandoffs.get(tabId) ?? null,
       clearPermissionHandoff: (tabId) => {
         permissionHandoffs.delete(tabId);
@@ -711,6 +716,8 @@ export function installEryaPreview(
               return webAutomation.expectDownload(proposal.arguments, writeContext);
             if (proposal.toolId === 'web.submitApproved')
               return webAutomation.submit(proposal.arguments, writeContext);
+            if (proposal.toolId === 'web.cdp')
+              return webAutomation.cdp(proposal.arguments, writeContext);
             return Promise.reject(Error('PERMISSION_DENIED'));
           },
           findWebReceipt: (operationId) => Promise.resolve(webAutomation.findReceipt(operationId)),
@@ -730,6 +737,8 @@ export function installEryaPreview(
               return webAutomation.verifyDownload(receipt, proposal.arguments);
             if (proposal.toolId === 'web.submitApproved')
               return webAutomation.verifySubmit(receipt, proposal.arguments);
+            if (proposal.toolId === 'web.cdp')
+              return webAutomation.verifyCdp(receipt, proposal.arguments);
             return Promise.resolve(false);
           },
         },
@@ -1234,6 +1243,25 @@ export function installEryaPreview(
               expectedRevision,
               state,
             }))!,
+          remove: async (id) => {
+            await (
+              await log()
+            ).conversation({
+              action: 'conversation.delete',
+              owner: conversationOwner,
+              conversationId: id,
+            });
+          },
+          setPinned: async (id, pinned) => {
+            await (
+              await log()
+            ).conversation({
+              action: 'conversation.pin',
+              owner: conversationOwner,
+              conversationId: id,
+              pinned,
+            });
+          },
         },
         // 界面语言（设置 → 通用 → 界面语言）决定普通对话系统提示词的语言版本。
         () => {
@@ -2173,7 +2201,8 @@ export function installEryaPreview(
                                             risk: {
                                               level:
                                                 p.toolId === 'web.upload' ||
-                                                p.toolId === 'web.submitApproved'
+                                                p.toolId === 'web.submitApproved' ||
+                                                p.toolId === 'web.cdp'
                                                   ? 'H'
                                                   : 'W',
                                               reasons: ['unknown-effect'],
@@ -2271,6 +2300,70 @@ export function installEryaPreview(
       message: '已在对话中展示选择卡，等待用户选择，不要声称操作已完成。',
     };
   };
+  const launchWebCdpTask = async (
+    b: ReturnType<typeof bind>,
+    taskKey: string,
+    ref: EryaResourceRef,
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs: number,
+    signal: AbortSignal,
+  ) => {
+    if (ref.resourceType !== 'tab') throw Error('VALIDATION');
+    const revision = b.group.policy.revision();
+    b.group.policy.check([ref], true);
+    b.group.policy.check([webDebugRef(ref)], true);
+    if (!b.group.policy.live(revision) || !resolve(b)) throw Error('REVISION_CONFLICT');
+    b.group.session ??= await (b.group.opening ??= openSession(b));
+    const s = b.group.session;
+    const ui = s.runtime.bindUi(b);
+    const envelope = (payload: unknown) => ({
+      schemaVersion: 1 as const,
+      requestId: randomUUID(),
+      workspaceId: b.owner.workspaceId,
+      payload,
+    });
+    const key = taskKey || randomUUID();
+    const task = await s.command(async (r) => {
+      if (signal.aborted) throw Error('CANCELLED');
+      const grant = r.createGrant(
+        ui,
+        envelope({
+          level: 'L2',
+          tools: ['web.cdp'],
+          resources: [ref],
+          maxToolCalls: 1,
+          expiresAt: Date.now() + 600000,
+          idempotencyKey: key + '-grant',
+        }),
+      );
+      let created = r.createTask(
+        ui,
+        envelope({
+          goal: `执行通用 CDP 命令 ${method}`,
+          contextRefs: [ref],
+          grantIds: [grant.grantId],
+          budget: { maxToolCalls: 1, maxModelCalls: 1 },
+          idempotencyKey: key,
+          presetPlan: [
+            {
+              toolId: 'web.cdp',
+              toolVersion: 1,
+              arguments: { resource: ref, method, params, timeoutMs },
+            },
+          ],
+        }),
+      );
+      b.group.autoTasks.add(created.id);
+      b.group.policy.bindTask(created.id);
+      created = await r.plan(ui, created.id, created.revision);
+      if (created.state === 'running') created = await r.runNext(ui, created.id, created.revision);
+      return created;
+    });
+    await windows.show(b.parentId);
+    return task;
+  };
+
   const dispatchProject = async (
     b: ReturnType<typeof bind>,
     event: IpcMainInvokeEvent,
@@ -2301,7 +2394,20 @@ export function installEryaPreview(
       canvas: 'canvas',
       sticky: 'sticky',
     } as const;
-    if (type === 'tab') throw Error('PERMISSION_DENIED');
+    if (type === 'tab') {
+      const cdp = input.cdp;
+      if (!cdp) throw Error('VALIDATION');
+      await launchWebCdpTask(
+        b,
+        taskKey,
+        ref,
+        cdp.method,
+        cdp.params ?? {},
+        cdp.timeoutMs ?? 5000,
+        new AbortController().signal,
+      );
+      return eryaPreviewResultSchema.parse({ ok: true, data: await data(b) });
+    }
     const targetKind =
       type === 'canvas' && canvasMode
         ? canvasMode === 'layout'
@@ -2405,6 +2511,32 @@ export function installEryaPreview(
           return JSON.stringify({ query: args.query, results });
         }
         if (mode === 'chat') throw Error('PERMISSION_DENIED');
+        if (name === 'web_cdp') {
+          if (!['autonomous', 'full'].includes(mode)) throw Error('PERMISSION_DENIED');
+          const args = chatToolArgs.web_cdp.parse(raw);
+          const entries = await index();
+          const entry = entries.find(
+            (c) => c.resource.resourceType === 'tab' && c.resource.resourceId === args.resourceId,
+          );
+          if (!entry) throw Error('PERMISSION_DENIED');
+          policy.check([entry.resource], true);
+          policy.consumeTool();
+          const task = await launchWebCdpTask(
+            b,
+            taskKey,
+            entry.resource,
+            args.method,
+            args.params ?? {},
+            args.timeoutMs ?? 5000,
+            signal,
+          );
+          return JSON.stringify({
+            status: 'awaiting_approval',
+            taskId: task.id,
+            approvalId: task.steps[0]?.approval?.id,
+            message: '已生成高风险 CDP 审批卡，等待用户逐次确认；未确认前不执行。',
+          });
+        }
         if (name === 'request_project_input') {
           const args = chatToolArgs.request_project_input.parse(raw);
           policy.consumeTool();
@@ -2558,7 +2690,7 @@ export function installEryaPreview(
           randomUUID(),
           op.goal,
           entry.resource,
-          { calendarRange: op.calendarRange, sourceIds },
+          { calendarRange: op.calendarRange, sourceIds, ...(op.cdp ? { cdp: op.cdp } : {}) },
           req.modelRevision,
           canvasMode,
           taskKey,
@@ -2740,6 +2872,33 @@ export function installEryaPreview(
           const chat = await ensureChat(b);
           if (req.action === 'chat.session.create') await chat.createSession();
           else await chat.selectSession(req.chatSessionId);
+          return { ok: true, data: await data(b) };
+        } finally {
+          b.group.chatSessionMutating = false;
+        }
+      }
+      if (req.action === 'chat.session.delete' || req.action === 'chat.session.pin') {
+        if (!isComposer(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
+        if (chatBusy(b) || b.group.chat?.busy || b.group.gate.pending) throw Error('STATE');
+        b.group.chatSessionMutating = true;
+        try {
+          const chat = await ensureChat(b);
+          if (req.action === 'chat.session.delete') await chat.deleteSession(req.chatSessionId);
+          else await chat.pinSession(req.chatSessionId, req.pinned);
+          return { ok: true, data: await data(b) };
+        } finally {
+          b.group.chatSessionMutating = false;
+        }
+      }
+      if (req.action === 'chat.message.delete') {
+        if (!isComposer(b) || !resolve(b)) throw Error('PERMISSION_DENIED');
+        if (chatBusy(b) || b.group.chat?.busy || b.group.gate.pending) throw Error('STATE');
+        b.group.chatSessionMutating = true;
+        try {
+          const chat = await ensureChat(b);
+          if (req.chatSessionId && req.chatSessionId !== chat.activeSessionId)
+            await chat.selectSession(req.chatSessionId);
+          await chat.deleteMessage(req.messageId, req.chatSessionId);
           return { ok: true, data: await data(b) };
         } finally {
           b.group.chatSessionMutating = false;

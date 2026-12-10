@@ -4,6 +4,7 @@ import {
   policyRefKey,
   samePolicyRef,
   samePolicyResource,
+  webDebugRef,
   type EryaPolicySnapshot,
   type EryaPolicyCatalog,
 } from '../../shared/erya-policy';
@@ -111,6 +112,7 @@ export class EryaPolicy {
       throw Error('PERMISSION_DENIED');
     this.check(refs, toolDefinition(proposal.toolId).access === 'write');
     this.check([proposal.arguments.resource], toolDefinition(proposal.toolId).access === 'write');
+    if (proposal.toolId === 'web.cdp') this.check([webDebugRef(proposal.arguments.resource)], true);
     if (proposal.toolId === 'sticky.layout')
       this.check(
         proposal.arguments.items.map((item) => item.resource),

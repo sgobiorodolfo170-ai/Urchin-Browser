@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { chatToolArgs, eryaChatTools } from '../../src/main/erya/chat-tools';
 import {
   isEryaWriteTool,
   proposalSchema,
   toolIdSchema,
+  webCdpArgsSchema,
+  webCdpResultSchema,
   webClickArgsSchema,
   webClickResultSchema,
   webExpectDownloadArgsSchema,
@@ -24,6 +27,7 @@ import {
   webVerifyResultSchema,
   type EryaResourceRef,
   type EryaToolId,
+  type EryaWebCdpArgs,
 } from '../../src/shared/erya-contract';
 import { ERYA_TOOL_REGISTRY, getEryaCapabilities } from '../../src/shared/erya-tool-registry';
 import { getEryaToolSchemaDefinition } from '../../src/shared/erya-tool-schemas';
@@ -163,6 +167,12 @@ const toolCases = [
       condition: { kind: 'url', mode: 'prefix', value: 'https://example.invalid/ok' },
     },
   },
+  {
+    toolId: 'web.cdp' as const,
+    operation: 'cdp',
+    write: true,
+    args: { resource: tabRef, captureId, method: 'DOM.getDocument', params: {} },
+  },
 ];
 
 const expectedPolicy: Record<string, string> = {
@@ -175,10 +185,11 @@ const expectedPolicy: Record<string, string> = {
   'web.expectDownload': 'W',
   'web.submitApproved': 'H',
   'web.verify': 'R',
+  'web.cdp': 'H',
 };
 
 describe('WEB-02 工具登记与写边界', () => {
-  it('九个工具全部进入 toolIdSchema，且写/读边界正确', () => {
+  it('十个工具全部进入 toolIdSchema，且写/读边界正确', () => {
     for (const item of toolCases) {
       expect(toolIdSchema.options, item.toolId).toContain(item.toolId);
       expect(isEryaWriteTool(item.toolId), item.toolId).toBe(item.write);
@@ -215,6 +226,7 @@ describe('WEB-02 工具登记与写边界', () => {
         'web.expectDownload',
         'web.submitApproved',
         'web.verify',
+        'web.cdp',
       ].includes(item.toolId);
       expect(entry!.verificationStatus, item.toolId).toBe(
         verified ? 'verified' : 'schema-verified',
@@ -240,6 +252,7 @@ describe('WEB-02 工具登记与写边界', () => {
         'web.expectDownload',
         'web.submitApproved',
         'web.verify',
+        'web.cdp',
       ].includes(capability.toolId);
       expect(capability.available, capability.toolId).toBe(verified);
       expect(capability.unavailableReason, capability.toolId).toBe(
@@ -454,7 +467,23 @@ describe('WEB-02 输入 schema 的边界', () => {
     ).toBe(false);
   });
 
-  it('proposalSchema 接受九个新工具并拒绝额外字段', () => {
+  it('cdp 只接受 Domain.method 与有界 params，跨目标字段不进入模型参数', () => {
+    const base = { resource: tabRef, captureId, method: 'DOM.getDocument', params: {} };
+    expect(webCdpArgsSchema.safeParse(base).success).toBe(true);
+    expect(webCdpArgsSchema.safeParse({ ...base, method: 'Runtime.evaluate' }).success).toBe(true);
+    for (const method of ['getDocument', 'DOM.get.document', 'DOM getDocument', '']) {
+      expect(webCdpArgsSchema.safeParse({ ...base, method }).success, method).toBe(false);
+    }
+    expect(
+      webCdpArgsSchema.safeParse({ ...base, params: { value: 'x'.repeat(20000) } }).success,
+    ).toBe(false);
+    // targetId/sessionId 不能作为顶层字段出现；params 里的跨目标键由宿主
+    // createWebCdpAdapter 拒绝，模型侧无法通过 resource 之外的路径指定 tab。
+    expect(webCdpArgsSchema.safeParse({ ...base, targetId: 'tab-2' }).success).toBe(false);
+    expect(webCdpArgsSchema.safeParse({ ...base, sessionId: 'session-1' }).success).toBe(false);
+  });
+
+  it('proposalSchema 接受十个新工具并拒绝额外字段', () => {
     for (const item of toolCases) {
       expect(
         proposalSchema.safeParse({
@@ -3518,5 +3547,129 @@ describe('web.submitApproved / web.verify 运行时路径', () => {
     expect(task.steps[0]!.state).toBe('succeeded');
     expect(task.steps[0]!.receipt).toBeUndefined();
     expect(fixture.writes()).toEqual([]);
+  });
+});
+
+describe('WebAutomationService.cdp', () => {
+  const cdpMethod = 'DOM.getDocument';
+
+  async function prepareCdpContext(service: WebAutomationService, args: EryaWebCdpArgs) {
+    const approval = await service.approvalContext(
+      { toolId: 'web.cdp', toolVersion: 1, arguments: args },
+      {
+        taskId: 'task-1',
+        workspaceId: 'workspace',
+        signal: new AbortController().signal,
+        deadline: null,
+      },
+    );
+    expect(approval.contextDigest).toMatch(/^[a-f0-9]{64}$/);
+    expect(approval.webContext).toMatchObject({
+      toolId: 'web.cdp',
+      action: 'cdp',
+      risk: { level: 'H', reasons: ['cdp-command', 'unknown-effect'] },
+      cdp: { method: cdpMethod },
+    });
+    return { ...clickContext(), expectedContextDigest: approval.contextDigest };
+  }
+
+  it('只向授权 tab 发送 method/params：返回 sent + 回执，核验通过；method 不符返回 false', async () => {
+    const send = vi.fn(() => Promise.resolve({ root: { nodeId: '1' } }));
+    const { fake, service } = adapterHost({ cdp: { send } });
+    const { captureId } = await prepareClick(service, fake);
+    const args = webCdpArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      method: cdpMethod,
+      params: { depth: 1 },
+      timeoutMs: 1000,
+    });
+    const context = await prepareCdpContext(service, args);
+    const result = await service.cdp(args, context);
+    expect(result).toMatchObject({
+      status: 'sent',
+      method: cdpMethod,
+      resultPreview: JSON.stringify({ root: { nodeId: '1' } }),
+      resultTruncated: false,
+    });
+    expect(result.receipt).toBeDefined();
+    expect(context.authorize).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('tab-1', cdpMethod, { depth: 1 }, 1000);
+    expect(webCdpResultSchema.safeParse(result).success).toBe(true);
+    expect(service.findReceipt(context.operationId)).toEqual(result.receipt);
+    expect(await service.verifyCdp(result.receipt!, args)).toBe(true);
+    expect(await service.verifyCdp(result.receipt!, { ...args, method: 'Runtime.evaluate' })).toBe(
+      false,
+    );
+  });
+
+  it('debugger busy 时返回 blocked/debugger-busy，不写回执', async () => {
+    const send = vi.fn(() => Promise.reject(new Error('debugger-busy')));
+    const { fake, service } = adapterHost({ cdp: { send } });
+    const { captureId } = await prepareClick(service, fake);
+    const args = webCdpArgsSchema.parse({ resource: tabRef, captureId, method: cdpMethod });
+    const context = await prepareCdpContext(service, args);
+    const result = await service.cdp(args, context);
+    expect(result).toMatchObject({
+      status: 'blocked',
+      blockedReason: 'debugger-busy',
+      method: cdpMethod,
+    });
+    expect(result.receipt).toBeUndefined();
+    expect(webCdpResultSchema.safeParse(result).success).toBe(true);
+  });
+
+  it('宿主 adapter 拒绝 params 中的跨目标参数，不伪造成功', async () => {
+    const send = vi.fn((_tabId: string, _method: string, params: Record<string, unknown>) => {
+      // 与宿主 createWebCdpAdapter 一致：sessionId/targetId 等键一律拒绝。
+      if ('targetId' in params || 'sessionId' in params)
+        return Promise.reject(new Error('BAD_PARAMS'));
+      return Promise.resolve({ ok: true });
+    });
+    const { fake, service } = adapterHost({ cdp: { send } });
+    const { captureId } = await prepareClick(service, fake);
+    const args = webCdpArgsSchema.parse({
+      resource: tabRef,
+      captureId,
+      method: cdpMethod,
+      params: { targetId: 'tab-2' },
+    });
+    const context = await prepareCdpContext(service, args);
+    const result = await service.cdp(args, context);
+    expect(result).toMatchObject({ status: 'blocked', blockedReason: 'debugger-busy' });
+    expect(result.receipt).toBeUndefined();
+  });
+});
+
+describe('web_cdp 聊天工具', () => {
+  it('严格 schema 暴露，拒绝跨目标字段', () => {
+    const parsed = chatToolArgs.web_cdp.parse({
+      resourceType: 'tab',
+      resourceId: 'tab-1',
+      method: 'DOM.getDocument',
+      params: { depth: 1 },
+    });
+    expect(parsed).toMatchObject({ method: 'DOM.getDocument', params: { depth: 1 } });
+    expect(() =>
+      chatToolArgs.web_cdp.parse({
+        resourceType: 'tab',
+        resourceId: 'tab-1',
+        method: 'DOM.getDocument',
+        params: {},
+        targetId: 'tab-2',
+      }),
+    ).toThrow();
+    const tools = eryaChatTools('full', true);
+    expect(tools.map((tool) => tool.function.name)).toContain('web_cdp');
+  });
+
+  it('operate_project 可携带 CDP 提案', () => {
+    const parsed = chatToolArgs.operate_project.parse({
+      resourceType: 'tab',
+      resourceId: 'tab-1',
+      goal: '读取 DOM',
+      cdp: { method: 'Runtime.evaluate', params: { expression: 'document.title' } },
+    });
+    expect(parsed.cdp).toMatchObject({ method: 'Runtime.evaluate' });
   });
 });

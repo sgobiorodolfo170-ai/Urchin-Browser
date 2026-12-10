@@ -10,6 +10,7 @@ export const resourceRefSchema = z
       'mail-draft',
       'calendar',
       'tab',
+      'web-debug',
       'bookmark-folder',
       'notebook',
       'note',
@@ -88,6 +89,7 @@ export const toolIdSchema = z.enum([
   'web.expectDownload',
   'web.submitApproved',
   'web.verify',
+  'web.cdp',
 ]);
 export const isEryaWriteTool = (id: string) =>
   ![
@@ -654,6 +656,7 @@ export const webApprovalRiskReasonSchema = z.enum([
   'sensitive-field',
   'high-impact',
   'unknown-effect',
+  'cdp-command',
 ]);
 export const webApprovalTargetSchema = z
   .object({
@@ -691,6 +694,13 @@ export const webApprovalUploadSchema = z
 export const webApprovalDownloadSchema = z
   .object({ filenamePreview: z.string().max(160).optional() })
   .strict();
+export const webApprovalCdpSchema = z
+  .object({
+    method: z.string().min(3).max(80),
+    paramsPreview: z.string().max(1200),
+    resultPreview: z.string().max(400).optional(),
+  })
+  .strict();
 /** 审批期宿主摘要；digest 单独存放，不把页面正文/字段值纳入。 */
 export const webApprovalSummarySchema = z
   .object({
@@ -703,6 +713,7 @@ export const webApprovalSummarySchema = z
       'web.upload',
       'web.expectDownload',
       'web.submitApproved',
+      'web.cdp',
     ]),
     action: z.enum([
       'click',
@@ -712,6 +723,7 @@ export const webApprovalSummarySchema = z
       'upload',
       'expect-download',
       'submit',
+      'cdp',
     ]),
     risk: z
       .object({
@@ -731,6 +743,7 @@ export const webApprovalSummarySchema = z
     dialog: webApprovalDialogSchema.optional(),
     upload: webApprovalUploadSchema.optional(),
     download: webApprovalDownloadSchema.optional(),
+    cdp: webApprovalCdpSchema.optional(),
   })
   .strict();
 export type WebApprovalSummary = z.infer<typeof webApprovalSummarySchema>;
@@ -1059,6 +1072,41 @@ export const webSubmitResultSchema = z
   .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
   .refine((result) => !result.navigated || !!result.documentAfter)
   .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
+export const webCdpMethodSchema = z
+  .string()
+  .regex(/^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/)
+  .min(3)
+  .max(80);
+export const webCdpParamsSchema = z
+  .record(z.unknown())
+  .refine((value) => JSON.stringify(value).length <= 16384);
+export const webCdpArgsSchema = z
+  .object({
+    resource: webTabRef,
+    captureId: z.string().uuid().optional(),
+    method: webCdpMethodSchema,
+    params: webCdpParamsSchema.default({}),
+    timeoutMs: z.number().int().min(100).max(10000).default(5000),
+  })
+  .strict();
+export const webCdpResultSchema = z
+  .object({
+    resource: resourceRefSchema,
+    document: webDocumentIdentitySchema,
+    documentAfter: webDocumentSnapshotSchema.optional(),
+    status: z.enum(['sent', 'blocked']),
+    method: webCdpMethodSchema,
+    resultPreview: z.string().max(4096).optional(),
+    resultTruncated: z.boolean(),
+    blockedReason: webBlockedReasonSchema.optional(),
+    receipt: eryaOperationReceiptSchema.optional(),
+    handoff: webHandoffSignalSchema.optional(),
+    observedAt: z.number().int().nonnegative(),
+  })
+  .strict()
+  .refine((result) => result.document.tabId === result.resource.resourceId)
+  .refine((result) => result.status !== 'blocked' || !!result.blockedReason)
+  .refine((result) => (result.status === 'blocked' ? !result.receipt : !!result.receipt));
 const webHttpUrlSchema = z
   .string()
   .max(2048)
@@ -1141,6 +1189,15 @@ export type EryaWebSubmitArgs = z.infer<typeof webSubmitArgsSchema>;
 export type EryaWebSubmitResult = z.infer<typeof webSubmitResultSchema>;
 export type EryaWebVerifyArgs = z.infer<typeof webVerifyArgsSchema>;
 export type EryaWebVerifyResult = z.infer<typeof webVerifyResultSchema>;
+export const webCdpProposalSchema = z
+  .object({
+    toolId: z.literal('web.cdp'),
+    toolVersion: z.literal(1),
+    arguments: webCdpArgsSchema,
+  })
+  .strict();
+export type EryaWebCdpArgs = z.infer<typeof webCdpArgsSchema>;
+export type EryaWebCdpResult = z.infer<typeof webCdpResultSchema>;
 
 export const proposalSchema = z.discriminatedUnion('toolId', [
   z
@@ -1450,6 +1507,13 @@ export const proposalSchema = z.discriminatedUnion('toolId', [
     .strict(),
   z
     .object({
+      toolId: z.literal('web.cdp'),
+      toolVersion: z.literal(1),
+      arguments: webCdpArgsSchema,
+    })
+    .strict(),
+  z
+    .object({
       toolId: z.literal('bookmark.create'),
       toolVersion: z.literal(1),
       arguments: bookmarkCreateArgsSchema,
@@ -1548,6 +1612,7 @@ export const taskCreateSchema = z
       })
       .strict(),
     idempotencyKey: id,
+    presetPlan: z.array(webCdpProposalSchema).min(1).max(8).optional(),
   })
   .strict();
 export function eryaRequestSchema<T extends z.ZodTypeAny>(payload: T) {

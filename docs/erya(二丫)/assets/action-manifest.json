@@ -3,7 +3,7 @@
   "manifestVersion": "0.1.0",
   "generatedBy": "scripts/erya-action-manifest.mjs",
   "baseline": {
-    "appVersion": "v0.4.0-dev.370",
+    "appVersion": "v0.4.0-dev.373",
     "platforms": [
       "win32"
     ],
@@ -29,7 +29,7 @@
     "workbenchActions": 12,
     "eryaSettingsActions": 33,
     "eryaDataActions": 6,
-    "webActions": 12
+    "webActions": 13
   },
   "scope": {
     "covered": [
@@ -57,16 +57,16 @@
     "deprecated": "已退役，不再作为工具候选"
   },
   "coverage": {
-    "totalRows": 548,
-    "included": 453,
+    "totalRows": 549,
+    "included": 454,
     "excluded": 95,
     "unknown": 0,
-    "verified": 41,
+    "verified": 42,
     "handoff": 11,
     "registeredTools": 0,
     "plannedTools": 398,
     "noTool": 14,
-    "existingTests": 453,
+    "existingTests": 454,
     "plannedTests": 0
   },
   "actions": [
@@ -19564,6 +19564,49 @@
       "testStatus": "existing",
       "lastVerifiedAt": null,
       "notes": "设置媒体音量"
+    },
+    {
+      "actionId": "NF-WEB/cdp",
+      "name": "cdp",
+      "domain": "web",
+      "sourceKind": "non-rpc",
+      "contract": "apps/desktop/src/main/erya/web-automation.ts",
+      "channel": null,
+      "operation": "cdp",
+      "evidence": "docs/erya(二丫)/13-二丫全能力接入设计.md",
+      "decision": "web.cdp",
+      "origin": "design-web",
+      "policy": "H",
+      "verificationTemplate": "V-T",
+      "phase": "W",
+      "callMode": "approval",
+      "capabilityStatus": "verified",
+      "toolId": "web.cdp",
+      "currentToolId": "web.cdp",
+      "toolStatus": "verified",
+      "resourceScope": "workspace",
+      "coverage": "included",
+      "exclusionReason": null,
+      "detailStatus": "template-derived",
+      "preconditions": [
+        "目标网页存在且 profile/workspace/window/tab 可解析",
+        "主 frame 文档 revision、capture 与 ElementRef 有效",
+        "已取得 L2 grant，且审批绑定目标/参数摘要",
+        "执行前复检元素可见/可用且未被页面替换"
+      ],
+      "postconditions": [
+        "返回 applied/navigated/opened_tab/dialog_open/download_started/blocked/unknown",
+        "operationId 回执写入宿主 journal，可按 operationId 查询",
+        "导航/新标签/弹窗后旧 capture 与 ElementRef 明确失效",
+        "未产生效果的 blocked 不记为 outcome_unknown；已产生效果但无法证明才记 unknown"
+      ],
+      "cancelMode": "cooperative",
+      "compensation": "none",
+      "receiptLookup": true,
+      "testId": "apps/desktop/tests/unit/erya-web-write-tools.test.ts",
+      "testStatus": "existing",
+      "lastVerifiedAt": "2026-12-05",
+      "notes": "通用 CDP method+params；仅当前授权 tab、H 逐次人工确认、响应脱敏、禁止自动批准"
     },
     {
       "actionId": "NF-WEB/click",

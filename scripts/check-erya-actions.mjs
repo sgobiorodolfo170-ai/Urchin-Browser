@@ -709,6 +709,7 @@ function main() {
     expectDownload: { toolId: 'web.expectDownload', policy: 'W' },
     submitApproved: { toolId: 'web.submitApproved', policy: 'H' },
     verify: { toolId: 'web.verify', policy: 'R' },
+    cdp: { toolId: 'web.cdp', policy: 'H' },
   };
   const allowedWebIds = new Set(
     Object.keys(WEB_EXPECTED).map((operation) => `NF-WEB/${operation}`),

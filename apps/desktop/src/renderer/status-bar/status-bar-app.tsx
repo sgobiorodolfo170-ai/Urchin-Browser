@@ -154,6 +154,90 @@ export function StatusBarRoot() {
       setSessionChanging(false);
     }
   };
+  const retryErya = async (prompt: string) => {
+    if (!erya || sessionActionPending.current) return;
+    sessionActionPending.current = true;
+    setEryaError('');
+    const mutation = ++eryaMutation.current;
+    try {
+      const next = await preview({
+        action: 'chat.send',
+        chatSessionId: erya.activeChatSessionId,
+        workspaceId: erya.workspaceId,
+        policyRevision: erya.policy?.revision,
+        modelRevision: useModel ? erya.model?.revision : undefined,
+        localOnly: !useModel,
+        prompt,
+        idempotencyKey: crypto.randomUUID(),
+      });
+      if (mutation === eryaMutation.current) setErya(next);
+    } catch (error) {
+      setEryaError(previewError(error));
+    } finally {
+      sessionActionPending.current = false;
+    }
+  };
+  const deleteEryaMessage = async (messageId: string) => {
+    if (!erya || sessionActionPending.current) throw Error('STATE');
+    sessionActionPending.current = true;
+    setEryaError('');
+    const mutation = ++eryaMutation.current;
+    try {
+      const next = await preview({
+        action: 'chat.message.delete',
+        chatSessionId: erya.activeChatSessionId,
+        workspaceId: erya.workspaceId,
+        messageId,
+      });
+      if (mutation === eryaMutation.current) setErya(next);
+    } catch (error) {
+      setEryaError(previewError(error));
+      throw error;
+    } finally {
+      sessionActionPending.current = false;
+    }
+  };
+  const deleteEryaSession = async (sessionId: string) => {
+    if (!erya || sessionActionPending.current) throw Error('STATE');
+    sessionActionPending.current = true;
+    setSessionChanging(true);
+    setEryaError('');
+    const mutation = ++eryaMutation.current;
+    try {
+      const next = await preview({
+        action: 'chat.session.delete',
+        workspaceId: erya.workspaceId,
+        chatSessionId: sessionId,
+      });
+      if (mutation === eryaMutation.current) setErya(next);
+    } catch (error) {
+      setEryaError(previewError(error));
+      throw error;
+    } finally {
+      sessionActionPending.current = false;
+      setSessionChanging(false);
+    }
+  };
+  const pinEryaSession = async (sessionId: string, pinned: boolean) => {
+    if (!erya || sessionActionPending.current) throw Error('STATE');
+    sessionActionPending.current = true;
+    setEryaError('');
+    const mutation = ++eryaMutation.current;
+    try {
+      const next = await preview({
+        action: 'chat.session.pin',
+        workspaceId: erya.workspaceId,
+        chatSessionId: sessionId,
+        pinned,
+      });
+      if (mutation === eryaMutation.current) setErya(next);
+    } catch (error) {
+      setEryaError(previewError(error));
+      throw error;
+    } finally {
+      sessionActionPending.current = false;
+    }
+  };
 
   // 取缓存状态 + 订阅后续更新
   useEffect(() => {
@@ -320,6 +404,12 @@ export function StatusBarRoot() {
           onToggle: toggleErya,
           onSend: sendErya,
           onSessionChange: changeEryaSession,
+          onRetry: (prompt) => {
+            void retryErya(prompt);
+          },
+          onDeleteMessage: deleteEryaMessage,
+          onSessionDelete: deleteEryaSession,
+          onSessionPin: pinEryaSession,
           sessionChanging,
         }}
         state={displayState}

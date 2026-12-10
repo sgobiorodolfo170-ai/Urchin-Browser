@@ -6,6 +6,8 @@ export const eryaChatMessageSchema = z
     state: z.enum(['awaiting_approval', 'running', 'completed', 'failed', 'cancelled']),
     response: z.string().max(32768).optional(),
     error: z.string().max(200).optional(),
+    /** 失败原因的归一化 code（如 MODEL_FETCH_FAILED / MODEL_RESPONSE_PARSE_FAILED），不存放原始错误文本。 */
+    errorCode: z.string().max(80).optional(),
   })
   .strict();
 export type EryaChatMessage = z.infer<typeof eryaChatMessageSchema>;
@@ -18,6 +20,8 @@ export const eryaConversationSummarySchema = z
     updatedAt: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     messageCount: z.number().int().nonnegative().max(256),
     revision: z.number().int().positive(),
+    /** 置顶会话排在列表最前；旧摘要缺省为非置顶。 */
+    pinned: z.boolean().optional(),
   })
   .strict();
 export type EryaConversationSummary = z.infer<typeof eryaConversationSummarySchema>;

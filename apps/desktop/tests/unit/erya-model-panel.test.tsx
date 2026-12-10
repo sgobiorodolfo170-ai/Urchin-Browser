@@ -54,6 +54,21 @@ describe('Erya model product controls', () => {
     expect(screen.getByLabelText('确认本次外发内容')).not.toBeChecked();
     expect(screen.getByRole('button', { name: '同意本次外发' })).toBeDisabled();
   });
+  it('uses a short outbound description', () => {
+    render(
+      <EryaModelPanel
+        data={{
+          ...data,
+          outbound: { ...data.outbound!, purpose: 'ask' },
+        }}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(
+      screen.getByText('发送你选中的文字和最近的「问二丫」问答。不读取网页正文、笔记或普通对话。'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/请展开核对完整内容/)).toBeNull();
+  });
   it('keeps configuration controls out of the output panel', () => {
     render(<EryaModelPanel data={{ ...data, outbound: null }} onChange={vi.fn()} />);
     expect(screen.queryByLabelText('二丫模型API地址')).not.toBeInTheDocument();

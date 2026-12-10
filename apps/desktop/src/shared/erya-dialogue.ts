@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { calendarRangeSchema } from './erya-contract';
+import { calendarRangeSchema, webCdpMethodSchema, webCdpParamsSchema } from './erya-contract';
 export const dialogueKindSchema = z.enum([
   'bookmark',
   'calendar-read',
@@ -16,6 +16,14 @@ export const dialogueInputSchema = z
     sourceId: z.string().min(1).max(80).optional(),
     sourceIds: z.array(z.string().min(1).max(80)).min(2).max(4).optional(),
     calendarRange: calendarRangeSchema.optional(),
+    cdp: z
+      .object({
+        method: webCdpMethodSchema,
+        params: webCdpParamsSchema.optional(),
+        timeoutMs: z.number().int().min(100).max(10000).optional(),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export const dialogueRequestSchema = z

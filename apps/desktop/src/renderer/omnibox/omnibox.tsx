@@ -75,6 +75,10 @@ export interface OmniboxProps {
     onToggle: () => void;
     onSend: (goal: string, key: string, attachments?: EryaAttachment[]) => Promise<void>;
     onSessionChange?: (sessionId?: string) => Promise<void>;
+    onRetry?: (prompt: string) => void;
+    onDeleteMessage?: (messageId: string) => Promise<void>;
+    onSessionDelete?: (sessionId: string) => Promise<void>;
+    onSessionPin?: (sessionId: string, pinned: boolean) => Promise<void>;
     sessionChanging?: boolean;
   };
   /** 当前 URL */
@@ -523,6 +527,16 @@ export function Omnibox({
                 data={erya.data}
                 onChange={erya.onDataChange}
                 onSessionChange={erya.onSessionChange}
+                onEditPrompt={(prompt) => {
+                  if (!erya?.active) return;
+                  messageKeys.current.delete(erya.scope);
+                  setDrafts((previous) => ({ ...previous, [erya.scope]: prompt }));
+                  composerRef.current?.focus();
+                }}
+                onRetry={erya.onRetry}
+                onDeleteMessage={erya.onDeleteMessage}
+                onSessionDelete={erya.onSessionDelete}
+                onSessionPin={erya.onSessionPin}
                 sessionChanging={erya.sessionChanging}
               />
             </section>

@@ -2880,6 +2880,22 @@ export type LogsClientErrorReq = z.infer<typeof logsClientErrorReqSchema>;
 export const logsClientErrorResSchema = z.object({ ok: z.boolean() });
 export type LogsClientErrorRes = z.infer<typeof logsClientErrorResSchema>;
 
+// --- logs.forward（渲染层 createLogger 的 error/warn 转发到主进程结构化日志） ---
+
+export const logsForwardReqSchema = z.object({
+  level: z.enum(['ERROR', 'WARN']),
+  /** 模块名白名单：只做定位，不接收任意路径或 URL。 */
+  module: z.string().regex(/^[a-zA-Z0-9._/-]{1,64}$/),
+  /** 日志消息（截断到 2000 字符） */
+  message: z.string().min(1).max(2000),
+  /** 归一化的错误文本（截断到 2000 字符） */
+  error: z.string().max(2000).optional(),
+});
+export type LogsForwardReq = z.infer<typeof logsForwardReqSchema>;
+
+export const logsForwardResSchema = z.object({ ok: z.boolean() });
+export type LogsForwardRes = z.infer<typeof logsForwardResSchema>;
+
 // ============================================================================
 // IPC Schema 总表
 // ============================================================================
@@ -3285,6 +3301,7 @@ export const ipcSchema = {
   'logs.read': { req: logsReadReqSchema, res: logsReadResSchema },
   'logs.info': { req: logsInfoReqSchema, res: logsInfoResSchema },
   'logs.clientError': { req: logsClientErrorReqSchema, res: logsClientErrorResSchema },
+  'logs.forward': { req: logsForwardReqSchema, res: logsForwardResSchema },
 } as const;
 
 /** IPC schema 的类型推导工具：取 channel 名联合。 */

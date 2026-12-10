@@ -32,6 +32,7 @@ import { EryaJournalClient } from '../../../src/main/erya/journal-client';
 import { EryaPageDomain } from '../../../src/main/erya/page-domain';
 import { WebAutomationService } from '../../../src/main/erya/web-automation';
 import {
+  createWebCdpAdapter,
   createWebDebuggerHub,
   createWebDialogAdapter,
   createWebDownloadAdapter,
@@ -197,6 +198,7 @@ async function start() {
       dialog,
       upload,
       downloads: downloadAdapter,
+      cdp: createWebCdpAdapter(hub, contentsFor),
     },
     Date.now,
     () => Promise.resolve(journal),
@@ -262,6 +264,7 @@ async function start() {
       return web.expectDownload(proposal.arguments, writeContext);
     if (proposal.toolId === 'web.submitApproved')
       return web.submit(proposal.arguments, writeContext);
+    if (proposal.toolId === 'web.cdp') return web.cdp(proposal.arguments, writeContext);
     return Promise.reject(new EryaFault('PERMISSION_DENIED'));
   };
   const verifyWeb = (receipt: EryaReceipt, proposal: WebWriteProposal) => {
@@ -275,6 +278,7 @@ async function start() {
       return web.verifyDownload(receipt, proposal.arguments);
     if (proposal.toolId === 'web.submitApproved')
       return web.verifySubmit(receipt, proposal.arguments);
+    if (proposal.toolId === 'web.cdp') return web.verifyCdp(receipt, proposal.arguments);
     return Promise.resolve(false);
   };
   const session = await EryaDurableSession.open(

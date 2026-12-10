@@ -119,7 +119,7 @@ export function createWebDebuggerHub(): WebDebuggerHub {
       return true;
     },
     async send(contents: WebContents, method: string, params?: object): Promise<unknown> {
-      if (disposed || !contents.isDestroyed()) {
+      if (!disposed && !contents.isDestroyed()) {
         if (contents.debugger.isAttached()) return contents.debugger.sendCommand(method, params);
       }
       throw new Error('debugger-busy');
@@ -382,6 +382,56 @@ export function createWebDownloadAdapter(
         if (out.length >= 200) break;
       }
       return out;
+    },
+  };
+}
+
+/**
+ * 通用 CDP：方法名与参数由模型给出，但目标只能是宿主按授权 tab 解析出的 webContents。
+ * 模型不能传 sessionId / targetId / browserContextId 等跨目标参数。
+ */
+export interface WebCdpAdapter {
+  send(
+    tabId: string,
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<unknown>;
+}
+
+const CDP_METHOD_PATTERN = /^[A-Za-z][A-Za-z0-9]*\.[A-Za-z][A-Za-z0-9]*$/;
+const CDP_FORBIDDEN_PARAMS = new Set([
+  'sessionId',
+  'targetId',
+  'browserContextId',
+  'webContentsId',
+]);
+
+export function createWebCdpAdapter(
+  hub: WebDebuggerHub,
+  contentsFor: (tabId: string) => WebContents | null,
+): WebCdpAdapter {
+  return {
+    async send(tabId, method, params, timeoutMs) {
+      if (!CDP_METHOD_PATTERN.test(method)) throw new Error('BAD_METHOD');
+      const serialized = JSON.stringify(params ?? {});
+      if (serialized.length > 16384) throw new Error('PARAMS_TOO_LARGE');
+      if (Object.keys(params ?? {}).some((key) => CDP_FORBIDDEN_PARAMS.has(key)))
+        throw new Error('BAD_PARAMS');
+      const contents = contentsFor(tabId);
+      if (!contents || !hub.ensure(contents)) throw new Error('debugger-busy');
+      let timer: NodeJS.Timeout | undefined;
+      try {
+        return await Promise.race([
+          hub.send(contents, method, params ?? {}),
+          new Promise<never>((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+        hub.release(contents);
+      }
     },
   };
 }

@@ -56,6 +56,8 @@ import {
   webSubmitResultSchema,
   webVerifyArgsSchema,
   webVerifyResultSchema,
+  webCdpArgsSchema,
+  webCdpResultSchema,
   eryaOperationReceiptSchema,
   type EryaResourceRef,
   type EryaToolId,
@@ -175,6 +177,12 @@ export const ERYA_TOOL_SCHEMAS: Partial<Record<EryaToolId, EryaToolSchemaDefinit
     'web.verify': {
       input: webVerifyArgsSchema,
       output: webVerifyResultSchema,
+      outputStatus: 'defined',
+      resourceResolver: pageRef,
+    },
+    'web.cdp': {
+      input: webCdpArgsSchema,
+      output: webCdpResultSchema,
       outputStatus: 'defined',
       resourceResolver: pageRef,
     },

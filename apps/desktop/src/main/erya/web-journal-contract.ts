@@ -34,6 +34,7 @@ export const webJournalToolIdSchema = z.enum([
   'web.upload',
   'web.expectDownload',
   'web.submitApproved',
+  'web.cdp',
 ]);
 export const webJournalPhaseSchema = z.enum(['prepared', 'committed', 'aborted']);
 export const webJournalStatusSchema = z.enum([

@@ -58,6 +58,7 @@ describe('二丫精简权限菜单', () => {
     fireEvent.click(screen.getByRole('button', { name: '项目授权' }));
     expect(screen.queryByLabelText('授权对象：我的书签')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '页面' }));
+    expect(screen.getByRole('button', { name: '网页调试' })).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: '书签' }));
     fireEvent.click(screen.getByLabelText('授权对象：我的书签'));
     await waitFor(() => expect(screen.getByLabelText('授权对象：我的书签')).toBeChecked());

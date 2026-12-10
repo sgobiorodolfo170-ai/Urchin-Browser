@@ -2,10 +2,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createEryaPrototype } from '../helpers/erya-prototype';
 import { EryaPolicy } from '../../src/main/erya/policy';
+import { policyCatalog } from '../../src/main/erya/policy-catalog';
 import { eryaChatTools } from '../../src/main/erya/chat-tools';
 import { searchEryaWeb } from '../../src/main/erya/web-search';
 import { assertEryaOutboundSafe } from '../../src/main/erya/outbound-safety';
-import type { EryaPolicyConfig } from '../../src/shared/erya-policy';
+import { webDebugRef, type EryaPolicyConfig } from '../../src/shared/erya-policy';
 import type { EryaProposal } from '../../src/shared/erya-contract';
 
 const ref = {
@@ -34,6 +35,24 @@ function grant(policy: EryaPolicy, overrides: Partial<EryaPolicyConfig> = {}) {
   );
 }
 describe('二丫权限程序边界', () => {
+  it('lists a separate web-debug grant for the current tab', () => {
+    const catalog = policyCatalog(
+      { page: { title: 'Page', revision: 'rev' }, folders: [] } as unknown as Parameters<
+        typeof policyCatalog
+      >[0],
+      'tab-1',
+    );
+    expect(catalog).toContainEqual({
+      category: 'web-debug',
+      label: '调试当前网页：Page',
+      resource: {
+        resourceType: 'web-debug',
+        resourceId: 'tab-1',
+        resourceRevision: 'rev',
+        scope: 'workspace',
+      },
+    });
+  });
   it('rejects timeless grants without the current-policy gateway', () => {
     const standalone = createEryaPrototype();
     expect(() => standalone.grant({ expiresAt: null })).toThrow('VALIDATION');
@@ -168,7 +187,50 @@ describe('二丫权限程序边界', () => {
       policy.tool({ ...bookmark, toolId: 'shell.run' } as unknown as EryaProposal, [ref]),
     ).toThrow('PERMISSION_DENIED');
   });
-  it('never auto-approves H web writes and does not call the reviewer', async () => {
+  it.each(['web.upload', 'web.cdp'] as const)(
+    'never auto-approves H web tool %s and does not call the reviewer',
+    async (toolId) => {
+      const policy = new EryaPolicy(null);
+      const page = { ...ref, resourceType: 'tab' as const, scope: 'workspace' as const };
+      const debug = toolId === 'web.cdp' ? webDebugRef(page) : null;
+      policy.update(
+        {
+          ...policy.snapshot().config,
+          mode: 'full',
+          resources: debug ? [page, debug] : [page],
+        },
+        policy.revision(),
+        [
+          { category: 'tab', label: 'Page', resource: page },
+          ...(debug ? [{ category: 'web-debug', label: 'Debug', resource: debug }] : []),
+        ],
+        null,
+      );
+      const captureId = '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e';
+      const proposal: EryaProposal =
+        toolId === 'web.cdp'
+          ? {
+              toolId,
+              toolVersion: 1,
+              arguments: {
+                resource: page,
+                captureId,
+                method: 'DOM.getDocument',
+                params: {},
+                timeoutMs: 5000,
+              },
+            }
+          : {
+              toolId,
+              toolVersion: 1,
+              arguments: { resource: page, captureId, ref: 'el-abcdefgh' },
+            };
+      const reviewer = vi.fn();
+      expect(await policy.automatic(proposal, reviewer)).toBe(false);
+      expect(reviewer).not.toHaveBeenCalled();
+    },
+  );
+  it('denies generic CDP when only the current tab is granted', () => {
     const policy = new EryaPolicy(null);
     const page = { ...ref, resourceType: 'tab' as const, scope: 'workspace' as const };
     policy.update(
@@ -178,17 +240,17 @@ describe('二丫权限程序边界', () => {
       null,
     );
     const proposal: EryaProposal = {
-      toolId: 'web.upload',
+      toolId: 'web.cdp',
       toolVersion: 1,
       arguments: {
         resource: page,
         captureId: '0f0e7d5a-6e4b-4b7f-8a2e-9f0a1b2c3d4e',
-        ref: 'el-abcdefgh',
+        method: 'DOM.getDocument',
+        params: {},
+        timeoutMs: 5000,
       },
     };
-    const reviewer = vi.fn();
-    expect(await policy.automatic(proposal, reviewer)).toBe(false);
-    expect(reviewer).not.toHaveBeenCalled();
+    expect(() => policy.tool(proposal, [page])).toThrow('PERMISSION_DENIED');
   });
   it.each(['ask', 'deny', 'unavailable', 'revoked'] as const)(
     'fails closed on risk review: %s',

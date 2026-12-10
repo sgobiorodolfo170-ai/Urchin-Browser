@@ -90,8 +90,7 @@ export function EryaTaskApprovals({
               <p className="erya-url">{task.handoff!.origin}</p>
               <p>{task.handoff!.message}</p>
               <p>
-                已完成 {task.handoff!.completedStepCount} 步，已完成部分不会重放；
-                请在网页中手动完成后再重新检查。
+                已完成 {task.handoff!.completedStepCount} 步，不会重做。请在网页完成后重新检查。
               </p>
               <div className="erya-actions">
                 {!task.handoffResumeTicket ? (

@@ -7,9 +7,10 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus } from 'lucide-react';
+import { Copy, MoreHorizontal, Pencil, Pin, PinOff, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
 import {
   normalizeSessionListWidth,
@@ -32,24 +33,67 @@ function readSessionListWidth(): number {
 
 interface Turn {
   id: string;
+  messageId: string;
   prompt: string;
   reply: string;
 }
+
+function HistoryAction({
+  label,
+  title,
+  icon,
+  onClick,
+  disabled = false,
+  copied = false,
+}: {
+  label: string;
+  title: string;
+  icon: ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  copied?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="erya-history-action"
+      aria-label={label}
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {icon}
+      {copied && <small>已复制</small>}
+    </button>
+  );
+}
+
 export function EryaConversationHistory({
   data,
   onChange,
   onSessionChange,
+  onEditPrompt,
+  onRetry,
+  onDeleteMessage,
+  onSessionDelete,
+  onSessionPin,
   sessionChanging = false,
 }: {
   data?: EryaPreviewData | null;
   onChange?: (data: EryaPreviewData) => void;
   onSessionChange?: (sessionId?: string) => Promise<void>;
+  onEditPrompt?: (prompt: string) => void;
+  onRetry?: (prompt: string) => void;
+  onDeleteMessage?: (messageId: string) => Promise<void>;
+  onSessionDelete?: (sessionId: string) => Promise<void>;
+  onSessionPin?: (sessionId: string, pinned: boolean) => Promise<void>;
   sessionChanging?: boolean;
 }) {
   // 会话列表保持即时更新；正文 Markdown 较重时由 React 延迟渲染，避免切换时整块卡住。
   const deferredData = useDeferredValue(data);
   const turns: Turn[] = (deferredData?.chats ?? []).map((m) => ({
     id: 'chat:' + m.id,
+    messageId: m.id,
     prompt: m.prompt,
     reply:
       m.response ??
@@ -74,6 +118,12 @@ export function EryaConversationHistory({
   const [sessionBusy, setSessionBusy] = useState(false);
   const [pendingSessionId, setPendingSessionId] = useState<string | null>(null);
   const [sessionError, setSessionError] = useState('');
+  const [sessionMenuId, setSessionMenuId] = useState<string | null>(null);
+  const [sessionActionId, setSessionActionId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [turnError, setTurnError] = useState('');
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const dragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const listWidthRef = useRef(listWidth);
   listWidthRef.current = listWidth;
@@ -94,7 +144,28 @@ export function EryaConversationHistory({
       setPreviewIndex(null);
     }, 180);
   };
-  useEffect(() => () => clearTimeout(closeTimer.current), []);
+  useEffect(
+    () => () => {
+      clearTimeout(closeTimer.current);
+      clearTimeout(copyTimer.current);
+    },
+    [],
+  );
+  useEffect(() => {
+    if (!sessionMenuId) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!(event.target as HTMLElement).closest('.erya-session-row')) setSessionMenuId(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setSessionMenuId(null);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [sessionMenuId]);
   useLayoutEffect(() => {
     const element = bodyRef.current;
     if (!element) return;
@@ -140,6 +211,64 @@ export function EryaConversationHistory({
       setPendingSessionId(null);
       setSessionError('操作未完成，请重试。');
     } finally {
+      setSessionBusy(false);
+    }
+  };
+  const turnBusy = !!data?.chatBusy || sessionChanging || !!deletingId;
+  const copyText = (text: string, key: string) => {
+    if (!navigator.clipboard?.writeText) {
+      setTurnError('当前环境不支持复制到剪贴板。');
+      return;
+    }
+    void navigator.clipboard.writeText(text).then(
+      () => {
+        setTurnError('');
+        setCopiedKey(key);
+        clearTimeout(copyTimer.current);
+        copyTimer.current = setTimeout(() => setCopiedKey(null), 1600);
+      },
+      () => setTurnError('复制失败，请手动选择文本。'),
+    );
+  };
+  const removeTurn = async (messageId: string) => {
+    if (!onDeleteMessage || deletingId) return;
+    setDeletingId(messageId);
+    setTurnError('');
+    try {
+      await onDeleteMessage(messageId);
+    } catch {
+      setTurnError('删除失败，请重试。');
+    } finally {
+      setDeletingId(null);
+    }
+  };
+  const removeSession = async (sessionId: string) => {
+    if (!onSessionDelete || sessionBusy) return;
+    setSessionBusy(true);
+    setSessionActionId(sessionId);
+    setSessionError('');
+    try {
+      await onSessionDelete(sessionId);
+      setSessionMenuId(null);
+    } catch {
+      setSessionError('删除会话失败，请重试。');
+    } finally {
+      setSessionActionId(null);
+      setSessionBusy(false);
+    }
+  };
+  const toggleSessionPin = async (sessionId: string, pinned: boolean) => {
+    if (!onSessionPin || sessionBusy) return;
+    setSessionBusy(true);
+    setSessionActionId(sessionId);
+    setSessionError('');
+    try {
+      await onSessionPin(sessionId, pinned);
+      setSessionMenuId(null);
+    } catch {
+      setSessionError('置顶操作失败，请重试。');
+    } finally {
+      setSessionActionId(null);
       setSessionBusy(false);
     }
   };
@@ -214,7 +343,7 @@ export function EryaConversationHistory({
           {!!sessions.length && (
             <ul>
               {sessions.map((session) => (
-                <li key={session.id}>
+                <li className="erya-session-row" key={session.id}>
                   <button
                     type="button"
                     className="erya-session-item"
@@ -225,11 +354,49 @@ export function EryaConversationHistory({
                     }
                     onClick={() => void changeSession(session.id)}
                   >
-                    <span>{session.title}</span>
+                    <span>
+                      {session.pinned && <Pin size={11} aria-label="已置顶" />}
+                      {session.title}
+                    </span>
                     <small>
                       {session.messageCount ? `${session.messageCount} 条消息` : '暂无消息'}
                     </small>
                   </button>
+                  <button
+                    type="button"
+                    className="erya-session-more"
+                    aria-label={`会话操作：${session.title}`}
+                    title="更多操作"
+                    aria-expanded={sessionMenuId === session.id ? 'true' : undefined}
+                    disabled={sessionBusy || sessionChanging || !!data?.chatBusy}
+                    onClick={() =>
+                      setSessionMenuId((current) => (current === session.id ? null : session.id))
+                    }
+                  >
+                    <MoreHorizontal size={15} />
+                  </button>
+                  {sessionMenuId === session.id && (
+                    <div className="erya-session-menu" role="menu" aria-label="会话操作">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={!onSessionDelete || sessionActionId === session.id}
+                        onClick={() => void removeSession(session.id)}
+                      >
+                        <Trash2 size={13} />
+                        删除
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={!onSessionPin || sessionActionId === session.id}
+                        onClick={() => void toggleSessionPin(session.id, !session.pinned)}
+                      >
+                        {session.pinned ? <PinOff size={13} /> : <Pin size={13} />}
+                        {session.pinned ? '取消置顶' : '置顶'}
+                      </button>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -326,14 +493,69 @@ export function EryaConversationHistory({
                 else turnRefs.current.delete(turn.id);
               }}
             >
-              <div className="erya-history-message erya-history-user" aria-label="用户消息">
-                <EryaMarkdown source={turn.prompt} />
+              <div className="erya-history-group erya-history-group-user">
+                <div className="erya-history-message erya-history-user" aria-label="用户消息">
+                  <EryaMarkdown source={turn.prompt} />
+                </div>
+                <div className="erya-history-actions" aria-label={`第 ${index + 1} 轮用户消息操作`}>
+                  <HistoryAction
+                    label={`删除第 ${index + 1} 轮对话`}
+                    title="删除这一轮对话"
+                    icon={<Trash2 size={14} />}
+                    disabled={turnBusy || !onDeleteMessage}
+                    onClick={() => void removeTurn(turn.messageId)}
+                  />
+                  <HistoryAction
+                    label={`编辑第 ${index + 1} 轮提示词`}
+                    title="编辑并重新发送"
+                    icon={<Pencil size={14} />}
+                    disabled={turnBusy || !onEditPrompt}
+                    onClick={() => onEditPrompt?.(turn.prompt)}
+                  />
+                  <HistoryAction
+                    label={`复制第 ${index + 1} 轮提示词`}
+                    title="复制提示词"
+                    icon={<Copy size={14} />}
+                    copied={copiedKey === `prompt:${turn.messageId}`}
+                    onClick={() => copyText(turn.prompt, `prompt:${turn.messageId}`)}
+                  />
+                </div>
               </div>
-              <div className="erya-history-message erya-history-assistant" aria-label="二丫回复">
-                <EryaMarkdown source={turn.reply} />
+              <div className="erya-history-group erya-history-group-assistant">
+                <div className="erya-history-message erya-history-assistant" aria-label="二丫回复">
+                  <EryaMarkdown source={turn.reply} />
+                </div>
+                <div className="erya-history-actions" aria-label={`第 ${index + 1} 轮二丫回复操作`}>
+                  <HistoryAction
+                    label={`删除第 ${index + 1} 轮对话`}
+                    title="删除这一轮对话"
+                    icon={<Trash2 size={14} />}
+                    disabled={turnBusy || !onDeleteMessage}
+                    onClick={() => void removeTurn(turn.messageId)}
+                  />
+                  <HistoryAction
+                    label={`重试第 ${index + 1} 轮回复`}
+                    title="用同一提示词重新生成"
+                    icon={<RotateCcw size={14} />}
+                    disabled={turnBusy || !onRetry}
+                    onClick={() => onRetry?.(turn.prompt)}
+                  />
+                  <HistoryAction
+                    label={`复制第 ${index + 1} 轮回复`}
+                    title="复制回复"
+                    icon={<Copy size={14} />}
+                    copied={copiedKey === `reply:${turn.messageId}`}
+                    onClick={() => copyText(turn.reply, `reply:${turn.messageId}`)}
+                  />
+                </div>
               </div>
             </article>
           ))}
+          {turnError && (
+            <p role="alert" className="erya-history-error">
+              {turnError}
+            </p>
+          )}
         </div>
         {turns.length > 0 && (
           <nav

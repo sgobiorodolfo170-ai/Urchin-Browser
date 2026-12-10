@@ -232,6 +232,30 @@ export const eryaPreviewRequestSchema = z.discriminatedUnion('action', [
     .strict(),
   z
     .object({
+      action: z.literal('chat.session.delete'),
+      ...scope,
+      chatSessionId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('chat.session.pin'),
+      ...scope,
+      chatSessionId: z.string().uuid(),
+      pinned: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      /** 删除一轮会话（提示词 + 对应回复同属一条持久化消息）。 */
+      action: z.literal('chat.message.delete'),
+      ...scope,
+      chatSessionId: z.string().uuid().optional(),
+      messageId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal('providers.save'),
       ...scope,
       expectedRevision: z.string().uuid().nullable(),

@@ -139,7 +139,7 @@ const responseItemSchema = z
   .object({
     type: z.string().max(64),
     content: z
-      .array(z.object({ type: z.string().max(64), text: z.string() }).passthrough())
+      .array(z.object({ type: z.string().max(64), text: z.string().optional() }).passthrough())
       .max(32)
       .optional(),
     call_id: z.string().max(200).optional(),
@@ -149,13 +149,14 @@ const responseItemSchema = z
   .passthrough();
 const responseEnvelopeSchema = z
   .object({
-    status: z.literal('completed').optional(),
+    /** status 如 incomplete/failed/cancelled 由下方显式转成业务错误码，不再在 schema 层误报为解析失败。 */
+    status: z.string().max(32).optional(),
     output: z.array(responseItemSchema).max(64),
     usage: z
       .object({
-        input_tokens: z.number().int().nonnegative(),
-        output_tokens: z.number().int().nonnegative(),
-        total_tokens: z.number().int().nonnegative(),
+        input_tokens: z.number().int().nonnegative().optional(),
+        output_tokens: z.number().int().nonnegative().optional(),
+        total_tokens: z.number().int().nonnegative().optional(),
       })
       .optional(),
   })
@@ -164,6 +165,7 @@ const responseEnvelopeSchema = z
 export function normalizeEryaModelResponse(protocol: EryaProtocol, raw: unknown): unknown {
   if (protocol === 'chat-completions') return raw;
   const response = responseEnvelopeSchema.parse(raw);
+  if (response.status && response.status !== 'completed') throw Error('MODEL_RESPONSE_INCOMPLETE');
   let content = '';
   const toolCalls: {
     id: string;

@@ -147,6 +147,40 @@ describe('Erya conversation persistence', () => {
     }
   });
 
+  it('pins and deletes conversations without touching other workspace sessions', () => {
+    const f = fixture();
+    try {
+      const first = randomUUID(),
+        second = randomUUID();
+      f.store.conversation({ action: 'conversation.create', owner, conversationId: first });
+      f.store.conversation({ action: 'conversation.create', owner, conversationId: second });
+      f.store.conversation({
+        action: 'conversation.pin',
+        owner,
+        conversationId: first,
+        pinned: true,
+      });
+      expect(f.store.conversation({ action: 'conversation.list', owner })).toEqual([
+        expect.objectContaining({ id: first, pinned: true }),
+        expect.objectContaining({ id: second }),
+      ]);
+      f.store.conversation({ action: 'conversation.delete', owner, conversationId: first });
+      expect(f.store.conversation({ action: 'conversation.list', owner })).toEqual([
+        expect.objectContaining({ id: second }),
+      ]);
+      expect(() =>
+        f.store.conversation({
+          action: 'conversation.pin',
+          owner,
+          conversationId: first,
+          pinned: false,
+        }),
+      ).toThrow('NOT_FOUND');
+    } finally {
+      f.close();
+    }
+  });
+
   it('rejects mismatched conversation IDs and invalid persisted summaries', () => {
     const f = fixture();
     try {

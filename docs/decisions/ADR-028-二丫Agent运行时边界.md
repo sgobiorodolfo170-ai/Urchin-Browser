@@ -41,13 +41,25 @@
 | 预算 | 每任务 ≤8 次模型调用、≤16 次工具调用 | 不得为单个任务放宽预算 |
 | 恢复不重放 | 恢复只对账；结果未知时只查原回执 | 工具须提供回执查询，才能被安全地中断恢复 |
 | 不可信内容 | 页面 / 邮件 / 便签内容不授予权限 | 读取外部内容的工具沿用该标注 |
-| 网页操作（未实施） | 目前只有有界只读的 `page.read` | 实施网页点击 / 填表时，「在已登录页面提交」定为高风险，并补跨工作区读取的默认策略 |
+| 网页操作（已实施，含通用 CDP） | `page.read` + WEB 只读观察/写工具 + `web.cdp` | 「在已登录页面提交」与任意 CDP 命令均为高风险 H，逐次人工确认；CDP 目标绑定当前授权 tab，见 EY4 |
 
 新工具的接入清单：`registry.ts` 登记 + zod 严格校验 + `policy-catalog.ts` 风险等级 + 回执查询 + 单测。子 Agent 调度（Agent 集群方向）同样在本边界内运行。
 
 ### EY3 · 模型接入路线
 
 二丫接入不同提供商走 OpenAI 兼容 HTTP 接口（`model-settings.ts` 提供商目录 + `network-model.ts` 调用层），不复用 M11；非 OpenAI 兼容格式用内置适配器解决，并以契约测试验证。详见 [ADR-027](./ADR-027-M11编排器退役.md)。
+
+### EY4 · 通用 CDP 受控开放（2026-12-10）
+
+用户决定给二丫增加 `web.cdp`：模型可以指定任意 CDP `method + params`，由宿主对当前已授权的 `tab` 发送。这是对上文「不向模型开放 CDP」历史边界的显式取代，但 EY2 的其余规则仍然全部有效：
+
+- 模型只给命令，不执行；宿主保留 debugger 与 webContents 的唯一句柄。
+- 聊天工具面新增 `web_cdp`（`operate_project` 也可携带 `cdp` 提案），tab 资源不再被项目执行器拒绝；仍复用同一套 L2 grant / H 级逐次审批 / 回执链，不新增第二套运行时。通用 CDP 另需“项目授权 → 页面 → 网页调试”单独勾选，仅勾选“网页”不能执行 CDP。
+- 目标只能是 `resourceRef` 指向的当前标签页；模型不能传 `targetId` / `sessionId` / `browserContextId` / `webContentsId`。
+- `web.cdp` 在 `ERYA_MANUAL_APPROVAL_TOOL_IDS` 中，风险等级 H，必须逐次用户确认，`policy.automatic` 永远返回 false，独立 reviewer 不替代人工确认。
+- 审批记录 method 与 params 的摘要；执行前复算 `contextDigest`，不一致即 `REVISION_CONFLICT`，零效果。
+- 响应只回传截断预览，不把秘密或完整响应交模型；写回执与 `outcome_unknown` 对账沿用 web 写通道。
+- debugger 被 DevTools / 剪藏占用时返回 `debugger-busy`，不抢占、不 detach 他人会话。
 
 ## 3. 已否决方案
 
@@ -59,7 +71,7 @@
 ## 4. 风险与限制
 
 - ~~二丫尚未经过真实云模型验证~~ **2026-12-03 已补做**：真实 OpenAI 兼容云端（DeepSeek V4.1 Flash）跑通一次 `note.create` 规划，并修掉 `network-model.ts` 提示词的两处契约缺口（步骤字段名 `toolId`/`toolVersion`、`resource` 必须逐字复制 contextRef）。UI 全链路、邮件/日历类工具与负路径仍未验证，见[验收证据](../验收证据/二丫真实云模型-2026-12-03/01-real-cloud-plan.txt)。
-- 本边界描述的是「已实现的机制 + 接入规则」，不是功能完成度声明；网页操作、全能力接入、与 pi / dsh / GenOffice 的联动均未实施。
+- 本边界描述的是「已实现的机制 + 接入规则」，不是功能完成度声明；网页操作已实施并含 EY4 的通用 CDP 受控开放，全能力接入、与 pi / dsh / GenOffice 的联动仍需按各特性文档核对。
 
 ## 5. 关联
 

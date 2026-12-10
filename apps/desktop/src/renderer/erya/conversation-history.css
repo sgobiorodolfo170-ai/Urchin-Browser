@@ -71,23 +71,85 @@
   margin: 0;
   padding: 0;
 }
+.erya-session-row {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+}
 .erya-session-item {
   display: flex;
+  flex: 1;
   flex-direction: column;
   gap: 3px;
-  width: 100%;
   min-width: 0;
-  padding: 8px 10px;
+  padding: 8px 6px 8px 10px;
   border-radius: 9px;
   color: var(--color-text);
   text-align: left;
   cursor: pointer;
 }
 .erya-session-item > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   overflow: hidden;
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.erya-session-more {
+  display: flex;
+  flex: 0 0 26px;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.erya-session-more:hover:not(:disabled),
+.erya-session-more[aria-expanded='true'] {
+  background: color-mix(in srgb, var(--color-surface) 70%, transparent);
+  color: var(--color-primary);
+}
+.erya-session-more:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.erya-session-menu {
+  position: absolute;
+  top: calc(100% - 2px);
+  right: 2px;
+  z-index: 5;
+  min-width: 116px;
+  padding: 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-surface);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 16%);
+}
+.erya-session-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--color-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.erya-session-menu button:hover:not(:disabled),
+.erya-session-menu button:focus-visible {
+  background: var(--color-surface-secondary);
+  color: var(--color-primary);
+  outline: none;
+}
+.erya-session-menu button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .erya-session-item small {
   color: var(--color-text-secondary);
@@ -190,12 +252,31 @@
 .erya-history-turn {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 8px 0 16px;
 }
+.erya-history-group {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 100%;
+}
+/* 用户卡片按文字长度收缩，上限仍是正文区整行；避免短提示词留大片空白。 */
+.erya-history-group-user {
+  align-self: flex-end;
+  align-items: flex-end;
+  width: fit-content;
+}
+/* 回复卡片铺满富文本正文边界。 */
+.erya-history-group-assistant {
+  align-self: stretch;
+  align-items: stretch;
+  width: 100%;
+}
 .erya-history-message {
-  max-width: 82%;
+  width: 100%;
   min-width: 64px;
+  max-width: 100%;
   border-radius: 14px;
   padding: 9px 12px;
   overflow-wrap: anywhere;
@@ -208,14 +289,54 @@
   user-select: text;
 }
 .erya-history-user {
-  align-self: flex-end;
   background: color-mix(in srgb, var(--color-primary) 12%, var(--color-surface));
   border-bottom-right-radius: 4px;
 }
 .erya-history-assistant {
-  align-self: flex-start;
   background: var(--color-surface-secondary);
   border-bottom-left-radius: 4px;
+}
+.erya-history-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-top: 4px;
+  opacity: 0.72;
+  transition: opacity 120ms ease;
+}
+.erya-history-group:hover .erya-history-actions,
+.erya-history-actions:focus-within {
+  opacity: 1;
+}
+.erya-history-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.erya-history-action:hover:not(:disabled),
+.erya-history-action:focus-visible {
+  background: var(--color-surface-secondary);
+  color: var(--color-primary);
+  outline: none;
+}
+.erya-history-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.erya-history-action small {
+  color: var(--color-primary);
+  font-size: 10px;
+}
+.erya-history-error {
+  margin: 0 0 8px;
+  color: var(--color-error);
+  font-size: 12px;
 }
 .erya-prompt-rail {
   position: absolute;

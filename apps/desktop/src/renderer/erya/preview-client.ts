@@ -11,6 +11,7 @@ export function previewError(error: unknown): string {
   const messages: Record<string, string> = {
     MODEL_NOT_CONFIGURED: '请先在设置 → 二丫中配置并选择模型与密钥，再发送普通对话。',
     VALIDATION: '配置校验未通过，请检查 API 地址、模型及密钥格式。',
+    NOT_FOUND: '会话消息不存在或已删除，请刷新后重试。',
     CREDENTIAL_STORAGE_UNAVAILABLE: '密钥加密存储不可用，尚未保存。请检查系统凭据服务后重试。',
     IDEMPOTENCY_CONFLICT: '消息上下文已变化，请编辑草稿后重新发送；原任务不会重复执行。',
     UNSUPPORTED_GOAL: '本地模式仅支持“收藏当前页”；其他指令请在输入区模型菜单中选择已配置模型。',

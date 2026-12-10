@@ -113,6 +113,7 @@ const SCHEMA_VERIFIED_TOOLS = new Set<EryaToolId>([
   'web.expectDownload',
   'web.submitApproved',
   'web.verify',
+  'web.cdp',
 ]);
 
 /** 运行验收通过：正常执行、拒绝/撤权、资源版本变化、未知回执与取消均有用例证据。 */
@@ -158,6 +159,7 @@ const VERIFIED_TOOLS = new Set<EryaToolId>([
   'web.expectDownload',
   'web.submitApproved',
   'web.verify',
+  'web.cdp',
 ]);
 
 const verificationStatusFor = (toolId: EryaToolId): EryaToolVerificationStatus =>
@@ -190,6 +192,7 @@ export const ERYA_ROUTINE_TOOL_IDS: ReadonlySet<EryaToolId> = new Set<EryaToolId
 export const ERYA_MANUAL_APPROVAL_TOOL_IDS: ReadonlySet<EryaToolId> = new Set<EryaToolId>([
   'web.upload',
   'web.submitApproved',
+  'web.cdp',
 ]);
 
 const riskReviewFor = (toolId: EryaToolId, access: 'read' | 'write'): EryaToolRiskReview =>
@@ -400,6 +403,7 @@ export const ERYA_TOOL_REGISTRY: readonly EryaToolRegistryEntry[] = Object.freez
     'on-obstacle',
   ),
   entry('web.verify', 'read', 'workspace', ['NF-WEB/verify'], 'R', [WEB_WRITE_TEST]),
+  entry('web.cdp', 'write', 'workspace', ['NF-WEB/cdp'], 'H', [WEB_WRITE_TEST], 'on-obstacle'),
   entry('bookmark.create', 'write', 'profile', ['N-bookmark.create'], 'W', [
     BOOKMARK_TEST,
     CANVAS_WRITE_RUNTIME_TEST,

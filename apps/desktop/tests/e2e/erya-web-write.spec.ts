@@ -894,3 +894,50 @@ test('L1 网页写：真实 Electron 重启后从持久化回执恢复，不重�
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
+
+test('L1 网页写：通用 CDP 命令 sent + 回执', async () => {
+  test.setTimeout(120_000);
+  if (!fixture) throw Error('fixture-required');
+  const root = temporaryFixtureRoot('erya-web-cdp-');
+  const uploadFile = join(root, 'fixture-upload.txt');
+  writeFileSync(uploadFile, 'fixture-upload');
+  const server = await startWebFixtureServer(fixture.reactJs);
+  const fx = await launchWebFixture({
+    appPath,
+    build: fixture,
+    root,
+    base: server.base,
+    workerPath,
+    uiPath: join(fixture.rootDir, 'ui.html'),
+    uploadFile,
+  });
+  try {
+    const created = await createTask(
+      fx,
+      'cdp',
+      ['web.cdp'],
+      [{ kind: 'role-name', role: 'checkbox', name: '订阅通知' }],
+    );
+    let task = await planTask(fx, created.task, [
+      step('web.cdp', {
+        resource: created.tabRef,
+        method: 'DOM.getDocument',
+        params: { depth: 1 },
+        timeoutMs: 5000,
+      }),
+    ]);
+    task = await runTask(fx, task);
+    expect(task.state).toBe('awaiting_approval');
+    expect(task.steps[0]?.approval?.webContext?.action).toBe('cdp');
+    expect(task.steps[0]?.approval?.webContext?.risk?.level).toBe('H');
+    task = await drive(fx, task);
+    expect(task.state).toBe('completed');
+    const result = await writeResult(fx, task);
+    expect(result).toMatchObject({ status: 'sent', method: 'DOM.getDocument' });
+    expect(result.receipt).toBeTruthy();
+  } finally {
+    await fx.app.close();
+    await server.close();
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+});

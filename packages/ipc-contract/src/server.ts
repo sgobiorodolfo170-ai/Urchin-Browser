@@ -53,6 +53,27 @@ export interface RegisteredHandler {
   unregister(): void;
 }
 
+/** handler 异常装箱时的旁路上报（由宿主接入结构化日志，契约层不依赖 logger）。 */
+export interface IpcErrorReport {
+  readonly channel: IpcChannel;
+  readonly code: IpcErrorCode;
+  readonly message: string;
+}
+type IpcErrorReporter = (report: IpcErrorReport) => void;
+let errorReporter: IpcErrorReporter | undefined;
+
+/** 注册 IPC 错误上报器；传 undefined 可注销。宿主侧上报失败不得影响业务。 */
+export function setIpcErrorReporter(reporter?: IpcErrorReporter): void {
+  errorReporter = reporter;
+}
+function reportHandlerError(report: IpcErrorReport): void {
+  try {
+    errorReporter?.(report);
+  } catch {
+    /* 日志系统故障不影响 IPC 响应 */
+  }
+}
+
 /**
  * 注册类型化 IPC handler。
  *
@@ -113,9 +134,11 @@ export function registerHandler<C extends IpcChannel>(
       timeout.cancel();
       // 4. 异常装箱
       if (e instanceof IpcError) {
+        reportHandlerError({ channel, code: e.code, message: e.message });
         return e.toPayload();
       }
       const msg = e instanceof Error ? e.message : String(e);
+      reportHandlerError({ channel, code: IpcErrorCode.INTERNAL, message: msg });
       return new IpcError(IpcErrorCode.INTERNAL, msg, { channel }).toPayload();
     }
   };

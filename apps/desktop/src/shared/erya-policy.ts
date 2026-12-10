@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { resourceRefSchema } from './erya-contract';
+import { resourceRefSchema, type EryaResourceRef } from './erya-contract';
 export const eryaModeSchema = z.enum(['chat', 'read', 'autonomous', 'full']);
 export const ERYA_MODE_LABELS = {
   chat: '仅对话',
@@ -35,6 +35,7 @@ export const ERYA_PROJECTS = [
     children: [
       { id: 'workspace', name: '工作区', unavailable: '工作区整理工具尚未接入' },
       { id: 'tab', name: '网页' },
+      { id: 'web-debug', name: '网页调试' },
       { id: 'bookmark-folder', name: '书签' },
     ],
   },
@@ -104,6 +105,17 @@ export function samePolicyRef(
   );
 }
 
+/** 通用 CDP 影响范围大于普通网页操作，必须单独授权到当前标签页。 */
+export function webDebugRef(tab: EryaResourceRef): EryaResourceRef {
+  if (tab.resourceType !== 'tab') throw Error('VALIDATION');
+  return {
+    resourceType: 'web-debug',
+    resourceId: tab.resourceId,
+    resourceRevision: tab.resourceRevision,
+    scope: tab.scope,
+  };
+}
+
 /** Business grants cover the selected object until revoked; webpage navigation still requires its original page version. */
 export function samePolicyResource(
   a: Parameters<typeof samePolicyRef>[0],
@@ -113,6 +125,7 @@ export function samePolicyResource(
     a.resourceType === b.resourceType &&
     a.resourceId === b.resourceId &&
     a.scope === b.scope &&
-    (a.resourceType !== 'tab' || a.resourceRevision === b.resourceRevision)
+    ((a.resourceType !== 'tab' && a.resourceType !== 'web-debug') ||
+      a.resourceRevision === b.resourceRevision)
   );
 }

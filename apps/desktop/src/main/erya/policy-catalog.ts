@@ -16,8 +16,17 @@ export function policyCatalog(data: EryaPreviewData, tabId?: string): EryaPolicy
       label: label.slice(0, 600),
       resource: { resourceType: type, resourceId: id, resourceRevision: revision, scope },
     });
-  if (data.page && tabId)
+  if (data.page && tabId) {
     add('tab', 'tab', tabId, data.page.revision, '当前网页：' + data.page.title, 'workspace');
+    add(
+      'web-debug',
+      'web-debug',
+      tabId,
+      data.page.revision,
+      '调试当前网页：' + data.page.title,
+      'workspace',
+    );
+  }
   for (const f of data.folders)
     add('bookmark-folder', 'bookmark-folder', f.id, f.revision, f.title);
   if (data.notebookCollectionRevision)

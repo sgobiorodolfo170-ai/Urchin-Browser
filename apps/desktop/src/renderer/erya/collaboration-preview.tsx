@@ -50,8 +50,8 @@ export function MailApprovalPreview({
       <p>
         无附件。
         {approval.kind === 'mail-send'
-          ? '提交后以SMTP服务器接受为准，不代表最终送达；未知或部分接受不会自动重发。'
-          : '保存草稿不会发送邮件，发送需要另行批准。'}
+          ? '服务器接受不代表送达；不会自动重发。'
+          : '保存草稿不会发送；发送须另行确认。'}
       </p>
       {details.sourceId && (
         <button type="button" disabled={busy} onClick={() => onReadSource(details.sourceId!)}>
@@ -135,6 +135,7 @@ const webActionNames: Record<string, string> = {
   upload: '选择并附加文件',
   'expect-download': '触发网页下载',
   submit: '提交网页表单',
+  cdp: '执行通用 CDP 命令',
 };
 const webRiskReasonNames: Record<string, string> = {
   'submit-form': '可能提交表单',
@@ -148,6 +149,7 @@ const webRiskReasonNames: Record<string, string> = {
   'sensitive-field': '表单含敏感字段',
   'high-impact': '目标可能是支付/删除/发送等高影响操作',
   'unknown-effect': '页面效果无法完全预判',
+  'cdp-command': '将执行 CDP 命令',
 };
 export function WebApprovalPreview({ approval }: { approval: Approval }) {
   const details = approval.webDetails;
@@ -237,12 +239,20 @@ export function WebApprovalPreview({ approval }: { approval: Approval }) {
             </dd>
           </>
         )}
+        {details.cdp && (
+          <>
+            <dt>CDP 方法</dt>
+            <dd>{details.cdp.method}</dd>
+            <dt>参数预览（已脱敏，仅本次确认）</dt>
+            <dd>
+              <q>{details.cdp.paramsPreview || '（空）'}</q>
+            </dd>
+          </>
+        )}
       </dl>
-      {!approval.valid && <p role="alert">页面或授权已变化，不能继续批准。请重新观察并审批。</p>}
-      <p>本次操作不会自动重试；结果未知时只能核查回执或重新规划。</p>
-      {approval.contextDigestShort && (
-        <p>上下文指纹：{approval.contextDigestShort}（仅用于核对，不构成安全承诺）</p>
-      )}
+      {!approval.valid && <p role="alert">页面或授权已变化，请重新观察并审批。</p>}
+      <p>本次操作不会自动重试；结果未知时查回执。</p>
+      {approval.contextDigestShort && <p>指纹：{approval.contextDigestShort}（仅供核对）</p>}
     </section>
   );
 }

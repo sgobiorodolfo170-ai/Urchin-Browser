@@ -79,10 +79,28 @@ export const conversationActionSchema = z.discriminatedUnion('action', [
       state: conversationStateSchema,
     })
     .strict(),
+  z
+    .object({
+      action: z.literal('conversation.delete'),
+      owner: journalOwnerSchema,
+      conversationId: z.string().uuid(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal('conversation.pin'),
+      owner: journalOwnerSchema,
+      conversationId: z.string().uuid(),
+      pinned: z.boolean(),
+    })
+    .strict(),
 ]);
 export type ConversationAction = z.infer<typeof conversationActionSchema>;
 
-export function summarizeConversation(record: ConversationRecord): ConversationSummary {
+export function summarizeConversation(
+  record: ConversationRecord,
+  pinned = false,
+): ConversationSummary {
   return {
     id: record.state.id,
     title: record.state.title,
@@ -90,5 +108,6 @@ export function summarizeConversation(record: ConversationRecord): ConversationS
     updatedAt: record.state.updatedAt,
     messageCount: record.state.messages.length,
     revision: record.revision,
+    pinned,
   };
 }

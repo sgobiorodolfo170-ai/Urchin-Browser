@@ -154,6 +154,11 @@ describe('二丫普通对话', () => {
         records.set(id, record);
         return Promise.resolve(record);
       },
+      remove: (id) => {
+        records.delete(id);
+        return Promise.resolve();
+      },
+      setPinned: () => Promise.resolve(),
     };
     const f = await fixture(persistence);
     try {
@@ -221,6 +226,8 @@ describe('二丫普通对话', () => {
       create: () => Promise.resolve(record),
       load: () => Promise.resolve(record),
       save: () => Promise.resolve(record),
+      remove: () => Promise.resolve(),
+      setPinned: () => Promise.resolve(),
     };
     const f = await fixture(persistence);
     try {
@@ -262,6 +269,8 @@ describe('二丫普通对话', () => {
         }
         return Promise.resolve({ id, revision: expectedRevision + 1, state });
       },
+      remove: () => Promise.resolve(),
+      setPinned: () => Promise.resolve(),
     };
     const f = await fixture(persistence);
     try {

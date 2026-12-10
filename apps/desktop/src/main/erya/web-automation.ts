@@ -21,6 +21,7 @@ import {
   webExpectDownloadResultSchema,
   webFillResultSchema,
   webHandleDialogResultSchema,
+  webCdpResultSchema,
   webSelectResultSchema,
   webUploadResultSchema,
   webSubmitResultSchema,
@@ -33,6 +34,8 @@ import {
   type EryaWebLocateResult,
   type EryaWebClickArgs,
   type EryaWebClickResult,
+  type EryaWebCdpArgs,
+  type EryaWebCdpResult,
   type EryaWebExpectDownloadArgs,
   type EryaWebExpectDownloadResult,
   type EryaWebFillArgs,
@@ -184,6 +187,16 @@ export interface WebDownloadAdapter {
   list(): readonly WebDownloadSnapshot[];
 }
 
+/** 通用 CDP 通道：目标由宿主按授权 tab 绑定，模型只能指定 method 与 params。 */
+export interface WebCdpAdapter {
+  send(
+    tabId: string,
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<unknown>;
+}
+
 export interface WebAutomationHost {
   profileId(): string;
   /** 返回 null 表示目标不存在、不是普通网页或协议不受支持。 */
@@ -194,6 +207,7 @@ export interface WebAutomationHost {
   dialog?: WebDialogAdapter;
   upload?: WebUploadAdapter;
   downloads?: WebDownloadAdapter;
+  cdp?: WebCdpAdapter;
   /** 宿主已拦截的系统权限请求；存在时该 tab 的 web 工具一律转 handoff。 */
   permissionHandoff?(tabId: string): WebHandoffReason | null;
   /** recheck 时清除旧的系统权限请求标记；页面 DOM 仍会重新检测。 */
@@ -304,6 +318,11 @@ interface WebSubmitJournalEntry extends WebElementJournalBase {
   readonly fieldCount: number;
   readonly submitter?: WebElementRecord;
 }
+interface WebCdpJournalEntry extends WebJournalBase {
+  readonly toolId: 'web.cdp';
+  readonly result: EryaWebCdpResult;
+  readonly method: string;
+}
 type WebWriteJournalEntry =
   | WebClickJournalEntry
   | WebFillJournalEntry
@@ -311,7 +330,8 @@ type WebWriteJournalEntry =
   | WebDialogJournalEntry
   | WebUploadJournalEntry
   | WebDownloadJournalEntry
-  | WebSubmitJournalEntry;
+  | WebSubmitJournalEntry
+  | WebCdpJournalEntry;
 
 const rawDomNodeSchema = z
   .object({
@@ -1753,6 +1773,20 @@ const approvalUrl = (raw: string | undefined): { origin: string; path: string } 
     return null;
   }
 };
+const redactCdpValue = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map((item) => redactCdpValue(item));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [
+        key,
+        /pass|token|secret|key|auth|cookie|credential/i.test(key)
+          ? '[redacted]'
+          : redactCdpValue(item),
+      ]),
+    );
+  }
+  return value;
+};
 const approvalActionOf = (toolId: WebWriteProposal['toolId']): WebApprovalSummary['action'] =>
   toolId === 'web.click'
     ? 'click'
@@ -1766,7 +1800,9 @@ const approvalActionOf = (toolId: WebWriteProposal['toolId']): WebApprovalSummar
             ? 'upload'
             : toolId === 'web.expectDownload'
               ? 'expect-download'
-              : 'submit';
+              : toolId === 'web.cdp'
+                ? 'cdp'
+                : 'submit';
 
 export class WebAutomationService {
   private readonly captures = new Map<string, WebCaptureLease>();
@@ -2154,6 +2190,12 @@ export class WebAutomationService {
       this.ensureCurrent(target);
       return this.buildSubmitApproval(proposal, target, formRecord, probe);
     }
+    if (proposal.toolId === 'web.cdp') {
+      this.leaseFor(target, context.taskId, proposal.arguments.captureId);
+      this.assertNoDialog(target.tabId);
+      this.ensureCurrent(target);
+      return this.buildCdpApproval(proposal, target);
+    }
     throw new EryaFault('PERMISSION_DENIED');
   }
 
@@ -2193,7 +2235,12 @@ export class WebAutomationService {
   ): WebApprovalSummary['risk'] {
     const reasons = new Set<WebApprovalRiskReason>();
     let level: 'W' | 'H' =
-      proposal.toolId === 'web.upload' || proposal.toolId === 'web.submitApproved' ? 'H' : 'W';
+      proposal.toolId === 'web.upload' ||
+      proposal.toolId === 'web.submitApproved' ||
+      proposal.toolId === 'web.cdp'
+        ? 'H'
+        : 'W';
+    if (proposal.toolId === 'web.cdp') reasons.add('cdp-command');
     if (proposal.toolId === 'web.fill' || proposal.toolId === 'web.select')
       reasons.add('form-write');
     if (proposal.toolId === 'web.handleDialog') {
@@ -2458,6 +2505,44 @@ export class WebAutomationService {
         fieldCount: probe.fieldCount,
         fieldNames: probe.fieldNames,
       },
+      risk,
+    };
+    return { contextDigest: approvalHash(canonical(digestFacts)), webContext: summary };
+  }
+
+  private buildCdpApproval(
+    proposal: WebWriteProposal,
+    target: WebTargetSnapshot,
+  ): WebApprovalContext {
+    const args = proposal.arguments as EryaWebCdpArgs;
+    const paramsPreview = approvalText(JSON.stringify(redactCdpValue(args.params ?? {})), 1200);
+    const risk: WebApprovalSummary['risk'] = {
+      level: 'H',
+      reasons: ['cdp-command', 'unknown-effect'],
+    };
+    const summary: WebApprovalSummary = {
+      version: 1,
+      toolId: 'web.cdp',
+      action: 'cdp',
+      risk,
+      tabId: target.tabId,
+      origin: target.origin,
+      documentRevision: target.documentRevision,
+      pageTitle: '',
+      cdp: {
+        method: args.method,
+        paramsPreview,
+      },
+    };
+    const digestFacts = {
+      v: 1,
+      toolId: 'web.cdp',
+      action: 'cdp',
+      tabId: target.tabId,
+      origin: target.origin,
+      documentRevision: target.documentRevision,
+      methodHash: approvalHash(args.method),
+      paramsHash: approvalHash(canonical(args.params ?? {})),
       risk,
     };
     return { contextDigest: approvalHash(canonical(digestFacts)), webContext: summary };
@@ -2992,6 +3077,22 @@ export class WebAutomationService {
     return pending?.dialogRef !== entry.dialog.dialogRef;
   }
 
+  verifyCdp(receipt: EryaReceipt, args: EryaWebCdpArgs): Promise<boolean> {
+    const entry = this.journal.get(receipt.operationId);
+    if (
+      entry?.toolId !== 'web.cdp' ||
+      entry.method !== args.method ||
+      JSON.stringify(entry.receipt) !== JSON.stringify(receipt)
+    )
+      return Promise.resolve(false);
+    const target = this.host.targetFor(args.resource.resourceId);
+    if (target?.profileId !== this.host.profileId() || target.workspaceId !== entry.workspaceId)
+      return Promise.resolve(false);
+    const expected =
+      entry.result.documentAfter?.documentRevision ?? entry.result.document.documentRevision;
+    return Promise.resolve(target.documentRevision === expected);
+  }
+
   async verifyUpload(receipt: EryaReceipt, args: EryaWebUploadArgs): Promise<boolean> {
     const entry = this.journal.get(receipt.operationId);
     if (!entry) return false;
@@ -3188,6 +3289,78 @@ export class WebAutomationService {
       result,
       dialog,
       decision: args.decision,
+      taskId: context.taskId,
+      workspaceId: context.workspaceId,
+      createdAt: this.now(),
+    };
+    this.recordJournal(entry);
+    await this.commitJournal(entry, context, target, navigated ? after : undefined);
+    return result;
+  }
+
+  /** 通用 CDP：模型给 method+params，宿主只对已授权 tab 发送，H 级逐次审批已在 runtime 完成。 */
+  async cdp(args: EryaWebCdpArgs, context: WebWriteContext): Promise<EryaWebCdpResult> {
+    const target = this.resolveTarget(args.resource, context.workspaceId);
+    const lease = this.leaseFor(target, context.taskId, args.captureId);
+    const adapter = this.host.cdp;
+    if (!adapter) throw new EryaFault('STATE');
+    this.assertNoDialog(target.tabId);
+    this.ensureCurrent(target);
+    this.assertApprovalDigest(
+      this.buildCdpApproval({ toolId: 'web.cdp', toolVersion: 1, arguments: args }, target),
+      context.expectedContextDigest,
+    );
+    await this.prepareJournal('web.cdp', context, target, {});
+    await this.authorizeJournal(context);
+    let raw: unknown;
+    try {
+      raw = await adapter.send(target.tabId, args.method, args.params ?? {}, args.timeoutMs);
+    } catch (error) {
+      await this.abortJournal(context, error instanceof Error ? error : new Error('TOOL_FAILED'));
+      return {
+        resource: args.resource,
+        document: this.documentIdentity(target, lease),
+        status: 'blocked',
+        method: args.method,
+        resultTruncated: false,
+        blockedReason: 'debugger-busy',
+        observedAt: this.now(),
+      };
+    }
+    const after = this.host.targetFor(target.tabId);
+    const navigated = !!after && after.documentRevision !== target.documentRevision;
+    if (navigated) this.captures.delete(lease.captureId);
+    const receipt = this.writeReceipt(
+      context.operationId,
+      target,
+      navigated ? after.documentRevision : this.nextEffectRevision(target),
+    );
+    const text = JSON.stringify(redactCdpValue(raw ?? null));
+    const result: EryaWebCdpResult = {
+      resource: args.resource,
+      document: this.documentIdentity(target, lease),
+      ...(navigated
+        ? {
+            documentAfter: {
+              tabId: after.tabId,
+              origin: after.origin,
+              frameRef: WEB_FRAME_REF,
+              documentRevision: after.documentRevision,
+            },
+          }
+        : {}),
+      status: 'sent',
+      method: args.method,
+      resultPreview: text.slice(0, 4096),
+      resultTruncated: text.length > 4096,
+      receipt,
+      observedAt: this.now(),
+    };
+    const entry: WebCdpJournalEntry = {
+      toolId: 'web.cdp',
+      receipt,
+      result,
+      method: args.method,
       taskId: context.taskId,
       workspaceId: context.workspaceId,
       createdAt: this.now(),
@@ -4193,6 +4366,10 @@ export class WebAutomationService {
         result: parsed.data,
         download: record.download,
       };
+    } else if (record.toolId === 'web.cdp') {
+      const parsed = webCdpResultSchema.safeParse(record.result);
+      if (!parsed.success) return false;
+      entry = { ...base, toolId: 'web.cdp', result: parsed.data, method: parsed.data.method };
     } else {
       const parsed = webSubmitResultSchema.safeParse(record.result);
       if (!parsed.success || !record.record || !record.submit) return false;

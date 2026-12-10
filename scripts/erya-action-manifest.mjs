@@ -1743,6 +1743,15 @@ const WEB_ACTIONS = [
     details: WEB_READ_DETAILS,
     testFile: WEB_WRITE_TEST,
   },
+  {
+    actionId: 'NF-WEB/cdp',
+    operation: 'cdp',
+    toolId: 'web.cdp',
+    policy: 'H',
+    notes: '通用 CDP method+params；仅当前授权 tab、H 逐次人工确认、响应脱敏、禁止自动批准',
+    details: WEB_WRITE_DETAILS,
+    testFile: WEB_WRITE_TEST,
+  },
 ].map((spec) => ({
   ...spec,
   domain: 'web',

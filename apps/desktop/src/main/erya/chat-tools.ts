@@ -1,4 +1,8 @@
-import { calendarRangeSchema } from '../../shared/erya-contract';
+import {
+  calendarRangeSchema,
+  webCdpMethodSchema,
+  webCdpParamsSchema,
+} from '../../shared/erya-contract';
 import { dialogueKindSchema } from '../../shared/erya-dialogue';
 import { z } from 'zod';
 export const chatToolArgs = {
@@ -35,6 +39,23 @@ export const chatToolArgs = {
       calendarRange: calendarRangeSchema.optional(),
       canvasMode: z.enum(['layout', 'summary']).optional(),
       sourceIds: z.array(z.string().min(1).max(80)).min(2).max(4).optional(),
+      cdp: z
+        .object({
+          method: webCdpMethodSchema,
+          params: webCdpParamsSchema.optional(),
+          timeoutMs: z.number().int().min(100).max(10000).optional(),
+        })
+        .strict()
+        .optional(),
+    })
+    .strict(),
+  web_cdp: z
+    .object({
+      resourceType: z.literal('tab'),
+      resourceId: z.string().max(80),
+      method: webCdpMethodSchema,
+      params: webCdpParamsSchema.optional(),
+      timeoutMs: z.number().int().min(100).max(10000).optional(),
     })
     .strict(),
 };
@@ -122,8 +143,31 @@ export function eryaChatTools(mode: string, search: boolean) {
               calendarRange,
               canvasMode: { type: 'string', enum: ['layout', 'summary'] },
               sourceIds: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4 },
+              cdp: {
+                type: 'object',
+                description: '仅当资源是标签页时，给出要执行的通用 CDP 命令；仍需用户逐次确认。',
+                properties: {
+                  method: { type: 'string', maxLength: 80 },
+                  params: { type: 'object' },
+                  timeoutMs: { type: 'integer', minimum: 100, maximum: 10000 },
+                },
+                required: ['method'],
+                additionalProperties: false,
+              },
             },
             ['resourceType', 'resourceId', 'goal'],
+          ),
+          spec(
+            'web_cdp',
+            '在已授权的当前标签页执行通用 CDP 命令。method 必须是 Domain.method，params 是对象；目标由宿主绑定，不能指定 targetId/sessionId。高风险，必须逐次人工确认，未确认前不执行。',
+            {
+              resourceType: { type: 'string', enum: ['tab'] },
+              resourceId: { type: 'string' },
+              method: { type: 'string', maxLength: 80 },
+              params: { type: 'object' },
+              timeoutMs: { type: 'integer', minimum: 100, maximum: 10000 },
+            },
+            ['resourceType', 'resourceId', 'method'],
           ),
         ]
       : []),

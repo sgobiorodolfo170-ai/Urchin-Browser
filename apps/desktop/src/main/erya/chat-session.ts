@@ -8,6 +8,7 @@ import {
 import { assertEryaOutboundSafe } from './outbound-safety';
 /** 普通问答不需要网页或业务目标；逐次确认精确外发内容，不赋予任何工具权限。 */
 import { createHash, randomUUID } from 'node:crypto';
+import { createLogger } from '@urchin/logger';
 import { z } from 'zod';
 import {
   ERYA_ASK_HISTORY_KEY,
@@ -38,6 +39,8 @@ export interface EryaConversationPersistence {
   create(id: string): Promise<ConversationRecord>;
   load(id: string, recover?: boolean): Promise<ConversationRecord | null>;
   save(id: string, expectedRevision: number, state: ConversationState): Promise<ConversationRecord>;
+  remove(id: string): Promise<void>;
+  setPinned(id: string, pinned: boolean): Promise<void>;
 }
 interface ConversationRuntime {
   id: string;
@@ -60,6 +63,78 @@ export interface EryaChatOptions {
   finish?: () => void;
 }
 const CONVERSATION_SAVE_ERROR = '会话保存失败，请勿重复发送。';
+const log = createLogger('erya-chat');
+
+/** 已知 error code 直接沿用；未知异常按失败阶段归一化，避免把任意错误文本写进会话。 */
+const KNOWN_ERROR_CODES = new Set([
+  'CANCELLED',
+  'PERMISSION_DENIED',
+  'OUTBOUND_DENIED',
+  'BUDGET_EXCEEDED',
+  'MODEL_LIMIT',
+  'MODEL_RESPONSE',
+  'MODEL_RESPONSE_INCOMPLETE',
+  'MODEL_EMPTY_RESPONSE',
+  'MODEL_UNEXPECTED_TOOL_CALL',
+  'TOOL_FAILED',
+  'REVISION_CONFLICT',
+  'MODEL_NOT_CONFIGURED',
+  'PROVIDER_CONFIRMATION_REQUIRED',
+  'CONVERSATION_SAVE_FAILED',
+]);
+const STAGE_ERROR_CODES: Record<string, string> = {
+  prepare: 'MODEL_REQUEST_PREPARE_FAILED',
+  gate: 'OUTBOUND_CONFIRM_FAILED',
+  credential: 'MODEL_CREDENTIAL_FAILED',
+  outbound: 'OUTBOUND_POLICY_FAILED',
+  fetch: 'MODEL_FETCH_FAILED',
+  response: 'MODEL_RESPONSE',
+  parse: 'MODEL_RESPONSE_PARSE_FAILED',
+  tool: 'TOOL_FAILED',
+  finalize: 'MODEL_RESPONSE',
+};
+function normalizeErrorCode(code: string, stage: string): string {
+  if (KNOWN_ERROR_CODES.has(code)) return code;
+  return STAGE_ERROR_CODES[stage] ?? 'MODEL_REQUEST_FAILED';
+}
+/** 用户文案按归一化 code 选择，避免把配置竞态、工具失败误报成地址/密钥/模型问题。 */
+const ERROR_MESSAGES: Record<string, string> = {
+  CANCELLED: '对话已取消或配置已变化，请重新发送。',
+  PERMISSION_DENIED: '当前权限不允许所请求的工具或对象，请核对项目授权。',
+  OUTBOUND_DENIED: '外发被阻止：内容包含疑似凭据，或当前禁止外发。请移除密码、密钥和Cookie。',
+  BUDGET_EXCEEDED: '本轮调用达到额度，已停止后续操作；请查看原任务与回执，勿重复执行未知结果。',
+  MODEL_LIMIT: '本轮调用达到额度，已停止后续操作；请查看原任务与回执，勿重复执行未知结果。',
+  MODEL_RESPONSE: '模型服务返回异常，请检查服务地址、协议和模型后重试。',
+  MODEL_RESPONSE_INCOMPLETE: '模型本次未完成生成，请重试或换用其他模型。',
+  MODEL_EMPTY_RESPONSE: '模型没有返回可展示的正文；请提高输出上限或换用非推理模型。',
+  MODEL_UNEXPECTED_TOOL_CALL: '模型返回了当前对话不支持的工具调用，请重试或换用其他模型。',
+  MODEL_FETCH_FAILED: '模型服务请求失败，请检查服务地址、代理与网络设置后重试。',
+  MODEL_CREDENTIAL_FAILED: '模型密钥读取失败或配置已变化，请重新确认密钥后重试。',
+  MODEL_RESPONSE_PARSE_FAILED: '模型返回内容无法解析，请确认所选模型与协议匹配后重试。',
+  TOOL_FAILED: '模型工具调用失败，请重试或改用简单对话。',
+  REVISION_CONFLICT: '配置或会话已变化，请刷新后重新发送。',
+  MODEL_NOT_CONFIGURED: '请先在设置 → 二丫中配置并选择模型与密钥。',
+  PROVIDER_CONFIRMATION_REQUIRED: '模型服务商已变化，请在项目授权中确认后重试。',
+  CONVERSATION_SAVE_FAILED: CONVERSATION_SAVE_ERROR,
+  MODEL_REQUEST_PREPARE_FAILED: '模型请求准备失败，请检查模型配置后重试。',
+  OUTBOUND_CONFIRM_FAILED: '本次外发未完成确认，请重新发送。',
+  OUTBOUND_POLICY_FAILED: '外发策略校验未通过，请检查项目授权后重试。',
+  MODEL_REQUEST_FAILED: '模型请求未完成，请检查服务地址、密钥和模型后重试。',
+};
+/** 仅记录 host + path，接口固定无查询参数；异常输入返回 undefined。 */
+function endpointLabel(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    const url = new URL(value);
+    return `${url.host}${url.pathname}`;
+  } catch {
+    return undefined;
+  }
+}
+function clipForLog(value: string, max = 300): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
 const responseSchema = z.object({
   choices: z
     .array(
@@ -80,11 +155,12 @@ const responseSchema = z.object({
       }),
     )
     .min(1),
+  /** 兼容省略 total_tokens 或只返回部分计数的 OpenAI 兼容端点。 */
   usage: z
     .object({
-      prompt_tokens: z.number().int().nonnegative(),
-      completion_tokens: z.number().int().nonnegative(),
-      total_tokens: z.number().int().nonnegative(),
+      prompt_tokens: z.number().int().nonnegative().optional(),
+      completion_tokens: z.number().int().nonnegative().optional(),
+      total_tokens: z.number().int().nonnegative().optional(),
     })
     .optional(),
 });
@@ -217,6 +293,43 @@ export class EryaChatSession {
     this.activate(record);
     this.updateSummary(record.id);
     return this.conversationSummaries.find((item) => item.id === id)!;
+  }
+  /** 删除一轮会话：提示词与其回复同属一条持久化消息，一并移除并 CAS 落盘。 */
+  async deleteMessage(messageId: string, sessionId?: string) {
+    if (this.busy || this.gate.pending) throw Error('STATE');
+    await this.ready();
+    if (sessionId && sessionId !== this.activeId) await this.selectSession(sessionId);
+    await this.reloadActive();
+    const current = this.active;
+    if (!current) throw Error('STATE');
+    const index = current.messages.findIndex((message) => message.id === messageId);
+    if (index < 0) throw Error('NOT_FOUND');
+    const [removed] = current.messages.splice(index, 1);
+    const meta = current.messageMeta.get(removed!.id);
+    if (meta) {
+      current.messageMeta.delete(removed!.id);
+      current.historyKeys.delete(removed!.id);
+      current.receipts.delete(meta.clientMessageId);
+    }
+    await this.persistActive();
+  }
+  /** 删除整个会话；若删除的是当前会话，自动切换到剩余首个或新建空会话。 */
+  async deleteSession(id: string) {
+    if (this.busy || this.gate.pending) throw Error('STATE');
+    await this.ready();
+    await this.persistence!.remove(id);
+    const remaining = await this.persistence!.list();
+    if (id === this.activeId) {
+      if (remaining.length) await this.selectSession(remaining[0]!.id);
+      else this.activate(await this.persistence!.create(randomUUID()));
+    }
+    this.summaries = remaining.length ? remaining : await this.persistence!.list();
+  }
+  async pinSession(id: string, pinned: boolean) {
+    if (this.busy || this.gate.pending) throw Error('STATE');
+    await this.ready();
+    await this.persistence!.setPinned(id, pinned);
+    this.summaries = await this.persistence!.list();
   }
   private async reloadActive() {
     if (!this.persistence || !this.activeId) return;
@@ -371,6 +484,7 @@ export class EryaChatSession {
       if (controller.signal.aborted) {
         message.state = 'cancelled';
         message.error = '对话已取消或配置已变化，请重新发送。';
+        message.errorCode = 'CANCELLED';
         if (persisted) {
           void this.persistActive()
             .catch(() => undefined)
@@ -395,6 +509,7 @@ export class EryaChatSession {
         } catch {
           message.state = 'failed';
           message.error = CONVERSATION_SAVE_ERROR;
+          message.errorCode = 'CONVERSATION_SAVE_FAILED';
         } finally {
           if (this.controller === controller) this.controller = undefined;
         }
@@ -409,6 +524,7 @@ export class EryaChatSession {
       .catch((error: unknown) => {
         message.state = 'failed';
         message.error = CONVERSATION_SAVE_ERROR;
+        message.errorCode = 'CONVERSATION_SAVE_FAILED';
         if (this.controller === controller) this.controller = undefined;
         throw error;
       });
@@ -425,6 +541,11 @@ export class EryaChatSession {
   ) {
     const signal = controller.signal;
     const protocol = resolveEryaProtocol(config.settings.protocol);
+    let stage = 'prepare';
+    let endpoint: string | undefined;
+    let status: number | undefined;
+    let round = 0;
+    let toolName: string | undefined;
     const locale = this.uiLocale?.();
     const zh = isEryaChineseLocale(locale);
     const watcher = setInterval(() => {
@@ -491,14 +612,16 @@ export class EryaChatSession {
       }
       if (Buffer.byteLength(body) > (attachments.length ? 29 * 1024 * 1024 : 65536))
         throw Error('MODEL_LIMIT');
-      const endpoint = eryaModelEndpoint(config.settings.endpoint, protocol);
+      const resolvedEndpoint = eryaModelEndpoint(config.settings.endpoint, protocol);
+      endpoint = resolvedEndpoint;
+      stage = 'gate';
       const approved = options
         ? () => !signal.aborted && live()
         : await this.gate.confirm(
             {
               purpose: style === 'ask' ? 'ask' : 'chat',
               revision: config.revision,
-              endpoint,
+              endpoint: resolvedEndpoint,
               model: config.settings.model,
               body,
               bytes: Buffer.byteLength(body),
@@ -511,23 +634,27 @@ export class EryaChatSession {
         message.state = 'cancelled';
         return;
       }
+      stage = 'credential';
       const token = await this.models.credential(config.revision);
       if (!approved() || signal.aborted) {
         message.state = 'cancelled';
         return;
       }
       message.state = 'running';
-      for (let round = 0; round < 4; round++) {
+      for (; round < 4; round++) {
         if (!approved() || signal.aborted) throw Error('CANCELLED');
+        stage = 'prepare';
         body = makeBody();
         if (Buffer.byteLength(body) > (attachments.length ? 29 * 1024 * 1024 : 65536))
           throw Error('MODEL_LIMIT');
+        stage = 'outbound';
         assertEryaOutboundSafe(body, token);
         if (options) options.beforeModel();
         else this.beforeLegacyOutbound?.();
+        stage = 'fetch';
         if (timeout) clearTimeout(timeout);
         timeout = setTimeout(() => controller.abort(), config.settings.timeoutMs);
-        const response = await fetch(endpoint, {
+        const response = await fetch(resolvedEndpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token },
           body,
@@ -535,8 +662,11 @@ export class EryaChatSession {
           redirect: 'error',
           credentials: 'omit',
         });
-        if (!response.ok || !response.headers.get('content-type')?.includes('application/json'))
-          throw Error('MODEL_RESPONSE');
+        status = response.status;
+        stage = 'response';
+        // 部分 OpenAI 兼容网关返回 text/json / problem+json / 无 content-type；
+        // 只要状态正常就交给后续 JSON.parse + schema 校验，避免误判为 MODEL_RESPONSE。
+        if (!response.ok) throw Error('MODEL_RESPONSE');
         const reader = response.body?.getReader();
         if (!reader) throw Error('MODEL_RESPONSE');
         let size = 0;
@@ -553,18 +683,33 @@ export class EryaChatSession {
           await reader.cancel().catch(() => undefined);
           reader.releaseLock();
         }
+        // fetch 超时只约束网络请求本身；解析与工具执行不应被同一计时器中断。
+        if (timeout) {
+          clearTimeout(timeout);
+          timeout = undefined;
+        }
+        stage = 'parse';
         const result = responseSchema.parse(
           normalizeEryaModelResponse(protocol, JSON.parse(Buffer.concat(chunks).toString('utf8'))),
         );
-        if (result.usage && Number.isSafeInteger(result.usage.total_tokens))
-          this.recordUsage(result.usage.total_tokens);
+        if (result.usage) {
+          const totalTokens =
+            result.usage.total_tokens ??
+            (result.usage.prompt_tokens !== undefined &&
+            result.usage.completion_tokens !== undefined
+              ? result.usage.prompt_tokens + result.usage.completion_tokens
+              : undefined);
+          if (totalTokens !== undefined && Number.isSafeInteger(totalTokens))
+            this.recordUsage(totalTokens);
+        }
         if (!approved() || signal.aborted) {
           message.state = 'cancelled';
           return;
         }
         const reply = result.choices[0]!.message;
         if (reply.tool_calls?.length) {
-          if (!options) throw Error('MODEL_RESPONSE');
+          stage = 'tool';
+          if (!options) throw Error('MODEL_UNEXPECTED_TOOL_CALL');
           messages.push({
             role: 'assistant',
             content: reply.content ?? null,
@@ -572,34 +717,52 @@ export class EryaChatSession {
           });
           for (const call of reply.tool_calls) {
             if (!approved() || signal.aborted) throw Error('CANCELLED');
-            const output = await options.execute(
-              call.function.name,
-              JSON.parse(call.function.arguments),
-              signal,
-            );
+            toolName = call.function.name;
+            status = undefined;
+            let args: unknown;
+            try {
+              args = JSON.parse(call.function.arguments);
+            } catch {
+              throw Error('TOOL_FAILED');
+            }
+            const output = await options.execute(call.function.name, args, signal);
             messages.push({ role: 'tool', tool_call_id: call.id, content: output.slice(0, 16000) });
           }
           continue;
         }
-        if (!reply.content) throw Error('MODEL_RESPONSE');
+        stage = 'finalize';
+        if (!reply.content) throw Error('MODEL_EMPTY_RESPONSE');
         message.response = reply.content;
         message.state = 'completed';
         return;
       }
       throw Error('MODEL_LIMIT');
     } catch (error) {
+      const rawCode = error instanceof Error ? error.message : String(error);
       const code = error instanceof Error ? error.message : '';
-      message.state = signal.aborted || !live() ? 'cancelled' : 'failed';
+      const cancelled = signal.aborted || !live();
+      const errorCode = cancelled ? 'CANCELLED' : normalizeErrorCode(code, stage);
+      const target = endpointLabel(endpoint);
+      message.state = cancelled ? 'cancelled' : 'failed';
+      message.errorCode = errorCode;
+      log.error('chat request failed', {
+        code: errorCode,
+        rawCode: clipForLog(rawCode),
+        stage,
+        style,
+        round,
+        ...(toolName ? { tool: toolName } : {}),
+        ...(target ? { endpoint: target } : {}),
+        ...(status !== undefined ? { status } : {}),
+        model: config.settings.model,
+        protocol,
+        revision: config.revision,
+        cancelled,
+      });
       message.error =
-        message.state === 'cancelled'
-          ? '对话已取消或配置已变化，请重新发送。'
-          : code === 'PERMISSION_DENIED'
-            ? '当前权限不允许所请求的工具或对象，请核对项目授权。'
-            : code === 'OUTBOUND_DENIED'
-              ? '外发被阻止：内容包含疑似凭据，或当前禁止外发。请移除密码、密钥和Cookie。'
-              : code === 'BUDGET_EXCEEDED' || code === 'MODEL_LIMIT'
-                ? '本轮调用达到额度，已停止后续操作；请查看原任务与回执，勿重复执行未知结果。'
-                : '模型请求未完成，请检查服务地址、密钥和模型后重试。';
+        errorCode === 'MODEL_RESPONSE' && status !== undefined
+          ? `模型服务返回异常（HTTP ${status}），请检查服务地址、协议和模型后重试。`
+          : (ERROR_MESSAGES[errorCode] ?? '模型请求未完成，请检查服务地址、密钥和模型后重试。');
     } finally {
       options?.finish?.();
       clearInterval(watcher);

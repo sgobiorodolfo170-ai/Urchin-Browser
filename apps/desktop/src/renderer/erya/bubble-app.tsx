@@ -296,9 +296,9 @@ export function EryaBubble() {
               )}
               {task.reasonCode === 'handoff_required' && (
                 <p role="status">
-                  {task.handoff?.message ?? '需要你接管网页'}
-                  {task.handoff ? `（${task.handoff.completedStepCount} 步已完成）` : ''}
-                  。请在状态栏接管卡中完成网页操作后重新检查。
+                  {task.handoff?.message ?? '需要接管网页'}
+                  {task.handoff ? `（已完成 ${task.handoff.completedStepCount} 步）` : ''}
+                  。请在状态栏接管卡完成后重新检查。
                 </p>
               )}
               {task.state === 'paused' &&
@@ -311,7 +311,7 @@ export function EryaBubble() {
                         checked={consent}
                         onChange={(e) => setConsent(e.target.checked)}
                       />
-                      重新授权本任务绑定的剩余网页、所选笔记读取及操作，模型外发和写入仍需另行确认
+                      重新授权剩余网页和笔记；外发、写入仍须确认
                     </label>
                     <button
                       disabled={busy || !consent}

@@ -173,6 +173,7 @@ export const ERYA_PROTOTYPE_MANIFEST = Object.freeze([
       ['web.expectDownload', 'write'],
       ['web.submitApproved', 'write'],
       ['web.verify', 'read'],
+      ['web.cdp', 'write'],
     ] as const
   ).map(([toolId, access]) =>
     Object.freeze({

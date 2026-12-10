@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { Omnibox } from '../../src/renderer/omnibox/omnibox';
 import type { EryaPreviewData } from '../../src/shared/erya-preview-contract';
 const props = {
@@ -362,6 +362,74 @@ describe('Erya separate address-bar drafts', () => {
     localStorage.setItem('erya.sessionExpanded', '1');
     render(<Omnibox {...props} erya={{ ...erya, active: true }} />);
     expect(screen.getByRole('region', { name: '完整会话' })).toBeInTheDocument();
+  });
+  it('exposes per-message edit/retry/copy/delete actions in the conversation area', async () => {
+    const data = chatSnapshot();
+    const onRetry = vi.fn();
+    const onDeleteMessage = vi.fn().mockResolvedValue(undefined);
+    render(
+      <Omnibox
+        {...props}
+        erya={{
+          active: true,
+          scope: 'one',
+          canSend: true,
+          onToggle: vi.fn(),
+          onSend: vi.fn(),
+          data,
+          onRetry,
+          onDeleteMessage,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('查看完整会话'));
+    expect(screen.getAllByLabelText('删除第 1 轮对话')).toHaveLength(2);
+    expect(screen.getByLabelText('编辑第 1 轮提示词')).toBeInTheDocument();
+    expect(screen.getByLabelText('重试第 1 轮回复')).toBeInTheDocument();
+    expect(screen.getByLabelText('复制第 1 轮提示词')).toBeInTheDocument();
+    expect(screen.getByLabelText('复制第 1 轮回复')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText('编辑第 1 轮提示词'));
+    expect(screen.getByLabelText('给二丫下达指令')).toHaveTextContent('问题0');
+    fireEvent.click(screen.getByLabelText('重试第 1 轮回复'));
+    expect(onRetry).toHaveBeenCalledWith('问题0');
+    fireEvent.click(screen.getAllByLabelText('删除第 1 轮对话')[0]!);
+    await waitFor(() => expect(onDeleteMessage).toHaveBeenCalledWith(data.chats![0]!.id));
+  });
+  it('opens the session more menu and wires pin and delete actions', async () => {
+    const data = chatSnapshot();
+    const sessionId = data.chatSessions![0]!.id;
+    const onSessionDelete = vi.fn().mockResolvedValue(undefined);
+    const onSessionPin = vi.fn().mockResolvedValue(undefined);
+    render(
+      <Omnibox
+        {...props}
+        erya={{
+          active: true,
+          scope: 'one',
+          canSend: true,
+          onToggle: vi.fn(),
+          onSend: vi.fn(),
+          data,
+          onSessionDelete,
+          onSessionPin,
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByLabelText('查看完整会话'));
+    fireEvent.click(screen.getByLabelText('会话操作：测试会话'));
+    const menu = screen.getByRole('menu', { name: '会话操作' });
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(['删除', '置顶']);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: '置顶' }));
+    await waitFor(() => expect(onSessionPin).toHaveBeenCalledWith(sessionId, true));
+
+    fireEvent.click(screen.getByLabelText('会话操作：测试会话'));
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除' }));
+    await waitFor(() => expect(onSessionDelete).toHaveBeenCalledWith(sessionId));
   });
   it('shows the session list left of the body and creates or switches conversations', async () => {
     const data = chatSnapshot(),

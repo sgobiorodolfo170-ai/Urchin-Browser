@@ -4,12 +4,14 @@
  * 验证：
  * - logs.read 返回读取结果（默认 limit 由 zod 填充），并做入参/出参双向校验；
  * - 非法入参（limit=0 / 未知级别）被契约层拦截为 VALIDATION 错误 payload；
- * - logs.info 返回日志目录与当前文件。
+ * - logs.info 返回日志目录与当前文件；
+ * - logs.forward / logs.clientError 与 IPC handler 异常进入结构化日志。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { registerHandler, setIpcErrorReporter } from '@urchin/ipc-contract';
 import { createLogger } from '@urchin/logger';
 import { __resetLogFileForTest } from '../../../src/main/logs/log-store';
 import { registerLogHandlers } from '../../../src/main/logs/register-handlers';
@@ -42,6 +44,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setIpcErrorReporter(undefined);
   __resetLogFileForTest();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -102,5 +105,43 @@ describe('registerLogHandlers', () => {
     expect(res.entries[0]?.level).toBe('ERROR');
     expect(res.entries[0]?.module).toBe('renderer');
     expect(res.entries[0]?.meta?.source).toBe('app.js:1:2');
+  });
+
+  it('logs.forward should persist renderer logger entries', async () => {
+    const ipcMain = createMockIpcMain();
+    registerLogHandlers(ipcMain as never, { dir });
+
+    const ack = (await ipcMain.invoke('logs.forward', {
+      level: 'WARN',
+      module: 'omnibox',
+      message: 'renderer warning',
+      error: 'slow response',
+    })) as { ok: boolean };
+    expect(ack.ok).toBe(true);
+
+    const res = (await ipcMain.invoke('logs.read', { query: 'renderer warning' })) as {
+      entries: { level: string; module: string; meta?: Record<string, unknown> }[];
+    };
+    expect(res.entries[0]?.level).toBe('WARN');
+    expect(res.entries[0]?.module).toBe('renderer:omnibox');
+    expect(res.entries[0]?.meta?.error).toBe('slow response');
+  });
+
+  it('ipc handler exceptions should be logged through the reporter', async () => {
+    const ipcMain = createMockIpcMain();
+    registerLogHandlers(ipcMain as never, { dir });
+    registerHandler(ipcMain as never, 'logs.info', () => {
+      throw Error('ipc boom');
+    });
+
+    const failure = (await ipcMain.invoke('logs.info', {})) as { code?: string };
+    expect(failure.code).toBe('INTERNAL');
+
+    const res = (await ipcMain.invoke('logs.read', { query: 'ipc handler failed' })) as {
+      entries: { level: string; meta?: Record<string, unknown> }[];
+    };
+    expect(res.entries[0]?.level).toBe('ERROR');
+    expect(res.entries[0]?.meta?.channel).toBe('logs.info');
+    expect(res.entries[0]?.meta?.message).toBe('ipc boom');
   });
 });

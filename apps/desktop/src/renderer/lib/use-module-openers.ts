@@ -318,6 +318,34 @@ export function useModuleOpeners({
   }, [tabs, activeTabId, currentWorkspaceId, findReusableTab, activateExistingTab]);
 
   /**
+   * 打开手机互传页（2026-12-10 用户指令；2026-12-11 改为标签页）。
+   * 与笔记 / 邮箱一致：urchin://phone-link 由 React PhoneLinkPage 渲染，
+   * 已有实例则移动/激活，不重复创建。
+   */
+  const handleOpenPhoneLink = useCallback(async () => {
+    const existing = findReusableTab(
+      tabs.filter((t) => t.url?.startsWith('urchin://phone-link')),
+      currentWorkspaceId,
+    );
+    if (existing) {
+      if (existing.id !== activeTabId) {
+        await activateExistingTab(existing, currentWorkspaceId);
+      }
+      return;
+    }
+    try {
+      await window.urchin.invoke('tab.create', {
+        windowId: await getCurrentWindowId(),
+        url: 'urchin://phone-link',
+        active: true,
+        workspaceId: currentWorkspaceId,
+      });
+    } catch (e) {
+      console.error('Failed to open phone link tab:', e);
+    }
+  }, [tabs, activeTabId, currentWorkspaceId, findReusableTab, activateExistingTab]);
+
+  /**
    * 打开 DeepSeek Harness 标签页：启动 dsh web 子进程 → 在浏览器标签页打开前端。
    * 与 piWeb 不同：关闭该标签页后自动停止后端（主进程 tab-lifecycle 绑定）。
    * toggle 语义：已激活则关闭标签（触发后端停止）；未激活则移动/激活；未运行则启动。
@@ -411,6 +439,7 @@ export function useModuleOpeners({
     handleOpenPi,
     handleOpenMail,
     handleOpenNotebook,
+    handleOpenPhoneLink,
     handleOpenDeepSeekHarness,
   } as const;
 }

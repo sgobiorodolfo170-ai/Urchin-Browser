@@ -2937,7 +2937,12 @@ export const phoneLinkStopReqSchema = z.object({}).default({});
 export const phoneLinkStopResSchema = z.object({ ok: z.literal(true) });
 export const phoneLinkStatusReqSchema = z.object({}).default({});
 export const phoneLinkStatusResSchema = phoneLinkSessionSchema;
-export const phoneLinkPickFilesReqSchema = z.object({}).default({});
+/** 选择待发送文件：paths 缺省时弹系统文件选择器；拖拽入口直接传本地路径。 */
+export const phoneLinkPickFilesReqSchema = z
+  .object({
+    paths: z.array(z.string().min(1).max(4096)).max(100).optional(),
+  })
+  .default({});
 export const phoneLinkPickFilesResSchema = z.object({
   offered: z.array(phoneLinkFileSchema).max(500),
 });

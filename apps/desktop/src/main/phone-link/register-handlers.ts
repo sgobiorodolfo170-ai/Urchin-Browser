@@ -1,12 +1,14 @@
 /**
- * 手机互传 · IPC handlers（2026-12-10 用户指令）。
+ * 手机互传 · IPC handlers（2026-12-10 用户指令；2026-12-11 起为标签页）。
  *
- * 左侧栏手机按钮 → 弹窗调用 start 起本地局域网服务并拿到二维码；
- * 弹窗关闭时 stop。会话变化（手机连接 / 收发文件列表）经
- * `phone-link:changed` 单向事件推送给渲染层（同 tab:maintenance 模式）。
+ * 左侧栏手机按钮 → 打开 urchin://phone-link 标签页 → 页面挂载时 start 起本地
+ * 局域网服务并拿到二维码。服务生命周期跟随**标签页**而不是页面可见性：
+ * 切到别的标签不停止（手机保持连接），标签被关闭时由主进程调用返回的 stop()。
+ * 会话变化（手机连接 / 收发文件列表）经 `phone-link:changed` 单向事件推送给
+ * 渲染层（同 tab:maintenance 模式）。
  *
  * 设计理由：
- * - 服务生命周期与弹窗绑定，不在后台常驻监听端口；
+ * - 服务与标签同生命周期，不在后台常驻监听端口；
  * - 二维码在主进程生成（qrcode 只进主进程 bundle），渲染层只显示 data URL；
  * - 文件路径不出主进程：渲染层只按 id 触发打开 / 定位 / 移除。
  */
@@ -24,6 +26,11 @@ export interface PhoneLinkHandlerDeps {
   readonly notify: (session: PhoneLinkSession) => void;
 }
 
+/** 注册结果：标签页关闭时由主进程调用 stop 收掉监听。 */
+export interface PhoneLinkHandle {
+  readonly stop: () => Promise<void>;
+}
+
 const EMPTY_SESSION: PhoneLinkSession = {
   running: false,
   connected: false,
@@ -31,7 +38,10 @@ const EMPTY_SESSION: PhoneLinkSession = {
   offered: [],
 };
 
-export function registerPhoneLinkHandlers(ipcMain: IpcMain, deps: PhoneLinkHandlerDeps): void {
+export function registerPhoneLinkHandlers(
+  ipcMain: IpcMain,
+  deps: PhoneLinkHandlerDeps,
+): PhoneLinkHandle {
   let server: PhoneLinkServer | null = null;
   let qrDataUrl: string | undefined;
   /** 并发的 start（双击按钮等）复用同一个启动过程，避免起两个监听端口。 */
@@ -42,6 +52,14 @@ export function registerPhoneLinkHandlers(ipcMain: IpcMain, deps: PhoneLinkHandl
     return withQr && qrDataUrl ? { ...base, qrDataUrl } : base;
   };
   const notify = (): void => deps.notify(session());
+
+  const stopNow = async (): Promise<void> => {
+    const current = server;
+    server = null;
+    qrDataUrl = undefined;
+    if (current) await current.stop();
+    notify();
+  };
 
   registerHandler(ipcMain, 'phone-link.start', () => {
     if (starting) return starting;
@@ -72,18 +90,17 @@ export function registerPhoneLinkHandlers(ipcMain: IpcMain, deps: PhoneLinkHandl
   });
 
   registerHandler(ipcMain, 'phone-link.stop', async () => {
-    const current = server;
-    server = null;
-    qrDataUrl = undefined;
-    if (current) await current.stop();
-    notify();
+    await stopNow();
     return { ok: true as const };
   });
 
   registerHandler(ipcMain, 'phone-link.status', () => session(false));
 
-  registerHandler(ipcMain, 'phone-link.pickFiles', async () => {
+  registerHandler(ipcMain, 'phone-link.pickFiles', async (req) => {
     if (!server) return { offered: [] };
+    if (req.paths && req.paths.length > 0) {
+      return { offered: server.offerFiles(req.paths) };
+    }
     const owner = deps.getWindow();
     const result = owner
       ? await dialog.showOpenDialog(owner, {
@@ -114,4 +131,6 @@ export function registerPhoneLinkHandlers(ipcMain: IpcMain, deps: PhoneLinkHandl
     }
     return session();
   });
+
+  return { stop: stopNow };
 }

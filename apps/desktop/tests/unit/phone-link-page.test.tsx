@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PhoneLinkSession } from '@urchin/ipc-contract';
-import { PhoneLinkDialog } from '../../src/renderer/phone-link/PhoneLinkDialog';
+import { PhoneLinkPage, collectDroppedPaths } from '../../src/renderer/phone-link/PhoneLinkPage';
+import { TRANSIT_DRAG_MIME } from '../../src/renderer/transit/types';
 
 const session: PhoneLinkSession = {
   running: true,
@@ -12,8 +13,17 @@ const session: PhoneLinkSession = {
   offered: [{ id: 'o1', name: '报告.pdf', size: 1024 }],
 };
 
+function fakeDataTransfer(input: { files?: File[]; data?: Record<string, string> }): DataTransfer {
+  const data = input.data ?? {};
+  return {
+    files: input.files ?? [],
+    types: Object.keys(data),
+    getData: (type: string) => data[type] ?? '',
+  } as unknown as DataTransfer;
+}
+
 function installUrchin(invoke: ReturnType<typeof vi.fn>): {
-  emit: (channel: string, payload: unknown) => void;
+  emit: (payload: unknown) => void;
 } {
   let listener: ((payload: unknown) => void) | null = null;
   Object.defineProperty(window, 'urchin', {
@@ -24,16 +34,45 @@ function installUrchin(invoke: ReturnType<typeof vi.fn>): {
         if (channel === 'phone-link:changed') listener = callback;
         return () => undefined;
       },
+      pathForFile: (file: File) => `/tmp/${file.name}`,
     },
   });
-  return {
-    emit: (channel, payload) => {
-      if (channel === 'phone-link:changed') listener?.(payload);
-    },
-  };
+  return { emit: (payload) => listener?.(payload) };
 }
 
-describe('PhoneLinkDialog', () => {
+describe('collectDroppedPaths', () => {
+  it('collects OS files and transit file items, ignoring text-only transit items', () => {
+    installUrchin(vi.fn());
+    const dt = fakeDataTransfer({
+      files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')],
+      data: {
+        [TRANSIT_DRAG_MIME]: JSON.stringify({
+          id: 't1',
+          kind: 'file',
+          title: 'c.txt',
+          addedAt: 1,
+          filePath: 'C:\\tmp\\c.txt',
+        }),
+      },
+    });
+    expect(collectDroppedPaths(dt).sort()).toEqual(['/tmp/a.txt', '/tmp/b.txt', 'C:\\tmp\\c.txt']);
+
+    const textOnly = fakeDataTransfer({
+      data: {
+        [TRANSIT_DRAG_MIME]: JSON.stringify({
+          id: 't2',
+          kind: 'text',
+          title: '一段文字',
+          addedAt: 1,
+          text: 'hello',
+        }),
+      },
+    });
+    expect(collectDroppedPaths(textOnly)).toEqual([]);
+  });
+});
+
+describe('PhoneLinkPage', () => {
   let invoke: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -49,7 +88,7 @@ describe('PhoneLinkDialog', () => {
 
   it('starts the LAN service and renders the QR code with both file lists', async () => {
     installUrchin(invoke);
-    render(<PhoneLinkDialog open onClose={vi.fn()} />);
+    render(<PhoneLinkPage />);
 
     expect(await screen.findByAltText('手机互传二维码')).toHaveAttribute('src', session.qrDataUrl);
     expect(screen.getByText(session.url!)).toBeInTheDocument();
@@ -60,27 +99,49 @@ describe('PhoneLinkDialog', () => {
 
   it('reflects connection changes pushed from the main process', async () => {
     const events = installUrchin(invoke);
-    render(<PhoneLinkDialog open onClose={vi.fn()} />);
+    render(<PhoneLinkPage />);
     await screen.findByAltText('手机互传二维码');
     expect(screen.getByText('等待连接')).toBeInTheDocument();
 
-    events.emit('phone-link:changed', {
-      ...session,
-      connected: true,
-      deviceName: 'Android',
-    });
+    events.emit({ ...session, connected: true, deviceName: 'Android' });
 
     expect(await screen.findByText(/已连接 · Android/)).toBeInTheDocument();
   });
 
-  it('picks files to send and removes them through the main process', async () => {
+  it('sends chosen and dropped files through the main process', async () => {
     installUrchin(invoke);
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    render(<PhoneLinkDialog open onClose={vi.fn()} />);
+    render(<PhoneLinkPage />);
     await screen.findByAltText('手机互传二维码');
 
     fireEvent.click(screen.getByRole('button', { name: '选择文件' }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('phone-link.pickFiles', {}));
+
+    const dropzone = document.querySelector('[data-phone-dropzone]')!;
+    fireEvent.drop(dropzone, {
+      dataTransfer: fakeDataTransfer({
+        data: {
+          [TRANSIT_DRAG_MIME]: JSON.stringify({
+            id: 't1',
+            kind: 'file',
+            title: 'd.txt',
+            addedAt: 1,
+            filePath: 'C:\\tmp\\d.txt',
+          }),
+        },
+      }),
+    });
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith('phone-link.pickFiles', {
+        paths: ['C:\\tmp\\d.txt'],
+      }),
+    );
+  });
+
+  it('removes offered files after confirmation', async () => {
+    installUrchin(invoke);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<PhoneLinkPage />);
+    await screen.findByAltText('手机互传二维码');
 
     fireEvent.click(screen.getByLabelText('移除 报告.pdf'));
     await waitFor(() =>
@@ -92,13 +153,12 @@ describe('PhoneLinkDialog', () => {
     );
   });
 
-  it('stops the service when the dialog closes', async () => {
+  it('can disconnect the service without leaving the page', async () => {
     installUrchin(invoke);
-    const onClose = vi.fn();
-    const { rerender } = render(<PhoneLinkDialog open onClose={onClose} />);
+    render(<PhoneLinkPage />);
     await screen.findByAltText('手机互传二维码');
 
-    rerender(<PhoneLinkDialog open={false} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: '断开' }));
 
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('phone-link.stop', {}));
   });
@@ -106,12 +166,12 @@ describe('PhoneLinkDialog', () => {
   it('shows a readable message when the service fails to start', async () => {
     invoke.mockImplementation((channel: string) =>
       channel === 'phone-link.start'
-        ? Promise.reject(new Error('[INTERNAL] 分区维护服务未初始化'))
+        ? Promise.reject(new Error('[INTERNAL] 端口被占用'))
         : Promise.resolve({}),
     );
     installUrchin(invoke);
-    render(<PhoneLinkDialog open onClose={vi.fn()} />);
+    render(<PhoneLinkPage />);
 
-    expect(await screen.findByText('分区维护服务未初始化')).toBeInTheDocument();
+    expect(await screen.findByText('端口被占用')).toBeInTheDocument();
   });
 });

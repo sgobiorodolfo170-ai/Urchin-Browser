@@ -2,10 +2,11 @@ import { test, electron } from './helpers/electron-test';
 /**
  * E2E：手机互传最小闭环（2026-12-10 用户指令）
  *
- * 回归点：主进程必须用 qrcode 的 Node 实现生成二维码。Vite 默认优先
- * package.json 的 browser 字段，曾把浏览器构建打进主进程，点击入口即抛
- * 「You need to specify a canvas element」（2026-12-11 实测）。
- * 同时验证手机端页面可通过二维码里的局域网地址真实打开。
+ * 回归点：
+ * 1. 主进程必须用 qrcode 的 Node 实现生成二维码（Vite 曾把浏览器构建打进主进程，
+ *    点击入口即抛「You need to specify a canvas element」，2026-12-11 实测）；
+ * 2. ws 的可选原生依赖不能被打包（否则 ≥32 字节消息抛 unmask 错误，上传/下载中断）；
+ * 3. 互传页是标签页（2026-12-11 用户指令），拖拽文件可登记为发送项。
  */
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -41,26 +42,25 @@ async function launchApp(): Promise<{
   return { electronApp, window, userDataDir };
 }
 
+/** 点击左侧栏手机按钮，等互传标签页渲染出二维码，返回配对地址。 */
+async function openPhoneLink(window: Page): Promise<string> {
+  await window.getByRole('button', { name: '手机互传' }).click();
+  await expect(window.locator('[data-phone-link-page]')).toBeVisible();
+  await expect(window.getByAltText('手机互传二维码')).toBeVisible({ timeout: 15_000 });
+  return (await window.locator('[data-phone-link-page] p.font-mono').textContent())?.trim() ?? '';
+}
+
 test.describe('手机互传', () => {
-  test('点击入口生成二维码，手机页可通过局域网地址打开', async () => {
+  test('点击入口在标签页打开互传页，手机页可通过局域网地址访问', async () => {
     const { electronApp, window } = await launchApp();
     try {
-      await window.getByRole('button', { name: '手机互传' }).click();
-      const dialog = window.getByRole('dialog', { name: '手机互传' });
-      await expect(dialog).toBeVisible();
-
-      // 二维码由主进程生成：canvas 构建会在这里抛错（回归点）。
-      await expect(dialog.getByAltText('手机互传二维码')).toBeVisible({ timeout: 15_000 });
-      const url = (await dialog.locator('p.font-mono').textContent())?.trim() ?? '';
+      const url = await openPhoneLink(window);
       expect(url).toMatch(/^http:\/\/[\d.]+:\d+\/\?t=/);
 
       // 手机端页面由同一局域网服务返回，含配对令牌即可连接。
       const response = await fetch(url);
       expect(response.status).toBe(200);
       expect(await response.text()).toContain('手机互传');
-
-      await dialog.getByRole('button', { name: '关闭手机互传' }).click();
-      await expect(dialog).toHaveCount(0);
     } finally {
       await electronApp.close();
     }
@@ -69,10 +69,8 @@ test.describe('手机互传', () => {
   test('手机页连接后可上传文件到电脑，并下载电脑提供的文件', async () => {
     const { electronApp, window, userDataDir } = await launchApp();
     try {
-      await window.getByRole('button', { name: '手机互传' }).click();
-      const dialog = window.getByRole('dialog', { name: '手机互传' });
-      await expect(dialog.getByAltText('手机互传二维码')).toBeVisible({ timeout: 15_000 });
-      const url = (await dialog.locator('p.font-mono').textContent())?.trim() ?? '';
+      const url = await openPhoneLink(window);
+      const page = window.locator('[data-phone-link-page]');
 
       // 用真实 Chromium 渲染进程扮演手机：新开隐藏窗口加载手机页
       // （同源 HTTP + 真实 WebSocket，不 mock 任何东西）。
@@ -97,19 +95,33 @@ test.describe('手机互传', () => {
         buffer: Buffer.from('来自手机的测试文件'),
       });
       await expect(mobile.locator('#uploads li')).toContainText('已送达', { timeout: 15_000 });
-      await expect(dialog.getByText('phone-e2e.txt')).toBeVisible();
+      await expect(page.getByText('phone-e2e.txt')).toBeVisible();
 
-      // 电脑 → 手机：用主进程对话框桩登记一个待发送文件。
+      // 电脑 → 手机：把文件从中转区拖到互传页的拖放区（真实 DragEvent + DataTransfer）。
       const offerPath = join(userDataDir, 'offer-from-pc.txt');
       writeFileSync(offerPath, 'x'.repeat(4096));
-      await electronApp.evaluate(({ dialog }, filePath) => {
-        const patched = dialog as unknown as {
-          showOpenDialog: () => Promise<{ canceled: boolean; filePaths: string[] }>;
-        };
-        patched.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [filePath] });
+      await window.evaluate((filePath) => {
+        const dataTransfer = new DataTransfer();
+        dataTransfer.setData(
+          'application/x-urchin-transit',
+          JSON.stringify({
+            id: 'e2e-transit',
+            kind: 'file',
+            title: 'offer-from-pc.txt',
+            addedAt: Date.now(),
+            filePath,
+          }),
+        );
+        const target = document.querySelector('[data-phone-dropzone]');
+        target?.dispatchEvent(
+          new DragEvent('drop', {
+            bubbles: true,
+            cancelable: true,
+            dataTransfer,
+          }),
+        );
       }, offerPath);
-      await dialog.getByRole('button', { name: '选择文件' }).click();
-      await expect(dialog.getByText('offer-from-pc.txt')).toBeVisible();
+      await expect(page.getByText('offer-from-pc.txt')).toBeVisible();
 
       // 手机页捕获 Blob 本体，校验下载内容与大小。
       await mobile.evaluate(() => {

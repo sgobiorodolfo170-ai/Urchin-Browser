@@ -16,6 +16,7 @@ import { NotebookView } from '../notebook/NotebookView';
 import { SettingsPage } from '../settings/SettingsPage';
 import { NewTabPage } from '../home/NewTabPage';
 import { GenOfficeHome } from '../home/GenOfficeHome';
+import { PhoneLinkPage } from '../phone-link/PhoneLinkPage';
 import { FileViewer } from '../files/FileViewer';
 import { ConfirmDialog } from '../components/ui/confirm-dialog';
 import { getEditGuardSession, type EditorGuardAsk } from '../lib/edit-guard';
@@ -126,6 +127,7 @@ export function ContentArea({
   const isGenOfficeHomeTab = !!activeTab?.url?.startsWith('urchin://genoffice-home');
   const isNewTab = !!activeTab?.url?.startsWith('urchin://newtab');
   const isWorkspacesTab = !!activeTab?.url?.startsWith('urchin://workspaces');
+  const isPhoneLinkTab = !!activeTab?.url?.startsWith('urchin://phone-link');
   const isFileViewerTab = !!activeTab?.url?.startsWith('urchin://file-viewer');
   // GenOffice 编辑器标签（阶段 2）：视图由主进程 WebContentsView 覆盖渲染，
   // React 中区留空、底部地址栏隐藏（编辑器自带工具条与保存流程）
@@ -228,6 +230,10 @@ export function ContentArea({
                 tabId={activeTabId ?? undefined}
                 onToast={onFileViewerToast}
               />
+            ) : isPhoneLinkTab ? (
+              /* 手机互传页（urchin://phone-link）：二维码 + 双向文件列表。
+               * 局域网服务跟随标签页生命周期（主进程在标签关闭时停止）。 */
+              <PhoneLinkPage />
             ) : null /* 普通网页：由 Electron BrowserView 渲染，React 仅留空 */
           }
         </div>
@@ -243,6 +249,7 @@ export function ContentArea({
           !isGenOfficeHomeTab &&
           !isNewTab &&
           !isWorkspacesTab &&
+          !isPhoneLinkTab &&
           !isFileViewerTab &&
           !isGenOfficeTab && (
             <img

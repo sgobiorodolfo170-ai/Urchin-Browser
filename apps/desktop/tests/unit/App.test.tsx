@@ -1604,7 +1604,13 @@ describe('App left sidebar double-click / hover expand', () => {
     const phone = sidebar.getByRole('button', { name: '手机互传' });
     expect(phone).not.toBeDisabled();
     fireEvent.click(phone);
-    expect(await screen.findByRole('dialog', { name: '手机互传' })).toBeInTheDocument();
+    // 2026-12-11：互传页改为标签页打开（不再是弹窗）。
+    await waitFor(() =>
+      expect(mockInvoke).toHaveBeenCalledWith(
+        'tab.create',
+        expect.objectContaining({ url: 'urchin://phone-link' }),
+      ),
+    );
   });
 
   it('should expand left sidebar on double-click blank area', async () => {

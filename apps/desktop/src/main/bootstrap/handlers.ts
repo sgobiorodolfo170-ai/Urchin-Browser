@@ -545,14 +545,18 @@ export function registerIpcHandlers(ctx: AppContext): void {
   // M23 download 域 handler
   registerDownloadHandlers(ipcMain, downloadManager);
 
-  // Phone Link 域（手机扫码互传，2026-12-10 用户指令）：局域网服务随互传弹窗
-  // 打开 / 关闭而起停；收到文件落在 <数据目录>/phone-transfer。
-  registerPhoneLinkHandlers(ipcMain, {
+  // Phone Link 域（手机扫码互传，2026-12-10 用户指令）：局域网服务随互传标签页
+  // 起停；收到文件落在 <数据目录>/phone-transfer。切到其它标签不停止服务，
+  // 标签被关闭（含窗口关闭、一键关闭）时才收掉监听。
+  const phoneLink = registerPhoneLinkHandlers(ipcMain, {
     receivedDir: join(ctx.currentDataDir, 'phone-transfer'),
     getWindow: () =>
       (ctx.windowManager.getWindow(defaultWindowId(ctx))?.browserWindow as
         BrowserWindow | undefined) ?? null,
     notify: (session) => sendToMainWindow('phone-link:changed', session),
+  });
+  ctx.tabManager.on('removed', (snapshot) => {
+    if (snapshot.url.startsWith('urchin://phone-link')) void phoneLink.stop();
   });
 
   let resourceWindowId = defaultWindowId(ctx);

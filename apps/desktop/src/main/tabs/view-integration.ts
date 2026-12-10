@@ -79,6 +79,7 @@ const URCHIN_RENDERER_HOSTS = [
   'urchin://file-viewer',
   'urchin://genoffice-home',
   'urchin://workspaces',
+  'urchin://phone-link',
 ];
 
 /** 判断 URL 是否应由渲染进程 React 组件渲染（而非 BrowserView）。

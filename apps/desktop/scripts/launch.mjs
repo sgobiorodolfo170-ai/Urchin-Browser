@@ -7,6 +7,9 @@
  * NODE_ENV=production 脱离终端后台启动，供用户直接测试。
  *
  * 用法：pnpm start（根或 apps/desktop）
+ *       pnpm start -- --review --disable-gpu（隔离档案 + 禁用硬件加速排障）
+ *       pnpm start -- --review --remote-debugging-port=9222（隔离档案 + CDP 排障）
+ *       pnpm start -- --review --no-sandbox（隔离档案 + 关闭 Chromium 沙箱排障）
  */
 import { createHash, randomUUID } from 'node:crypto';
 import { readFile, rm } from 'node:fs/promises';
@@ -22,6 +25,9 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const appRoot = join(__dirname, '..');
 
 const review = process.argv.includes('--review');
+const disableGpu = process.argv.includes('--disable-gpu');
+const noSandbox = process.argv.includes('--no-sandbox');
+const debugPortArg = process.argv.find((arg) => arg.startsWith('--remote-debugging-port='));
 const reviewKey = createHash('sha256').update(appRoot.toLowerCase()).digest('hex').slice(0, 12);
 if (review) {
   process.env.URCHIN_NATIVE_EXIT_GUARD = '1';
@@ -81,7 +87,13 @@ const logPath = join(tmpdir(), 'urchin-launch.log');
 const logFd = openSync(logPath, 'a');
 const startedAt = Date.now();
 let spawnError;
-const child = spawn(electronBinary, ['.'], {
+const electronArgs = [
+  '.',
+  ...(disableGpu ? ['--disable-gpu'] : []),
+  ...(noSandbox ? ['--no-sandbox'] : []),
+  ...(debugPortArg ? [debugPortArg] : []),
+];
+const child = spawn(electronBinary, electronArgs, {
   cwd: appRoot,
   detached: true,
   stdio: ['ignore', logFd, logFd],

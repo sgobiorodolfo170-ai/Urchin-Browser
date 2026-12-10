@@ -19,6 +19,7 @@ import type { BrowserViewFactory, WebContentsLike } from '../../src/main/tabs/ty
 interface MockContents extends WebContentsLike {
   _emitEvent: (event: string, ...args: unknown[]) => void;
   _setAudible: (value: boolean) => void;
+  _setUrl: (value: string) => void;
   _reload: ReturnType<typeof vi.fn>;
   _crash: ReturnType<typeof vi.fn>;
 }
@@ -28,8 +29,10 @@ function createMockContents(): MockContents {
   const reload = vi.fn();
   const crash = vi.fn();
   let audible = false;
+  // 已加载页面：getURL 非空时恢复走 reload（正常路径）；新用例可改成 '' 模拟从未导航。
+  let url = 'https://loaded.example/';
   return {
-    loadURL: () => Promise.resolve(),
+    loadURL: vi.fn(() => Promise.resolve()),
     reload,
     reloadIgnoringCache: vi.fn(),
     stop: vi.fn(),
@@ -51,12 +54,15 @@ function createMockContents(): MockContents {
       listeners.set(event, arr);
     },
     executeJavaScript: vi.fn().mockResolvedValue(null),
-    getURL: vi.fn().mockReturnValue('about:blank'),
+    getURL: () => url,
     _emitEvent: (event: string, ...args: unknown[]) => {
       (listeners.get(event) ?? []).forEach((fn) => fn(...args));
     },
     _setAudible: (value: boolean) => {
       audible = value;
+    },
+    _setUrl: (value: string) => {
+      url = value;
     },
     _reload: reload,
     _crash: crash,
@@ -95,6 +101,25 @@ describe('TabManager 标签内存回收', () => {
     // 刚才的活动标签已被顶下去，现在可以释放；当前活动的不能释放
     expect(manager.releaseTab(active.id)).toBe(true);
     expect(manager.releaseTab(idle.id)).toBe(false);
+  });
+
+  it('loads the saved URL instead of reloading when the tab never navigated', () => {
+    const { manager, contents } = createManager();
+    const tab = manager.create({
+      windowId: 1,
+      url: 'https://never-loaded.example/',
+      active: false,
+    });
+    const wc = contents[0]!;
+    // 会话恢复的冷冻标签以 deferInitialLoad 创建：webContents 从未导航，
+    // 没有可 reload 的历史。解冻 / 释放恢复必须显式 loadURL，否则永远空白。
+    wc._setUrl('');
+    manager.releaseTab(tab.id);
+
+    manager.setActive(tab.id);
+
+    expect(wc.loadURL).toHaveBeenCalledWith('https://never-loaded.example/');
+    expect(wc._reload).not.toHaveBeenCalled();
   });
 
   it('skips active, pinned, frozen, internal and audible tabs', () => {

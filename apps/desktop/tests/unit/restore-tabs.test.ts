@@ -128,4 +128,29 @@ describe('restoreSavedTabs 固定/冷冻恢复（2026-11-29）', () => {
     expect(loadURL).toHaveBeenCalledWith('urchin://settings');
     expect(mgr.getTab(1)).toMatchObject({ active: true, frozen: false });
   });
+
+  it('thaws a deferred frozen tab by loading its URL instead of reloading blank', () => {
+    const loadURL = vi.fn(() => Promise.resolve());
+    const reload = vi.fn();
+    const view: BrowserViewLike = {
+      // 从未导航过的 webContents：getURL 为空，reload 没有可重放的历史。
+      webContents: { ...createMockWebContents(), loadURL, reload, getURL: () => '' },
+      setBounds: () => undefined,
+    };
+    const mgr = new TabManager(() => view);
+    restoreSavedTabs(
+      mgr,
+      [{ url: 'https://frozen.example/page', title: 'f', active: true, frozen: true }],
+      1,
+      'default',
+      'left',
+    );
+    // 恢复冷冻标签时不加载页面（defer），只结束渲染进程。
+    expect(loadURL).not.toHaveBeenCalled();
+
+    mgr.setFrozen(1, false);
+
+    expect(loadURL).toHaveBeenCalledWith('https://frozen.example/page');
+    expect(reload).not.toHaveBeenCalled();
+  });
 });

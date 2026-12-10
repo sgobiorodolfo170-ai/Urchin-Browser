@@ -438,13 +438,7 @@ export class TabManager {
     tab.canGoForward = false;
     this.emitUpdated(tab);
     if (activate) this.setActive(tab.id);
-    try {
-      tab.webContents.reload();
-    } catch (error) {
-      tab.loading = false;
-      this.emitUpdated(tab);
-      log.warn('failed to resume tab renderer', { tabId: tab.id, error: String(error) });
-    }
+    this.restartTabPage(tab);
   }
 
   /**
@@ -578,12 +572,36 @@ export class TabManager {
     tab.lastActiveAt = Date.now();
     this.pushTrail(tab, 'resume');
     this.emitUpdated(tab);
+    this.restartTabPage(tab);
+  }
+
+  /**
+   * 让标签页面重新开始加载（解冻 / 释放恢复共用）。
+   *
+   * 不能一律 reload()：会话恢复出的冷冻标签以 deferInitialLoad 创建
+   * （见 restore-tabs.ts），从未导航过；reload 没有可重放的历史，
+   * 解冻后永远是空白。当前没有页面（空串 / about:blank）时显式加载 tab.url。
+   */
+  private restartTabPage(tab: Tab): void {
     try {
+      const currentUrl = tab.webContents.getURL();
+      if (!currentUrl || currentUrl === 'about:blank') {
+        void tab.webContents.loadURL(tab.url).catch((error: unknown) => {
+          if (isAbortedError(error)) return;
+          tab.loading = false;
+          this.emitUpdated(tab);
+          log.warn('failed to load tab page on resume', {
+            tabId: tab.id,
+            error: String(error),
+          });
+        });
+        return;
+      }
       tab.webContents.reload();
     } catch (error) {
       tab.loading = false;
       this.emitUpdated(tab);
-      log.warn('failed to resume released tab', { tabId: tab.id, error: String(error) });
+      log.warn('failed to resume tab renderer', { tabId: tab.id, error: String(error) });
     }
   }
 

@@ -29,10 +29,14 @@ function createMockWebContents(): WebContentsLike & {
 } {
   const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
   const loadURLCalls: string[] = [];
+  // 模拟真实 webContents 的当前地址：loadURL 成功后 getURL 返回该地址。
+  // 解冻 / 释放恢复据此判断是 reload 已有页面还是首次加载（getURL 为空的 defer 标签）。
+  let currentUrl = 'about:blank';
   let windowOpenHandler: ((details: { url: string }) => { action: string }) | null = null;
   return {
     loadURL: (url: string) => {
       loadURLCalls.push(url);
+      currentUrl = url;
       return Promise.resolve();
     },
     reload: vi.fn(),
@@ -55,7 +59,7 @@ function createMockWebContents(): WebContentsLike & {
       listeners.set(event, arr);
     },
     executeJavaScript: vi.fn().mockResolvedValue(null),
-    getURL: vi.fn().mockReturnValue('about:blank'),
+    getURL: () => currentUrl,
     setWindowOpenHandler: (
       handler: (details: { url: string; frameName: string; disposition: string }) => {
         action: string;

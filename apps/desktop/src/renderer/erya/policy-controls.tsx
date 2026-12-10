@@ -6,6 +6,7 @@ import {
   ERYA_MODE_LABELS,
   ERYA_PROJECTS,
   policyRefKey,
+  projectCovers,
   type EryaPolicyConfig,
   type EryaPolicyCatalog,
 } from '../../shared/erya-policy';
@@ -130,7 +131,7 @@ export function EryaPolicyControls({
         action: 'policy.set',
         workspaceId: data.workspaceId,
         expectedRevision: base.current,
-        config: { ...config, resources },
+        config: { ...config, projects: [...new Set(config.projects)], resources },
       });
       if (next.policy) {
         base.current = next.policy.revision;
@@ -153,28 +154,51 @@ export function EryaPolicyControls({
     entries.filter((e) =>
       draft?.resources.some((r) => policyRefKey(r) === policyRefKey(e.resource)),
     ).length;
-  const toggle = (entries: EryaPolicyCatalog) => {
-    if (!draft || !entries.length) return;
+  /** 类别是否已整体授权（项目授权覆盖当前与未来对象）。 */
+  const granted = (categories: readonly string[]) =>
+    categories.length > 0 && categories.every((id) => draft?.projects.includes(id));
+  const toggle = (entries: EryaPolicyCatalog, categories: readonly string[]) => {
+    if (!draft || !categories.length) return;
     const keys = new Set(entries.map((e) => policyRefKey(e.resource)));
-    const all = selected(entries) === entries.length;
+    const all = granted(categories) || (entries.length > 0 && selected(entries) === entries.length);
     void save({
       ...draft,
-      resources: [
-        ...draft.resources.filter((r) => !keys.has(policyRefKey(r))),
-        ...(all ? [] : entries.map((e) => e.resource)),
-      ],
+      projects: all
+        ? draft.projects.filter((id) => !categories.includes(id))
+        : [...draft.projects.filter((id) => !categories.includes(id)), ...categories],
+      // 对象级引用与类别授权不并存：授权类别时清理冗余对象，撤销时一并收回。
+      resources: draft.resources.filter((r) => !keys.has(policyRefKey(r))),
     });
   };
-  const check = (name: string, entries: EryaPolicyCatalog) => (
-    <Check
-      aria-label={'授权' + name}
-      checked={entries.length > 0 && selected(entries) === entries.length}
-      mixed={selected(entries) > 0 && selected(entries) < entries.length}
-      disabled={busy || !entries.length}
-      onChange={() => toggle(entries)}
-    />
-  );
+  const check = (name: string, entries: EryaPolicyCatalog, categories: readonly string[]) => {
+    const all = granted(categories) || (entries.length > 0 && selected(entries) === entries.length);
+    return (
+      <Check
+        aria-label={'授权' + name}
+        checked={all}
+        mixed={
+          !all &&
+          ((draft?.projects.some((id) => categories.includes(id)) ?? false) ||
+            selected(entries) > 0)
+        }
+        disabled={busy}
+        onChange={() => toggle(entries, categories)}
+      />
+    );
+  };
+  const toggleObject = (entry: EryaPolicyCatalog[number]) => {
+    if (!draft) return;
+    const key = policyRefKey(entry.resource);
+    const has = draft.resources.some((r) => policyRefKey(r) === key);
+    void save({
+      ...draft,
+      resources: has
+        ? draft.resources.filter((r) => policyRefKey(r) !== key)
+        : [...draft.resources, entry.resource],
+    });
+  };
   const group = ERYA_PROJECTS.find((g) => g.id === groupId);
+  const objects = category ? catalog.current.filter((c) => c.category === category) : [];
   return (
     <>
       <button
@@ -234,7 +258,11 @@ export function EryaPolicyControls({
                     );
                     return (
                       <div className="erya-policy-row" key={g.id}>
-                        {check(g.name, entries)}
+                        {check(
+                          g.name,
+                          entries,
+                          g.children.map((child) => child.id),
+                        )}
                         <button
                           type="button"
                           aria-haspopup="menu"
@@ -283,17 +311,19 @@ export function EryaPolicyControls({
                   const entries = catalog.current.filter((c) => c.category === child.id);
                   return (
                     <div className="erya-policy-row" key={child.id}>
-                      {check(child.name, entries)}
+                      {check(child.name, entries, [child.id])}
                       <button
                         type="button"
                         aria-haspopup="menu"
                         aria-expanded={category === child.id}
-                        disabled={!entries.length}
                         onClick={() => setCategory(category === child.id ? '' : child.id)}
                       >
                         {child.name}
                         <ChevronRight size={14} />
                       </button>
+                      {'unavailable' in child && (
+                        <span className="erya-policy-hint">{child.unavailable}</span>
+                      )}
                     </div>
                   );
                 })}
@@ -305,19 +335,26 @@ export function EryaPolicyControls({
                 role="menu"
                 aria-label="授权对象"
               >
-                {catalog.current
-                  .filter((c) => c.category === category)
-                  .map((entry) => (
-                    <label key={policyRefKey(entry.resource)}>
-                      <Check
-                        aria-label={'授权对象：' + entry.label}
-                        checked={selected([entry]) === 1}
-                        disabled={busy}
-                        onChange={() => toggle([entry])}
-                      />
-                      <span>{entry.label}</span>
-                    </label>
-                  ))}
+                {objects.length ? (
+                  objects.map((entry) => {
+                    const covered = projectCovers(draft.projects, entry.resource);
+                    return (
+                      <label key={policyRefKey(entry.resource)}>
+                        <Check
+                          aria-label={'授权对象：' + entry.label}
+                          checked={covered || selected([entry]) === 1}
+                          disabled={busy || covered}
+                          onChange={() => toggleObject(entry)}
+                        />
+                        <span>{entry.label}</span>
+                      </label>
+                    );
+                  })
+                ) : (
+                  <p className="erya-policy-hint">
+                    当前没有对象；类别授权开启后，新出现的对象也会被覆盖。
+                  </p>
+                )}
               </div>
             )}
           </div>,

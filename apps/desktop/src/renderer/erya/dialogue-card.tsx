@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { EryaPreviewData } from '../../shared/erya-preview-contract';
-import { samePolicyResource } from '../../shared/erya-policy';
+import { projectCovers, samePolicyResource } from '../../shared/erya-policy';
 import { preview, previewError } from './preview-client';
 export function EryaDialogueCard({
   data,
@@ -14,11 +14,13 @@ export function EryaDialogueCard({
     [error, setError] = useState('');
   const pending = data.inputRequest;
   if (pending?.kind !== 'bookmark') return null;
+  const projects = data.policy?.config.projects ?? [];
   const entries =
     data.policyCatalog?.filter(
       (c) =>
         c.resource.resourceType === 'bookmark-folder' &&
-        data.policy?.config.resources.some((r) => samePolicyResource(r, c.resource)),
+        ((data.policy?.config.resources.some((r) => samePolicyResource(r, c.resource)) ?? false) ||
+          projectCovers(projects, c.resource)),
     ) ?? [];
   const act = async (cancel: boolean) => {
     setBusy(true);

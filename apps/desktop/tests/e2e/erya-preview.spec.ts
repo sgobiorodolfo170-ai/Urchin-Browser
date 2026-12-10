@@ -571,9 +571,9 @@ test('权限与项目弹窗：无箭头无计数、半选、禁用占位、自�
     await bar.getByRole('button', { name: '项目授权', exact: true }).click();
     const projects = bar.getByRole('dialog', { name: '项目授权', exact: true });
     await expect(projects).toBeVisible();
-    await expect(projects.getByLabel('授权其他', { exact: true })).toBeDisabled();
+    await expect(projects.getByLabel('授权其他', { exact: true })).toBeEnabled();
     await projects.getByRole('button', { name: '其他', exact: true }).click();
-    await expect(projects.getByLabel('授权DSH', { exact: true })).toBeDisabled();
+    await expect(projects.getByLabel('授权DSH', { exact: true })).toBeEnabled();
     await bar.screenshot({ path: join(tmpdir(), 'erya-policy-projects.png') });
     await projects.getByRole('button', { name: '页面', exact: true }).click();
     await projects.getByLabel('授权网页', { exact: true }).check();
@@ -621,7 +621,9 @@ test('权限与项目弹窗：无箭头无计数、半选、禁用占位、自�
       );
     expect(await count()).toBe(1);
     await bar.getByRole('button', { name: '项目授权', exact: true }).click();
-    await projects.getByLabel('授权页面', { exact: true }).uncheck();
+    await projects.getByRole('button', { name: '页面', exact: true }).click();
+    await projects.getByLabel('授权网页', { exact: true }).uncheck();
+    await projects.getByLabel('授权书签', { exact: true }).uncheck();
     await expect(projects.getByLabel('授权页面', { exact: true })).toBeEnabled();
     await bar.getByRole('button', { name: '项目授权', exact: true }).click();
     await bar.getByRole('button', { name: '二丫权限等级', exact: true }).click();

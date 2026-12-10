@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   eryaPolicyConfigSchema,
   policyRefKey,
+  projectCovers,
   samePolicyRef,
   samePolicyResource,
   webDebugRef,
@@ -29,6 +30,7 @@ export class EryaPolicy {
       config: {
         mode: 'chat',
         resources: [],
+        projects: [],
         allowOutbound: true,
         preauthorizeBatch: false,
       },
@@ -46,6 +48,7 @@ export class EryaPolicy {
     const config = eryaPolicyConfigSchema.parse(raw);
     if (new Set(config.resources.map(policyRefKey)).size !== config.resources.length)
       throw Error('VALIDATION');
+    if (new Set(config.projects).size !== config.projects.length) throw Error('VALIDATION');
     const rank = { chat: 0, read: 1, autonomous: 2, full: 3 };
     for (const ref of config.resources) {
       const fresh = catalog.some((c) => samePolicyRef(c.resource, ref));
@@ -96,7 +99,11 @@ export class EryaPolicy {
     if (refs.length && (mode === 'chat' || (write && mode === 'read')))
       throw Error('PERMISSION_DENIED');
     for (const ref of refs)
-      if (!resources.some((r) => samePolicyResource(r, ref))) throw Error('PERMISSION_DENIED');
+      if (
+        !resources.some((r) => samePolicyResource(r, ref)) &&
+        !projectCovers(this.value.config.projects, ref)
+      )
+        throw Error('PERMISSION_DENIED');
   }
   outbound(endpoint: string, revision: string, consume = true) {
     if (revision !== this.revision()) throw Error('REVISION_CONFLICT');

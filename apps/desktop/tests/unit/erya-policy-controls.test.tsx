@@ -14,7 +14,13 @@ function setup(fail = false) {
     policy: {
       version: 1,
       revision: crypto.randomUUID(),
-      config: { mode: 'chat', resources: [], allowOutbound: false, preauthorizeBatch: false },
+      config: {
+        mode: 'chat',
+        resources: [],
+        projects: [],
+        allowOutbound: false,
+        preauthorizeBatch: false,
+      },
       modelCalls: 0,
       toolCalls: 0,
       providerEndpoint: null,
@@ -58,7 +64,7 @@ describe('二丫精简权限菜单', () => {
     fireEvent.click(screen.getByRole('button', { name: '项目授权' }));
     expect(screen.queryByLabelText('授权对象：我的书签')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '页面' }));
-    expect(screen.getByRole('button', { name: '网页调试' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '网页调试' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '书签' }));
     fireEvent.click(screen.getByLabelText('授权对象：我的书签'));
     await waitFor(() => expect(screen.getByLabelText('授权对象：我的书签')).toBeChecked());
@@ -67,6 +73,14 @@ describe('二丫精简权限菜单', () => {
     expect(api.mock.calls[1]![0].expectedRevision).not.toBe(api.mock.calls[0]![0].expectedRevision);
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+  it('grants a project category even when no object exists yet', async () => {
+    const { api } = setup();
+    fireEvent.click(screen.getByRole('button', { name: '项目授权' }));
+    fireEvent.click(screen.getByRole('button', { name: '页面' }));
+    fireEvent.click(screen.getByLabelText('授权网页调试'));
+    await waitFor(() => expect(api).toHaveBeenCalledOnce());
+    expect(api.mock.calls[0]![0].config.projects).toEqual(['web-debug']);
   });
   it('keeps the prior selection when immediate saving fails', async () => {
     setup(true);

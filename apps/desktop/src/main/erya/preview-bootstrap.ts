@@ -1,5 +1,10 @@
 import type { EryaDialogueRequest, EryaDialogueInput } from '../../shared/erya-dialogue';
-import { samePolicyRef, samePolicyResource, webDebugRef } from '../../shared/erya-policy';
+import {
+  projectCovers,
+  samePolicyRef,
+  samePolicyResource,
+  webDebugRef,
+} from '../../shared/erya-policy';
 import { assertEryaOutboundSafe } from './outbound-safety';
 import { getEryaCapabilities } from '../../shared/erya-tool-registry';
 /** 本地收藏预览。普通启动只登记固定入口；数据库/worker/角色窗口均按用户动作惰性创建。 */
@@ -273,6 +278,7 @@ export function installEryaPreview(
               ...current.config,
               mode: 'chat',
               resources: [],
+              projects: [],
               preauthorizeBatch: false,
             },
             current.revision,
@@ -2485,8 +2491,11 @@ export function installEryaPreview(
       const snapshot = await data(b);
       if (!live()) throw Error('PERMISSION_DENIED');
       const selected = policy.snapshot().config.resources;
-      return (snapshot.policyCatalog ?? []).filter((c) =>
-        selected.some((r) => samePolicyResource(r, c.resource)),
+      const projects = policy.snapshot().config.projects;
+      return (snapshot.policyCatalog ?? []).filter(
+        (c) =>
+          selected.some((r) => samePolicyResource(r, c.resource)) ||
+          projectCovers(projects, c.resource),
       );
     };
     const catalog = mode === 'chat' ? [] : await index();
@@ -2840,7 +2849,8 @@ export function installEryaPreview(
             (c) =>
               c.resource.resourceType === 'bookmark-folder' &&
               c.resource.resourceId === req.input.targetId &&
-              selected.some((r) => samePolicyResource(r, c.resource)),
+              (selected.some((r) => samePolicyResource(r, c.resource)) ||
+                projectCovers(b.group.policy.snapshot().config.projects, c.resource)),
           );
           if (!entry || (pending.targetId && pending.targetId !== entry.resource.resourceId))
             throw Error('PERMISSION_DENIED');
@@ -2922,18 +2932,21 @@ export function installEryaPreview(
             );
           b.group.policy.begin(continuationKey);
           const snapshot = await data(b),
-            selected = b.group.policy.snapshot().config.resources;
+            selected = b.group.policy.snapshot().config.resources,
+            projects = b.group.policy.snapshot().config.projects;
           const folders = snapshot.policyCatalog!.filter(
             (c) =>
               c.resource.resourceType === 'bookmark-folder' &&
-              selected.some((r) => samePolicyResource(r, c.resource)),
+              (selected.some((r) => samePolicyResource(r, c.resource)) ||
+                projectCovers(projects, c.resource)),
           );
           if (
             !folders.length ||
             !snapshot.policyCatalog!.some(
               (c) =>
                 c.resource.resourceType === 'tab' &&
-                selected.some((r) => samePolicyResource(r, c.resource)),
+                (selected.some((r) => samePolicyResource(r, c.resource)) ||
+                  projectCovers(projects, c.resource)),
             )
           )
             throw Error('PERMISSION_DENIED');
@@ -3549,7 +3562,8 @@ export function installEryaPreview(
                   (!req.policyRevision ||
                     b.group.policy
                       .snapshot()
-                      .config.resources.some((r) => samePolicyRef(r, page.ref)))
+                      .config.resources.some((r) => samePolicyRef(r, page.ref)) ||
+                    projectCovers(b.group.policy.snapshot().config.projects, page.ref))
                     ? [page.ref]
                     : []),
                   folder,
@@ -3570,7 +3584,8 @@ export function installEryaPreview(
                   (!req.policyRevision ||
                     b.group.policy
                       .snapshot()
-                      .config.resources.some((r) => samePolicyRef(r, page.ref)))
+                      .config.resources.some((r) => samePolicyRef(r, page.ref)) ||
+                    projectCovers(b.group.policy.snapshot().config.projects, page.ref))
                     ? [page.ref]
                     : []),
                   folder,

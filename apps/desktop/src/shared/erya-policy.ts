@@ -49,10 +49,50 @@ export const ERYA_PROJECTS = [
     ],
   },
 ] as const;
+/**
+ * 类别级（项目）授权：一个类别 id 覆盖其全部资源类型，含当前不存在、以后才出现的对象。
+ * 这是「用户主动授权、模型在授权内执行」的主入口；对象级 `resources` 仅作精细补充。
+ */
+export const ERYA_PROJECT_RESOURCE_TYPES: Record<
+  string,
+  readonly EryaResourceRef['resourceType'][]
+> = {
+  'mail-account': ['mail-account'],
+  'mail-message': ['mail-message'],
+  'mail-draft': ['mail-draft'],
+  'mail-attachment': [],
+  calendar: ['calendar'],
+  notebook: ['notebook', 'notebook-collection', 'notebook-name'],
+  note: ['note'],
+  'task-list': ['task-list', 'task-item'],
+  canvas: ['canvas', 'sticky'],
+  workspace: [],
+  tab: ['tab'],
+  'web-debug': ['web-debug'],
+  'bookmark-folder': ['bookmark-folder'],
+  genoffice: [],
+  dsh: [],
+  pi: [],
+};
+export const ERYA_PROJECT_CATEGORY_IDS = ERYA_PROJECTS.flatMap((g) =>
+  g.children.map((c) => c.id as string),
+);
+/** 该资源是否被任一类别授权覆盖（类别授权不绑定对象版本）。 */
+export function projectCovers(
+  projects: readonly string[],
+  ref: Pick<EryaResourceRef, 'resourceType'>,
+): boolean {
+  return projects.some((id) => (ERYA_PROJECT_RESOURCE_TYPES[id] ?? []).includes(ref.resourceType));
+}
 export const eryaPolicyConfigSchema = z
   .object({
     mode: eryaModeSchema,
     resources: z.array(resourceRefSchema).max(600),
+    projects: z
+      .array(z.string().max(80))
+      .max(64)
+      .refine((ids) => ids.every((id) => ERYA_PROJECT_CATEGORY_IDS.includes(id)))
+      .default([]),
     allowOutbound: z.boolean(),
     preauthorizeBatch: z.boolean(),
   })

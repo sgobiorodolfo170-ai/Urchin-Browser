@@ -332,6 +332,33 @@ describe('二丫权限程序边界', () => {
     policy.update({ ...config, mode: 'autonomous' }, policy.revision(), layoutCatalog, null);
     expect(await policy.automatic(layout, reviewer)).toBe(false);
   });
+  it('authorizes whole project categories ahead of objects, including future ones and any page version', () => {
+    const policy = new EryaPolicy(null);
+    policy.update(
+      { ...policy.snapshot().config, mode: 'read', projects: ['bookmark-folder', 'tab'] },
+      policy.revision(),
+      [],
+      null,
+    );
+    policy.check([{ ...ref, resourceId: 'future-folder' }]);
+    const page = { ...ref, resourceType: 'tab' as const, scope: 'workspace' as const };
+    policy.check([page]);
+    policy.check([{ ...page, resourceRevision: 'b'.repeat(64) }]);
+    expect(() => policy.check([{ ...ref, resourceType: 'note' as const }])).toThrow(
+      'PERMISSION_DENIED',
+    );
+  });
+  it('rejects unknown project categories', () => {
+    const policy = new EryaPolicy(null);
+    expect(() =>
+      policy.update(
+        { ...policy.snapshot().config, projects: ['unknown'] },
+        policy.revision(),
+        [],
+        null,
+      ),
+    ).toThrow();
+  });
 });
 describe('二丫公开搜索与外发', () => {
   it('uses only the fixed public endpoint, no cookies/redirects, filters unsafe links and bounds results', async () => {

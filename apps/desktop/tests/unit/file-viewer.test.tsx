@@ -32,6 +32,7 @@ import {
 } from '../../src/renderer/files/FileViewer';
 import { HEAD_PREVIEW_BYTES, planTextRender } from '../../src/renderer/files/read-plan';
 import { setEditGuardSession } from '../../src/renderer/lib/edit-guard';
+import { AudioPlayerProvider } from '../../src/renderer/player/audio-player';
 
 // 编辑器组件以桩替换（Tiptap 已退役 GF4；PlainTextEditor 桩覆盖所有文本编辑）。
 vi.mock('../../src/renderer/files/editor/PlainTextEditor', () => ({
@@ -308,6 +309,22 @@ describe('FileViewer · 文件查看', () => {
       expect(video?.getAttribute('controls')).not.toBeNull();
       expect(video?.getAttribute('src')).toContain('urchin://file-resource/');
     });
+  });
+
+  it('should render the audio page bound to the global player', async () => {
+    mockFileViewLoad({ stat: { name: 'a.mp3', kind: 'audio' } });
+
+    render(
+      <AudioPlayerProvider>
+        <FileViewer url="urchin://file-viewer/?path=C%3A%5Cmusic%5Ca.mp3" />
+      </AudioPlayerProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByLabelText('播放')).toBeDefined();
+    });
+    expect(screen.getByLabelText('音量')).toBeDefined();
+    expect(screen.getByLabelText('播放进度')).toBeDefined();
   });
 
   it('should render pdf in iframe', async () => {

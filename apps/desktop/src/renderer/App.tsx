@@ -44,6 +44,8 @@ import { cycleShortcutWorkspace, shortcutWorkspaceTargets } from './workspaces/s
 import { TabCardContextMenu } from './workspaces/TabCardContextMenu';
 import { WorkspaceManagerDialog } from './workspaces/WorkspaceManagerDialog';
 import { CalendarReminderToast } from './calendar/CalendarReminderToast';
+import { AudioPlayerProvider } from './player/audio-player';
+import { MiniPlayer } from './player/MiniPlayer';
 import type { Workspace } from './workspaces/types';
 import type { SessionLayout, SessionSidebar } from '@urchin/ipc-contract';
 import { DEFAULT_WORKSPACE_ID, INCOGNITO_WORKSPACE_ID } from './workspaces/types';
@@ -104,7 +106,19 @@ function getSecurityState(url: string): 'secure' | 'insecure' | 'mixed' {
   return 'insecure';
 }
 
+/**
+ * 应用根：挂 App 级音频播放器（音乐跨标签播放，不随内部页卸载）。
+ * 壳层保持原样，只包一层 Provider，避免大面积重排。
+ */
 export function App() {
+  return (
+    <AudioPlayerProvider>
+      <AppShell />
+    </AudioPlayerProvider>
+  );
+}
+
+function AppShell() {
   const { theme } = useTheme();
   const [tabs, setTabs] = useState<readonly TabSnapshot[]>([]);
   const [activeTabId, setActiveTabId] = useState<number | null>(null);
@@ -2179,6 +2193,13 @@ export function App() {
             </>
           )}
         </div>
+
+        {/* 迷你播放条（App 级）：音乐跨标签播放时的全局控制 */}
+        <MiniPlayer
+          activeUrls={[leftActiveTab?.url, rightActiveTab?.url].filter(
+            (url): url is string => typeof url === 'string',
+          )}
+        />
 
         {/* 标签卡片右键菜单（TP7）：在另一工作区打开当前页 / 新工作区 / 固定 / 冷冻标签 / 解冻标签 / 关闭标签 */}
         {tabCardMenu && (

@@ -34,10 +34,13 @@ import {
   ChevronRight,
   Image as ImageIcon,
   Music,
+  Pause,
   Pencil,
+  Play,
   Check,
   RefreshCw,
   Video,
+  Volume2,
 } from 'lucide-react';
 import type { FileKind } from '@urchin/ipc-contract';
 import { isTextKind, planTextRender, type ReadPlan, type TextKind } from './read-plan';
@@ -48,6 +51,7 @@ import { Button } from '../components/ui/button';
 import { getCurrentWindowId } from '../lib/current-window';
 import { createLogger } from '../lib/logger';
 import { useFileResourceToken } from '../lib/use-file-resource-token';
+import { formatTime, useAudioPlayer } from '../player/audio-player';
 import { ImageEditor } from './image-editor/ImageEditor';
 
 const log = createLogger('file-viewer');
@@ -944,14 +948,12 @@ function FileViewerInner({
           />
         )}
         {session.mode === 'read' && kind === 'audio' && resource && !mediaError && (
-          <div className="flex h-full w-full items-center justify-center">
-            <audio
-              controls
-              src={resource}
-              className="w-full max-w-2xl"
-              onError={() => setMediaError(true)}
-            />
-          </div>
+          <AudioFileView
+            src={resource}
+            title={meta?.name ?? '音频'}
+            filePath={path ?? ''}
+            onError={() => setMediaError(true)}
+          />
         )}
         {session.mode === 'read' && kind === 'audio' && mediaError && (
           <ExternalOpenFallback
@@ -1014,6 +1016,88 @@ function FileViewerInner({
           },
         ]}
       />
+    </div>
+  );
+}
+
+/**
+ * 音乐页播放器：绑定 App 级音频元素（切标签继续播放，回来状态一致）。
+ *
+ * 全局播放器正在放本文件时按钮/进度/时长实时联动；否则点「播放」才载入。
+ * 页面卸载不停止播放（这是迷你播放条存在的意义），由播放条继续控制。
+ */
+function AudioFileView({
+  src,
+  title,
+  filePath,
+  onError,
+}: {
+  readonly src: string;
+  readonly title: string;
+  readonly filePath: string;
+  readonly onError: () => void;
+}): React.JSX.Element {
+  const player = useAudioPlayer();
+  const isCurrent = player.track?.src === src;
+  const playing = isCurrent && player.playing;
+  const currentTime = isCurrent ? player.currentTime : 0;
+  const duration = isCurrent ? player.duration : 0;
+
+  // 全局播放器加载/解码失败 → 交给查看器的兜底出口（用系统程序打开）
+  useEffect(() => {
+    if (isCurrent && player.failed) onError();
+  }, [isCurrent, player.failed, onError]);
+
+  return (
+    <div className="flex h-full w-full items-center justify-center p-6">
+      <div className="flex w-full max-w-md flex-col items-center gap-5 rounded-xl border border-border bg-surface-secondary/70 p-8">
+        <Music className="h-16 w-16 text-primary" />
+        <p className="max-w-full truncate text-base font-medium" title={title}>
+          {title}
+        </p>
+        <div className="flex w-full items-center gap-2">
+          <button
+            type="button"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-white hover:opacity-90"
+            onClick={() =>
+              isCurrent ? player.toggle() : player.play({ src, title, path: filePath })
+            }
+            aria-label={playing ? '暂停' : '播放'}
+          >
+            {playing ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+          </button>
+          <span className="w-10 shrink-0 text-right text-xs tabular-nums text-text-secondary">
+            {formatTime(currentTime)}
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={duration > 0 ? duration : 0}
+            step={0.1}
+            value={Math.min(currentTime, duration)}
+            onChange={(e) => player.seek(Number(e.target.value))}
+            aria-label="播放进度"
+            className="min-w-0 flex-1"
+            disabled={!isCurrent || duration <= 0}
+          />
+          <span className="w-10 shrink-0 text-xs tabular-nums text-text-secondary">
+            {formatTime(duration)}
+          </span>
+        </div>
+        <label className="flex w-full items-center gap-2 text-xs text-text-secondary">
+          <Volume2 className="h-4 w-4 shrink-0" />
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={player.volume}
+            onChange={(e) => player.setVolume(Number(e.target.value))}
+            aria-label="音量"
+            className="min-w-0 flex-1"
+          />
+        </label>
+      </div>
     </div>
   );
 }

@@ -5,7 +5,8 @@ import '../styles/utilities.css';
  * 职责：在主窗口 React 中渲染本地文件与文件夹浏览：
  * - 文件查看（?path=）：image → <img>；video/audio → 媒体元素；pdf → <iframe>
  *   （Chromium 内置 PDF 查看器）；markdown/json/txt → 文本渲染
- * - 目录浏览（?dir=）：文件夹网格（子目录在前 + 可预览文件），点击进入
+ * - 目录浏览（?dir=）：资源管理器式列表（面包屑路径 + 列头排序 + 单击选择 /
+ *   双击打开 + 状态栏），子目录在前，点击进入
  * - 同目录连续查看：打开文件时自动捕获所在目录，列出同目录全部可预览文件，
  *   工具栏上/下一个 + 键盘 ←/→ 在同标签内自由切换（不限类型）
  * - 图片查看：标题栏置顶（上/下一个居中、编辑入口在右），滚轮以光标为锚点
@@ -22,9 +23,22 @@ import '../styles/utilities.css';
  * - json/txt 走 React 文本节点渲染（自动 HTML 转义），不用 dangerouslySetInnerHTML
  * - 本地文件内容经 file-resource 协议加载（主进程校验 Referer 必须 urchin://）
  */
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { marked, type Tokens } from 'marked';
-import { Folder, FileText, ArrowLeft, ArrowRight, ArrowUp, Pencil, Check } from 'lucide-react';
+import {
+  Folder,
+  FileText,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  ChevronRight,
+  Image as ImageIcon,
+  Music,
+  Pencil,
+  Check,
+  RefreshCw,
+  Video,
+} from 'lucide-react';
 import type { FileKind } from '@urchin/ipc-contract';
 import { isTextKind, planTextRender, type ReadPlan, type TextKind } from './read-plan';
 import { useEditSession } from './editor/use-edit-session';
@@ -759,14 +773,59 @@ function FileViewerInner({
 
   return (
     <div className="ui-file-viewer relative flex h-full min-h-0 min-w-0 flex-col bg-surface text-text">
-      {/* 编辑模式动作按钮（保存/另存为/完成）；showEditToggle 限定文本家族。
-       * GF4 退役：Markdown 不再用 Tiptap 2 独立工具条——所有文本编辑统一走
-       * PlainTextEditor，动作按钮在此头部行（与 .txt/.json 等一致）。 */}
-      {showEditToggle ? (
-        <div className="flex h-11 shrink-0 items-center px-3">
-          {/* 内层与正文列同宽居中：按钮右缘对齐正文列右缘（非网页最右侧） */}
-          <div className="mx-auto flex w-full max-w-3xl items-center justify-end gap-1.5 px-6">
-            {session.mode === 'edit' ? (
+      {/* 顶部标题栏（所有类型统一）：左侧文件信息，中间上/下一个，右侧编辑动作。
+       * 上/下一个由 3 列网格的恒定中列保证居中，不随左右内容宽度偏移。 */}
+      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-border bg-surface-secondary px-4 py-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span title={path ?? undefined} className="min-w-0 truncate text-sm font-medium">
+            {meta?.name ?? path}
+          </span>
+          <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
+            {KIND_LABELS[kind]}
+          </span>
+          {meta && (
+            <span className="shrink-0 text-xs text-text-secondary">{formatBytes(meta.size)}</span>
+          )}
+          {kind === 'image' && imageSize && (
+            <span className="shrink-0 text-xs text-text-secondary">
+              {imageSize.width} × {imageSize.height}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center justify-center gap-1">
+          {sequence.length > 1 && (
+            <>
+              <button
+                className="flex aspect-[1.6/1] h-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
+                onClick={() => navigateSeq(-1)}
+                disabled={!canPrev}
+                aria-label="上一个"
+                title="上一个（← / 鼠标后退键）"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <span className="flex min-w-[3.5rem] items-center justify-center text-center text-xs text-text-secondary">
+                {seqIndex >= 0 ? `${seqIndex + 1}/${sequence.length}` : '—'}
+              </span>
+              <button
+                className="flex aspect-[1.6/1] h-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
+                onClick={() => navigateSeq(1)}
+                disabled={!canNext}
+                aria-label="下一个"
+                title="下一个（→ / 鼠标前进键）"
+              >
+                <ArrowRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
+        </div>
+        <div className="flex items-center justify-end gap-1.5">
+          {kind === 'image' ? (
+            <Button size="sm" variant="secondary" onClick={() => setImageEditing(true)}>
+              <Pencil className="mr-1 h-3.5 w-3.5" /> 编辑图片
+            </Button>
+          ) : showEditToggle ? (
+            session.mode === 'edit' ? (
               <>
                 <Button
                   size="sm"
@@ -792,66 +851,10 @@ function FileViewerInner({
               >
                 <Pencil className="mr-1 h-3.5 w-3.5" /> 编辑
               </Button>
-            )}
-          </div>
+            )
+          ) : null}
         </div>
-      ) : null}
-      {/* 图片标题栏（顶部）：左侧文件信息，中间上/下一个，右侧编辑入口。
-       * 与其它类型的底部工具栏不同：图片区没有可滚动正文，标题栏置顶更贴近看图软件。 */}
-      {kind === 'image' && (
-        <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-border bg-surface-secondary px-4 py-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <span title={path ?? undefined} className="min-w-0 truncate text-sm font-medium">
-              {meta?.name ?? path}
-            </span>
-            <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
-              {KIND_LABELS[kind]}
-            </span>
-            {meta && (
-              <span className="shrink-0 text-xs text-text-secondary">{formatBytes(meta.size)}</span>
-            )}
-            {imageSize && (
-              <span className="shrink-0 text-xs text-text-secondary">
-                {imageSize.width} × {imageSize.height}
-              </span>
-            )}
-          </div>
-          {/* 上/下一个居中：3 列网格中列恒居工具栏中心 */}
-          <div className="flex items-center justify-center gap-1">
-            {sequence.length > 1 && (
-              <>
-                <button
-                  className="flex aspect-[1.6/1] h-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
-                  onClick={() => navigateSeq(-1)}
-                  disabled={!canPrev}
-                  aria-label="上一个"
-                  title="上一个（← / 鼠标后退键）"
-                >
-                  <ArrowLeft className="h-5 w-5" />
-                </button>
-                <span className="flex min-w-[3.5rem] items-center justify-center text-center text-xs text-text-secondary">
-                  {seqIndex >= 0 ? `${seqIndex + 1}/${sequence.length}` : '—'}
-                </span>
-                <button
-                  className="flex aspect-[1.6/1] h-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
-                  onClick={() => navigateSeq(1)}
-                  disabled={!canNext}
-                  aria-label="下一个"
-                  title="下一个（→ / 鼠标前进键）"
-                >
-                  <ArrowRight className="h-5 w-5" />
-                </button>
-              </>
-            )}
-          </div>
-          {/* 编辑入口固定在标题栏最右 */}
-          <div className="flex items-center justify-end">
-            <Button size="sm" variant="secondary" onClick={() => setImageEditing(true)}>
-              <Pencil className="mr-1 h-3.5 w-3.5" /> 编辑图片
-            </Button>
-          </div>
-        </div>
-      )}
+      </div>
       {/* 预览横幅：超大文件头部截断预览（read-plan 护栏；md 降级必然伴随截断） */}
       {previewNote && (
         <div className="shrink-0 border-b border-border bg-warning/10 px-6 py-2 text-xs text-text-secondary">
@@ -987,51 +990,6 @@ function FileViewerInner({
         )}
       </div>
 
-      {/* 底部工具栏：文件名 + 类型徽标 + 大小 + 同目录序列导航。
-       * 固定于内容区下方（地址栏上方），不受内容上下滑动影响。
-       * 图片查看的标题栏在顶部（见上），这里不再重复渲染。 */}
-      {kind !== 'image' && (
-        <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface-secondary px-4 py-2">
-          <span title={path ?? undefined} className="min-w-0 flex-1 truncate text-sm font-medium">
-            {meta?.name ?? path}
-          </span>
-          <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
-            {KIND_LABELS[kind]}
-          </span>
-          {meta && (
-            <span className="shrink-0 text-xs text-text-secondary">{formatBytes(meta.size)}</span>
-          )}
-          {/* 同目录序列：上/下一个 + 计数（全部可预览文件自由切换）。
-           * 按钮高度 self-stretch 铺满工具栏（标题框），宽高比 1.6:1（aspect-[1.6/1]）。
-           * mr-[30px]：整体左移 30px，避免右侧边栏遮挡切换按钮 */}
-          {sequence.length > 1 && (
-            <div className="ml-auto mr-[30px] flex shrink-0 items-stretch gap-1 self-stretch">
-              <button
-                className="flex aspect-[1.6/1] items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
-                onClick={() => navigateSeq(-1)}
-                disabled={!canPrev}
-                aria-label="上一个"
-                title="上一个（←）"
-              >
-                <ArrowLeft className="h-5 w-5" />
-              </button>
-              <span className="flex min-w-[3.5rem] items-center justify-center text-center text-xs text-text-secondary">
-                {seqIndex >= 0 ? `${seqIndex + 1}/${sequence.length}` : '—'}
-              </span>
-              <button
-                className="flex aspect-[1.6/1] items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
-                onClick={() => navigateSeq(1)}
-                disabled={!canNext}
-                aria-label="下一个"
-                title="下一个（→）"
-              >
-                <ArrowRight className="h-5 w-5" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* 离开编辑确认（模式切换 / 查看器内导航；关闭/切换标签的守卫在 App 层） */}
       <ConfirmDialog
         open={session.confirm !== null}
@@ -1060,7 +1018,51 @@ function FileViewerInner({
   );
 }
 
-/** 目录浏览（?dir=）：文件夹网格，点击进入子目录或预览文件。 */
+/**
+ * 路径 → 面包屑（根在首、逐级到当前目录）。
+ *
+ * 盘符根（C:）与 UNC 共享根（\\server\share）各作为一个根段；
+ * 每段 path 可直接作为 ?dir= 导航目标。
+ */
+export function pathTrail(
+  dir: string,
+): readonly { readonly label: string; readonly path: string }[] {
+  const clean = dir.replace(/\//g, '\\').replace(/\\+$/, '');
+  const parts = clean.split('\\').filter((part) => part.length > 0);
+  if (parts.length === 0) return [];
+  const trail: { label: string; path: string }[] = [];
+  const first = parts[0] ?? '';
+  if (/^[a-zA-Z]:$/.test(first)) {
+    parts.shift();
+    trail.push({ label: first, path: `${first}\\` });
+  } else if (clean.startsWith('\\\\')) {
+    const server = parts.shift() ?? '';
+    const share = parts.shift() ?? '';
+    trail.push({ label: `${server}\\${share}`, path: `\\\\${server}\\${share}` });
+  }
+  for (const part of parts) {
+    const prev = trail[trail.length - 1];
+    trail.push({
+      label: part,
+      path: prev ? `${prev.path.replace(/\\$/, '')}\\${part}` : part,
+    });
+  }
+  return trail;
+}
+
+/** 目录条目图标：文件夹 / 图片 / 音乐 / 视频 / 文档。 */
+function DirEntryIcon({ entry }: { readonly entry: DirEntry }): React.JSX.Element {
+  if (entry.isDir) return <Folder className="h-4 w-4 shrink-0 text-info" />;
+  const cls = 'h-4 w-4 shrink-0 text-text-secondary';
+  if (entry.kind === 'image') return <ImageIcon className={cls} />;
+  if (entry.kind === 'audio') return <Music className={cls} />;
+  if (entry.kind === 'video') return <Video className={cls} />;
+  return <FileText className={cls} />;
+}
+
+type DirSortKey = 'name' | 'type' | 'size';
+
+/** 目录浏览（?dir=）：资源管理器式布局（面包屑 + 列头排序 + 列表选择 + 状态栏）。 */
 function DirBrowser({
   dir,
   onNavigate,
@@ -1070,11 +1072,16 @@ function DirBrowser({
 }) {
   const [entries, setEntries] = useState<readonly DirEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [sort, setSort] = useState<{ key: DirSortKey; asc: boolean }>({ key: 'name', asc: true });
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     setEntries(null);
     setError(null);
+    setSelectedPath(null);
     void (async () => {
       try {
         const res = (await window.urchin.invoke('file.dir', { path: dir })) as {
@@ -1090,9 +1097,10 @@ function DirBrowser({
     return () => {
       cancelled = true;
     };
-  }, [dir]);
+  }, [dir, reloadKey]);
 
   const up = parentDir(dir);
+  const trail = pathTrail(dir);
 
   const handleOpenEntry = useCallback(
     (entry: DirEntry) => {
@@ -1106,26 +1114,121 @@ function DirBrowser({
     [onNavigate],
   );
 
+  /** 排序后条目：文件夹恒在前（资源管理器习惯），其余按列头选择排序。 */
+  const sortedEntries = useMemo(() => {
+    if (!entries) return entries;
+    const typeLabel = (entry: DirEntry): string =>
+      entry.isDir ? '文件夹' : KIND_LABELS[entry.kind];
+    const direction = sort.asc ? 1 : -1;
+    return [...entries].sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      if (sort.key === 'name') return a.name.localeCompare(b.name, 'zh') * direction;
+      if (sort.key === 'size') return (a.size - b.size) * direction;
+      return typeLabel(a).localeCompare(typeLabel(b), 'zh') * direction;
+    });
+  }, [entries, sort]);
+
+  const selectedEntry = sortedEntries?.find((entry) => entry.path === selectedPath) ?? null;
+
+  // 键盘：↑/↓ 选择、Enter 打开、Backspace 返回上一级
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent): void => {
+      if (!sortedEntries || sortedEntries.length === 0) return;
+      const index = sortedEntries.findIndex((entry) => entry.path === selectedPath);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const delta = e.key === 'ArrowDown' ? 1 : -1;
+        const next = index < 0 ? 0 : Math.min(sortedEntries.length - 1, Math.max(0, index + delta));
+        setSelectedPath(sortedEntries[next]?.path ?? null);
+        return;
+      }
+      if (e.key === 'Enter' && index >= 0) {
+        const entry = sortedEntries[index];
+        if (entry) handleOpenEntry(entry);
+        return;
+      }
+      if (e.key === 'Backspace' && up) {
+        e.preventDefault();
+        onNavigate?.(`urchin://file-viewer/?dir=${encodeURIComponent(up)}`);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [sortedEntries, selectedPath, handleOpenEntry, up, onNavigate]);
+
+  // 键盘移动选择时保持选中行在可视区内
+  useEffect(() => {
+    const el = listRef.current?.querySelector('[data-selected="true"]');
+    el?.scrollIntoView?.({ block: 'nearest' });
+  }, [selectedPath]);
+
   return (
     <div className="ui-file-viewer flex h-full min-h-0 min-w-0 flex-col bg-surface text-text">
-      {/* 工具栏：返回上一级 + 当前目录名 */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-surface-secondary px-4 py-2">
+      {/* 地址栏：上一级 + 面包屑（每段可点）+ 刷新 */}
+      <div className="flex shrink-0 items-center gap-1 border-b border-border bg-surface-secondary px-2 py-1.5">
         <button
-          className="flex h-7 w-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
           onClick={() => up && onNavigate?.(`urchin://file-viewer/?dir=${encodeURIComponent(up)}`)}
           disabled={!up}
           aria-label="返回上一级"
-          title="返回上一级"
+          title="返回上一级（Backspace）"
         >
           <ArrowUp className="h-4 w-4" />
         </button>
-        <span title={dir} className="min-w-0 flex-1 truncate text-sm font-medium">
-          {dir}
-        </span>
+        <nav aria-label="路径" className="flex min-w-0 flex-1 items-center overflow-hidden">
+          {trail.map((segment, index) => (
+            <span key={segment.path} className="flex min-w-0 items-center">
+              {index > 0 && <ChevronRight className="h-3 w-3 shrink-0 text-text-secondary" />}
+              <button
+                type="button"
+                className={`min-w-0 truncate rounded px-1.5 py-0.5 text-sm hover:bg-surface ${
+                  index === trail.length - 1 ? 'font-medium text-text' : 'text-text-secondary'
+                }`}
+                title={segment.path}
+                onClick={() =>
+                  onNavigate?.(`urchin://file-viewer/?dir=${encodeURIComponent(segment.path)}`)
+                }
+              >
+                {segment.label}
+              </button>
+            </span>
+          ))}
+        </nav>
+        <button
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text"
+          onClick={() => setReloadKey((key) => key + 1)}
+          aria-label="刷新"
+          title="刷新"
+        >
+          <RefreshCw className="h-4 w-4" />
+        </button>
       </div>
 
-      {/* 目录内容 */}
-      <div className="flex-1 overflow-auto">
+      {/* 列头：点击切换排序（名称 / 类型 / 大小） */}
+      <div className="grid shrink-0 grid-cols-[minmax(0,1fr)_7rem_6rem] items-center gap-2 border-b border-border px-4 py-1 text-xs text-text-secondary">
+        {(
+          [
+            ['name', '名称'],
+            ['type', '类型'],
+            ['size', '大小'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={`flex items-center gap-1 hover:text-text ${
+              key === 'size' ? 'justify-end' : ''
+            }`}
+            onClick={() => setSort((prev) => ({ key, asc: prev.key === key ? !prev.asc : true }))}
+          >
+            {label}
+            <span className="w-3">{sort.key === key ? (sort.asc ? '▲' : '▼') : ''}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* 列表：单击选择、双击打开（资源管理器习惯） */}
+      <div ref={listRef} className="flex-1 overflow-auto" role="listbox" aria-label="目录内容">
         {error && (
           <div className="flex h-full items-center justify-center text-error">
             无法打开文件夹：{error}
@@ -1139,30 +1242,41 @@ function DirBrowser({
             此文件夹为空
           </div>
         )}
-        {!error && entries && entries.length > 0 && (
-          <div className="mx-auto grid max-w-5xl grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-2 p-4">
-            {entries.map((entry) => (
-              <button
+        {!error &&
+          sortedEntries?.map((entry) => {
+            const selected = entry.path === selectedPath;
+            return (
+              <div
                 key={entry.path}
-                className="ui-file-entry flex min-w-0 items-center gap-2 rounded-md border border-border px-3 py-2 text-left hover:border-primary hover:bg-surface-secondary"
-                onClick={() => handleOpenEntry(entry)}
+                role="option"
+                aria-selected={selected}
+                data-selected={selected}
+                className={`grid cursor-default grid-cols-[minmax(0,1fr)_7rem_6rem] items-center gap-2 border-b border-border/50 px-4 py-1.5 text-sm ${
+                  selected ? 'bg-primary/15 text-primary' : 'hover:bg-surface-secondary'
+                }`}
+                onClick={() => setSelectedPath(entry.path)}
+                onDoubleClick={() => handleOpenEntry(entry)}
                 title={entry.path}
               >
-                {entry.isDir ? (
-                  <Folder className="h-5 w-5 shrink-0 text-info" />
-                ) : (
-                  <FileText className="h-5 w-5 shrink-0 text-text-secondary" />
-                )}
-                <span className="min-w-0 flex-1 truncate text-sm">{entry.name}</span>
-                {!entry.isDir && (
-                  <span className="shrink-0 text-xs text-text-secondary">
-                    {formatBytes(entry.size)}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
-        )}
+                <span className="flex min-w-0 items-center gap-2">
+                  <DirEntryIcon entry={entry} />
+                  <span className="truncate">{entry.name}</span>
+                </span>
+                <span className="truncate text-xs text-text-secondary">
+                  {entry.isDir ? '文件夹' : KIND_LABELS[entry.kind]}
+                </span>
+                <span className="text-right text-xs tabular-nums text-text-secondary">
+                  {entry.isDir ? '' : formatBytes(entry.size)}
+                </span>
+              </div>
+            );
+          })}
+      </div>
+
+      {/* 状态栏：项目数 + 当前选中项 */}
+      <div className="flex shrink-0 items-center gap-3 border-t border-border px-4 py-1 text-xs text-text-secondary">
+        <span>{entries ? `${entries.length} 个项目` : '…'}</span>
+        {selectedEntry && <span className="min-w-0 truncate">已选择：{selectedEntry.name}</span>}
       </div>
     </div>
   );

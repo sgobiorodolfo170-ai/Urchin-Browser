@@ -13,7 +13,7 @@
  * 7. 同类型序列：上/下一个仅在同 kind 间切换 + n/total + 方向键导航
  * 8. 文件过大 / stat 失败分支
  * 组件（目录浏览 ?dir=）：
- * 9. 文件夹+文件网格、点击进入子目录/预览文件、空目录、加载失败
+ * 9. 资源管理器式列表：面包屑、列头排序、单击选择 / 双击打开、空目录、加载失败
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
@@ -27,6 +27,7 @@ import {
   formatJsonContent,
   getViewerParams,
   parentDir,
+  pathTrail,
   dirname,
 } from '../../src/renderer/files/FileViewer';
 import { HEAD_PREVIEW_BYTES, planTextRender } from '../../src/renderer/files/read-plan';
@@ -96,7 +97,7 @@ describe('fileResourceUrl', () => {
   });
 });
 
-describe('dirname / parentDir', () => {
+describe('dirname / parentDir / pathTrail', () => {
   it('should return containing directory', () => {
     expect(dirname('C:\\docs\\notes.txt')).toBe('C:\\docs');
     expect(dirname('C:/docs/a.pdf')).toBe('C:/docs');
@@ -113,6 +114,23 @@ describe('dirname / parentDir', () => {
 
   it('should return parent directory', () => {
     expect(parentDir('C:\\Users\\a')).toBe('C:\\Users');
+  });
+
+  it('should build breadcrumb segments from drive root', () => {
+    expect(pathTrail('C:\\Users\\a')).toEqual([
+      { label: 'C:', path: 'C:\\' },
+      { label: 'Users', path: 'C:\\Users' },
+      { label: 'a', path: 'C:\\Users\\a' },
+    ]);
+  });
+
+  it('should handle drive root, mixed separators and trailing separator', () => {
+    expect(pathTrail('C:\\')).toEqual([{ label: 'C:', path: 'C:\\' }]);
+    expect(pathTrail('C:/Pictures/')).toEqual([
+      { label: 'C:', path: 'C:\\' },
+      { label: 'Pictures', path: 'C:\\Pictures' },
+    ]);
+    expect(pathTrail('')).toEqual([]);
   });
 });
 
@@ -886,16 +904,20 @@ describe('FileViewer · 目录浏览', () => {
     render(<FileViewer url="urchin://file-viewer/?dir=C%3A%5Cpics" />);
 
     await waitFor(() => {
-      expect(screen.getByText('C:\\pics')).toBeDefined();
+      // 面包屑逐级显示（C: › pics）
+      expect(screen.getByText('C:')).toBeDefined();
+      expect(screen.getByText('pics')).toBeDefined();
       expect(screen.getByText('sub')).toBeDefined();
       expect(screen.getByText('a.png')).toBeDefined();
       expect(screen.getByText('b.mp4')).toBeDefined();
     });
-    // 文件大小格式化显示
+    // 类型列与文件大小格式化显示；状态栏项目数
     expect(screen.getByText('2.00 KB')).toBeDefined();
+    expect(screen.getByText('文件夹')).toBeDefined();
+    expect(screen.getByText('3 个项目')).toBeDefined();
   });
 
-  it('should navigate into subfolder on folder click', async () => {
+  it('should navigate into subfolder on folder double click', async () => {
     const onNavigate = vi.fn();
     mockInvoke.mockImplementation((channel: string) => {
       if (channel === 'file.dir') {
@@ -908,14 +930,14 @@ describe('FileViewer · 目录浏览', () => {
 
     render(<FileViewer url="urchin://file-viewer/?dir=C%3A%5Cpics" onNavigate={onNavigate} />);
     await waitFor(() => {
-      fireEvent.click(screen.getByText('sub'));
+      fireEvent.doubleClick(screen.getByText('sub'));
     });
     expect(onNavigate).toHaveBeenCalledWith(
       'urchin://file-viewer/?dir=' + encodeURIComponent('C:\\pics\\sub'),
     );
   });
 
-  it('should preview file on file click', async () => {
+  it('should preview file on file double click', async () => {
     const onNavigate = vi.fn();
     mockInvoke.mockImplementation((channel: string) => {
       if (channel === 'file.dir') {
@@ -930,10 +952,90 @@ describe('FileViewer · 目录浏览', () => {
 
     render(<FileViewer url="urchin://file-viewer/?dir=C%3A%5Cpics" onNavigate={onNavigate} />);
     await waitFor(() => {
-      fireEvent.click(screen.getByText('a.png'));
+      fireEvent.doubleClick(screen.getByText('a.png'));
     });
     expect(onNavigate).toHaveBeenCalledWith(
       'urchin://file-viewer/?path=' + encodeURIComponent('C:\\pics\\a.png'),
+    );
+  });
+
+  it('should select a row on click and open it with Enter', async () => {
+    const onNavigate = vi.fn();
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'file.dir') {
+        return Promise.resolve({
+          entries: [
+            { name: 'a.png', path: 'C:\\pics\\a.png', kind: 'image', isDir: false, size: 1 },
+          ],
+        });
+      }
+      return Promise.reject(new Error(`unexpected channel ${channel}`));
+    });
+
+    render(<FileViewer url="urchin://file-viewer/?dir=C%3A%5Cpics" onNavigate={onNavigate} />);
+    fireEvent.click(await screen.findByText('a.png'));
+
+    // 单击只选择（状态栏回显），不打开
+    expect(screen.getByText('已选择：a.png')).toBeDefined();
+    expect(onNavigate).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(window, { key: 'Enter' });
+    expect(onNavigate).toHaveBeenCalledWith(
+      'urchin://file-viewer/?path=' + encodeURIComponent('C:\\pics\\a.png'),
+    );
+  });
+
+  it('should sort rows by size header with folders always first', async () => {
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'file.dir') {
+        return Promise.resolve({
+          entries: [
+            { name: 'big.mp4', path: 'C:\\pics\\big.mp4', kind: 'video', isDir: false, size: 900 },
+            { name: 'sub', path: 'C:\\pics\\sub', kind: 'binary', isDir: true, size: 0 },
+            {
+              name: 'small.png',
+              path: 'C:\\pics\\small.png',
+              kind: 'image',
+              isDir: false,
+              size: 10,
+            },
+          ],
+        });
+      }
+      return Promise.reject(new Error(`unexpected channel ${channel}`));
+    });
+
+    render(<FileViewer url="urchin://file-viewer/?dir=C%3A%5Cpics" />);
+    await screen.findByText('small.png');
+
+    // 升序：文件夹在前，文件按大小从小到大
+    fireEvent.click(screen.getByRole('button', { name: /大小/ }));
+    let rows = screen.getAllByRole('option');
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('sub'),
+      expect.stringContaining('small.png'),
+      expect.stringContaining('big.mp4'),
+    ]);
+
+    // 再点一次倒序：文件夹仍在最前
+    fireEvent.click(screen.getByRole('button', { name: /大小/ }));
+    rows = screen.getAllByRole('option');
+    expect(rows[0]?.textContent).toContain('sub');
+    expect(rows[1]?.textContent).toContain('big.mp4');
+  });
+
+  it('should navigate to a breadcrumb segment', async () => {
+    const onNavigate = vi.fn();
+    mockInvoke.mockImplementation((channel: string) => {
+      if (channel === 'file.dir') return Promise.resolve({ entries: [] });
+      return Promise.reject(new Error(`unexpected channel ${channel}`));
+    });
+
+    render(<FileViewer url="urchin://file-viewer/?dir=C%3A%5Cpics" onNavigate={onNavigate} />);
+    await waitFor(() => expect(screen.getByText('C:')).toBeDefined());
+    fireEvent.click(screen.getByText('C:'));
+    expect(onNavigate).toHaveBeenCalledWith(
+      'urchin://file-viewer/?dir=' + encodeURIComponent('C:\\'),
     );
   });
 

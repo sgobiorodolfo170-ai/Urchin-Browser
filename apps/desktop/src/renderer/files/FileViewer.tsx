@@ -8,6 +8,8 @@ import '../styles/utilities.css';
  * - 目录浏览（?dir=）：文件夹网格（子目录在前 + 可预览文件），点击进入
  * - 同目录连续查看：打开文件时自动捕获所在目录，列出同目录全部可预览文件，
  *   工具栏上/下一个 + 键盘 ←/→ 在同标签内自由切换（不限类型）
+ * - 图片查看：标题栏置顶（上/下一个居中、编辑入口在右），滚轮缩放图片，
+ *   鼠标前进/后退键切换上/下一个
  *
  * 数据/资源流：
  * - 文件元数据与目录列表经 IPC（file.stat / file.dir）
@@ -42,6 +44,12 @@ const log = createLogger('file-viewer');
 const VIDEO_SEEK_STEP = 10;
 /** 视频键盘音量步进（0~1）：每按一次 ↑/↓ 增减 2%。 */
 const VIDEO_VOLUME_STEP = 0.02;
+
+/** 图片滚轮缩放灵敏度：每 100 deltaY 缩放 e^0.2 ≈ 1.22 倍。 */
+const IMAGE_ZOOM_WHEEL_SENSITIVITY = 0.002;
+/** 图片缩放范围（相对适应窗口的倍率）。 */
+const IMAGE_ZOOM_MIN = 0.25;
+const IMAGE_ZOOM_MAX = 8;
 
 /** 类型分类 → 展示徽标文案。 */
 const KIND_LABELS: Readonly<Record<FileKind, string>> = {
@@ -148,6 +156,12 @@ export function formatBytes(bytes: number): string {
   } while (value >= 1024 && unit < units.length - 1);
   const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
   return `${value.toFixed(digits)} ${units[unit]}`;
+}
+
+/** 图片缩放倍率收敛到允许范围（滚轮无级缩放用；非有限值回落到 1）。 */
+export function clampImageZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) return 1;
+  return Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom));
 }
 
 /** HTML 属性值转义（防属性注入）。 */
@@ -296,6 +310,8 @@ function FileViewerInner({
   const [mediaError, setMediaError] = useState(false);
   // 图片编辑态：进入后由 ImageEditor 接管内容区（自带未保存确认）
   const [imageEditing, setImageEditing] = useState(false);
+  // 图片查看缩放倍率（滚轮缩放；1 = 适应窗口，切换文件时复位）
+  const [imageZoom, setImageZoom] = useState(1);
 
   // 编辑会话（阅读/编辑互切、脏状态、草稿、保存/放弃、离开确认）
   const noopToast = useRef((msg: string): void => {
@@ -350,8 +366,9 @@ function FileViewerInner({
     let cancelled = false;
     setPreviewNote(null);
     setMediaError(false);
-    // 换了文件就退出图片编辑态（编辑器状态与原图绑定）
+    // 换了文件就退出图片编辑态（编辑器状态与原图绑定），缩放也复位
     setImageEditing(false);
+    setImageZoom(1);
     void (async () => {
       try {
         const statRes = (await window.urchin.invoke('file.stat', { path })) as FileStatResult;
@@ -440,8 +457,6 @@ function FileViewerInner({
   const editable =
     state.status === 'ready' && meta !== null && isTextKind(meta.kind) && previewNote === null;
   const showEditToggle = state.status === 'ready' && meta !== null && isTextKind(meta.kind);
-  /** 图片编辑态（内置编辑器替换 <img> 只读视图）。 */
-  const showImageEdit = state.status === 'ready' && meta !== null && meta.kind === 'image';
 
   /** 离开编辑后的统一动作（守卫通过才执行）。查看器内导航（序列/目录）用。 */
   const guardedNavigate = useCallback(
@@ -495,14 +510,16 @@ function FileViewerInner({
 
   // 键盘：视频查看模式 ←/→ = 进度后退/前进、↑/↓ = 音量减小/增大（阻止 video 原生默认避免双触发）；
   // 其余类型 ←/→ = 上/下一个文件。
-  // 滚轮上下切换：仅对不可滚动内容（图片/视频/音频/PDF）生效——
-  // 这些内容区本身不滚动，滚轮切换上一个/下一个符合看图软件习惯；
+  // 滚轮：图片 = 放大/缩小；其余不可滚动内容（视频/音频/PDF）= 上/下一个切换——
+  // 这些内容区本身不滚动，滚轮切换符合看图软件习惯；
   // md/txt/json 长文档保留滚轮滚动内容，不拦截切换。
+  // 鼠标前进/后退键（button 4/3）：图片模式下 = 下一个/上一个（拦截默认历史导航）。
   useEffect(() => {
     if (state.status !== 'ready') return;
     const kind = meta?.kind ?? 'text';
     const scrollableKinds: ReadonlySet<FileKind> = new Set(['markdown', 'json', 'text']);
     const scrollable = scrollableKinds.has(kind);
+    const isImage = kind === 'image';
     const onKeyDown = (e: KeyboardEvent) => {
       const v = videoRef.current;
       if (kind === 'video' && v) {
@@ -534,19 +551,47 @@ function FileViewerInner({
       if (e.key === 'ArrowRight') navigateSeq(1);
     };
     const onWheel = (e: WheelEvent) => {
+      if (isImage) {
+        // 编辑态交给 ImageEditor 的滚轮逻辑，不拦截
+        if (imageEditing) return;
+        e.preventDefault();
+        if (e.deltaY === 0) return;
+        setImageZoom((z) => clampImageZoom(z * Math.exp(-e.deltaY * IMAGE_ZOOM_WHEEL_SENSITIVITY)));
+        return;
+      }
       if (scrollable) return;
       // 小幅滚动忽略（防触控板/鼠标微抖误触）
       if (Math.abs(e.deltaY) < 5) return;
       if (e.deltaY > 0) navigateSeq(1);
       else navigateSeq(-1);
     };
+    const onMouseUp = (e: MouseEvent) => {
+      if (e.button !== 3 && e.button !== 4) return;
+      e.preventDefault();
+      e.stopPropagation();
+      navigateSeq(e.button === 3 ? -1 : 1);
+    };
+    const suppressMouseButton = (e: MouseEvent) => {
+      if (e.button === 3 || e.button === 4) e.preventDefault();
+    };
     window.addEventListener('keydown', onKeyDown);
-    window.addEventListener('wheel', onWheel, { passive: true });
+    // 图片滚轮缩放需要 preventDefault，监听不能是 passive
+    window.addEventListener('wheel', onWheel, { passive: false });
+    if (isImage) {
+      window.addEventListener('mouseup', onMouseUp, true);
+      window.addEventListener('mousedown', suppressMouseButton, true);
+      window.addEventListener('auxclick', suppressMouseButton, true);
+    }
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('wheel', onWheel);
+      if (isImage) {
+        window.removeEventListener('mouseup', onMouseUp, true);
+        window.removeEventListener('mousedown', suppressMouseButton, true);
+        window.removeEventListener('auxclick', suppressMouseButton, true);
+      }
     };
-  }, [state.status, meta, navigateSeq, showVolumeIndicator]);
+  }, [state.status, meta, navigateSeq, showVolumeIndicator, imageEditing]);
 
   // md 内链接点击：拦截后新标签打开，防止直接导航替换浏览器 UI
   const handleMarkdownClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -641,16 +686,57 @@ function FileViewerInner({
           </div>
         </div>
       ) : null}
-      {/* 图片编辑入口（内置编辑器；覆盖保存等破坏性操作由编辑器内二次确认把关） */}
-      {showImageEdit ? (
-        <div className="flex h-11 shrink-0 items-center px-3">
-          <div className="mx-auto flex w-full max-w-3xl items-center justify-end gap-1.5 px-6">
+      {/* 图片标题栏（顶部）：左侧文件信息，中间上/下一个，右侧编辑入口。
+       * 与其它类型的底部工具栏不同：图片区没有可滚动正文，标题栏置顶更贴近看图软件。 */}
+      {kind === 'image' && (
+        <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-2 border-b border-border bg-surface-secondary px-4 py-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <span title={path ?? undefined} className="min-w-0 truncate text-sm font-medium">
+              {meta?.name ?? path}
+            </span>
+            <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
+              {KIND_LABELS[kind]}
+            </span>
+            {meta && (
+              <span className="shrink-0 text-xs text-text-secondary">{formatBytes(meta.size)}</span>
+            )}
+          </div>
+          {/* 上/下一个居中：3 列网格中列恒居工具栏中心 */}
+          <div className="flex items-center justify-center gap-1">
+            {sequence.length > 1 && (
+              <>
+                <button
+                  className="flex aspect-[1.6/1] h-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
+                  onClick={() => navigateSeq(-1)}
+                  disabled={!canPrev}
+                  aria-label="上一个"
+                  title="上一个（← / 鼠标后退键）"
+                >
+                  <ArrowLeft className="h-5 w-5" />
+                </button>
+                <span className="flex min-w-[3.5rem] items-center justify-center text-center text-xs text-text-secondary">
+                  {seqIndex >= 0 ? `${seqIndex + 1}/${sequence.length}` : '—'}
+                </span>
+                <button
+                  className="flex aspect-[1.6/1] h-7 items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
+                  onClick={() => navigateSeq(1)}
+                  disabled={!canNext}
+                  aria-label="下一个"
+                  title="下一个（→ / 鼠标前进键）"
+                >
+                  <ArrowRight className="h-5 w-5" />
+                </button>
+              </>
+            )}
+          </div>
+          {/* 编辑入口固定在标题栏最右 */}
+          <div className="flex items-center justify-end">
             <Button size="sm" variant="secondary" onClick={() => setImageEditing(true)}>
               <Pencil className="mr-1 h-3.5 w-3.5" /> 编辑图片
             </Button>
           </div>
         </div>
-      ) : null}
+      )}
       {/* 预览横幅：超大文件头部截断预览（read-plan 护栏；md 降级必然伴随截断） */}
       {previewNote && (
         <div className="shrink-0 border-b border-border bg-warning/10 px-6 py-2 text-xs text-text-secondary">
@@ -670,12 +756,14 @@ function FileViewerInner({
           />
         )}
         {session.mode === 'read' && kind === 'image' && resource && !mediaError && (
-          // 容器铺满网页（无内边距），图片按比例 contain 居中自适应
-          <div className="flex h-full w-full items-center justify-center bg-surface-secondary/50">
+          // 缩放画布：滚轮缩放时图片元素按倍率铺开（object-contain 保持比例），
+          // 超出视口的部分由外层滚动容器平移；m-auto 保证放大后左上角也可达。
+          <div className="flex h-full w-full bg-surface-secondary/50">
             <img
               src={resource}
               alt={meta?.name ?? '图片'}
-              className="max-h-full max-w-full object-contain"
+              className="m-auto object-contain"
+              style={{ width: `${imageZoom * 100}%`, height: `${imageZoom * 100}%` }}
               onError={() => setMediaError(true)}
             />
           </div>
@@ -771,46 +859,49 @@ function FileViewerInner({
       </div>
 
       {/* 底部工具栏：文件名 + 类型徽标 + 大小 + 同目录序列导航。
-       * 固定于内容区下方（地址栏上方），不受内容上下滑动影响。 */}
-      <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface-secondary px-4 py-2">
-        <span title={path ?? undefined} className="min-w-0 flex-1 truncate text-sm font-medium">
-          {meta?.name ?? path}
-        </span>
-        <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
-          {KIND_LABELS[kind]}
-        </span>
-        {meta && (
-          <span className="shrink-0 text-xs text-text-secondary">{formatBytes(meta.size)}</span>
-        )}
-        {/* 同目录序列：上/下一个 + 计数（全部可预览文件自由切换）。
-         * 按钮高度 self-stretch 铺满工具栏（标题框），宽高比 1.6:1（aspect-[1.6/1]）。
-         * mr-[30px]：整体左移 30px，避免右侧边栏遮挡切换按钮 */}
-        {sequence.length > 1 && (
-          <div className="ml-auto mr-[30px] flex shrink-0 items-stretch gap-1 self-stretch">
-            <button
-              className="flex aspect-[1.6/1] items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
-              onClick={() => navigateSeq(-1)}
-              disabled={!canPrev}
-              aria-label="上一个"
-              title="上一个（←）"
-            >
-              <ArrowLeft className="h-5 w-5" />
-            </button>
-            <span className="flex min-w-[3.5rem] items-center justify-center text-center text-xs text-text-secondary">
-              {seqIndex >= 0 ? `${seqIndex + 1}/${sequence.length}` : '—'}
-            </span>
-            <button
-              className="flex aspect-[1.6/1] items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
-              onClick={() => navigateSeq(1)}
-              disabled={!canNext}
-              aria-label="下一个"
-              title="下一个（→）"
-            >
-              <ArrowRight className="h-5 w-5" />
-            </button>
-          </div>
-        )}
-      </div>
+       * 固定于内容区下方（地址栏上方），不受内容上下滑动影响。
+       * 图片查看的标题栏在顶部（见上），这里不再重复渲染。 */}
+      {kind !== 'image' && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-border bg-surface-secondary px-4 py-2">
+          <span title={path ?? undefined} className="min-w-0 flex-1 truncate text-sm font-medium">
+            {meta?.name ?? path}
+          </span>
+          <span className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-xs text-primary">
+            {KIND_LABELS[kind]}
+          </span>
+          {meta && (
+            <span className="shrink-0 text-xs text-text-secondary">{formatBytes(meta.size)}</span>
+          )}
+          {/* 同目录序列：上/下一个 + 计数（全部可预览文件自由切换）。
+           * 按钮高度 self-stretch 铺满工具栏（标题框），宽高比 1.6:1（aspect-[1.6/1]）。
+           * mr-[30px]：整体左移 30px，避免右侧边栏遮挡切换按钮 */}
+          {sequence.length > 1 && (
+            <div className="ml-auto mr-[30px] flex shrink-0 items-stretch gap-1 self-stretch">
+              <button
+                className="flex aspect-[1.6/1] items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
+                onClick={() => navigateSeq(-1)}
+                disabled={!canPrev}
+                aria-label="上一个"
+                title="上一个（←）"
+              >
+                <ArrowLeft className="h-5 w-5" />
+              </button>
+              <span className="flex min-w-[3.5rem] items-center justify-center text-center text-xs text-text-secondary">
+                {seqIndex >= 0 ? `${seqIndex + 1}/${sequence.length}` : '—'}
+              </span>
+              <button
+                className="flex aspect-[1.6/1] items-center justify-center rounded-md text-text-secondary hover:bg-surface hover:text-text disabled:opacity-30"
+                onClick={() => navigateSeq(1)}
+                disabled={!canNext}
+                aria-label="下一个"
+                title="下一个（→）"
+              >
+                <ArrowRight className="h-5 w-5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 离开编辑确认（模式切换 / 查看器内导航；关闭/切换标签的守卫在 App 层） */}
       <ConfirmDialog

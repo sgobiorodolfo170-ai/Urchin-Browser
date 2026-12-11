@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import {
+  clampImageZoom,
   extractViewerPath,
   fileResourceUrl,
   FileViewer,
@@ -112,6 +113,15 @@ describe('formatJsonContent', () => {
   it('should pretty-print valid JSON, keep invalid', () => {
     expect(formatJsonContent('{"a":1}')).toBe('{\n  "a": 1\n}');
     expect(formatJsonContent('nope')).toBe('nope');
+  });
+});
+
+describe('clampImageZoom', () => {
+  it('should clamp zoom into the allowed range', () => {
+    expect(clampImageZoom(1)).toBe(1);
+    expect(clampImageZoom(0.01)).toBe(0.25);
+    expect(clampImageZoom(100)).toBe(8);
+    expect(clampImageZoom(Number.NaN)).toBe(1);
   });
 });
 
@@ -287,7 +297,7 @@ describe('FileViewer · 文件查看', () => {
     );
   });
 
-  it('should navigate via wheel for non-scrollable content (image)', async () => {
+  it('should zoom image via wheel instead of navigating', async () => {
     const onNavigate = vi.fn();
     mockFileViewLoad({
       stat: { name: 'b.png', kind: 'image' },
@@ -302,12 +312,101 @@ describe('FileViewer · 文件查看', () => {
     );
     await waitFor(() => {
       expect(screen.getByText('2/2')).toBeDefined();
+      expect(document.querySelector('img')).not.toBeNull();
     });
 
-    // 滚轮向上（deltaY<0）→ 上一个（b.png 是最后一个，滚轮向下无动作）
+    const img = document.querySelector('img')!;
+    expect(parseFloat(img.style.width)).toBe(100);
+
+    // 滚轮向上 → 放大；滚轮向下 → 缩小（不切换文件）
     fireEvent.wheel(window, { deltaY: -100 });
+    const zoomedIn = parseFloat(img.style.width);
+    expect(zoomedIn).toBeGreaterThan(100);
+    fireEvent.wheel(window, { deltaY: 100 });
+    expect(parseFloat(img.style.width)).toBeCloseTo(100, 5);
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('should navigate via mouse back/forward buttons on image', async () => {
+    const onNavigate = vi.fn();
+    mockFileViewLoad({
+      stat: { name: 'b.png', kind: 'image' },
+      dirEntries: [
+        { name: 'a.png', path: 'C:\\pics\\a.png', kind: 'image', isDir: false, size: 1 },
+        { name: 'b.png', path: 'C:\\pics\\b.png', kind: 'image', isDir: false, size: 3 },
+        { name: 'c.png', path: 'C:\\pics\\c.png', kind: 'image', isDir: false, size: 4 },
+      ],
+    });
+
+    render(
+      <FileViewer url="urchin://file-viewer/?path=C%3A%5Cpics%5Cb.png" onNavigate={onNavigate} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('2/3')).toBeDefined();
+    });
+
+    // 鼠标后退键（button 3）→ 上一个
+    fireEvent.mouseUp(window, { button: 3 });
     expect(onNavigate).toHaveBeenCalledWith(
       'urchin://file-viewer/?path=' + encodeURIComponent('C:\\pics\\a.png'),
+    );
+
+    // 鼠标前进键（button 4）→ 下一个
+    fireEvent.mouseUp(window, { button: 4 });
+    expect(onNavigate).toHaveBeenCalledWith(
+      'urchin://file-viewer/?path=' + encodeURIComponent('C:\\pics\\c.png'),
+    );
+  });
+
+  it('should render image title bar above the image with centered nav and edit at right', async () => {
+    mockFileViewLoad({
+      stat: { name: 'b.png', kind: 'image' },
+      dirEntries: [
+        { name: 'a.png', path: 'C:\\pics\\a.png', kind: 'image', isDir: false, size: 1 },
+        { name: 'b.png', path: 'C:\\pics\\b.png', kind: 'image', isDir: false, size: 3 },
+      ],
+    });
+
+    render(<FileViewer url="urchin://file-viewer/?path=C%3A%5Cpics%5Cb.png" />);
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+
+    const editBtn = screen.getByRole('button', { name: '编辑图片' });
+    const prevBtn = screen.getByLabelText('上一个');
+    const nextBtn = screen.getByLabelText('下一个');
+    // 编辑按钮 → 右单元格 → 标题栏（上/下一个与计数同处这条标题栏）
+    const toolbar = editBtn.parentElement?.parentElement;
+    expect(toolbar).not.toBeNull();
+    expect(toolbar?.contains(prevBtn)).toBe(true);
+    expect(toolbar?.contains(nextBtn)).toBe(true);
+    expect(toolbar?.contains(screen.getByText('2/2'))).toBe(true);
+    // 标题栏在图片上方（文档顺序先于 <img>），且不再重复渲染底部工具栏
+    const img = document.querySelector('img')!;
+    expect(toolbar!.compareDocumentPosition(img) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText('b.png')).toHaveLength(1);
+  });
+
+  it('should keep wheel navigation for non-image non-scrollable content (video)', async () => {
+    const onNavigate = vi.fn();
+    mockFileViewLoad({
+      stat: { name: 'a.mp4', kind: 'video' },
+      dirEntries: [
+        { name: 'a.mp4', path: 'C:\\vids\\a.mp4', kind: 'video', isDir: false, size: 1 },
+        { name: 'b.mp4', path: 'C:\\vids\\b.mp4', kind: 'video', isDir: false, size: 2 },
+      ],
+    });
+
+    render(
+      <FileViewer url="urchin://file-viewer/?path=C%3A%5Cvids%5Ca.mp4" onNavigate={onNavigate} />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('1/2')).toBeDefined();
+      expect(document.querySelector('video')).not.toBeNull();
+    });
+
+    // 非图片的不可滚动内容保留滚轮切换：向下 → 下一个
+    fireEvent.wheel(window, { deltaY: 100 });
+    expect(onNavigate).toHaveBeenCalledWith(
+      'urchin://file-viewer/?path=' + encodeURIComponent('C:\\vids\\b.mp4'),
     );
   });
 

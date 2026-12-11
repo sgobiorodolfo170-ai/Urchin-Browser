@@ -67,10 +67,11 @@ test.describe('手机互传', () => {
   });
 
   test('手机页连接后可上传文件到电脑，并下载电脑提供的文件', async () => {
-    const { electronApp, window, userDataDir } = await launchApp();
+    // 主窗口叫 appWindow：页面上下文里的 window 必须指 DOM window（下面量尺寸要用）。
+    const { electronApp, window: appWindow, userDataDir } = await launchApp();
     try {
-      const url = await openPhoneLink(window);
-      const page = window.locator('[data-phone-link-page]');
+      const url = await openPhoneLink(appWindow);
+      const page = appWindow.locator('[data-phone-link-page]');
 
       // 用真实 Chromium 渲染进程扮演手机：新开隐藏窗口加载手机页
       // （同源 HTTP + 真实 WebSocket，不 mock 任何东西）。
@@ -88,6 +89,23 @@ test.describe('手机互传', () => {
       await mobile.waitForLoadState('domcontentloaded');
       await expect(mobile.locator('#status')).toHaveText(/已连接/, { timeout: 15_000 });
 
+      // 手机尺寸适配（2026-12-11）：最窄常见机型 320px 不得横向溢出，
+      // 主操作按钮触控高度 ≥44px（iOS HIG / Material 下限）。
+      await mobile.setViewportSize({ width: 320, height: 700 });
+      const layout = await mobile.evaluate(() => {
+        const height = (selector: string): number =>
+          document.querySelector(selector)?.getBoundingClientRect().height ?? 0;
+        return {
+          viewport: window.innerWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+          pickHeight: height('#pick'),
+          statusHeight: height('#status'),
+        };
+      });
+      expect(layout.scrollWidth).toBeLessThanOrEqual(layout.viewport);
+      expect(layout.pickHeight).toBeGreaterThanOrEqual(44);
+      expect(layout.statusHeight).toBeGreaterThanOrEqual(24);
+
       // 手机 → 电脑：通过隐藏 file input 注入文件，等待服务端落盘回执。
       await mobile.locator('#file').setInputFiles({
         name: 'phone-e2e.txt',
@@ -100,7 +118,7 @@ test.describe('手机互传', () => {
       // 电脑 → 手机：把文件从中转区拖到互传页的拖放区（真实 DragEvent + DataTransfer）。
       const offerPath = join(userDataDir, 'offer-from-pc.txt');
       writeFileSync(offerPath, 'x'.repeat(4096));
-      await window.evaluate((filePath) => {
+      await appWindow.evaluate((filePath) => {
         const dataTransfer = new DataTransfer();
         dataTransfer.setData(
           'application/x-urchin-transit',

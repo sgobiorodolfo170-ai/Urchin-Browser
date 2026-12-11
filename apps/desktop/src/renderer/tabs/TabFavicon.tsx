@@ -2,6 +2,7 @@
  * 标签页图标（展开态与折叠态共用）
  *
  * 加载中 → spinner；崩溃 → 红叉；urchin://settings → 齿轮；
+ * 内部页（newtab / mail / notebook / file-viewer / genoffice）→ 对应图标；
  * 普通网页 → 主进程访问时采集并持久缓存的 favicon；
  * 图标加载失败逐级回退，皆不可用 → 灰点占位。
  */
@@ -11,6 +12,7 @@ import {
   Settings as SettingsIcon,
   Home,
   FileText,
+  Image as ImageIcon,
   Mail as MailIcon,
   PenLine,
 } from 'lucide-react';
@@ -50,6 +52,10 @@ export function TabFavicon({
   }
   if (tab.url?.startsWith('urchin://notebook')) {
     return <PenLine className={cn('shrink-0 text-text-secondary', className ?? 'h-3 w-3')} />;
+  }
+  // 本地文件查看器：图片图标（替代原先的浏览器图标占位）
+  if (tab.url?.startsWith('urchin://file-viewer')) {
+    return <ImageIcon className={cn('shrink-0 text-text-secondary', className ?? 'h-3 w-3')} />;
   }
   if (tab.url?.startsWith('urchin://genoffice')) {
     const iconClass = cn('shrink-0', className ?? 'h-3 w-3');

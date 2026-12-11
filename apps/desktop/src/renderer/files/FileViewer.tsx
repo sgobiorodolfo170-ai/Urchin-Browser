@@ -343,6 +343,8 @@ function FileViewerInner({
   const [imageZoom, setImageZoom] = useState(1);
   const [imagePan, setImagePan] = useState({ x: 0, y: 0 });
   const [imageDragging, setImageDragging] = useState(false);
+  // 图片原始像素尺寸（<img> 加载完成才有值；标题栏在文件大小后展示）
+  const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null);
 
   /** 同步更新缩放/平移（ref 与渲染 state 一起写，保证事件监听读到最新值）。 */
   const setImageTransform = useCallback((zoom: number, pan: { x: number; y: number }): void => {
@@ -405,9 +407,10 @@ function FileViewerInner({
     let cancelled = false;
     setPreviewNote(null);
     setMediaError(false);
-    // 换了文件就退出图片编辑态（编辑器状态与原图绑定），缩放/平移也复位
+    // 换了文件就退出图片编辑态（编辑器状态与原图绑定），缩放/平移/尺寸提示也复位
     setImageEditing(false);
     setImageTransform(1, { x: 0, y: 0 });
+    setImageSize(null);
     void (async () => {
       try {
         const statRes = (await window.urchin.invoke('file.stat', { path })) as FileStatResult;
@@ -807,6 +810,11 @@ function FileViewerInner({
             {meta && (
               <span className="shrink-0 text-xs text-text-secondary">{formatBytes(meta.size)}</span>
             )}
+            {imageSize && (
+              <span className="shrink-0 text-xs text-text-secondary">
+                {imageSize.width} × {imageSize.height}
+              </span>
+            )}
           </div>
           {/* 上/下一个居中：3 列网格中列恒居工具栏中心 */}
           <div className="flex items-center justify-center gap-1">
@@ -879,6 +887,12 @@ function FileViewerInner({
                 transform: `translate(${imagePan.x}px, ${imagePan.y}px) scale(${imageZoom})`,
               }}
               draggable={false}
+              onLoad={(e) => {
+                const { naturalWidth, naturalHeight } = e.currentTarget;
+                if (naturalWidth > 0 && naturalHeight > 0) {
+                  setImageSize({ width: naturalWidth, height: naturalHeight });
+                }
+              }}
               onError={() => setMediaError(true)}
             />
           </div>

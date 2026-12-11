@@ -265,6 +265,20 @@ describe('FileViewer · 文件查看', () => {
     expect(mockInvoke).not.toHaveBeenCalledWith('file.read', expect.anything());
   });
 
+  it('should show image dimensions after file size in the title bar', async () => {
+    mockFileViewLoad({ stat: { name: 'a.png', kind: 'image' } });
+    render(<FileViewer url="urchin://file-viewer/?path=C%3A%5Cpics%5Ca.png" />);
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+
+    // jsdom 不做图片解码：手动注入 naturalWidth/Height 后触发 load
+    const img = document.querySelector('img')!;
+    Object.defineProperty(img, 'naturalWidth', { value: 1920, configurable: true });
+    Object.defineProperty(img, 'naturalHeight', { value: 1080, configurable: true });
+    fireEvent.load(img);
+
+    expect(await screen.findByText('1920 × 1080')).toBeDefined();
+  });
+
   it('should render video with controls', async () => {
     mockFileViewLoad({ stat: { name: 'a.mp4', kind: 'video' } });
 

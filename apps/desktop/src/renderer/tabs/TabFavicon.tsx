@@ -2,7 +2,9 @@
  * 标签页图标（展开态与折叠态共用）
  *
  * 加载中 → spinner；崩溃 → 红叉；urchin://settings → 齿轮；
- * 内部页（newtab / mail / notebook / file-viewer / genoffice）→ 对应图标；
+ * 内部页（newtab / mail / notebook / genoffice）→ 对应图标；
+ * urchin://file-viewer → 按文件类型：图片 / 音乐 / 视频图标，
+ *   文档显示格式名徽标（MD / JSON / PDF …），目录显示文件夹；
  * 普通网页 → 主进程访问时采集并持久缓存的 favicon；
  * 图标加载失败逐级回退，皆不可用 → 灰点占位。
  */
@@ -12,12 +14,16 @@ import {
   Settings as SettingsIcon,
   Home,
   FileText,
+  Folder,
   Image as ImageIcon,
   Mail as MailIcon,
+  Music,
   PenLine,
+  Video,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { getGenOfficeTabIcon } from '../components/genoffice-icons';
+import { fileTabIcon } from './file-tab-icon';
 import type { TabSnapshot } from './types';
 
 export function TabFavicon({
@@ -53,9 +59,15 @@ export function TabFavicon({
   if (tab.url?.startsWith('urchin://notebook')) {
     return <PenLine className={cn('shrink-0 text-text-secondary', className ?? 'h-3 w-3')} />;
   }
-  // 本地文件查看器：图片图标（替代原先的浏览器图标占位）
+  // 本地文件查看器：按文件类型区分（图片 / 音乐 / 视频 / 文档格式徽标 / 目录）
   if (tab.url?.startsWith('urchin://file-viewer')) {
-    return <ImageIcon className={cn('shrink-0 text-text-secondary', className ?? 'h-3 w-3')} />;
+    const icon = fileTabIcon(tab.url);
+    const iconClass = cn('shrink-0 text-text-secondary', className ?? 'h-3 w-3');
+    if (icon?.type === 'image') return <ImageIcon className={iconClass} />;
+    if (icon?.type === 'audio') return <Music className={iconClass} />;
+    if (icon?.type === 'video') return <Video className={iconClass} />;
+    if (icon?.type === 'folder') return <Folder className={iconClass} />;
+    return <FormatBadge label={icon?.label ?? 'FILE'} className={className} />;
   }
   if (tab.url?.startsWith('urchin://genoffice')) {
     const iconClass = cn('shrink-0', className ?? 'h-3 w-3');
@@ -109,5 +121,27 @@ function TabSiteIcon({
       className={cn('shrink-0 object-contain', className ?? 'h-3 w-3')}
       onError={() => setStep((s) => s + 1)}
     />
+  );
+}
+
+/** 文档格式徽标：以格式名（MD / JSON / PDF …）作图标，替代通用文档图标。 */
+function FormatBadge({
+  label,
+  className,
+}: {
+  label: string;
+  className?: string;
+}): React.JSX.Element {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'flex shrink-0 items-center justify-center rounded-[3px] border border-text-secondary/60 font-semibold uppercase leading-none text-text-secondary',
+        className ?? 'h-3 w-3',
+      )}
+      style={{ fontSize: '9px' }}
+    >
+      {label}
+    </span>
   );
 }

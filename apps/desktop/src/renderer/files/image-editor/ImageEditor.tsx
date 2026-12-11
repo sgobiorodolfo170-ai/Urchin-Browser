@@ -324,6 +324,7 @@ export function ImageEditor({ path, fileName, onToast, onExit }: ImageEditorProp
             color: '#0a84ff',
             strokeWidth: 2,
             rect: buildCropRect(point),
+            selection: true,
           },
         ]);
         return;

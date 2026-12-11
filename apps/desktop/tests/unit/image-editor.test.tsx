@@ -21,6 +21,7 @@ vi.mock('../../src/renderer/files/image-editor/render', () => ({
 }));
 
 import { ImageEditor } from '../../src/renderer/files/image-editor/ImageEditor';
+import { renderEdit } from '../../src/renderer/files/image-editor/render';
 
 const mockInvoke = vi.fn();
 
@@ -174,6 +175,36 @@ describe('ImageEditor · 裁剪与缩放', () => {
 
     fireEvent.change(screen.getByLabelText('缩放比例'), { target: { value: '50' } });
     expect(await screen.findByText('当前输出：100×50')).toBeInTheDocument();
+  });
+
+  it('should draw the crop draft as a selection frame', async () => {
+    render(<ImageEditor path={'C:\\pics\\a.png'} fileName="a.png" onExit={() => undefined} />);
+    await screen.findByLabelText('向右旋转');
+    fireEvent.click(screen.getByLabelText('比例 自由'));
+
+    const canvas = document.querySelector('canvas')!;
+    // jsdom 无布局：给画布确定尺寸，归一化坐标才有意义
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 200,
+      height: 100,
+      right: 200,
+      bottom: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.pointerDown(canvas, { clientX: 20, clientY: 10 });
+    fireEvent.pointerMove(canvas, { clientX: 120, clientY: 60 });
+
+    // 裁剪草稿以选区语义渲染（压暗框外 + 内缩描边），而非普通标注矩形
+    expect(vi.mocked(renderEdit)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.arrayContaining([expect.objectContaining({ kind: 'rect', selection: true })]),
+    );
   });
 });
 

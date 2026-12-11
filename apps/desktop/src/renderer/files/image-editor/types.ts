@@ -40,6 +40,8 @@ export interface RectAnnotation extends AnnotationBase {
   readonly kind: 'rect';
   readonly rect: NormalizedRect;
   readonly strokeWidth: number;
+  /** 选区语义（裁剪框草稿）：渲染时压暗框外区域并内缩描边，而不是画普通标注。 */
+  readonly selection?: boolean;
 }
 
 export interface ArrowAnnotation extends AnnotationBase {

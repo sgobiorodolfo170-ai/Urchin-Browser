@@ -5,7 +5,7 @@
  * 本模块只做「像素缓冲 ↔ canvas」的搬运与矢量标注绘制。
  */
 import { applyPixelOps, computeOutputSize } from './pipeline';
-import type { Annotation, EditState, PixelBuffer } from './types';
+import type { Annotation, EditState, NormalizedRect, PixelBuffer } from './types';
 import { exportMime } from './codec';
 import type { ImageExportFormat } from '@urchin/ipc-contract';
 
@@ -29,6 +29,28 @@ function putBuffer(ctx: CanvasRenderingContext2D, buffer: PixelBuffer): void {
   );
 }
 
+/**
+ * 选区（裁剪框）描边几何：线宽随画布自适应，并内缩半个线宽。
+ *
+ * 为什么：普通 2px 描边在大图上会被预览缩放抹没；选框贴画布边缘时
+ * 一半描边落在画布外被裁掉，只剩另一侧可见（表现为「只有左右边框」）。
+ * 内缩后四条边始终完整落在画布内，线宽也按画布尺寸放大保证可见。
+ */
+export function selectionFrameGeometry(
+  rect: NormalizedRect,
+  width: number,
+  height: number,
+): { x: number; y: number; w: number; h: number; lineWidth: number } {
+  const lineWidth = Math.max(2, Math.round(Math.min(width, height) / 250));
+  return {
+    x: rect.x * width + lineWidth / 2,
+    y: rect.y * height + lineWidth / 2,
+    w: Math.max(0, rect.w * width - lineWidth),
+    h: Math.max(0, rect.h * height - lineWidth),
+    lineWidth,
+  };
+}
+
 /** 矢量标注（矩形 / 箭头 / 画笔 / 文字）——马赛克已在像素阶段完成。 */
 function drawAnnotations(
   ctx: CanvasRenderingContext2D,
@@ -44,13 +66,29 @@ function drawAnnotations(
     ctx.lineJoin = 'round';
 
     if (annotation.kind === 'rect') {
-      ctx.lineWidth = annotation.strokeWidth;
-      ctx.strokeRect(
-        annotation.rect.x * width,
-        annotation.rect.y * height,
-        annotation.rect.w * width,
-        annotation.rect.h * height,
-      );
+      if (annotation.selection) {
+        // 裁剪框（选区）：框外压暗 + 内缩描边，保证贴边拖拽时四条边完整可见。
+        const frame = selectionFrameGeometry(annotation.rect, width, height);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        const x = annotation.rect.x * width;
+        const y = annotation.rect.y * height;
+        const w = annotation.rect.w * width;
+        const h = annotation.rect.h * height;
+        ctx.fillRect(0, 0, width, y);
+        ctx.fillRect(0, y + h, width, Math.max(0, height - (y + h)));
+        ctx.fillRect(0, y, x, h);
+        ctx.fillRect(x + w, y, Math.max(0, width - (x + w)), h);
+        ctx.lineWidth = frame.lineWidth;
+        ctx.strokeRect(frame.x, frame.y, frame.w, frame.h);
+      } else {
+        ctx.lineWidth = annotation.strokeWidth;
+        ctx.strokeRect(
+          annotation.rect.x * width,
+          annotation.rect.y * height,
+          annotation.rect.w * width,
+          annotation.rect.h * height,
+        );
+      }
     } else if (annotation.kind === 'arrow') {
       const x1 = annotation.from.x * width;
       const y1 = annotation.from.y * height;

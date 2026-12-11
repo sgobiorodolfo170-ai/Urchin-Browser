@@ -8,8 +8,8 @@ import '../styles/utilities.css';
  * - 目录浏览（?dir=）：文件夹网格（子目录在前 + 可预览文件），点击进入
  * - 同目录连续查看：打开文件时自动捕获所在目录，列出同目录全部可预览文件，
  *   工具栏上/下一个 + 键盘 ←/→ 在同标签内自由切换（不限类型）
- * - 图片查看：标题栏置顶（上/下一个居中、编辑入口在右），滚轮缩放图片，
- *   鼠标前进/后退键切换上/下一个
+ * - 图片查看：标题栏置顶（上/下一个居中、编辑入口在右），滚轮以光标为锚点
+ *   缩放图片，放大后可按住左键拖动，鼠标前进/后退键切换上/下一个
  *
  * 数据/资源流：
  * - 文件元数据与目录列表经 IPC（file.stat / file.dir）
@@ -164,6 +164,25 @@ export function clampImageZoom(zoom: number): number {
   return Math.min(IMAGE_ZOOM_MAX, Math.max(IMAGE_ZOOM_MIN, zoom));
 }
 
+/**
+ * 图片平移量收敛：未放大（≤1x）永远居中；放大时限制在 (zoom-1)*尺寸/2 内，
+ * 保证缩放后的图片始终覆盖视口、不会被拖出视野。
+ */
+export function clampImagePan(
+  pan: { readonly x: number; readonly y: number },
+  zoom: number,
+  width: number,
+  height: number,
+): { x: number; y: number } {
+  if (!Number.isFinite(zoom) || zoom <= 1) return { x: 0, y: 0 };
+  const maxX = ((zoom - 1) * width) / 2;
+  const maxY = ((zoom - 1) * height) / 2;
+  return {
+    x: Math.min(maxX, Math.max(-maxX, pan.x)),
+    y: Math.min(maxY, Math.max(-maxY, pan.y)),
+  };
+}
+
 /** HTML 属性值转义（防属性注入）。 */
 function escapeAttr(value: string): string {
   return value
@@ -310,8 +329,28 @@ function FileViewerInner({
   const [mediaError, setMediaError] = useState(false);
   // 图片编辑态：进入后由 ImageEditor 接管内容区（自带未保存确认）
   const [imageEditing, setImageEditing] = useState(false);
-  // 图片查看缩放倍率（滚轮缩放；1 = 适应窗口，切换文件时复位）
+  // 图片查看缩放/平移（滚轮以光标为锚点缩放；放大后左键拖动平移；切换文件复位）。
+  // ref 保存最新值供 window 级滚轮/拖动监听读取，避免每次缩放都重订阅监听器。
+  const imageCanvasRef = useRef<HTMLDivElement | null>(null);
+  const imageZoomRef = useRef(1);
+  const imagePanRef = useRef({ x: 0, y: 0 });
+  const imageDragRef = useRef<{
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+  } | null>(null);
   const [imageZoom, setImageZoom] = useState(1);
+  const [imagePan, setImagePan] = useState({ x: 0, y: 0 });
+  const [imageDragging, setImageDragging] = useState(false);
+
+  /** 同步更新缩放/平移（ref 与渲染 state 一起写，保证事件监听读到最新值）。 */
+  const setImageTransform = useCallback((zoom: number, pan: { x: number; y: number }): void => {
+    imageZoomRef.current = zoom;
+    imagePanRef.current = pan;
+    setImageZoom(zoom);
+    setImagePan(pan);
+  }, []);
 
   // 编辑会话（阅读/编辑互切、脏状态、草稿、保存/放弃、离开确认）
   const noopToast = useRef((msg: string): void => {
@@ -366,9 +405,9 @@ function FileViewerInner({
     let cancelled = false;
     setPreviewNote(null);
     setMediaError(false);
-    // 换了文件就退出图片编辑态（编辑器状态与原图绑定），缩放也复位
+    // 换了文件就退出图片编辑态（编辑器状态与原图绑定），缩放/平移也复位
     setImageEditing(false);
-    setImageZoom(1);
+    setImageTransform(1, { x: 0, y: 0 });
     void (async () => {
       try {
         const statRes = (await window.urchin.invoke('file.stat', { path })) as FileStatResult;
@@ -448,7 +487,7 @@ function FileViewerInner({
     return () => {
       cancelled = true;
     };
-  }, [path, reloadKey]);
+  }, [path, reloadKey, setImageTransform]);
 
   // ── 编辑模式接线 ──
 
@@ -556,7 +595,29 @@ function FileViewerInner({
         if (imageEditing) return;
         e.preventDefault();
         if (e.deltaY === 0) return;
-        setImageZoom((z) => clampImageZoom(z * Math.exp(-e.deltaY * IMAGE_ZOOM_WHEEL_SENSITIVITY)));
+        const prevZoom = imageZoomRef.current;
+        const nextZoom = clampImageZoom(
+          prevZoom * Math.exp(-e.deltaY * IMAGE_ZOOM_WHEEL_SENSITIVITY),
+        );
+        if (nextZoom === prevZoom) return;
+        // 以光标为锚点：光标下的图像点在缩放前后保持不动。
+        // 坐标取相对容器中心（transform-origin 默认居中）的偏移，
+        // 变换为 p → p*zoom + pan，故 pan' = c - (c - pan) * (zoom'/zoom)。
+        const rect = imageCanvasRef.current?.getBoundingClientRect();
+        const prevPan = imagePanRef.current;
+        let nextPan = prevPan;
+        if (rect) {
+          const cx = e.clientX - (rect.left + rect.width / 2);
+          const cy = e.clientY - (rect.top + rect.height / 2);
+          const ratio = nextZoom / prevZoom;
+          nextPan = clampImagePan(
+            { x: cx - (cx - prevPan.x) * ratio, y: cy - (cy - prevPan.y) * ratio },
+            nextZoom,
+            rect.width,
+            rect.height,
+          );
+        }
+        setImageTransform(nextZoom, nextPan);
         return;
       }
       if (scrollable) return;
@@ -591,7 +652,53 @@ function FileViewerInner({
         window.removeEventListener('auxclick', suppressMouseButton, true);
       }
     };
-  }, [state.status, meta, navigateSeq, showVolumeIndicator, imageEditing]);
+  }, [state.status, meta, navigateSeq, showVolumeIndicator, imageEditing, setImageTransform]);
+
+  // 图片拖动平移：放大（>1x）后光标变手型，按住左键拖动图片。
+  // 平移量经 clampImagePan 限制，图片不会拖出视野；未放大时不响应。
+  useEffect(() => {
+    if (state.status !== 'ready' || meta?.kind !== 'image' || imageEditing) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (e.button !== 0 || imageZoomRef.current <= 1) return;
+      if (!imageCanvasRef.current?.contains(e.target as Node)) return;
+      // 阻止原生图片拖拽与文本选择
+      e.preventDefault();
+      imageDragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        panX: imagePanRef.current.x,
+        panY: imagePanRef.current.y,
+      };
+      setImageDragging(true);
+    };
+    const onMouseMove = (e: MouseEvent) => {
+      const drag = imageDragRef.current;
+      if (!drag) return;
+      e.preventDefault();
+      const rect = imageCanvasRef.current?.getBoundingClientRect();
+      const nextPan = clampImagePan(
+        { x: drag.panX + (e.clientX - drag.startX), y: drag.panY + (e.clientY - drag.startY) },
+        imageZoomRef.current,
+        rect?.width ?? 0,
+        rect?.height ?? 0,
+      );
+      imagePanRef.current = nextPan;
+      setImagePan(nextPan);
+    };
+    const onMouseUp = (e: MouseEvent) => {
+      if (!imageDragRef.current || e.button !== 0) return;
+      imageDragRef.current = null;
+      setImageDragging(false);
+    };
+    window.addEventListener('mousedown', onMouseDown);
+    window.addEventListener('mousemove', onMouseMove);
+    window.addEventListener('mouseup', onMouseUp);
+    return () => {
+      window.removeEventListener('mousedown', onMouseDown);
+      window.removeEventListener('mousemove', onMouseMove);
+      window.removeEventListener('mouseup', onMouseUp);
+    };
+  }, [state.status, meta, imageEditing]);
 
   // md 内链接点击：拦截后新标签打开，防止直接导航替换浏览器 UI
   const handleMarkdownClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -756,14 +863,22 @@ function FileViewerInner({
           />
         )}
         {session.mode === 'read' && kind === 'image' && resource && !mediaError && (
-          // 缩放画布：滚轮缩放时图片元素按倍率铺开（object-contain 保持比例），
-          // 超出视口的部分由外层滚动容器平移；m-auto 保证放大后左上角也可达。
-          <div className="flex h-full w-full bg-surface-secondary/50">
+          // 缩放画布：图片铺满容器（object-contain 保持比例），滚轮以光标为锚点
+          // 缩放、放大后左键拖动平移；transform 不改变布局，裁剪由 overflow-hidden 承担。
+          <div
+            ref={imageCanvasRef}
+            className={`flex h-full w-full overflow-hidden bg-surface-secondary/50 ${
+              imageZoom > 1 ? (imageDragging ? 'cursor-grabbing' : 'cursor-grab') : ''
+            }`}
+          >
             <img
               src={resource}
               alt={meta?.name ?? '图片'}
-              className="m-auto object-contain"
-              style={{ width: `${imageZoom * 100}%`, height: `${imageZoom * 100}%` }}
+              className="h-full w-full select-none object-contain"
+              style={{
+                transform: `translate(${imagePan.x}px, ${imagePan.y}px) scale(${imageZoom})`,
+              }}
+              draggable={false}
               onError={() => setMediaError(true)}
             />
           </div>

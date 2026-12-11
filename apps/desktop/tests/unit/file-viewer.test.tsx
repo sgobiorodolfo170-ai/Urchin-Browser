@@ -18,6 +18,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import {
+  clampImagePan,
   clampImageZoom,
   extractViewerPath,
   fileResourceUrl,
@@ -51,6 +52,19 @@ beforeEach(() => {
     configurable: true,
   });
 });
+
+// ── 测试辅助：解析图片 transform 内联样式（p → p*scale + translate） ──
+
+/** 解析缩放倍率。 */
+function scaleOf(el: HTMLElement): number {
+  return parseFloat(/scale\(([^)]+)\)/.exec(el.style.transform)?.[1] ?? '0');
+}
+
+/** 解析平移量（px）。 */
+function translateOf(el: HTMLElement): { x: number; y: number } {
+  const m = /translate\(([^,]+), ([^)]+)\)/.exec(el.style.transform);
+  return { x: parseFloat(m?.[1] ?? '0'), y: parseFloat(m?.[2] ?? '0') };
+}
 
 // ── 纯函数测试 ──
 
@@ -122,6 +136,20 @@ describe('clampImageZoom', () => {
     expect(clampImageZoom(0.01)).toBe(0.25);
     expect(clampImageZoom(100)).toBe(8);
     expect(clampImageZoom(Number.NaN)).toBe(1);
+  });
+});
+
+describe('clampImagePan', () => {
+  it('should keep image centered when not zoomed in', () => {
+    expect(clampImagePan({ x: 100, y: -100 }, 1, 800, 600)).toEqual({ x: 0, y: 0 });
+    expect(clampImagePan({ x: 100, y: -100 }, 0.5, 800, 600)).toEqual({ x: 0, y: 0 });
+  });
+
+  it('should clamp pan to the scaled overflow bounds', () => {
+    // 2x：横向溢出 800、纵向溢出 600 → 最大平移 ±400 / ±300
+    expect(clampImagePan({ x: 1000, y: -1000 }, 2, 800, 600)).toEqual({ x: 400, y: -300 });
+    // 范围内保持原值
+    expect(clampImagePan({ x: 50, y: -50 }, 2, 800, 600)).toEqual({ x: 50, y: -50 });
   });
 });
 
@@ -316,15 +344,52 @@ describe('FileViewer · 文件查看', () => {
     });
 
     const img = document.querySelector('img')!;
-    expect(parseFloat(img.style.width)).toBe(100);
+    expect(scaleOf(img)).toBe(1);
 
     // 滚轮向上 → 放大；滚轮向下 → 缩小（不切换文件）
     fireEvent.wheel(window, { deltaY: -100 });
-    const zoomedIn = parseFloat(img.style.width);
-    expect(zoomedIn).toBeGreaterThan(100);
+    const zoomedIn = scaleOf(img);
+    expect(zoomedIn).toBeGreaterThan(1);
     fireEvent.wheel(window, { deltaY: 100 });
-    expect(parseFloat(img.style.width)).toBeCloseTo(100, 5);
+    expect(scaleOf(img)).toBeCloseTo(1, 5);
     expect(onNavigate).not.toHaveBeenCalled();
+  });
+
+  it('should anchor wheel zoom at cursor and drag-pan the zoomed image', async () => {
+    mockFileViewLoad({ stat: { name: 'a.png', kind: 'image' } });
+    render(<FileViewer url="urchin://file-viewer/?path=C%3A%5Cpics%5Ca.png" />);
+    await waitFor(() => expect(document.querySelector('img')).not.toBeNull());
+
+    const img = document.querySelector('img')!;
+    const canvas = img.parentElement!;
+    // jsdom 无布局：给画布一个确定尺寸用于锚点/边界计算
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+      right: 800,
+      bottom: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    // 在中心右侧滚轮放大 → 图片向左平移，光标下的图像点保持不动
+    fireEvent.wheel(window, { deltaY: -100, clientX: 500, clientY: 300 });
+    expect(scaleOf(img)).toBeGreaterThan(1);
+    const panAfterZoom = translateOf(img);
+    expect(panAfterZoom.x).toBeLessThan(0);
+
+    // 放大后光标为手型；按住左键拖动 → 抓取态并平移图片
+    expect(canvas.className).toContain('cursor-grab');
+    fireEvent.mouseDown(canvas, { button: 0, clientX: 100, clientY: 100 });
+    expect(canvas.className).toContain('cursor-grabbing');
+    fireEvent.mouseMove(window, { clientX: 150, clientY: 120 });
+    expect(translateOf(img).x).toBeCloseTo(panAfterZoom.x + 50, 3);
+    expect(translateOf(img).y).toBeCloseTo(panAfterZoom.y + 20, 3);
+    fireEvent.mouseUp(window, { button: 0 });
+    expect(canvas.className).toContain('cursor-grab');
   });
 
   it('should navigate via mouse back/forward buttons on image', async () => {
